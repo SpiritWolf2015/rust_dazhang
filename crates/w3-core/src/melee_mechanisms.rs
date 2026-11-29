@@ -338,6 +338,17 @@ pub struct CombatConstants {
     /// 既有 `UnitGameplayState.mana` 并封顶 `max_mana`。数值一律 `[待核]`
     /// 由本机导出注入、不入库、不冒充经典光环真值（ADR 0001 / 0004）。
     pub aura_regen_mana_per_tick: i64,
+    /// R5 / R6：区域状态 `zones` 此前只由施法登记进权威状态 / 哈希 /
+    /// 快照、逐帧只做过期移除，从未对受益单位产生持续效果。注入开启后
+    /// 按稳定 `EntityId` 顺序给 `zone.beneficiaries` 单位每帧扣除生命
+    /// （默认 0 中性、既有行为逐字节不变）；写既有 `UnitState.hp` 并
+    /// 封底 1，避免绕过 `notify_creep_death` 单一死亡登记，属结构接线。
+    pub zone_damage_per_tick: i64,
+    /// R5 / R6：同上，给区域受益单位每帧恢复生命（默认 0 中性）；写既有
+    /// `UnitState.hp` 并封顶 `max_hp`。两开关分别对应伤害型 / 治疗型
+    /// 区域效果，由注入数据决定启用哪一类；数值一律 `[待核]`、运行时读
+    /// 本机导出数据、不入库、不冒充原版区域法术（ADR 0001 / 0004）。
+    pub zone_regen_hp_per_tick: i64,
 }
 
 impl Default for CombatConstants {
@@ -388,6 +399,8 @@ impl Default for CombatConstants {
             xp_per_hero_tier_factor: false,
             aura_regen_hp_per_tick: 0,
             aura_regen_mana_per_tick: 0,
+            zone_damage_per_tick: 0,
+            zone_regen_hp_per_tick: 0,
         }
     }
 }
@@ -521,6 +534,8 @@ impl CombatConstants {
         hasher.write_u8(u8::from(self.xp_per_hero_tier_factor));
         hasher.write_i64(self.aura_regen_hp_per_tick);
         hasher.write_i64(self.aura_regen_mana_per_tick);
+        hasher.write_i64(self.zone_damage_per_tick);
+        hasher.write_i64(self.zone_regen_hp_per_tick);
     }
 }
 

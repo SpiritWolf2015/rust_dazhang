@@ -408,6 +408,11 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_aura_regen_mana_per_tick,
             neutral.aura_regen_mana_per_tick,
         ),
+        zone_damage_per_tick: i64_or(p.combat_zone_damage_per_tick, neutral.zone_damage_per_tick),
+        zone_regen_hp_per_tick: i64_or(
+            p.combat_zone_regen_hp_per_tick,
+            neutral.zone_regen_hp_per_tick,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

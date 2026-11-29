@@ -482,6 +482,31 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块十四基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R5 / R6 区域状态真正参与结算两个可注入字段
+//! （`zone_damage_per_tick` / `zone_regen_hp_per_tick`，默认全 0 中性），
+//! 经 `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()` →
+//! `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! 两字段只把 `gameplay.abilities.zones` 已登记的受益集消费进既有
+//! `UnitState.hp` 逐帧结算（伤害封底 1、恢复封顶 `max_hp`），默认全 0
+//! 时既有行为逐字节不变；不新增权威字段 / 帧阶段 / 不改 proto / Spawn
+//! 命令面 / 快照形状，`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 仍 12（ADR 0002 §6）。与 2026-11-29 阶段 1–3 /
+//! 块二～块十三同一先例。
+//! 上文块十三的旧值 `final_hash=0xb33444326fc8e87b`、整份文本旧 sha256
+//! 为 `702ab420967a87466628b043fdcbe6ab01cf8d8834ca52cfc1a0e7b56b44997a`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x32597532972973a7`；
+//! - 整份输出文本 sha256
+//!   为 `7eb5cef90c5516bd4fd38a13234c8bfe5637803fcc859c43924a5b6f71062f45`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

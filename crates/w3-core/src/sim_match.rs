@@ -3714,6 +3714,40 @@ impl RtsMatch {
                 }
             }
         }
+        // 块十四 R5 / R6：区域状态 `zones` 此前只由施法登记进权威状态 /
+        // 哈希 / 快照、逐帧只做过期移除，从未对受益单位产生持续效果。
+        // 注入开启后按稳定 `EntityId` 顺序给 `zone.beneficiaries` 单位
+        // 每帧写既有 `UnitState.hp`（伤害封底 1、恢复封顶 `max_hp`，
+        // 默认全 0 中性、既有行为逐字节不变）。同一单位出现在多个区域
+        // 时先去重；按施法时登记的受益集结算、非每帧重算区域几何，
+        // 属 `[取舍]` 近似。伤害只落 HP、MUST NOT 绕过既有
+        // `notify_creep_death` 单一死亡登记，故不触发击杀收益 / 掉落 /
+        // 经验结算；数值 `[待核]`、不入库（ADR 0001 / 0004）。
+        if combat.zone_damage_per_tick > 0 || combat.zone_regen_hp_per_tick > 0 {
+            let targets: BTreeSet<EntityId> = self
+                .gameplay
+                .abilities
+                .zones
+                .values()
+                .flat_map(|zone| zone.beneficiaries.iter().copied())
+                .collect();
+            for id in targets {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        if combat.zone_damage_per_tick > 0 {
+                            unit.hp = unit.hp.saturating_sub(combat.zone_damage_per_tick).max(1);
+                        }
+                        if combat.zone_regen_hp_per_tick > 0 {
+                            let cap = unit.max_hp;
+                            unit.hp = unit
+                                .hp
+                                .saturating_add(combat.zone_regen_hp_per_tick)
+                                .min(cap);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// 腐地扩张源登记（R4.6）：登记初始腐地格与扩张进度基准。

@@ -211,7 +211,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_xp_settlement_gate": 1,
     "combat_xp_per_hero_tier_factor": 1,
     "combat_aura_regen_hp_per_tick": 7,
-    "combat_aura_regen_mana_per_tick": 5
+    "combat_aura_regen_mana_per_tick": 5,
+    "combat_zone_damage_per_tick": 6,
+    "combat_zone_regen_hp_per_tick": 3
   }]
 }"#;
 
@@ -282,6 +284,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块十三：R7.1 / R6 光环受益集真正参与结算补丁。
     assert_eq!(combat.aura_regen_hp_per_tick, 7);
     assert_eq!(combat.aura_regen_mana_per_tick, 5);
+    // 块十四：R5 / R6 区域状态真正参与结算补丁。
+    assert_eq!(combat.zone_damage_per_tick, 6);
+    assert_eq!(combat.zone_regen_hp_per_tick, 3);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

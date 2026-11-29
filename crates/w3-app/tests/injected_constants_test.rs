@@ -209,7 +209,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_rooted_ancients_block_move": 1,
     "combat_sight_blocker_radius_raw": 65536,
     "combat_xp_settlement_gate": 1,
-    "combat_xp_per_hero_tier_factor": 1
+    "combat_xp_per_hero_tier_factor": 1,
+    "combat_aura_regen_hp_per_tick": 7,
+    "combat_aura_regen_mana_per_tick": 5
   }]
 }"#;
 
@@ -277,6 +279,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块十二：R6.1 / R6.5 三类经验机制真正参与入账补丁。
     assert!(combat.xp_settlement_gate);
     assert!(combat.xp_per_hero_tier_factor);
+    // 块十三：R7.1 / R6 光环受益集真正参与结算补丁。
+    assert_eq!(combat.aura_regen_hp_per_tick, 7);
+    assert_eq!(combat.aura_regen_mana_per_tick, 5);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

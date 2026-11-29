@@ -457,6 +457,31 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块十三基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R7.1 / R6 光环受益集真正参与结算两个可注入字段
+//! （`aura_regen_hp_per_tick` / `aura_regen_mana_per_tick`，默认全 0
+//! 中性），经 `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()`
+//! → `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! 两字段只把 `gameplay.abilities.aura_beneficiaries` 已登记的受益集
+//! 消费进既有 `UnitState.hp` / `UnitGameplayState.mana` 恢复结算，默认
+//! 全 0 时既有行为逐字节不变；不新增权威字段 / 帧阶段 / 不改 proto /
+//! Spawn 命令面 / 快照形状，`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 仍 12（ADR 0002 §6）。与 2026-11-29 阶段 1–3 /
+//! 块二～块十二同一先例。
+//! 上文块十二的旧值 `final_hash=0xf82677457bb164a0`、整份文本旧 sha256
+//! 为 `8ddc7d6ebcb8c1346339efd8fe9fd383e9f5693820c5ed7ea1f1f834470dc240`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0xb33444326fc8e87b`；
+//! - 整份输出文本 sha256
+//!   为 `702ab420967a87466628b043fdcbe6ab01cf8d8834ca52cfc1a0e7b56b44997a`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

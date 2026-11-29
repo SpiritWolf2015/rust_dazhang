@@ -674,6 +674,9 @@ pub struct ConstantsPatch {
     // 块十二：R6.1 / R6.5 三类经验机制真正参与入账（默认中性）。
     pub combat_xp_settlement_gate: Option<i64>,
     pub combat_xp_per_hero_tier_factor: Option<i64>,
+    // 块十三：R7.1 / R6 光环受益集真正参与结算（默认中性）。
+    pub combat_aura_regen_hp_per_tick: Option<i64>,
+    pub combat_aura_regen_mana_per_tick: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1380,7 +1383,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 110] = [
+    let fields: [Option<i64>; 112] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1491,6 +1494,8 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_sight_blocker_radius_raw,
         p.combat_xp_settlement_gate,
         p.combat_xp_per_hero_tier_factor,
+        p.combat_aura_regen_hp_per_tick,
+        p.combat_aura_regen_mana_per_tick,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

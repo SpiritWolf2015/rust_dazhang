@@ -400,6 +400,14 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
         ),
         xp_settlement_gate: bool_or(p.combat_xp_settlement_gate, false),
         xp_per_hero_tier_factor: bool_or(p.combat_xp_per_hero_tier_factor, false),
+        aura_regen_hp_per_tick: i64_or(
+            p.combat_aura_regen_hp_per_tick,
+            neutral.aura_regen_hp_per_tick,
+        ),
+        aura_regen_mana_per_tick: i64_or(
+            p.combat_aura_regen_mana_per_tick,
+            neutral.aura_regen_mana_per_tick,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

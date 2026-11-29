@@ -3676,6 +3676,44 @@ impl RtsMatch {
                 }
             }
         }
+        // 块十三 R7.1 / R6：光环受益集 `aura_beneficiaries` 此前只由施法
+        // 登记进权威状态 / 哈希 / 快照、从未被结算消费。注入开启后按稳定
+        // `EntityId` 顺序给受益单位每帧写既有 `UnitState.hp` 与
+        // `UnitGameplayState.mana` 并各自封顶（默认全 0 中性、既有行为
+        // 逐字节不变）。同一单位出现在多个光环集时先去重再结算，避免
+        // 重复施加；数值 `[待核]`、运行时读本机导出数据、不入库（ADR
+        // 0001 / 0004），不新增权威字段 / 帧阶段。
+        let combat = self.defs.melee_mechanisms().combat.clone();
+        if combat.aura_regen_hp_per_tick > 0 || combat.aura_regen_mana_per_tick > 0 {
+            let beneficiaries: BTreeSet<EntityId> = self
+                .gameplay
+                .abilities
+                .aura_beneficiaries
+                .values()
+                .flat_map(|set| set.beneficiaries.iter().copied())
+                .collect();
+            for id in beneficiaries {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        if combat.aura_regen_hp_per_tick > 0 {
+                            let cap = unit.max_hp;
+                            unit.hp = unit
+                                .hp
+                                .saturating_add(combat.aura_regen_hp_per_tick)
+                                .min(cap);
+                        }
+                        if combat.aura_regen_mana_per_tick > 0 {
+                            let cap = unit.gameplay.max_mana;
+                            unit.gameplay.mana = unit
+                                .gameplay
+                                .mana
+                                .saturating_add(combat.aura_regen_mana_per_tick)
+                                .min(cap);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// 腐地扩张源登记（R4.6）：登记初始腐地格与扩张进度基准。

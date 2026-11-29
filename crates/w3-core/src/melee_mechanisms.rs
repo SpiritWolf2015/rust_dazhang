@@ -329,6 +329,15 @@ pub struct CombatConstants {
     /// 乘入各自 share，而非统一首档因子均分（默认关闭、既有均分逐字节
     /// 不变）；开启后不再是均分，属注入真值后的分档语义。
     pub xp_per_hero_tier_factor: bool,
+    /// R7.1 / R6：光环受益集 `aura_beneficiaries` 此前只登记进权威状态 /
+    /// 哈希 / 快照、从未被结算消费。注入开启后按稳定 `EntityId` 顺序给
+    /// 受益单位每帧恢复生命（默认 0 中性、既有行为逐字节不变）；写既有
+    /// `UnitState.hp` 并封顶 `max_hp`，不新增权威字段。
+    pub aura_regen_hp_per_tick: i64,
+    /// R7.1 / R6：同上，给光环受益单位每帧恢复法力（默认 0 中性）；写
+    /// 既有 `UnitGameplayState.mana` 并封顶 `max_mana`。数值一律 `[待核]`
+    /// 由本机导出注入、不入库、不冒充经典光环真值（ADR 0001 / 0004）。
+    pub aura_regen_mana_per_tick: i64,
 }
 
 impl Default for CombatConstants {
@@ -377,6 +386,8 @@ impl Default for CombatConstants {
             sight_blocker_radius_raw: 0,
             xp_settlement_gate: false,
             xp_per_hero_tier_factor: false,
+            aura_regen_hp_per_tick: 0,
+            aura_regen_mana_per_tick: 0,
         }
     }
 }
@@ -508,6 +519,8 @@ impl CombatConstants {
         hasher.write_i64(self.sight_blocker_radius_raw);
         hasher.write_u8(u8::from(self.xp_settlement_gate));
         hasher.write_u8(u8::from(self.xp_per_hero_tier_factor));
+        hasher.write_i64(self.aura_regen_hp_per_tick);
+        hasher.write_i64(self.aura_regen_mana_per_tick);
     }
 }
 

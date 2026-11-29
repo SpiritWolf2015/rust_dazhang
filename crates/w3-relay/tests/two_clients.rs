@@ -268,13 +268,13 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(
         w3_net::PROTOCOL_VERSION,
-        11,
-        "reason=protocol_version_expected_11"
+        12,
+        "reason=protocol_version_expected_12"
     );
     assert_eq!(
         w3_core::SNAPSHOT_VERSION,
-        11,
-        "reason=snapshot_version_expected_11"
+        12,
+        "reason=snapshot_version_expected_12"
     );
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
@@ -681,6 +681,50 @@ fn relay_rejects_version_ten_before_decoding_payload() {
     assert!(
         relay.log().is_empty(),
         "stale payload must not enter command stream"
+    );
+}
+
+/// P19：伪装成旧 v11 的 Input 包，载荷携带 PROTOCOL_VERSION 12 新增的
+/// 三命令字段（tag 17/18/19）；v11 端会把它们当 unknown field 静默丢弃，
+/// 两端命令流不等 -> desync 不可见。v12 relay MUST 在解码 payload 之前
+/// 回 Reject("protocol version mismatch")，新命令字段绝不进入权威命令流
+/// （ADR 0005 §3 / R12.2）。
+#[test]
+fn relay_rejects_version_eleven_carrying_p19_variant() {
+    let bus = LoopbackBus::shared();
+    let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
+    let mut client = LoopbackTransport::new(1, &bus);
+
+    let command = Command::new(
+        Frame::new(0),
+        1,
+        1,
+        CommandKind::AttackMove {
+            entity: EntityId::new(20).unwrap(),
+            x: SimFixed::from_raw(65536),
+            y: SimFixed::from_raw(131072),
+            group: 0,
+            append: false,
+        },
+    );
+    let payload = encode_commands(&[command], &[]).unwrap();
+    let mut stale = Packet::new(PacketKind::Input, 1, 7, 0, payload)
+        .encode()
+        .unwrap();
+    stale[4] = 11; // 伪装成旧 v11
+
+    client.send(&Endpoint::Loopback(0), &stale).unwrap();
+    relay.poll().unwrap();
+    let (_, bytes) = client.recv().unwrap().unwrap();
+    let reject = Packet::decode(&bytes).unwrap();
+    assert_eq!(reject.kind, PacketKind::Reject);
+    assert_eq!(
+        parse_reject(&reject.payload).unwrap(),
+        "protocol version mismatch"
+    );
+    assert!(
+        relay.log().is_empty(),
+        "stale P19 variant payload must not enter command stream"
     );
 }
 

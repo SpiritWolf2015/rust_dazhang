@@ -55,8 +55,14 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 ///     新增权威运行态为模拟内部结算状态由已有命令驱动、不进线格式；
 ///     `reserved 14 to 32` 与既有 tag 4–64 一字不动；明确拒绝 v10，
 ///     玩法命令字段不被静默当作 unknown field，客户端与 relay 同步发布。
+/// 12 = P19 三条经典单位命令变体（R13.2 / R13.6）：`Command.oneof`
+///     只追加 tag 17 / 18 / 19（跳过 `reserved 11 to 16`），新增
+///     PatrolCommand / HoldPosition / AttackMoveCommand 三个 message；
+///     `GameplayCommand.oneof` 与既有 `Command` tag 4–10 一字不动；
+///     明确拒绝 v11，三新命令字段不被静默当作 unknown field 丢弃后
+///     进入权威命令流，客户端与 relay 同步发布（ADR 0005 §3）。
 /// 与 `w3-core` 的 `SNAPSHOT_VERSION` / `SIM_VERSION` 是相互独立的版本号。
-pub const PROTOCOL_VERSION: u8 = 11;
+pub const PROTOCOL_VERSION: u8 = 12;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -433,9 +439,9 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=11"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=12"
         );
-        assert_eq!(PROTOCOL_VERSION, 11);
+        assert_eq!(PROTOCOL_VERSION, 12);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -670,7 +676,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 11);
+                assert_eq!(expected, 12);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -707,10 +713,46 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 11);
+                assert_eq!(expected, 12);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
+        }
+    }
+
+    /// P19：v11 端会把 `Command.oneof` tag 17/18/19 的三新命令字段当
+    /// unknown field 静默丢弃，两端命令流不等 -> desync 不可见。因此携带
+    /// 新命令字段的旧 v11 包 MUST 在解码 payload 之前按 VersionMismatch
+    /// 明确拒绝，不提供跨版本迁移、不静默兼容（ADR 0005 §3）。
+    #[test]
+    fn version_eleven_packet_carrying_p19_variant_is_rejected_before_payload_decode() {
+        use w3_core::{Command, CommandKind, SimFixed};
+
+        let command = Command::new(
+            Frame::new(3),
+            1,
+            1,
+            CommandKind::Patrol {
+                entity: entity_from_raw(20),
+                x: SimFixed::from_raw(65536),
+                y: SimFixed::from_raw(-131072),
+                group: 0,
+                append: false,
+            },
+        );
+        let payload = encode_commands(std::slice::from_ref(&command), &[]).unwrap();
+        let mut bytes = Packet::new(PacketKind::Frame, 0, 7, 4, payload)
+            .encode()
+            .unwrap();
+        bytes[4] = 11; // 伪装成旧 v11
+
+        match Packet::decode(&bytes) {
+            Err(NetError::VersionMismatch { expected, found }) => {
+                assert_eq!(expected, PROTOCOL_VERSION);
+                assert_eq!(expected, 12);
+                assert_eq!(found, 11);
+            }
+            other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),
         }
     }
 }

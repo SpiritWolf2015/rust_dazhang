@@ -13,7 +13,7 @@
 //! - 按钮标识 `def_id` 是表现层装配用的合成整数命名空间（避开冻结定义的
 //!   `1xx` / `2xx` / `3xx` / `4xx` / `9xx` 段与类别内唯一 ID），**不是权威
 //!   `DefId`**，MUST NOT 进入权威状态 / FNV-1a 状态哈希 /
-//!   `SNAPSHOT_VERSION`（当前 11）快照；命令卡 12 格、键→action 表、
+//!   `SNAPSHOT_VERSION`（当前 12）快照；命令卡 12 格、键→action 表、
 //!   子菜单栈全是 HUD 只读派生。
 //! - 第二键列表由定义表记录驱动，MUST NOT 用建筑名字符串硬编码白名单
 //!   （R1.2 / R13.3）；四族各类新单位 / 建筑各有定义表条目，定义表
@@ -68,6 +68,9 @@ const BTN_TRAIN_RANGED: DefId = BTN_BASE + 14;
 const BTN_TRAIN_SIEGE: DefId = BTN_BASE + 15;
 const BTN_TRAIN_HERO: DefId = BTN_BASE + 16;
 const BTN_SHOP_ITEM: DefId = BTN_BASE + 17;
+/// P19 三命令按钮定义（4×3 命令卡内的稳定格位，合成原创编译期整数）。
+const BTN_PATROL: DefId = BTN_BASE + 18;
+const BTN_HOLD_POSITION: DefId = BTN_BASE + 19;
 
 /// 命令卡类别（当前卡 ID）。表现层局部状态，MUST NOT 进入权威状态 /
 /// 状态哈希 / 快照；子菜单栈存的就是这个枚举的序列（D3）。
@@ -110,10 +113,16 @@ pub enum CardKind {
 pub enum CardCommand {
     /// `M`：移动瞄准（进入表现层瞄准态，左键定点才产出 `Move`）。
     MoveAim,
-    /// `A`：攻击瞄准（仅既有 `Attack { attacker, target }` 指定目标入口）。
+    /// `A`：攻击瞄准（点敌方单位 → 既有 `Attack`；点地面 → P19
+    /// `AttackMove`，R13.2:279 由 P19 承接，不再是空命令）。
     AttackAim,
+    /// `P`：巡逻瞄准（定点后产出 P19 `CommandKind::Patrol`，R13.2:273）。
+    PatrolAim,
     /// `S`：停止（既有 `CommandKind::Stop`；与 Hold 语义不合并）。
     Stop,
+    /// `H`：保持位置（P19 `CommandKind::HoldPosition`，R13.2:272），
+    /// 与 `Stop` 是不同命令面、MUST NOT 合并（R13.2:280）。
+    HoldPosition,
     /// `G`：采集（既有 `GameplayCommandKind::Gather`）。
     Gather,
     /// `B`：打开建造子菜单（入表现层子菜单栈，不生成权威命令）。
@@ -415,6 +424,16 @@ impl CommandCatalog {
                 btn(BTN_ATTACK, 1, 0, 'a', C::AttackAim, "Attack"),
                 btn(BTN_STOP, 2, 0, 's', C::Stop, "Stop"),
                 btn(BTN_CANCEL, 3, 0, 'c', C::CancelTrain, "Cancel"),
+                // P19 / R13.2：`P` 巡逻、`H` 保持位置，与 `S` 停止分格。
+                btn(BTN_PATROL, 0, 1, 'p', C::PatrolAim, "Patrol"),
+                btn(
+                    BTN_HOLD_POSITION,
+                    1,
+                    1,
+                    'h',
+                    C::HoldPosition,
+                    "Hold Position",
+                ),
             ],
         );
         let worker = CommandCard::new(
@@ -425,6 +444,16 @@ impl CommandCatalog {
                 btn(BTN_STOP, 2, 0, 's', C::Stop, "Stop"),
                 btn(BTN_GATHER, 3, 0, 'g', C::Gather, "Gather"),
                 btn(BTN_BUILD_MENU, 0, 1, 'b', C::OpenBuildMenu, "Build"),
+                // P19 / R13.2：工人卡同样提供 `P` / `H`，键位与命令解耦。
+                btn(BTN_PATROL, 1, 1, 'p', C::PatrolAim, "Patrol"),
+                btn(
+                    BTN_HOLD_POSITION,
+                    2,
+                    1,
+                    'h',
+                    C::HoldPosition,
+                    "Hold Position",
+                ),
                 btn(BTN_CANCEL, 3, 2, 'c', C::CancelTrain, "Cancel"),
             ],
         );
@@ -838,8 +867,11 @@ mod tests {
         let original = catalog.card(CardId::Worker).at(slot(3, 0)).unwrap();
         assert_eq!(original.command, CardCommand::Gather);
         // 同一命令换到别的格位 / 改快捷键字母，命令语义不变、键位与命令解耦。
+        // `slot(0, 2)` 在 P19 命令卡布局（Worker 第一行 4 格 + 第二行
+        // Build / Patrol / Hold + 第三行 Cancel）中仍为空，用于证明定义表
+        // 是单一真值源、局部构造的 ButtonDef 不写回目录。
         let moved = ButtonDef {
-            slot: slot(1, 1),
+            slot: slot(0, 2),
             hotkey: 'z',
             ..original
         };
@@ -847,7 +879,7 @@ mod tests {
         assert_ne!(moved.hotkey, original.hotkey);
         assert_ne!(moved.slot, original.slot);
         // 定义表是单一真值源：换键不改命令，也不触碰任何冻结定义。
-        assert_eq!(catalog.card(CardId::Worker).at(slot(1, 1)), None);
+        assert_eq!(catalog.card(CardId::Worker).at(slot(0, 2)), None);
     }
 
     #[test]

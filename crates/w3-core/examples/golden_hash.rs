@@ -164,6 +164,28 @@
 //! **Debian 12 x86_64 侧 v4–v11、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! P19 三命令变体基线重取（v12；ADR 0002 §6-7 / D6）：`SNAPSHOT_VERSION` /
+//! `SIM_VERSION` / `PROTOCOL_VERSION` 11→12 全套同步，`CommandKind` 新增
+//! HoldPosition / Patrol / AttackMove，`Order` / `OrderRecord` 新增 4 个订单
+//! 变体（含交战态与巡逻往返 `leg`），`hash_command` 只追加 tag 7–9、
+//! `hash_order` 只追加 tag 4–7，新增固定索敌帧阶段 5a。诚实说明：本次按
+//! v12 实现连跑两次实跑重取（非沿用旧记录），41 行 / 1371 字节、逐字节
+//! 一致，得到的 `final_hash` 与整份文本 sha256 与上一轮 v11 记录**相同**——
+//! 原因是本固定脚本只提交既有 7 类命令、订单只落到既有 Idle / Stop /
+//! Move / Attack，`hash_command` 的 tag 0–6 与 `hash_order` 的 tag 0–3
+//! 一字未动、阶段 5a 对这些既有订单无操作，新增的变体分支在本脚本中
+//! 从未被触发，故这些帧的哈希参与字段实际取值集合未变。这不等于「哈希
+//! 布局未变」（编码函数确实新增分支），也不冒充旧记录可免跑；旧记录作为
+//! 历史沿革保留，不称其失效、也不据相同值声称无需重取。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按 v12 实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x93ee017f91eea9e9`；
+//! - 整份输出文本 sha256
+//!   `55290f2200b13b1471f22fd5f049eea93f9646f496443d619ed060cfa37b3e3d`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

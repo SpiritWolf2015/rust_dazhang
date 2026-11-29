@@ -2,16 +2,17 @@
 //!
 //! 全部为合成命令脚本 / 合成视图 / 真实 `RtsMatch` 生产夹具，零资产、
 //! 零文件 IO、不开 GPU 窗口、不引入墙钟。核心断言：
-//! - 经典键 / 命令卡点击汇入同一 `InputState::apply`、只产出既有命令面，
-//!   `S`=Stop 与 `H`=Hold 不合并、`A` 不化为 attack-move、无新命令变体；
+//! - 经典键 / 命令卡点击汇入同一 `InputState::apply`；P19 起 `H`=HoldPosition /
+//!   `P`=Patrol / `A` 点地面=AttackMove 三命令变体落地，`S`=Stop 与 `H` MUST
+//!   NOT 合并、`A` 点敌方单位仍走既有 `Attack`（R13.2 / R13.6）；
 //! - 两级 chords（B→A）/ 子菜单栈 / 放置态 / 同一字母随卡切换 / Esc 取消；
 //! - 编队 / Tab 子组 / Shift 队列（`Move { append: true }`）全为表现层只读；
 //! - 键盘 `M` / `A` 复用 R1.4 分层判据（frame-0 装配实体 + 运行时动态实体），
 //!   建筑 / 金矿 / 主城 / 运行时建筑 MUST NOT 生成 `Move`；
 //! - 反向验证（改坏验红）：退化实现经**真实** `filter_movable` / `apply`
 //!   路径注入，缺陷态失败、修复态通过（反例元断言 / A-B 对照）；
-//! - 状态哈希 / 快照在操作前后逐字节一致、`SNAPSHOT_VERSION=11`；golden hash
-//!   已按 v11 重取基线、旧 v10 值失效，双平台逐字节比对待 VM / 人工，不声称
+//! - 状态哈希 / 快照在操作前后逐字节一致、`SNAPSHOT_VERSION=12`；golden hash
+//!   已按 v12 重取基线、旧 v11 值失效，双平台逐字节比对待 VM / 人工，不声称
 //!   全平台确定性已达成。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -176,12 +177,12 @@ fn keyboard_move(
     apply(input, InputAction::AimPoint(point), view, mapper, map)
 }
 
-/// 穷尽匹配 `CommandKind`：若 `w3-core` 为**该枚举**新增 Patrol / Hold /
-/// AttackMove 变体，本函数无法编译，构成「`CommandKind` 不新增变体」的
-/// 编译期守卫（C4 / D7）。P11 新增的点 / 范围 / 方向技能施法命令属
-/// `GameplayCommandKind`（只追加 kind 码 37 起），不改本枚举，故不影响
-/// 本守卫；「不新增命令变体」是 P8.1 当期约束、已被 P11 取代
-/// （design 结论 4 / Risks），此处只保留 `CommandKind` 自身的穷尽守卫。
+/// 穷尽匹配 `CommandKind` 的全部 10 个变体（既有 7 + P19 三命令）。
+///
+/// P19 解除了 P8.1 期「`CommandKind` 不新增变体」的编译期守卫：
+/// `HoldPosition` / `Patrol` / `AttackMove` 由正式 change
+/// `p19-melee-command-variants` 承接（R13.2 / R13.6）。穷尽匹配仍保留，
+/// 用于保证任何后续新增变体都必须回来同步键位翻译（C4 / D7）。
 fn command_kind_tag(kind: CommandKind) -> u8 {
     match kind {
         CommandKind::Noop => 0,
@@ -191,6 +192,9 @@ fn command_kind_tag(kind: CommandKind) -> u8 {
         CommandKind::Attack { .. } => 4,
         CommandKind::SetObstacle { .. } => 5,
         CommandKind::RemoveObstacle { .. } => 6,
+        CommandKind::HoldPosition { .. } => 7,
+        CommandKind::Patrol { .. } => 8,
+        CommandKind::AttackMove { .. } => 9,
     }
 }
 
@@ -303,21 +307,71 @@ fn classic_hotkeys_normalize_to_existing_command_kinds() {
     )));
 }
 
+/// P19 / R13.2：三命令变体正向断言（替代 P9 期「无 Hold / AttackMove」
+/// 的守门测试）。`S` 停止与 `H` 保持位置 MUST NOT 合并；`A` 点地面
+/// 产出 `AttackMove`（不再是空命令）；`P` 点地面产出 `Patrol`；三键都
+/// 复用 R1.4 分层过滤，主城 / 金矿 MUST NOT 出现在命令生成集合。
 #[test]
-fn stop_attack_are_existing_variants_no_hold_or_attack_move() {
+fn p19_three_command_variants_are_produced_and_filtered() {
     let (view, mapper, map, _) = mixed_fixture();
     let mut input = InputState::new(1);
     select_all(&mut input, &view, &mapper, &map);
 
     // `S` 只产出既有 `Stop`（穷尽匹配标签为 3），MUST NOT 合并 Hold。
     let stop = apply(&mut input, InputAction::Hotkey('s'), &view, &mapper, &map);
+    assert!(!stop.is_empty(), "reason=stop_not_empty");
     for command in &stop {
         if let ClientCommand::Simulation(simulation) = command {
             assert_eq!(command_kind_tag(simulation.kind), 3, "reason=stop_only");
         }
     }
-    // `A` 瞄准态点地面：不是 attack-move，MUST NOT 生成任何命令。
+
+    // `H` 保持位置：与 `Stop` 不同命令面，且经 R1.4 过滤只给农民产出。
+    let hold = apply(&mut input, InputAction::Hotkey('h'), &view, &mapper, &map);
+    assert_eq!(hold.len(), 1, "reason=one_hold_for_movable_only");
+    for command in &hold {
+        if let ClientCommand::Simulation(simulation) = command {
+            assert_eq!(
+                command_kind_tag(simulation.kind),
+                7,
+                "reason=hold_position_variant"
+            );
+            assert!(matches!(
+                simulation.kind,
+                CommandKind::HoldPosition { entity } if entity.value() == PEASANT_ID
+            ));
+        }
+    }
+
+    // `P` 巡逻瞄准 → 点地面产出 `Patrol`（tag 8），只给农民产出。
+    apply(&mut input, InputAction::PatrolAim, &view, &mapper, &map);
+    assert_eq!(input.aim(), AimState::Patrol, "reason=patrol_aim_state");
+    let patrol = apply(
+        &mut input,
+        InputAction::AimPoint([900.0, 600.0]),
+        &view,
+        &mapper,
+        &map,
+    );
+    assert_eq!(patrol.len(), 1, "reason=one_patrol_for_movable_only");
+    for command in &patrol {
+        if let ClientCommand::Simulation(simulation) = command {
+            assert_eq!(
+                command_kind_tag(simulation.kind),
+                8,
+                "reason=patrol_variant"
+            );
+            assert!(matches!(
+                simulation.kind,
+                CommandKind::Patrol { entity, .. } if entity.value() == PEASANT_ID
+            ));
+        }
+    }
+
+    // `A` 攻击瞄准 → 点地面产出 `AttackMove`（tag 9），不再空命令；
+    // 点敌方单位仍走既有 `Attack`（由 `a_targets_existing_attack_command` 覆盖）。
     apply(&mut input, InputAction::AttackAim, &view, &mapper, &map);
+    assert_eq!(input.aim(), AimState::Attack, "reason=attack_aim_state");
     let ground = apply(
         &mut input,
         InputAction::AimPoint([900.0, 600.0]),
@@ -325,8 +379,22 @@ fn stop_attack_are_existing_variants_no_hold_or_attack_move() {
         &mapper,
         &map,
     );
-    assert!(ground.is_empty(), "reason=no_attack_move_on_ground");
-    // 穷尽匹配守卫：CommandKind 只有既有 7 个变体（无 Patrol/Hold/AttackMove）。
+    assert_eq!(ground.len(), 1, "reason=one_attack_move_for_movable_only");
+    for command in &ground {
+        if let ClientCommand::Simulation(simulation) = command {
+            assert_eq!(
+                command_kind_tag(simulation.kind),
+                9,
+                "reason=attack_move_variant"
+            );
+            assert!(matches!(
+                simulation.kind,
+                CommandKind::AttackMove { entity, .. } if entity.value() == PEASANT_ID
+            ));
+        }
+    }
+
+    // 穷尽匹配守卫覆盖 10 变体，既有 7 个标签不变。
     assert_eq!(command_kind_tag(CommandKind::Noop), 0);
     assert_eq!(
         command_kind_tag(CommandKind::Attack {
@@ -334,6 +402,12 @@ fn stop_attack_are_existing_variants_no_hold_or_attack_move() {
             target: EntityId::new(2).unwrap(),
         }),
         4
+    );
+    assert_eq!(
+        command_kind_tag(CommandKind::HoldPosition {
+            entity: EntityId::new(1).unwrap(),
+        }),
+        7
     );
 }
 
@@ -599,7 +673,7 @@ fn submenu_fields_are_presentation_only() {
         snapshot_before,
         "reason=snapshot_unchanged"
     );
-    assert_eq!(SNAPSHOT_VERSION, 11);
+    assert_eq!(SNAPSHOT_VERSION, 12);
 }
 
 // ---------------------------------------------------------------------------
@@ -959,7 +1033,7 @@ fn runtime_building_does_not_move_under_keyboard_m() {
     assert_eq!(sim.compute_state_hash(), hash_before);
     assert_eq!(sim.capture_snapshot(), snapshot_before);
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 11);
+    assert_eq!(SNAPSHOT_VERSION, 12);
 }
 
 // ---------------------------------------------------------------------------
@@ -1204,7 +1278,7 @@ fn hud_twelve_slot_card_and_labels_never_change_state_hash() {
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
     }
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
 }
 
 #[test]
@@ -1319,7 +1393,7 @@ fn presentation_state_and_classic_commands_replay_frame_by_frame() {
     }
     let snapshot = a.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
     assert_eq!(
         snapshot.defs_hash,
         defs.content_hash(),

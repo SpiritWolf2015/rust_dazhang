@@ -54,6 +54,15 @@
 // 禁 map / 禁 float / 禁 double、字段编号只追加不复用不改名继续适用
 //（ADR 0005 §3）。本版只追加本修订记录注释，不新增任何 message /
 // oneof 变体 / 字段 / reserved，玩法命令双向穷尽映射不变。
+// PROTOCOL_VERSION 12（P19 三条经典单位命令变体 HoldPosition / Patrol /
+// AttackMove，R13.2 / R13.6）：在 `Command.oneof` 只追加 tag 17 / 18 / 19
+//（跳过 `reserved 11 to 16`，字段编号只追加、不复用、不改名）；新增
+// PatrolCommand / HoldPosition / AttackMoveCommand 三个 message，字段编号
+// 只追加、尾部保留 reserved；既有 Command tag 4–10、GameplayCommand
+// tag 4–64 与全部 reserved 段一字不动、tag 65 仍未使用；
+// EntityId 用 uint64 的 value()、坐标用 int64 承载 Q47.16 整数原始值、
+// group 用 uint32、append 用 bool；明确拒绝 v11，三新命令字段 MUST NOT
+// 被静默当作 unknown field 丢弃后进入权威命令流（ADR 0005 §3）。
 
 syntax = "proto3";
 package w3net;
@@ -78,6 +87,10 @@ message Command {
     Attack attack = 8;
     SetObstacle set_obstacle = 9;
     RemoveObstacle remove_obstacle = 10;
+    // PROTOCOL_VERSION 12 / P19：只追加，跳过 reserved 11 to 16。
+    PatrolCommand patrol = 17;
+    HoldPosition hold_position = 18;
+    AttackMoveCommand attack_move = 19;
   }
   reserved 11 to 16;
 }
@@ -120,6 +133,37 @@ message SetObstacle {
 message RemoveObstacle {
   uint64 id = 1;
   reserved 2 to 6;
+}
+
+// PROTOCOL_VERSION 12 / P19 三条经典单位命令变体（R13.2 / R13.6）只追加：
+// EntityId 一律 uint64 的 value()、x / y 为 Q47.16 整数原始值用 int64
+// 定宽承载（i64 无损还原、不收窄、不猜测、不回退），group 用 uint32、
+// append 用 bool。语义合法性（entity 非 EntityId::NONE、玩家归属、
+// 可移动性过滤）由 w3-core 同源校验承担，线格式层只忠实传输。
+// 字段编号只追加、尾部保留 reserved，禁 map / 禁 float / 禁 double
+// 继续适用（ADR 0005 §3）。
+// 巡逻（tag 17）：当前单位位置与目标点两点往返，坐标进权威订单状态。
+message PatrolCommand {
+  uint64 entity = 1;
+  int64 x = 2;
+  int64 y = 3;
+  uint32 group = 4;
+  bool append = 5;
+  reserved 6 to 10;
+}
+// 保持位置（tag 18）：钉住单位、不主动追击，与 Stop 语义分离。
+message HoldPosition {
+  uint64 entity = 1;
+  reserved 2 to 6;
+}
+// 攻击移动（tag 19）：向目标点行军、途中遇敌自动交战。
+message AttackMoveCommand {
+  uint64 entity = 1;
+  int64 x = 2;
+  int64 y = 3;
+  uint32 group = 4;
+  bool append = 5;
+  reserved 6 to 10;
 }
 
 // 控制包 payload。

@@ -108,19 +108,82 @@ impl Default for MatchConfig {
 }
 
 /// 单个玩家的权威意图。
+///
+/// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
+/// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
+/// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 12）
+/// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
+/// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Order {
     Idle,
     Stop,
+    /// 保持位置：钉住单位、不主动追击，与 `Stop` 语义分离（R13.2:280）。
+    HoldPosition,
     Move {
         x: SimFixed,
         y: SimFixed,
         group: u32,
     },
+    /// 攻击移动行军中（R13.2:271 / R13.2:279）。
+    AttackMove {
+        x: SimFixed,
+        y: SimFixed,
+        group: u32,
+    },
+    /// 攻击移动途中遇敌交战：保存原行军目标，目标消失后恢复行军。
+    AttackMoveEngaged {
+        x: SimFixed,
+        y: SimFixed,
+        group: u32,
+        target: EntityId,
+    },
+    /// 巡逻两点往返（R13.2:273）：`leg = true` 朝 `(x, y)`，
+    /// `false` 朝 `(anchor_x, anchor_y)`（下达时的当前位置）。
+    Patrol {
+        x: SimFixed,
+        y: SimFixed,
+        anchor_x: SimFixed,
+        anchor_y: SimFixed,
+        group: u32,
+        leg: bool,
+    },
     Attack {
         target: EntityId,
     },
 }
+
+/// 返回订单当前的行军目标（供移动积分 / 重规划 / 到达判据共用）。
+///
+/// `HoldPosition` / `Stop` / `Idle` / `Attack` 不参与移动积分，返回 `None`。
+fn order_move_goal(order: &Order) -> Option<(SimFixed, SimFixed, u32)> {
+    match *order {
+        Order::Move { x, y, group } | Order::AttackMove { x, y, group } => Some((x, y, group)),
+        Order::Patrol {
+            x,
+            y,
+            anchor_x,
+            anchor_y,
+            group,
+            leg,
+        } => {
+            if leg {
+                Some((x, y, group))
+            } else {
+                Some((anchor_x, anchor_y, group))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// 攻击移动 / 巡逻途中索敌半径（Q47.16 raw）`[待核]`。
+///
+/// 编译期合成原创整数常量，MUST NOT 冒充原版数值、不进
+/// `compute_defs_hash()` / `defs_hash` / `content_hash`、不入库
+/// （ADR 0001 / ADR 0004 / §14）。
+const COMMAND_ENGAGE_RANGE_RAW: i64 = 6 * SCALE;
 
 /// 单位的全部权威状态，由 `RtsMatch` 独占写入。
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -369,7 +432,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 11）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 12）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -384,7 +447,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 11）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 12）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -452,10 +515,42 @@ fn order_record(order: Order) -> OrderRecord {
     match order {
         Order::Idle => OrderRecord::Idle,
         Order::Stop => OrderRecord::Stop,
+        Order::HoldPosition => OrderRecord::HoldPosition,
         Order::Move { x, y, group } => OrderRecord::Move {
             x: x.raw(),
             y: y.raw(),
             group,
+        },
+        Order::AttackMove { x, y, group } => OrderRecord::AttackMove {
+            x: x.raw(),
+            y: y.raw(),
+            group,
+        },
+        Order::AttackMoveEngaged {
+            x,
+            y,
+            group,
+            target,
+        } => OrderRecord::AttackMoveEngaged {
+            x: x.raw(),
+            y: y.raw(),
+            group,
+            target: target.value(),
+        },
+        Order::Patrol {
+            x,
+            y,
+            anchor_x,
+            anchor_y,
+            group,
+            leg,
+        } => OrderRecord::Patrol {
+            x: x.raw(),
+            y: y.raw(),
+            anchor_x: anchor_x.raw(),
+            anchor_y: anchor_y.raw(),
+            group,
+            leg,
         },
         Order::Attack { target } => OrderRecord::Attack {
             target: target.value(),
@@ -467,10 +562,42 @@ fn order_from_record(record: OrderRecord) -> Order {
     match record {
         OrderRecord::Idle => Order::Idle,
         OrderRecord::Stop => Order::Stop,
+        OrderRecord::HoldPosition => Order::HoldPosition,
         OrderRecord::Move { x, y, group } => Order::Move {
             x: SimFixed::from_raw(x),
             y: SimFixed::from_raw(y),
             group,
+        },
+        OrderRecord::AttackMove { x, y, group } => Order::AttackMove {
+            x: SimFixed::from_raw(x),
+            y: SimFixed::from_raw(y),
+            group,
+        },
+        OrderRecord::AttackMoveEngaged {
+            x,
+            y,
+            group,
+            target,
+        } => Order::AttackMoveEngaged {
+            x: SimFixed::from_raw(x),
+            y: SimFixed::from_raw(y),
+            group,
+            target: EntityId::new(target).unwrap_or(EntityId::NONE),
+        },
+        OrderRecord::Patrol {
+            x,
+            y,
+            anchor_x,
+            anchor_y,
+            group,
+            leg,
+        } => Order::Patrol {
+            x: SimFixed::from_raw(x),
+            y: SimFixed::from_raw(y),
+            anchor_x: SimFixed::from_raw(anchor_x),
+            anchor_y: SimFixed::from_raw(anchor_y),
+            group,
+            leg,
         },
         OrderRecord::Attack { target } => Order::Attack {
             target: EntityId::new(target).unwrap_or(EntityId::NONE),
@@ -536,6 +663,39 @@ fn hash_command(hasher: &mut StateHasher, command: &Command) {
             hasher.write_u8(6);
             hasher.write_u64(id);
         }
+        // P19 三命令变体：只追加 tag 7–9，既有 0–6 编码一字不动。
+        CommandKind::HoldPosition { entity } => {
+            hasher.write_u8(7);
+            hasher.write_u64(entity.value());
+        }
+        CommandKind::Patrol {
+            entity,
+            x,
+            y,
+            group,
+            append,
+        } => {
+            hasher.write_u8(8);
+            hasher.write_u64(entity.value());
+            hasher.write_i64(x.raw());
+            hasher.write_i64(y.raw());
+            hasher.write_u32(group);
+            hasher.write_u8(u8::from(append));
+        }
+        CommandKind::AttackMove {
+            entity,
+            x,
+            y,
+            group,
+            append,
+        } => {
+            hasher.write_u8(9);
+            hasher.write_u64(entity.value());
+            hasher.write_i64(x.raw());
+            hasher.write_i64(y.raw());
+            hasher.write_u32(group);
+            hasher.write_u8(u8::from(append));
+        }
     }
 }
 
@@ -552,6 +712,42 @@ fn hash_order(hasher: &mut StateHasher, order: &Order) {
         Order::Attack { target } => {
             hasher.write_u8(3);
             hasher.write_u64(target.value());
+        }
+        // P19 三命令订单变体：只追加 tag 4–7，既有 0–3 编码一字不动。
+        Order::HoldPosition => hasher.write_u8(4),
+        Order::AttackMove { x, y, group } => {
+            hasher.write_u8(5);
+            hasher.write_i64(x.raw());
+            hasher.write_i64(y.raw());
+            hasher.write_u32(*group);
+        }
+        Order::AttackMoveEngaged {
+            x,
+            y,
+            group,
+            target,
+        } => {
+            hasher.write_u8(6);
+            hasher.write_i64(x.raw());
+            hasher.write_i64(y.raw());
+            hasher.write_u32(*group);
+            hasher.write_u64(target.value());
+        }
+        Order::Patrol {
+            x,
+            y,
+            anchor_x,
+            anchor_y,
+            group,
+            leg,
+        } => {
+            hasher.write_u8(7);
+            hasher.write_i64(x.raw());
+            hasher.write_i64(y.raw());
+            hasher.write_i64(anchor_x.raw());
+            hasher.write_i64(anchor_y.raw());
+            hasher.write_u32(*group);
+            hasher.write_u8(u8::from(*leg));
         }
     }
 }
@@ -769,6 +965,13 @@ impl RtsMatch {
         // 5. 移动积分（转向 / 坡度 / 到达 / 拥堵）。
         self.advance_motions(frame);
 
+        // 5a. P19 三命令确定性自动索敌 / 交战（R13.2 / ADR 0002 §2-3）：
+        //     `HoldPosition` 原地反击、`AttackMove` 遇敌停下交战 / 目标消失
+        //     恢复行军、`Patrol` 往返途中反击。稳定 EntityId 顺序、纯整数
+        //     平方距离、无墙钟 / 无 f64 / 无独立随机源，产出的攻击对汇入
+        //     阶段 6 的同一结算序列（不写回命令队列、不注入重放）。
+        self.resolve_command_engagements(&mut attacks);
+
         // 5b. P8.5c 野怪 leash / 归巢 AI：复用既有 `Attack` / `Move` 命令面与
         //     `run_ai` 确定性重算框架，内部命令不写回队列、不注入重放，
         //     产出的攻击对汇入本帧同一结算序列（R8.5 / D3）。
@@ -919,6 +1122,83 @@ impl RtsMatch {
                 self.stop_unit(entity);
                 self.push_event(frame, entity, EventKind::Stopped);
             }
+            // P19 三命令：`HoldPosition` 与 `Stop` 语义分离（R13.2:280），
+            // 三者都复用 `is_actionable` + `is_movable_entity` 的 R1.4
+            // 分层可移动性过滤（数据驱动 `speed == 0`，非名字白名单）。
+            CommandKind::HoldPosition { entity } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                self.stop_unit(entity);
+                if let Some(unit) = self.units.get_mut(&entity) {
+                    unit.order = Order::HoldPosition;
+                }
+                self.push_event(frame, entity, EventKind::Stopped);
+            }
+            CommandKind::Patrol {
+                entity,
+                x,
+                y,
+                group,
+                append,
+            } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                // 锚点 = 下达命令时单位的当前位置（权威只读，非表现层输入）。
+                let (anchor_x, anchor_y) = self
+                    .units
+                    .get(&entity)
+                    .map(|unit| (unit.x, unit.y))
+                    .unwrap_or((x, y));
+                let order = Order::Patrol {
+                    x,
+                    y,
+                    anchor_x,
+                    anchor_y,
+                    group,
+                    leg: true,
+                };
+                if append {
+                    if let Some(unit) = self.units.get_mut(&entity) {
+                        if unit.pending.len() < MAX_PENDING_ORDERS {
+                            unit.pending.push(order);
+                        }
+                    }
+                    return;
+                }
+                self.assign_order(entity, order);
+            }
+            CommandKind::AttackMove {
+                entity,
+                x,
+                y,
+                group,
+                append,
+            } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                let order = Order::AttackMove { x, y, group };
+                if append {
+                    if let Some(unit) = self.units.get_mut(&entity) {
+                        if unit.pending.len() < MAX_PENDING_ORDERS {
+                            unit.pending.push(order);
+                        }
+                    }
+                    return;
+                }
+                self.assign_order(entity, order);
+            }
             CommandKind::Attack { attacker, target } => {
                 if !self.is_actionable(attacker, command.player_id) || !self.is_alive(target) {
                     return;
@@ -1029,12 +1309,25 @@ impl RtsMatch {
 
     /// 设定移动意图并尝试寻路；失败时保留空路径，由拥堵逻辑累计。
     fn assign_move(&mut self, entity: EntityId, x: SimFixed, y: SimFixed, group: u32) {
+        self.assign_order(entity, Order::Move { x, y, group });
+    }
+
+    /// 设定任意「带行军目标」的订单并寻路（P19 三命令与既有 `Move` 共用）。
+    ///
+    /// `order_move_goal` 返回 `None` 的订单（`HoldPosition` / `Stop` /
+    /// `Attack` / `AttackMoveEngaged`）不参与移动积分，本方法对它们零效果。
+    /// 三命令的 `group` 字段进命令 / 订单 / 哈希 / 快照 / 线格式，但按单实体
+    /// 直接下发（群体落点规划是既有 `Move` 专属能力，本 change 不扩展它）。
+    fn assign_order(&mut self, entity: EntityId, order: Order) {
+        let Some((x, y, group)) = order_move_goal(&order) else {
+            return;
+        };
         if !self.is_alive(entity) {
             return;
         }
         if let Some(unit) = self.units.get_mut(&entity) {
             unit.pending.clear();
-            unit.order = Order::Move { x, y, group };
+            unit.order = order;
             unit.goal = Some((x, y));
             unit.path.clear();
             unit.path_index = 0;
@@ -1127,7 +1420,7 @@ impl RtsMatch {
             if !unit.alive {
                 continue;
             }
-            let Order::Move { x, y, group } = unit.order else {
+            let Some((x, y, group)) = order_move_goal(&unit.order) else {
                 continue;
             };
             self.prepare_move(id, x, y, group);
@@ -1150,19 +1443,20 @@ impl RtsMatch {
                     None
                 }
             };
-            if let Some(Order::Move { x, y, group }) = next {
-                self.assign_move(id, x, y, group);
+            if let Some(next) = next {
+                self.assign_order(id, next);
             }
         }
 
-        // 阶段 B：按稳定 EntityId 顺序逐帧积分。
+        // 阶段 B：按稳定 EntityId 顺序逐帧积分（P19：所有带行军目标的
+        // 订单——Move / AttackMove / Patrol——共用同一积分路径）。
         let mut finished: Vec<(EntityId, bool)> = Vec::new();
         for &id in &ids {
             let snapshot = {
                 let Some(unit) = self.units.get(&id) else {
                     continue;
                 };
-                if !unit.alive || !matches!(unit.order, Order::Move { .. }) {
+                if !unit.alive || order_move_goal(&unit.order).is_none() {
                     continue;
                 }
                 (
@@ -1273,6 +1567,32 @@ impl RtsMatch {
     }
 
     fn finish_order(&mut self, entity: EntityId, frame: Frame, success: bool) {
+        // P19 / R13.2:273：巡逻到达一端 MUST 翻转 leg 并重新寻路到另一端，
+        // MUST NOT 退化为 `Order::Idle`（两点往返是持续订单）。
+        let patrol = match self.units.get(&entity).map(|unit| unit.order) {
+            Some(Order::Patrol {
+                x,
+                y,
+                anchor_x,
+                anchor_y,
+                group,
+                leg,
+            }) => Some((x, y, anchor_x, anchor_y, group, !leg)),
+            _ => None,
+        };
+        if let Some((x, y, anchor_x, anchor_y, group, leg)) = patrol {
+            let order = Order::Patrol {
+                x,
+                y,
+                anchor_x,
+                anchor_y,
+                group,
+                leg,
+            };
+            self.assign_order(entity, order);
+            self.push_event(frame, entity, EventKind::Arrived);
+            return;
+        }
         if let Some(unit) = self.units.get_mut(&entity) {
             unit.order = Order::Idle;
             unit.goal = None;
@@ -1288,6 +1608,135 @@ impl RtsMatch {
         };
         self.push_event(frame, entity, kind);
         // 待执行订单保留，下一帧阶段 A 激活，避免同帧重复发放运动预算。
+    }
+
+    /// 返回半径内最近的敌方存活单位（稳定顺序：平方距离 → `EntityId`）。
+    ///
+    /// 纯 `i128` 整数运算、无 `f64`、无 `HashMap` 迭代顺序、无墙钟；敌对
+    /// 判据是 `owner` 不同（含中立野怪对所有玩家敌对，R8.1），MUST NOT
+    /// 用单位名 / `DefId` 白名单（R1.2）。索敌半径是编译期合成原创整数
+    /// `[待核]`、不冒充原版（ADR 0001 / 0004）。
+    fn nearest_enemy(
+        &self,
+        self_id: EntityId,
+        owner: u8,
+        ax: i64,
+        ay: i64,
+        radius_raw: i64,
+    ) -> Option<EntityId> {
+        let radius_sq = (radius_raw as i128).saturating_mul(radius_raw as i128);
+        let mut best: Option<(i128, u64, EntityId)> = None;
+        for (&id, unit) in &self.units {
+            if id == self_id || !unit.alive || unit.owner == owner {
+                continue;
+            }
+            let dx = (unit.x.raw().saturating_sub(ax)) as i128;
+            let dy = (unit.y.raw().saturating_sub(ay)) as i128;
+            let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            if dist_sq > radius_sq {
+                continue;
+            }
+            let key = (dist_sq, id.value());
+            let better = match best {
+                None => true,
+                Some((best_dist, best_id, _)) => key < (best_dist, best_id),
+            };
+            if better {
+                best = Some((dist_sq, id.value(), id));
+            }
+        }
+        best.map(|(_, _, id)| id)
+    }
+
+    /// P19 三命令的确定性自动索敌 / 交战结算（R13.2 / R13.6）。
+    ///
+    /// 固定帧阶段（阶段 5a）、按稳定 `EntityId` 顺序遍历 `BTreeMap`，
+    /// 产出的攻击对汇入本帧同一 `attacks` 序列，交由既有 `resolve_attacks`
+    /// 统一结算射程 / 伤害 / 死亡（单一结算所有者，ADR 0002）。
+    /// 订单切换（交战 / 恢复行军）是权威状态变更，经 `hash_order` 进
+    /// 状态哈希、`order_record` 进快照，MUST NOT 由表现层反写。
+    fn resolve_command_engagements(&mut self, attacks: &mut Vec<(EntityId, EntityId)>) {
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        let mut transitions: Vec<(EntityId, Order)> = Vec::new();
+        for &id in &ids {
+            let Some(unit) = self.units.get(&id) else {
+                continue;
+            };
+            if !unit.alive {
+                continue;
+            }
+            let (owner, ax, ay, attack_range) = (
+                unit.owner,
+                unit.x.raw(),
+                unit.y.raw(),
+                unit.attack_range.raw(),
+            );
+            match unit.order {
+                // 保持位置：钉在原地、不追击，只对攻击射程内敌人反击。
+                Order::HoldPosition => {
+                    if let Some(target) = self.nearest_enemy(id, owner, ax, ay, attack_range) {
+                        attacks.push((id, target));
+                    }
+                }
+                // 攻击移动行军中：发现警戒范围内敌人即停下转入交战订单。
+                Order::AttackMove { x, y, group } => {
+                    if let Some(target) =
+                        self.nearest_enemy(id, owner, ax, ay, COMMAND_ENGAGE_RANGE_RAW)
+                    {
+                        transitions.push((
+                            id,
+                            Order::AttackMoveEngaged {
+                                x,
+                                y,
+                                group,
+                                target,
+                            },
+                        ));
+                        attacks.push((id, target));
+                    }
+                }
+                // 交战中：目标存活则持续交战，死亡 / 消失则恢复原行军目标。
+                Order::AttackMoveEngaged {
+                    x,
+                    y,
+                    group,
+                    target,
+                } => {
+                    if self.is_alive(target) {
+                        attacks.push((id, target));
+                    } else {
+                        transitions.push((id, Order::AttackMove { x, y, group }));
+                    }
+                }
+                // 巡逻往返途中对警戒范围内敌人反击，订单保持不变（leg
+                // 翻转只在 `finish_order` 的到达事件处发生）。
+                Order::Patrol { .. } => {
+                    if let Some(target) =
+                        self.nearest_enemy(id, owner, ax, ay, COMMAND_ENGAGE_RANGE_RAW)
+                    {
+                        attacks.push((id, target));
+                    }
+                }
+                Order::Idle | Order::Stop | Order::Move { .. } | Order::Attack { .. } => {}
+            }
+        }
+        for (id, order) in transitions {
+            match order {
+                // 恢复行军：复用 `assign_order` 重新寻路到原目标点。
+                Order::AttackMove { .. } => self.assign_order(id, order),
+                // 转入交战：清路径 / 目标，钉在原地交战（不移动）。
+                Order::AttackMoveEngaged { .. } => {
+                    if let Some(unit) = self.units.get_mut(&id) {
+                        unit.order = order;
+                        unit.goal = None;
+                        unit.path.clear();
+                        unit.path_index = 0;
+                        unit.blocked_frames = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn resolve_attacks(&mut self, frame: Frame, attacks: &[(EntityId, EntityId)]) {
@@ -5730,8 +6179,8 @@ mod tests {
     /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 11, "snapshot version must be 11");
-        assert_eq!(SIM_VERSION, 11, "sim version must be 11");
+        assert_eq!(SNAPSHOT_VERSION, 12, "snapshot version must be 12");
+        assert_eq!(SIM_VERSION, 12, "sim version must be 12");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {

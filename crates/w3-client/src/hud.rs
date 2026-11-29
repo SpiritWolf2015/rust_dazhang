@@ -664,6 +664,10 @@ pub enum CommandAction {
     Move,
     Attack,
     Stop,
+    /// P19 / R13.2：`P` 巡逻（命令卡兼容投影，真实命令经 `apply` 产出）。
+    Patrol,
+    /// P19 / R13.2：`H` 保持位置，与 `Stop` 不合并。
+    HoldPosition,
     Gather,
     Train,
     Build,
@@ -677,6 +681,8 @@ impl CommandAction {
             Self::Move => "Move",
             Self::Attack => "Attack",
             Self::Stop => "Stop",
+            Self::Patrol => "Patrol",
+            Self::HoldPosition => "Hold Position",
             Self::Gather => "Gather",
             Self::Train => "Train",
             Self::Build => "Build",
@@ -1014,7 +1020,9 @@ fn compat_action(command: CardCommand) -> CommandAction {
     match command {
         CardCommand::MoveAim => CommandAction::Move,
         CardCommand::AttackAim => CommandAction::Attack,
+        CardCommand::PatrolAim => CommandAction::Patrol,
         CardCommand::Stop => CommandAction::Stop,
+        CardCommand::HoldPosition => CommandAction::HoldPosition,
         CardCommand::Gather => CommandAction::Gather,
         CardCommand::OpenBuildMenu => CommandAction::Build,
         CardCommand::OpenTrainMenu | CardCommand::TrainUnit { .. } => CommandAction::Train,

@@ -1129,9 +1129,9 @@ fn human_full_match_matches_baseline_and_restart_is_clean() {
             .snapshots
             .iter()
             .all(|snapshot| snapshot.version == SNAPSHOT_VERSION),
-        "reason=all_snapshots_are_v11"
+        "reason=all_snapshots_are_v12"
     );
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_unchanged");
     assert!(
         baseline.victory_frame > 0,
         "reason=baseline_victory_frame_recorded"
@@ -1601,10 +1601,10 @@ fn orc_full_match_matches_baseline_and_restart_is_clean() {
             .snapshots
             .iter()
             .all(|snapshot| snapshot.version == SNAPSHOT_VERSION),
-        "reason=all_orc_snapshots_are_v11"
+        "reason=all_orc_snapshots_are_v12"
     );
     assert_eq!(
-        SNAPSHOT_VERSION, 11,
+        SNAPSHOT_VERSION, 12,
         "reason=orc_snapshot_version_unchanged"
     );
     assert!(
@@ -2638,7 +2638,7 @@ fn play_full_match_all_stages(setup: &MeleeSetup) -> FullMatchTrace {
     );
     assert_eq!(
         fresh_snapshot.version, SNAPSHOT_VERSION,
-        "reason=restart_snapshot_v11 race={race:?}"
+        "reason=restart_snapshot_v12 race={race:?}"
     );
 
     trace.final_snapshot = final_snapshot;
@@ -2661,7 +2661,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         16,
         "reason=full_match_covers_sixteen_combinations"
     );
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_unchanged");
     for (local, ai) in SEGMENT_COMBINATIONS {
         let setup = MeleeSetup::with_races(local, ai);
         assert_eq!(setup.race, local, "reason=local_race_alias local={local:?}");
@@ -2730,7 +2730,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
                 .snapshots
                 .iter()
                 .all(|snapshot| snapshot.version == SNAPSHOT_VERSION),
-            "reason=all_snapshots_v11 local={local:?} ai={ai:?}"
+            "reason=all_snapshots_v12 local={local:?} ai={ai:?}"
         );
         // Q2 / Q4 全量机制触发后的权威状态进入终局快照（tasks 4.1）。
         let mechanics = &first.final_snapshot.faction_mechanics;
@@ -2745,7 +2745,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         );
 
         // 重开无残留：`victory.resolved == false`、entities / positions /
-        // players 视图为空、结算帧清零，且 `SNAPSHOT_VERSION == 11`。
+        // players 视图为空、结算帧清零，且 `SNAPSHOT_VERSION == 12`。
         let fresh = build_driver(&setup, 300);
         assert!(
             !fresh.snapshot().gameplay.victory.resolved,
@@ -2770,7 +2770,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         );
         assert_eq!(
             fresh_snapshot.version, SNAPSHOT_VERSION,
-            "reason=restart_snapshot_v11 local={local:?} ai={ai:?}"
+            "reason=restart_snapshot_v12 local={local:?} ai={ai:?}"
         );
     }
     // MUST NOT 断言「十六组合之间哈希数值相等」或「与改动前 v7 旧基线
@@ -2989,7 +2989,7 @@ fn reverse_validation_ai_race_local_fallback_degenerate_fails_the_same_assertion
 /// bump 8 后 golden hash 已重取）。
 #[test]
 fn same_script_two_instances_match_frame_by_frame_with_first_difference_none() {
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_v11");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_v12");
     for (local, ai) in SEGMENT_COMBINATIONS {
         let setup = MeleeSetup::with_races(local, ai);
         let mut first = build_driver(&setup, 0);
@@ -3022,7 +3022,7 @@ fn same_script_two_instances_match_frame_by_frame_with_first_difference_none() {
             );
             assert_eq!(
                 snapshot_first.version, SNAPSHOT_VERSION,
-                "reason=frame_snapshot_v11 local={local:?} ai={ai:?}"
+                "reason=frame_snapshot_v12 local={local:?} ai={ai:?}"
             );
             assert_eq!(
                 first.sim().first_difference(second.sim()),
@@ -3049,7 +3049,7 @@ fn same_script_two_instances_match_frame_by_frame_with_first_difference_none() {
         assert_eq!(
             fresh.snapshot().version,
             SNAPSHOT_VERSION,
-            "reason=restart_snapshot_v11 local={local:?} ai={ai:?}"
+            "reason=restart_snapshot_v12 local={local:?} ai={ai:?}"
         );
     }
 }

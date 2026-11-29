@@ -240,8 +240,8 @@ fn ability_primitives_populate_authoritative_state_and_snapshot() {
     );
 
     let snapshot = a.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v11");
-    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version_v11");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v12");
+    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version_v12");
     assert_eq!(
         snapshot.gameplay.abilities, state,
         "reason=snapshot_contains_ability_state"
@@ -518,8 +518,8 @@ fn old_v8_snapshot_and_sim_version_are_explicitly_rejected() {
         ),
         "reason=old_sim_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
-    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
+    assert_eq!(SIM_VERSION, 12, "reason=sim_version_12");
 }
 
 /// Buff 分类映射穷尽覆盖全部效果原语，且不含 fog / 可见性字段。

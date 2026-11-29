@@ -84,6 +84,14 @@
 //! 与拒绝守卫 / 测试，不动新增权威状态字段集合；`PROTOCOL_VERSION` 与
 //! 上层协议仍留后续批次同步。清单逐项 SLK 人工核对尚未执行、实际条目数
 //! 未核实，MUST NOT 冒充已核对完成，也不声称双平台 / 全平台确定性有新结论。
+//!
+//! v12 由 P19 三命令变体引入：`CommandKind` 新增 `HoldPosition` /
+//! `Patrol` / `AttackMove`，`Order` / `OrderRecord` 同步新增 4 个订单变体
+//! （含交战态与巡逻往返 `leg`），`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 11→12 全套同步。旧 v11 及更早快照 / 回放 / 网络包
+//! 按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch`
+//! 明确拒绝，不提供跨版本迁移、不静默降级（ADR 0002 §7 / ADR 0005 §3）。
+//! golden hash 按 v12 实现如实重取，不沿用 v11 基线、不声称双平台比对完成。
 
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::command::Command;
@@ -95,16 +103,46 @@ use crate::gameplay::{
 use crate::item_shop::ItemShopState;
 use crate::melee_mechanisms::MeleeMechanismsState;
 
-pub const SNAPSHOT_VERSION: u32 = 11;
-pub const SIM_VERSION: u32 = 11;
+pub const SNAPSHOT_VERSION: u32 = 12;
+pub const SIM_VERSION: u32 = 12;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
+///
+/// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
+/// `SNAPSHOT_VERSION`（当前 12）定义的快照头部同批生效；旧 v11 快照
+/// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
     Idle,
     Stop,
-    Move { x: i64, y: i64, group: u32 },
-    Attack { target: u64 },
+    HoldPosition,
+    Move {
+        x: i64,
+        y: i64,
+        group: u32,
+    },
+    AttackMove {
+        x: i64,
+        y: i64,
+        group: u32,
+    },
+    AttackMoveEngaged {
+        x: i64,
+        y: i64,
+        group: u32,
+        target: u64,
+    },
+    Patrol {
+        x: i64,
+        y: i64,
+        anchor_x: i64,
+        anchor_y: i64,
+        group: u32,
+        leg: bool,
+    },
+    Attack {
+        target: u64,
+    },
 }
 
 /// 单个动态占地矩形。

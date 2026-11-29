@@ -31,6 +31,26 @@ pub enum CommandKind {
     Stop {
         entity: EntityId,
     },
+    /// 保持位置（R13.2）：钉住单位、不主动追击，与 `Stop` 语义分离。
+    HoldPosition {
+        entity: EntityId,
+    },
+    /// 巡逻（R13.2）：单位在下达时的当前位置与 `(x, y)` 两点间往返。
+    Patrol {
+        entity: EntityId,
+        x: SimFixed,
+        y: SimFixed,
+        group: u32,
+        append: bool,
+    },
+    /// 攻击移动（R13.2）：向 `(x, y)` 行军，途中遇敌自动交战。
+    AttackMove {
+        entity: EntityId,
+        x: SimFixed,
+        y: SimFixed,
+        group: u32,
+        append: bool,
+    },
     Attack {
         attacker: EntityId,
         target: EntityId,
@@ -102,7 +122,11 @@ impl CommandQueue {
     /// `step()` 会在执行时重新校验存活 / 归属 / 地图边界。
     pub fn submit(&mut self, command: Command) -> Result<u64, CommandError> {
         match command.kind {
-            CommandKind::Move { entity, .. } | CommandKind::Stop { entity } => {
+            CommandKind::Move { entity, .. }
+            | CommandKind::Stop { entity }
+            | CommandKind::HoldPosition { entity }
+            | CommandKind::Patrol { entity, .. }
+            | CommandKind::AttackMove { entity, .. } => {
                 if entity == EntityId::NONE {
                     return Err(CommandError::InvalidEntity);
                 }

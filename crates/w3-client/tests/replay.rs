@@ -5,7 +5,7 @@
 //! - 60 Hz 与 144 Hz 两种重绘节奏喂同一命令脚本，逐帧帧号与 `compute_state_hash()`
 //!   完全一致，且与「每帧直接 step」的 30 Hz 基准实例一致；
 //! - 不同 `alpha` 连续插值、事件重复投递后，权威状态哈希与快照字节不变，
-//!   快照版本仍为 11（头部含 `defs_hash` / `content_hash`）；
+//!   快照版本仍为 12（头部含 `defs_hash` / `content_hash`）；
 //! - `FrameProducer::next_frame()` 只交出当前只读视图，MUST NOT 推进模拟；
 //! - 追帧有显式上限且超限被明确报告，累加器只数整数帧步长。
 
@@ -176,7 +176,7 @@ fn interpolation_alpha_keeps_state_hash_and_snapshot_bytes() {
     let snapshot_before = client.sim().capture_snapshot();
     let bytes_before = snapshot_bytes(&snapshot_before);
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 11);
+    assert_eq!(SNAPSHOT_VERSION, 12);
     assert_eq!(snapshot_before.content_hash, CONTENT_HASH);
 
     let mut scene = Scene::default();
@@ -268,7 +268,7 @@ fn catch_up_frames_are_capped_and_reported() {
 /// （新增权威状态 + 定义层内容变化 + bump 8 后 golden hash 已重取）。
 #[test]
 fn replay_two_instances_match_frame_by_frame_with_v11_snapshot_and_first_difference() {
-    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_v11");
+    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_v12");
     let mut a = seeded_client();
     let mut b = seeded_client();
     for frame in 0..24 {
@@ -287,7 +287,7 @@ fn replay_two_instances_match_frame_by_frame_with_v11_snapshot_and_first_differe
         );
         assert_eq!(
             snapshot_a.version, SNAPSHOT_VERSION,
-            "reason=replay_snapshot_v11 frame={frame}"
+            "reason=replay_snapshot_v12 frame={frame}"
         );
         assert_eq!(
             snapshot_a.defs_hash, snapshot_b.defs_hash,

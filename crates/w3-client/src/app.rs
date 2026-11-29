@@ -724,6 +724,9 @@ impl<P: StepDriver + 'static> ClientApp<P> {
                 hud::CommandAction::Train => InputAction::Train,
                 hud::CommandAction::Cancel => InputAction::CancelTrain,
                 hud::CommandAction::Stop => InputAction::Stop,
+                // P19 / R13.2：`H` 保持位置即时生效、`P` 巡逻进瞄准态。
+                hud::CommandAction::HoldPosition => InputAction::HoldPosition,
+                hud::CommandAction::Patrol => InputAction::PatrolAim,
                 hud::CommandAction::Move | hud::CommandAction::Attack => {
                     InputAction::ContextAction(self.cursor)
                 }

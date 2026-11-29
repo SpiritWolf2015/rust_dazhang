@@ -5,7 +5,7 @@
 //! 权威字段；命令最终只经 `submit_command` / `submit_gameplay_command` 提交。
 //!
 //! 选中集合、框选矩形、序号计数器一律是表现层专属状态，MUST NOT 进入
-//! FNV-1a 状态哈希或 `SNAPSHOT_VERSION`（当前 11）快照。执行帧由冻结的
+//! FNV-1a 状态哈希或 `SNAPSHOT_VERSION`（当前 12）快照。执行帧由冻结的
 //! 整数帧号推导（`WorldView::tick + LEAD_FRAMES`），MUST NOT 用墙钟或呈现帧号。
 //!
 //! 屏幕 `f64` → 世界 `f64` 的拾取运算只发生在表现层；任何将进入权威状态的
@@ -29,7 +29,7 @@ use crate::melee::defs::BARRACKS;
 /// 装配期由 client 侧冻结定义 [`FrozenDefinitions::units`] 的
 /// `UnitDef::speed_raw` 派生（design D1），经 [`crate::app::ClientApp`]
 /// 注入输入翻译层。该映射是表现层专属数据，MUST NOT 进入 FNV-1a 状态哈希、
-/// `SNAPSHOT_VERSION`（当前 11）快照或任何权威状态字段（ADR 0002）。
+/// `SNAPSHOT_VERSION`（当前 12）快照或任何权威状态字段（ADR 0002）。
 /// 本映射只登记 frame-0 装配实体；群体 `Move` 前 MUST 经
 /// [`effective_movability`] 用只读视图补齐运行时动态实体判据，再把产出的
 /// 有效映射交给 [`filter_movable`]，不做类型白名单推断。
@@ -84,7 +84,7 @@ pub fn filter_movable(selection: &BTreeSet<u64>, movability: &MovabilityMap) -> 
 ///
 /// 纯函数、每次 `apply` 从当前 `view` 现算，不持久化映射、不监听生产事件、
 /// 不反写模拟状态；有效映射是表现层只读派生数据，MUST NOT 进入 FNV-1a
-/// 状态哈希、`SNAPSHOT_VERSION`（当前 11）快照或任何权威状态字段（ADR 0002）。
+/// 状态哈希、`SNAPSHOT_VERSION`（当前 12）快照或任何权威状态字段（ADR 0002）。
 /// 已登记项优先（原样保留），仅对未登记项按视图 speed 补齐，因此默认空映射
 /// （`ClientApp::new`）下 view 里所有实体也都有判据，不再等价「全部可移动」
 /// 缺陷态（design D5）。
@@ -357,8 +357,13 @@ pub enum InputAction {
     Hotkey(char),
     /// `M` 移动瞄准：进入表现层瞄准态，不生成命令。
     MoveAim,
-    /// `A` 攻击瞄准：进入表现层瞄准态（仅既有 `Attack` 指定目标入口）。
+    /// `A` 攻击瞄准：点敌方单位走既有 `Attack`，点地面走 `AttackMove`
+    /// （R13.2:279 的 `[待核]` 语义由 P19 承接，不再空命令）。
     AttackAim,
+    /// `P` 巡逻瞄准：进入表现层瞄准态，定点后产出 `Patrol`（R13.2:273）。
+    PatrolAim,
+    /// `H` 保持位置：即时产出 `HoldPosition`（R13.2:272），不需定点。
+    HoldPosition,
     /// 瞄准 / 放置态下的左键定点：复用右键同一命令生成处（D5 / R13.6）。
     AimPoint([f64; 2]),
     /// `Esc`：清空子菜单栈 / 放置态 / 瞄准态 / 队列，不生成命令（R13.3）。
@@ -372,21 +377,37 @@ pub enum InputAction {
 /// 表现层放置态内容：待左键定点的既有 `Train { is_building }` 参数。
 ///
 /// 纯表现层局部状态，MUST NOT 进入权威状态 / FNV-1a 状态哈希 /
-/// `SNAPSHOT_VERSION`（当前 11）快照（D3 / ADR 0002）。
+/// `SNAPSHOT_VERSION`（当前 12）快照（D3 / ADR 0002）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PendingPlacement {
     pub unit_def: u32,
     pub is_building: bool,
 }
 
-/// 表现层瞄准态：`M` 移动 / `A` 攻击的待定点状态。
+/// 表现层瞄准态：`M` 移动 / `A` 攻击移动 / `P` 巡逻的待定点状态。
 ///
 /// 纯表现层局部状态，MUST NOT 进入权威状态 / 状态哈希 / 快照（D3 / ADR 0002）。
+/// `A` 瞄准态既承载「点敌方单位 → 既有 `Attack`」也承载「点地面 →
+/// `AttackMove`」，两种语义在 `context_commands` 里按拾取结果分流（R13.2）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AimState {
     None,
     Move,
     Attack,
+    Patrol,
+}
+
+/// 定点地面命令的类型：决定 `context_commands` 在点地面时产出的命令面。
+///
+/// 纯表现层局部枚举，MUST NOT 进入权威状态 / 哈希 / 快照（ADR 0002）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroundCommand {
+    /// 右键 / `M`：既有 `Move`。
+    Move,
+    /// `A` 点地面：`AttackMove`（点敌方单位仍走既有 `Attack`）。
+    AttackMove,
+    /// `P` 点地面：`Patrol`（点敌方单位仍走既有 `Attack`）。
+    Patrol,
 }
 
 /// 表现层输入状态：选中集合、框选矩形、命令序号。全部非权威。
@@ -406,7 +427,7 @@ pub struct InputState {
     no_movable_target: bool,
     /// 子菜单栈：当前卡 ID 序列。空表示按选中集合类型定主卡；栈顶为
     /// 当前子卡。纯表现层局部状态，MUST NOT 进入权威状态 / FNV-1a 状态
-    /// 哈希 / `SNAPSHOT_VERSION`（当前 11）快照（D3 / ADR 0002 / R13.3）。
+    /// 哈希 / `SNAPSHOT_VERSION`（当前 12）快照（D3 / ADR 0002 / R13.3）。
     submenu_stack: Vec<CardId>,
     /// 放置态：待左键定点的建造命令（既有 `Train { is_building }` 参数）。
     /// 纯表现层局部状态，MUST NOT 进入权威状态 / 状态哈希 / 快照（D3）。
@@ -754,7 +775,7 @@ impl InputState {
                 // 右键与键盘 `M` / `A` 瞄准定点共用同一命令生成处：
                 // 拾取敌方 → 既有 `Attack`，否则 → 经 R1.4 分层过滤的
                 // 既有 `Move`（D5 / R13.6 / C3）。
-                self.context_commands(point, view, mapper, movability, false)
+                self.context_commands(point, view, mapper, movability, GroundCommand::Move)
             }
             InputAction::Cast(point) => {
                 let caster = self.first_selected().ok_or(InputError::NoSelection)?;
@@ -801,6 +822,7 @@ impl InputState {
                 )])
             }
             InputAction::Stop => self.stop_commands(view),
+            InputAction::HoldPosition => self.hold_position_commands(view, movability),
             InputAction::AssignGroup(group) => {
                 self.groups.insert(group, self.selection.clone());
                 Ok(Vec::new())
@@ -816,12 +838,17 @@ impl InputState {
                 // 动作，未绑定字母显式不生成命令（不静默降级）。
                 let command = self.key_actions.get(&key).copied();
                 match command {
-                    Some(command) => self.apply_card_command(command, view),
+                    Some(command) => self.apply_card_command(command, view, movability),
                     None => Ok(Vec::new()),
                 }
             }
-            InputAction::MoveAim => self.apply_card_command(CardCommand::MoveAim, view),
-            InputAction::AttackAim => self.apply_card_command(CardCommand::AttackAim, view),
+            InputAction::MoveAim => self.apply_card_command(CardCommand::MoveAim, view, movability),
+            InputAction::AttackAim => {
+                self.apply_card_command(CardCommand::AttackAim, view, movability)
+            }
+            InputAction::PatrolAim => {
+                self.apply_card_command(CardCommand::PatrolAim, view, movability)
+            }
             InputAction::AimPoint(point) => self.aim_point(point, view, mapper, movability),
             InputAction::CancelMenu => {
                 self.cancel_menu();
@@ -840,19 +867,22 @@ impl InputState {
 
     // ---- 以下为表现层只读派生辅助方法：命令仍只经既有命令面产出 ----
 
-    /// 右键地面 / 敌方目标与键盘 `M` / `A` 瞄准定点共用的唯一命令生成处。
+    /// 右键地面 / 敌方目标与键盘 `M` / `A` / `P` 瞄准定点共用的唯一命令生成处。
     ///
-    /// `require_enemy` 为 true 时（`A` 瞄准态）只认指定敌方目标入口，点地面
-    /// 不生成命令——MUST NOT 化为 attack-move 点地面途中交战语义（R13.2）。
-    /// 地面 `Move` 经 `effective_movability` 分层判据 + `filter_movable`
-    /// 过滤，建筑 / 金矿 / 树木 / 运行时建筑 MUST NOT 生成 `Move`（R1.4 / C3）。
+    /// 拾取到敌方单位一律走既有 `Attack`（指定目标入口，R1.3 / R13.2）；
+    /// 点地面按 `ground` 产出 `Move` / `AttackMove` / `Patrol` 三者之一：
+    /// `A` 点地面 MUST 产出 `AttackMove`（R13.2:279 的 `[待核]` 语义由
+    /// P19 承接，不再空命令）、`P` 点地面产出 `Patrol`（R13.2:273）。
+    /// 全部地面命令经 `effective_movability` 分层判据 + `filter_movable`
+    /// 过滤，建筑 / 金矿 / 树木 / 运行时建筑 MUST NOT 生成任何地面命令
+    /// （R1.4 / R13.6 / C3），落点按筛后集合稳定 `EntityId` 顺序分配。
     fn context_commands(
         &mut self,
         point: [f64; 2],
         view: &WorldView,
         mapper: &ScreenMapper,
         movability: &MovabilityMap,
-        require_enemy: bool,
+        ground: GroundCommand,
     ) -> Result<Vec<ClientCommand>, InputError> {
         if self.selection.is_empty() {
             return Err(InputError::NoSelection);
@@ -864,61 +894,71 @@ impl InputState {
             .filter_map(EntityId::new)
             .collect();
         if let Some(target) = self.pick_enemy(view, mapper, point) {
-            Ok(selected
+            return Ok(selected
                 .into_iter()
                 .map(|attacker| self.simulation(view, CommandKind::Attack { attacker, target }))
-                .collect())
-        } else if require_enemy {
-            // 指定目标攻击入口点地面：不是 attack-move，不生成任何命令。
-            Ok(Vec::new())
-        } else {
-            let (x, y) = mapper.freeze_point(point)?;
-            // 群体 Move 用分层判据产出的有效映射过滤（design D2 / D3）：
-            // frame-0 已登记项原样保留，运行时动态实体由只读视图 speed
-            // 补齐；建筑 / 金矿 / 树木 / 运行时建筑在此被筛除，落点按
-            // 筛后集合的稳定 EntityId 顺序分配，不因过滤改变。有效映射
-            // 每次从当前只读视图现算，不持久化、不进权威状态。
-            let effective = effective_movability(movability, view);
-            let movers: Vec<EntityId> = filter_movable(&self.selection, &effective)
-                .into_iter()
-                .filter_map(EntityId::new)
-                .collect();
-            if movers.is_empty() {
-                // 全为不可移动实体：不生成空命令、不改权威状态 / 哈希，
-                // 以英文结构化日志明确报告并置反馈位（表现层只读）。
-                log::warn!(
-                    target: "w3_client",
-                    "no movable target in selection: reason=all_immovable selected={}",
-                    self.selection.len()
-                );
-                self.no_movable_target = true;
-                return Ok(Vec::new());
-            }
-            // 多选时共用一个非 0 分组号，由内核按稳定实体 ID 分配落点。
-            let group = if movers.len() > 1 {
-                self.take_group()
-            } else {
-                0
-            };
-            // `append` 只来自表现层 `Shift` 队列开关；既有命令面 /
-            // 排序键 / golden hash 不变（R13.4 / ADR 0002）。
-            let append = self.queue_append;
-            Ok(movers
-                .into_iter()
-                .map(|entity| {
-                    self.simulation(
-                        view,
-                        CommandKind::Move {
-                            entity,
-                            x,
-                            y,
-                            group,
-                            append,
-                        },
-                    )
-                })
-                .collect())
+                .collect());
         }
+        let (x, y) = mapper.freeze_point(point)?;
+        // 群体命令用分层判据产出的有效映射过滤（design D2 / D3）：
+        // frame-0 已登记项原样保留，运行时动态实体由只读视图 speed
+        // 补齐；建筑 / 金矿 / 树木 / 运行时建筑在此被筛除，落点按
+        // 筛后集合的稳定 EntityId 顺序分配，不因过滤改变。有效映射
+        // 每次从当前只读视图现算，不持久化、不进权威状态。
+        let effective = effective_movability(movability, view);
+        let movers: Vec<EntityId> = filter_movable(&self.selection, &effective)
+            .into_iter()
+            .filter_map(EntityId::new)
+            .collect();
+        if movers.is_empty() {
+            // 全为不可移动实体：不生成空命令、不改权威状态 / 哈希，
+            // 以英文结构化日志明确报告并置反馈位（表现层只读）。
+            log::warn!(
+                target: "w3_client",
+                "no movable target in selection: reason=all_immovable selected={}",
+                self.selection.len()
+            );
+            self.no_movable_target = true;
+            return Ok(Vec::new());
+        }
+        // 多选时共用一个非 0 分组号，由内核按稳定实体 ID 分配落点。
+        let group = if movers.len() > 1 {
+            self.take_group()
+        } else {
+            0
+        };
+        // `append` 只来自表现层 `Shift` 队列开关；既有命令面 /
+        // 排序键 / golden hash 不变（R13.4 / ADR 0002）。
+        let append = self.queue_append;
+        Ok(movers
+            .into_iter()
+            .map(|entity| {
+                let kind = match ground {
+                    GroundCommand::Move => CommandKind::Move {
+                        entity,
+                        x,
+                        y,
+                        group,
+                        append,
+                    },
+                    GroundCommand::AttackMove => CommandKind::AttackMove {
+                        entity,
+                        x,
+                        y,
+                        group,
+                        append,
+                    },
+                    GroundCommand::Patrol => CommandKind::Patrol {
+                        entity,
+                        x,
+                        y,
+                        group,
+                        append,
+                    },
+                };
+                self.simulation(view, kind)
+            })
+            .collect())
     }
 
     /// 既有 `Gather` 命令生成（键盘 `G` / 命令卡点击与既有夹具共用）。
@@ -955,6 +995,40 @@ impl InputState {
             .collect())
     }
 
+    /// `H` 保持位置命令生成（R13.2:272 / R13.2:280）。
+    ///
+    /// 产出 `HoldPosition` 而非 `Stop`，两者 MUST NOT 合并。与 `M` / `A` /
+    /// `P` 一样复用 R1.4 / R13.6 的 `effective_movability` + `filter_movable`
+    /// 分层判据：建筑 / 金矿 / 树木 / 运行时建筑 MUST NOT 出现在命令生成
+    /// 集合（表现层只读派生，内核 `is_movable_entity` 另有权威兜底）。
+    fn hold_position_commands(
+        &mut self,
+        view: &WorldView,
+        movability: &MovabilityMap,
+    ) -> Result<Vec<ClientCommand>, InputError> {
+        if self.selection.is_empty() {
+            return Err(InputError::NoSelection);
+        }
+        let effective = effective_movability(movability, view);
+        let movers: Vec<EntityId> = filter_movable(&self.selection, &effective)
+            .into_iter()
+            .filter_map(EntityId::new)
+            .collect();
+        if movers.is_empty() {
+            log::warn!(
+                target: "w3_client",
+                "no movable target in selection: reason=all_immovable selected={}",
+                self.selection.len()
+            );
+            self.no_movable_target = true;
+            return Ok(Vec::new());
+        }
+        Ok(movers
+            .into_iter()
+            .map(|entity| self.simulation(view, CommandKind::HoldPosition { entity }))
+            .collect())
+    }
+
     /// 执行一个定义表动作（由 `Hotkey` 翻译或显式经典键到达）。
     ///
     /// 只映射到既有命令面：`Move` / `Attack` / `Stop` 与
@@ -964,6 +1038,7 @@ impl InputState {
         &mut self,
         command: CardCommand,
         view: &WorldView,
+        movability: &MovabilityMap,
     ) -> Result<Vec<ClientCommand>, InputError> {
         match command {
             CardCommand::MoveAim => {
@@ -974,6 +1049,11 @@ impl InputState {
                 self.aim = AimState::Attack;
                 Ok(Vec::new())
             }
+            CardCommand::PatrolAim => {
+                self.aim = AimState::Patrol;
+                Ok(Vec::new())
+            }
+            CardCommand::HoldPosition => self.hold_position_commands(view, movability),
             CardCommand::Stop => self.stop_commands(view),
             CardCommand::Gather => self.gather_commands(view),
             CardCommand::OpenBuildMenu => {
@@ -1057,11 +1137,15 @@ impl InputState {
         match self.aim {
             AimState::Move => {
                 self.aim = AimState::None;
-                self.context_commands(point, view, mapper, movability, false)
+                self.context_commands(point, view, mapper, movability, GroundCommand::Move)
             }
             AimState::Attack => {
                 self.aim = AimState::None;
-                self.context_commands(point, view, mapper, movability, true)
+                self.context_commands(point, view, mapper, movability, GroundCommand::AttackMove)
+            }
+            AimState::Patrol => {
+                self.aim = AimState::None;
+                self.context_commands(point, view, mapper, movability, GroundCommand::Patrol)
             }
             AimState::None => Ok(Vec::new()),
         }

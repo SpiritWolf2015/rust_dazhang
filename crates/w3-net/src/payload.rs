@@ -178,7 +178,12 @@ fn from_pb_effect(effect: pb::EffectDef) -> Result<EffectDef, NetError> {
 }
 
 // ---------------------------------------------------------------------------
-// 普通命令：to_pb_kind / from_pb_kind 保持原样，不改 CommandKind
+// 普通命令：to_pb_kind / from_pb_kind 双向穷尽映射（10 变体）
+//
+// P19 / PROTOCOL_VERSION 12：`CommandKind` 追加 HoldPosition / Patrol /
+// AttackMove，映射到 `Command.oneof` 只追加的 tag 18 / 17 / 19；既有
+// 7 变体映射一字不动，canonical 约束（字段按编号升序、省略默认值、
+// unknown fields 不回显）继续适用（ADR 0005 §3）。
 // ---------------------------------------------------------------------------
 
 fn to_pb_kind(kind: &CommandKind) -> pb::command::Kind {
@@ -225,6 +230,35 @@ fn to_pb_kind(kind: &CommandKind) -> pb::command::Kind {
         CommandKind::RemoveObstacle { id } => {
             pb::command::Kind::RemoveObstacle(pb::RemoveObstacle { id })
         }
+        CommandKind::HoldPosition { entity } => pb::command::Kind::HoldPosition(pb::HoldPosition {
+            entity: entity.value(),
+        }),
+        CommandKind::Patrol {
+            entity,
+            x,
+            y,
+            group,
+            append,
+        } => pb::command::Kind::Patrol(pb::PatrolCommand {
+            entity: entity.value(),
+            x: x.raw(),
+            y: y.raw(),
+            group,
+            append,
+        }),
+        CommandKind::AttackMove {
+            entity,
+            x,
+            y,
+            group,
+            append,
+        } => pb::command::Kind::AttackMove(pb::AttackMoveCommand {
+            entity: entity.value(),
+            x: x.raw(),
+            y: y.raw(),
+            group,
+            append,
+        }),
     }
 }
 
@@ -261,6 +295,23 @@ fn from_pb_kind(kind: pb::command::Kind) -> CommandKind {
             h: m.h,
         },
         pb::command::Kind::RemoveObstacle(m) => CommandKind::RemoveObstacle { id: m.id },
+        pb::command::Kind::HoldPosition(m) => CommandKind::HoldPosition {
+            entity: entity_from_raw(m.entity),
+        },
+        pb::command::Kind::Patrol(m) => CommandKind::Patrol {
+            entity: entity_from_raw(m.entity),
+            x: SimFixed::from_raw(m.x),
+            y: SimFixed::from_raw(m.y),
+            group: m.group,
+            append: m.append,
+        },
+        pb::command::Kind::AttackMove(m) => CommandKind::AttackMove {
+            entity: entity_from_raw(m.entity),
+            x: SimFixed::from_raw(m.x),
+            y: SimFixed::from_raw(m.y),
+            group: m.group,
+            append: m.append,
+        },
     }
 }
 
@@ -1290,19 +1341,98 @@ mod tests {
         }
     }
 
+    /// P19 三条经典命令变体（R13.2 / R13.6）：`Command.oneof` tag 17/18/19
+    /// canonical 往返、逐变体单独往返防歧义映射、schema 只追加 / reserved 保留。
+    #[test]
+    fn p19_three_command_variants_roundtrip_canonically() {
+        let entity = entity_from_raw(42);
+        let variants = vec![
+            Command::new(Frame::new(7), 1, 1, CommandKind::HoldPosition { entity }),
+            Command::new(
+                Frame::new(7),
+                1,
+                2,
+                CommandKind::Patrol {
+                    entity,
+                    x: SimFixed::from_raw(12345),
+                    y: SimFixed::from_raw(-6789),
+                    group: 3,
+                    append: true,
+                },
+            ),
+            Command::new(
+                Frame::new(7),
+                1,
+                3,
+                CommandKind::AttackMove {
+                    entity,
+                    x: SimFixed::from_raw(999),
+                    y: SimFixed::from_raw(-999),
+                    group: 4,
+                    append: false,
+                },
+            ),
+        ];
+        // 批量：两次编码逐字节一致、解码→再编码一致、逐字段（含 group /
+        // append / Q47.16 原始值）还原，arrival 不参与比较。
+        let first = encode_commands(&variants, &[]).unwrap();
+        assert_eq!(encode_commands(&variants, &[]).unwrap(), first);
+        let (decoded, gameplay) = decode_commands(&first).unwrap();
+        assert!(gameplay.is_empty());
+        assert_eq!(
+            encode_commands(&decoded, &gameplay).unwrap(),
+            first,
+            "decode -> encode must be canonical"
+        );
+        assert_eq!(decoded.len(), variants.len());
+        for (a, b) in decoded.iter().zip(variants.iter()) {
+            assert_eq!(a.execute_frame, b.execute_frame);
+            assert_eq!(a.player_id, b.player_id);
+            assert_eq!(a.sequence, b.sequence);
+            assert_eq!(a.kind, b.kind);
+        }
+        // 逐变体单独往返，避免批量编码掩盖某个变体的歧义映射。
+        for command in &variants {
+            let one = encode_commands(std::slice::from_ref(command), &[]).unwrap();
+            let (one_decoded, one_gameplay) = decode_commands(&one).unwrap();
+            assert!(one_gameplay.is_empty());
+            assert_eq!(one_decoded.len(), 1);
+            assert_eq!(one_decoded[0].kind, command.kind);
+            assert_eq!(
+                encode_commands(&one_decoded, &[]).unwrap(),
+                one,
+                "single variant decode -> encode must be canonical"
+            );
+        }
+        // schema 约束：只追加 tag 17/18/19、reserved 11 to 16 与
+        // GameplayCommand reserved 段原样保留、tag 65 未使用。
+        let schema = include_str!("proto/w3net.proto");
+        assert!(schema.contains("PatrolCommand patrol = 17;"));
+        assert!(schema.contains("HoldPosition hold_position = 18;"));
+        assert!(schema.contains("AttackMoveCommand attack_move = 19;"));
+        assert!(schema.contains("reserved 11 to 16;"));
+        assert!(schema.contains("reserved 14 to 32;"));
+        assert!(!schema.contains("= 65;"));
+    }
+
     #[test]
     fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
-        // 本次仅因 SIM_VERSION 10→11 同步把 PROTOCOL_VERSION 10→11；技能
-        // 命令 tag 4 / 59–64 已齐备、新增权威运行态为模拟内部结算状态由
-        // 已有命令驱动、不进 proto 线格式，故玩法 oneof 无新增 tag、
-        // 无新增 message / 变体 / 字段 / reserved，旧 v10 明确拒绝。
-        assert_eq!(crate::packet::PROTOCOL_VERSION, 11);
+        // 历史沿革记录：v11（p13 同步 SIM_VERSION 10→11）当时只追加一条
+        // PROTOCOL_VERSION 11 修订记录注释、玩法 oneof 无新增 tag，旧 v10
+        // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
+        // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
+        // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
+        assert_eq!(crate::packet::PROTOCOL_VERSION, 12);
         let schema = include_str!("proto/w3net.proto");
-        // 顶部只追加一条 PROTOCOL_VERSION 11 修订记录注释。
+        // v11 修订记录恰好一条（沿革只追加、不改写）。
         assert_eq!(
             schema.matches("PROTOCOL_VERSION 11").count(),
             1,
             "version 11 revision record must be appended once"
+        );
+        assert!(
+            schema.contains("PROTOCOL_VERSION 12（P19"),
+            "version 12 revision record must be present"
         );
         // 既有 oneof tag 顶点仍是 64，reserved 14 to 32 原样保留，tag 65 未使用。
         assert!(schema.contains("reserved 14 to 32;"));
@@ -4094,8 +4224,8 @@ mod tests {
 
         // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
         let baseline = p9_test_match().capture_snapshot();
-        assert_eq!(baseline.version, 11, "SNAPSHOT_VERSION must be 11");
-        assert_eq!(baseline.sim_version, 11, "SIM_VERSION must be 11");
+        assert_eq!(baseline.version, 12, "SNAPSHOT_VERSION must be 12");
+        assert_eq!(baseline.sim_version, 12, "SIM_VERSION must be 12");
         let mut replay = p9_test_match();
         for (index, (commands, gameplay)) in decoded.iter().enumerate() {
             let hash = apply_frame(&mut replay, commands, gameplay).unwrap();

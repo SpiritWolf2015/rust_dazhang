@@ -430,6 +430,10 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             neutral.summon_kill_xp_factor,
         ),
         damage_per_str: i64_or(p.combat_damage_per_str, neutral.damage_per_str),
+        tier_drop_unlock_step: i64_or(
+            p.combat_tier_drop_unlock_step,
+            neutral.tier_drop_unlock_step,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

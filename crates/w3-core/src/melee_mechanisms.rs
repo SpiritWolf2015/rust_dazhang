@@ -367,6 +367,14 @@ pub struct CombatConstants {
     /// 进既有权威字段 `attack_damage`，数值 `[待核]` 由本机导出注入、
     /// 不入库（ADR 0001 / 0004）。
     pub damage_per_str: i64,
+    /// 块十七 R8.2：营地等级 → 掉落梯度解锁步长（默认 0 中性、既有
+    /// 「所有互斥 set 都参与抽取」行为逐字节不变）。注入 >0 时按冻结
+    /// 营地脚本的 `tier` 决定本次击杀参与抽取的互斥组数量：只取
+    /// `set_id` 稳定键序最前的 `tier × step` 个组，低档营地跳过高
+    /// 梯度组（经典规则颜色 / 分级掉落梯度的 `[取舍]` 近似，绿 / 黄 /
+    /// 红阈值数值 `[待核]`）。数值运行时读本机合法导出数据、不入库
+    /// （ADR 0001 / 0004）；不新增权威字段 / 帧阶段 / 不改快照形状。
+    pub tier_drop_unlock_step: i64,
 }
 
 impl Default for CombatConstants {
@@ -424,6 +432,7 @@ impl Default for CombatConstants {
             building_kill_xp_switch: 1,
             summon_kill_xp_factor: 50,
             damage_per_str: 0,
+            tier_drop_unlock_step: 0,
         }
     }
 }
@@ -527,6 +536,23 @@ impl CombatConstants {
         )
     }
 
+    /// 块十七 R8.2：按营地等级返回本次击杀参与抽取的互斥组数量上限。
+    ///
+    /// 返回 `None` 表示不限制（默认中性 `tier_drop_unlock_step == 0`，
+    /// 既有「所有互斥 set 都参与抽取」行为逐字节不变）；注入 >0 时返回
+    /// `Some(tier × step)`，结算层只取 `set_id` 稳定键序最前的该数量组，
+    /// 低档营地跳过高梯度组。全整数、`i64` 域、确定性；数值 `[待核]`
+    /// 由本机合法导出数据运行时注入、不入库（ADR 0001 / 0004）。
+    pub fn tier_drop_set_limit(&self, tier: u8) -> Option<usize> {
+        let step = self.tier_drop_unlock_step;
+        if step <= 0 {
+            return None;
+        }
+        let limit = i64::from(tier).saturating_mul(step);
+        // 钳到 u32::MAX 再转 usize，跨平台安全且远超实际 set 数量。
+        Some(limit.min(i64::from(u32::MAX)) as usize)
+    }
+
     /// 显式小端编码进 `compute_defs_hash`；任一常量变化都改变内容哈希。
     pub fn hash(&self, hasher: &mut StateHasher) {
         hasher.write_i64(self.gather_gold_base);
@@ -586,6 +612,7 @@ impl CombatConstants {
         hasher.write_i64(self.building_kill_xp_switch);
         hasher.write_i64(self.summon_kill_xp_factor);
         hasher.write_i64(self.damage_per_str);
+        hasher.write_i64(self.tier_drop_unlock_step);
     }
 }
 

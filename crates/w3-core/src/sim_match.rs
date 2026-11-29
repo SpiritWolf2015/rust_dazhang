@@ -5743,9 +5743,20 @@ impl RtsMatch {
             }
 
             // R7.2 / R8.6 掉落：每个互斥 set 恰好一次随机码消费、至多一件。
+            // 块十七 R8.2 掉落梯度：注入 `tier_drop_unlock_step` 开启后按冻结
+            // 营地脚本的 `tier` 只取 `set_id` 稳定键序最前的 `tier × step`
+            // 个互斥组，低档营地跳过高梯度组（不消费其随机码、不登记
+            // `RngDraw`、不掉落）；默认 0 中性时 `tier_drop_set_limit` 返回
+            // `None`、`is_some_and` 恒 false、所有 set 照常抽取，既有行为
+            // 逐字节不变。数值 `[待核]`、运行时读本机合法导出数据、不入库
+            // （ADR 0001 / 0004）；属颜色 / 分级掉落梯度的 `[取舍]` 近似。
             let mut drops = Vec::new();
+            let drop_limit = mechanisms.combat.tier_drop_set_limit(script.tier);
             if let Some(table) = table {
-                for (&set_id, set) in &table.sets {
+                for (set_index, (&set_id, set)) in table.sets.iter().enumerate() {
+                    if drop_limit.is_some_and(|limit| set_index >= limit) {
+                        break;
+                    }
                     let total_weight = set.total_weight();
                     let rng_before = self.creep_camps.rng_state;
                     let rng_after = next_rng(rng_before);

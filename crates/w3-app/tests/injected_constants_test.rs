@@ -224,7 +224,8 @@ const COMBAT_JSON: &str = r#"{
     "combat_upkeep_lumber_high_percent": 55,
     "combat_building_kill_xp_switch": 0,
     "combat_summon_kill_xp_factor": 25,
-    "combat_damage_per_str": 3
+    "combat_damage_per_str": 3,
+    "combat_tier_drop_unlock_step": 1
   }]
 }"#;
 
@@ -305,6 +306,8 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert_eq!(combat.summon_kill_xp_factor, 25);
     // 块十五：R6.4 力量→攻击换算补丁。
     assert_eq!(combat.damage_per_str, 3);
+    // 块十七：R8.2 营地等级 → 掉落梯度解锁步长补丁。
+    assert_eq!(combat.tier_drop_unlock_step, 1);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

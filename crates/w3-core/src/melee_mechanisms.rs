@@ -295,6 +295,14 @@ pub struct CombatConstants {
     /// 既有行为不变）；复用既有 `faction_mechanics.stealth` / `detected`
     /// 权威集合，被 `detected` 揭示的目标仍可被攻击。
     pub stealth_blocks_attacks: bool,
+    /// R1.5：诅咒 / 缠绕金矿每次采集结算授予金矿拥有者的黄金（默认 0，
+    /// 中性、既有 `MineSettled` 只登记事实行为逐字节不变）；资源落在
+    /// 既有权威字段 `PlayerEconomy.gold`。
+    pub mine_gold_per_settle: i64,
+    /// R10.3：回血条件本帧生效时恢复的生命值（默认 0，中性、既有
+    /// `RegenRecord.accumulated` 只登记行为逐字节不变）；恢复落在既有
+    /// 权威字段 `UnitState.hp`，封顶 `max_hp`。
+    pub regen_hp_per_tick: i64,
 }
 
 impl Default for CombatConstants {
@@ -335,6 +343,8 @@ impl Default for CombatConstants {
             max_parallel_gatherers: 0,
             victory_requires_buildings: false,
             stealth_blocks_attacks: false,
+            mine_gold_per_settle: 0,
+            regen_hp_per_tick: 0,
         }
     }
 }
@@ -458,6 +468,8 @@ impl CombatConstants {
         hasher.write_i64(self.max_parallel_gatherers);
         hasher.write_u8(u8::from(self.victory_requires_buildings));
         hasher.write_u8(u8::from(self.stealth_blocks_attacks));
+        hasher.write_i64(self.mine_gold_per_settle);
+        hasher.write_i64(self.regen_hp_per_tick);
     }
 }
 

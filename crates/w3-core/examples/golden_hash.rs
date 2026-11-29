@@ -355,6 +355,32 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块九基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R1.5 金矿结算产金基数与 R10.3 回血每帧恢复量两个可注入字段，经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()`
+//! → `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! `advance_faction_mechanics` 消费既有 `MineSettled` 事实把黄金写入
+//! 既有 `PlayerEconomy.gold`，并按 `RegenCondition::applies` 重算本帧
+//! 生效单位、把恢复写入既有 `UnitState.hp` 且封顶 `max_hp`；默认全 0
+//! 中性、既有「只登记事实」行为逐字节不变。两者都不新增
+//! `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照形状，
+//! `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 12
+//! （ADR 0002 §6）。与 2026-11-29 阶段 1–3 / 块二 / 块三 / 块四 / 块五 /
+//! 块六 / 块七 / 块八同一先例。上文块八的旧值
+//! `final_hash=0xfd6af4f038df7405`、整份文本旧 sha256 为
+//! `cc001f96367cf4056bb5cf1c7c8a71eea50f9f5d44cca62df9258c74ad74a86a`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0xef4b33b68ad3eebe`；
+//! - 整份输出文本 sha256
+//!   `f649fcf890a27cd7a3f920c7e3b7783e19fe1c82514bf44e3233655522961982`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

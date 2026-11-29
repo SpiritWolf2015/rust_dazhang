@@ -201,7 +201,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_gather_lumber_base": 7,
     "combat_max_parallel_gatherers": 3,
     "combat_victory_requires_buildings": 1,
-    "combat_stealth_blocks_attacks": 1
+    "combat_stealth_blocks_attacks": 1,
+    "combat_mine_gold_per_settle": 9,
+    "combat_regen_hp_per_tick": 5
   }]
 }"#;
 
@@ -257,6 +259,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块八：R11.1 摧毁全部建筑判胜 / R10.4 隐身目标免被攻击补丁。
     assert!(combat.victory_requires_buildings);
     assert!(combat.stealth_blocks_attacks);
+    // 块九：R1.5 金矿结算产金 / R10.3 回血实际恢复生命补丁。
+    assert_eq!(combat.mine_gold_per_settle, 9);
+    assert_eq!(combat.regen_hp_per_tick, 5);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

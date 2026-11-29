@@ -3581,14 +3581,55 @@ impl RtsMatch {
         let constants = *self.defs.faction_mechanics();
         self.faction_mechanics.settle(frame.value(), &constants);
         let after = self.faction_mechanics.next_fact_seq;
-        let new_facts: Vec<(EntityId, EventKind)> = self
+        let new_facts: Vec<(EntityId, FactionFactKind)> = self
             .faction_mechanics
             .facts
             .range(before..after)
-            .map(|(_, fact)| (fact.entity, fact_event_kind(fact.kind)))
+            .map(|(_, fact)| (fact.entity, fact.kind))
             .collect();
         for (entity, kind) in new_facts {
-            self.push_event(frame, entity, kind);
+            self.push_event(frame, entity, fact_event_kind(kind));
+            // R1.5：金矿采集结算事实此前只登记事件、未落权威资源；注入
+            // 开启后按金矿实体的拥有者把黄金写入既有 `PlayerEconomy.gold`
+            // （默认 0 中性、既有行为逐字节不变）。
+            if matches!(kind, FactionFactKind::MineSettled) {
+                let per_settle = self.defs.melee_mechanisms().combat.mine_gold_per_settle;
+                if per_settle > 0 {
+                    let owner = self
+                        .units
+                        .get(&entity)
+                        .map(|unit| unit.owner)
+                        .unwrap_or(NEUTRAL_OWNER);
+                    if owner != NEUTRAL_OWNER {
+                        let economy = self.gameplay.players.entry(owner).or_default();
+                        economy.gold = economy.gold.saturating_add(per_settle);
+                    }
+                }
+            }
+        }
+        // R10.3：回血条件此前只累计 `RegenRecord.accumulated` 与登记事实，
+        // 从未把恢复量写入单位生命值。注入开启后按本帧查表（`applies`
+        // 与 `settle()` 同输入、确定性一致）把恢复写入既有权威字段
+        // `UnitState.hp` 并封顶 `max_hp`（默认 0 中性、既有行为逐字节不变）。
+        let regen_hp = self.defs.melee_mechanisms().combat.regen_hp_per_tick;
+        if regen_hp > 0 {
+            let phase = self.faction_mechanics.day_night.phase;
+            let blight_present = !self.faction_mechanics.blight_cells.is_empty();
+            let targets: Vec<EntityId> = self
+                .faction_mechanics
+                .regen
+                .iter()
+                .filter(|(_, record)| record.condition.applies(phase, blight_present))
+                .map(|(&id, _)| id)
+                .collect();
+            for id in targets {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        let cap = unit.max_hp;
+                        unit.hp = unit.hp.saturating_add(regen_hp).min(cap);
+                    }
+                }
+            }
         }
     }
 

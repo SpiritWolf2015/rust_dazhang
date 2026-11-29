@@ -548,6 +548,10 @@ fn freeze_constants(
         entangle_mine_interval: u32_or(p.faction_entangle_mine_interval, f.entangle_mine_interval),
         haunted_mine_interval: u32_or(p.faction_haunted_mine_interval, f.haunted_mine_interval),
         stealth_detect_radius: i64_or(p.faction_stealth_detect_radius, f.stealth_detect_radius),
+        opening_phase_offset_frames: u32_or(
+            p.faction_opening_phase_offset_frames,
+            f.opening_phase_offset_frames,
+        ),
     };
     let a = SYNTHETIC_ABILITY_SYSTEM_CONSTANTS;
     let ability_system = AbilitySystemConstants {

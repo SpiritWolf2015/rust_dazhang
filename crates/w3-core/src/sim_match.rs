@@ -845,6 +845,14 @@ impl RtsMatch {
             defs.neutral_building_categories(),
         );
         sim.defs = defs;
+        // R10.2 开局相位：定义层冻结常量投影成昼夜时钟权威运行态初值
+        // （与 `initialize_stock` / `initialize_from_definitions` 同精神，
+        // 定义层内容 → 权威运行态初值）。默认偏移 0 派生白昼起点
+        // `Day / 0 / 0`、既有行为逐字节不变；注入真值后由既有 `settle()`
+        // 逐帧增量逻辑推进，首次入夜 / 夜间隐身 / 野怪睡眠 / 回血条件
+        // 真正按开局相位发生。数值 `[待核]`、运行时读本机合法导出数据、
+        // 不入库（ADR 0001 / 0004）。
+        sim.faction_mechanics.day_night = sim.defs.faction_mechanics().opening_day_night();
         sim
     }
 

@@ -184,6 +184,14 @@ pub struct FactionMechanicsConstants {
     pub haunted_mine_interval: u32,
     /// 隐身反隐：反隐半径（整数世界单位），`[待核]`。
     pub stealth_detect_radius: i64,
+    /// R10.2 开局相位偏移：开局时昼夜循环已走过的整数逻辑帧，`[待核]`。
+    ///
+    /// 默认 0 表示从白昼起点开局（既有行为逐字节不变）；注入真值后由
+    /// [`FactionMechanicsConstants::opening_day_night`] 折算成 `DayNightClock`
+    /// 权威运行态初值，让首次入夜与昼夜相关结算真正按开局相位推进。
+    /// 本字段只描述开局相位，MUST NOT 改动两套昼夜周期常量并列
+    /// `[待核]` 的口径（Q3' / 见模块级注释），数值不来自任何资产。
+    pub opening_phase_offset_frames: u32,
 }
 
 /// 合成 / 原创的族特色机制冻结常量 `[待核]`。
@@ -204,6 +212,7 @@ pub const SYNTHETIC_FACTION_MECHANICS: FactionMechanicsConstants = FactionMechan
     entangle_mine_interval: 60,
     haunted_mine_interval: 60,
     stealth_detect_radius: 8,
+    opening_phase_offset_frames: 0,
 };
 
 impl Default for FactionMechanicsConstants {
@@ -225,6 +234,7 @@ impl FactionMechanicsConstants {
         hasher.write_u32(self.entangle_mine_interval);
         hasher.write_u32(self.haunted_mine_interval);
         hasher.write_i64(self.stealth_detect_radius);
+        hasher.write_u32(self.opening_phase_offset_frames);
     }
 
     /// 按同一稳定顺序返回首个差异字段，供 `defs_hash` 内容敏感性诊断。
@@ -256,7 +266,42 @@ impl FactionMechanicsConstants {
         if self.stealth_detect_radius != other.stealth_detect_radius {
             return Some("faction_const_stealth_detect_radius");
         }
+        if self.opening_phase_offset_frames != other.opening_phase_offset_frames {
+            return Some("faction_const_opening_phase_offset_frames");
+        }
         None
+    }
+
+    /// 由开局相位偏移派生昼夜时钟权威运行态初值（R10.2）。
+    ///
+    /// 把「开局时昼夜循环已走过的整数逻辑帧」按白昼段 `day_frames` +
+    /// 夜晚段 `night_frames` 折成当前相位、相位内已过帧数与已完成周期数。
+    /// 全整数、`u64` 中间量防溢出、确定性，不读墙钟 / 文件 / 导出表数值。
+    /// 默认偏移 0 返回白昼起点 `Day / 0 / 0`，与
+    /// [`DayNightClock::default()`] 一致、既有行为逐字节不变；注入真值后
+    /// 由既有 `settle()` 逐帧增量逻辑推进，首次入夜与昼夜相关结算真正
+    /// 按开局相位发生。数值 `[待核]`、运行时读本机合法导出数据、不入库
+    /// （ADR 0001 / 0004）。
+    pub fn opening_day_night(&self) -> DayNightClock {
+        let day = u64::from(self.day_frames.max(1));
+        let night = u64::from(self.night_frames.max(1));
+        let cycle = day + night;
+        let offset = u64::from(self.opening_phase_offset_frames);
+        let within = offset % cycle;
+        let cycles = (offset / cycle).min(u64::from(u32::MAX)) as u32;
+        if within < day {
+            DayNightClock {
+                phase: DayNightPhase::Day,
+                elapsed_frames: within as u32,
+                cycles,
+            }
+        } else {
+            DayNightClock {
+                phase: DayNightPhase::Night,
+                elapsed_frames: (within - day) as u32,
+                cycles,
+            }
+        }
     }
 }
 

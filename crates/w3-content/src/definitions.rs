@@ -572,6 +572,7 @@ pub struct ConstantsPatch {
     pub faction_entangle_mine_interval: Option<i64>,
     pub faction_haunted_mine_interval: Option<i64>,
     pub faction_stealth_detect_radius: Option<i64>,
+    pub faction_opening_phase_offset_frames: Option<i64>,
     // 技能系统（AbilitySystemConstants）。
     pub ability_zone_frames: Option<i64>,
     pub ability_summon_frames: Option<i64>,
@@ -1393,7 +1394,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 119] = [
+    let fields: [Option<i64>; 120] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1420,6 +1421,7 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.faction_entangle_mine_interval,
         p.faction_haunted_mine_interval,
         p.faction_stealth_detect_radius,
+        p.faction_opening_phase_offset_frames,
         p.ability_zone_frames,
         p.ability_summon_frames,
         p.ability_summon_hp,

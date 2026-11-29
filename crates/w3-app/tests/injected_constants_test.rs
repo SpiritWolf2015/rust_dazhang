@@ -22,6 +22,7 @@ const MISC_JSON: &str = r#"{
     "revive_gold_base": 111, "revive_frames_cap": 222,
     "town_hall_tier2_gold": 333, "town_hall_frames": 44,
     "faction_day_frames": 555, "faction_stealth_detect_radius": 666,
+    "faction_opening_phase_offset_frames": 120,
     "ability_zone_frames": 77, "ability_proc_modulus": 88, "ability_rng_mix_salt": 99,
     "item_shop_bag_slots": 6, "item_shop_sell_ratio_percent": 42,
     "item_shop_town_portal_cast_frames": 13,
@@ -98,6 +99,11 @@ fn all_seven_constant_segments_are_injected_and_change_content_hash() {
     // 族特色机制。
     assert_eq!(injected.faction_mechanics().day_frames, 555);
     assert_eq!(injected.faction_mechanics().stealth_detect_radius, 666);
+    // 块十六：R10.2 开局相位偏移补丁列注入生效。
+    assert_eq!(
+        injected.faction_mechanics().opening_phase_offset_frames,
+        120
+    );
     // 技能系统（只替换 constants，清单保持）。
     assert_eq!(injected.ability_system().constants.zone_frames, 77);
     assert_eq!(injected.ability_system().constants.proc_modulus, 88);

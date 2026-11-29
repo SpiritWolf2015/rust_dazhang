@@ -264,6 +264,13 @@ pub struct CombatConstants {
     pub mana_per_int: i64,
     pub armor_per_agi: i64,
     pub armor_reduction_percent_per_point: i64,
+    /// R4.6：建造占位校验开关（默认关闭，保持既有腐地-only 行为）。
+    /// 开启后目标格 MUST 地形可走且未被动态占地覆盖，否则真拒绝生产。
+    pub build_placement_check: bool,
+    /// R8.2：营地分级收益——每高一档对经验 / 金币的加成百分比
+    /// （默认 0，即中性、既有 `script.xp` / `script.gold` 逐字节不变）。
+    pub tier_xp_percent: i64,
+    pub tier_gold_percent: i64,
 }
 
 impl Default for CombatConstants {
@@ -295,6 +302,9 @@ impl Default for CombatConstants {
             mana_per_int: 0,
             armor_per_agi: 0,
             armor_reduction_percent_per_point: 0,
+            build_placement_check: false,
+            tier_xp_percent: 0,
+            tier_gold_percent: 0,
         }
     }
 }
@@ -361,6 +371,21 @@ impl CombatConstants {
         )
     }
 
+    /// R8.2：按营地档位缩放野怪击杀经验 / 金币（默认中性逐字节不变）。
+    /// `tier=1` 为基准档无加成，每高一档叠加一份注入的每档加成百分比；
+    /// 缩放落到「经验入账 / 登记」与「金币入账」两端，注入生效时确实改变
+    /// 权威状态（不新增字段、不改快照形状，ADR 0002）。
+    pub fn tier_reward(&self, tier: u8, xp: i64, gold: i64) -> (i64, i64) {
+        let extra = i64::from(tier.saturating_sub(1));
+        let xp_percent = 100_i64.saturating_add(extra.saturating_mul(self.tier_xp_percent.max(0)));
+        let gold_percent =
+            100_i64.saturating_add(extra.saturating_mul(self.tier_gold_percent.max(0)));
+        (
+            scale_damage_by_ratio(xp, xp_percent),
+            scale_damage_by_ratio(gold, gold_percent),
+        )
+    }
+
     /// 显式小端编码进 `compute_defs_hash`；任一常量变化都改变内容哈希。
     pub fn hash(&self, hasher: &mut StateHasher) {
         hasher.write_i64(self.gather_gold_base);
@@ -394,6 +419,9 @@ impl CombatConstants {
         hasher.write_i64(self.mana_per_int);
         hasher.write_i64(self.armor_per_agi);
         hasher.write_i64(self.armor_reduction_percent_per_point);
+        hasher.write_u8(u8::from(self.build_placement_check));
+        hasher.write_i64(self.tier_xp_percent);
+        hasher.write_i64(self.tier_gold_percent);
     }
 }
 

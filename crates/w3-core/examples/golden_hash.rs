@@ -256,6 +256,30 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块五基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R4.6 建造占位校验开关与 R8.2 营地分级收益（xp / gold 每档加成百分比）
+//! 三个可注入字段，经 `MeleeMechanismsConstants::hash` 编入
+//! `compute_defs_hash()` → `defs_hash` / `content_hash`，而
+//! `compute_state_hash()` 纳入 `self.defs.content_hash()`，故定义层哈希参与
+//! 取值变化、基线必变。R4.6 只按既有 `Train { is_building: true }` 命令面
+//! 校验目标格地形 / 动态占地，R8.2 按 `CampScript.tier` 缩放既有
+//! `script.xp` / `script.gold`，默认全 0 / false 中性、既有结算逐字节不变；
+//! 两者都不新增 `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照
+//! 形状，`SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 12
+//! （ADR 0002 §6）。与 2026-11-29 阶段 1–3 / 块二 / 块三 / 块四同一先例。
+//! 上文块四的旧值 `final_hash=0x9dee88b98fef678e`、整份文本旧 sha256
+//! 为 `654ea46b30f173b6660a6a744e1c0d81af551101ad33cf7754b750f2cab6bbdb`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x2a3bed0b1704d373`；
+//! - 整份输出文本 sha256
+//!   `4a317d05b2ceea19695017532558f382493a768804d35b6386fed646ec11610f`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

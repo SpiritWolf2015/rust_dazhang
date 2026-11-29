@@ -53,7 +53,7 @@ use crate::snapshot::{
     Snapshot, SnapshotError,
 };
 use crate::state_hash::StateHasher;
-use crate::world::StaticWorld;
+use crate::world::{GridCell, StaticWorld};
 
 /// 每帧群体规划推进的槽位预算（固定工作量，见 `pathfinding` spec）。
 const PLAN_BUDGET: usize = 64;
@@ -2544,12 +2544,23 @@ impl RtsMatch {
             if let Some(unit) = self.units.get(&producer) {
                 let cell_x = i32::try_from(unit.x.raw() / SCALE).unwrap_or(0);
                 let cell_y = i32::try_from(unit.y.raw() / SCALE).unwrap_or(0);
-                if !self.defs.can_place_building(
+                let blight_ok = self.defs.can_place_building(
                     unit_def,
                     &self.faction_mechanics.blight_cells,
                     cell_x,
                     cell_y,
-                ) {
+                );
+                // R4.6 建造占位校验（默认关闭，保持既有腐地-only 行为）：
+                // 开关开启后目标格 MUST 地形可走且未被动态占地覆盖，否则
+                // 真拒绝生产并登记计数；纯整数派生格坐标，不新增命令面。
+                let placement_ok = if self.defs.melee_mechanisms().combat.build_placement_check {
+                    let cell = GridCell::new(cell_x, cell_y);
+                    self.world.is_walkable(cell)
+                        && !self.obstacles.values().any(|area| area.contains(cell))
+                } else {
+                    true
+                };
+                if !blight_ok || !placement_ok {
                     let entry = self
                         .gameplay
                         .neutral_buildings
@@ -5261,6 +5272,14 @@ impl RtsMatch {
             // 机制常量取自冻结定义注入值（未注入回落 SYNTHETIC_* 合成占位）。
             // 克隆一份避免与后续 &mut self 的借用冲突；全为纯整数、无浮点。
             let mechanisms = self.defs.melee_mechanisms().clone();
+            // R8.2 营地分级收益：按冻结营地档位缩放经验 / 金币（默认 0%
+            // 中性时 `script.xp` / `script.gold` 原值逐字节不变）；缩放同时
+            // 落到登记与入账两端，注入生效时确实改变权威状态（不新增字段、
+            // 不改快照形状，ADR 0002）。
+            let (scaled_xp, scaled_gold) =
+                mechanisms
+                    .combat
+                    .tier_reward(script.tier, script.xp, script.gold);
             // P18 三类经验机制（R6.1 / R6.5）生产结算路径消费者：
             // 建筑击杀布尔开关、召唤物击杀折减因子、按英雄等级分档递减的
             // 经验因子查表（注入优先）。「集合内均分入账」的数值语义由
@@ -5293,7 +5312,7 @@ impl RtsMatch {
             }
             // 机制调整后经验池：先由建筑击杀布尔开关门控，再按召唤物折减
             // 因子缩放；`i128` 中间量、整数截断、无浮点（ADR 0002 §1）。
-            let base_total = i128::from(script.xp.max(0))
+            let base_total = i128::from(scaled_xp.max(0))
                 * i128::from(constants.hero_level_xp_factor.max(0))
                 / 100;
             let gated_total = if building_switch == 0 && killer_is_building {
@@ -5312,7 +5331,7 @@ impl RtsMatch {
             let mut xp_credited = BTreeMap::new();
             let count = xp_candidates.len() as i64;
             if count > 0 {
-                let total = script.xp.saturating_mul(constants.hero_level_xp_factor) / 100;
+                let total = scaled_xp.saturating_mul(constants.hero_level_xp_factor) / 100;
                 let even_share = total / count;
                 let share = (i128::from(even_share)
                     * i128::from(mechanisms.hero_level_xp_factor(1).max(0))
@@ -5360,7 +5379,7 @@ impl RtsMatch {
             let gold = if notice.killer_owner == NEUTRAL_OWNER {
                 0
             } else {
-                script.gold
+                scaled_gold
             };
             if gold != 0 {
                 let economy = self

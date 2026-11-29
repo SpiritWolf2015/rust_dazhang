@@ -192,7 +192,10 @@ const COMBAT_JSON: &str = r#"{
     "combat_hp_per_str": 5,
     "combat_mana_per_int": 6,
     "combat_armor_per_agi": 7,
-    "combat_armor_reduction_percent_per_point": 8
+    "combat_armor_reduction_percent_per_point": 8,
+    "combat_build_placement_check": 1,
+    "combat_tier_xp_percent": 20,
+    "combat_tier_gold_percent": 30
   }]
 }"#;
 
@@ -235,6 +238,10 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert_eq!(combat.mana_per_int, 6);
     assert_eq!(combat.armor_per_agi, 7);
     assert_eq!(combat.armor_reduction_percent_per_point, 8);
+    // 块五：R4.6 建造占位校验 / R8.2 营地分级收益补丁。
+    assert!(combat.build_placement_check);
+    assert_eq!(combat.tier_xp_percent, 20);
+    assert_eq!(combat.tier_gold_percent, 30);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

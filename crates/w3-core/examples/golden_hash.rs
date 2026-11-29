@@ -507,6 +507,34 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代查漏补缺 + 块十五合并基线重取（仍 v12，未 bump）：按用户
+//! 2026-11-29 更新的反编译核验记录只读核对已实现业务逻辑，修 R3.2
+//! 木材维护费遗漏、把 R6.5 建筑击杀开关 / 召唤物折减因子从编译期
+//! 常量改为可注入，并在块十五补 R6.4 力量→攻击换算列，共新增
+//! `CombatConstants` 五个可注入字段，经 `MeleeMechanismsConstants::hash`
+//! 编入 `compute_defs_hash()` → `defs_hash` / `content_hash`，而
+//! `compute_state_hash()` 纳入 `self.defs.content_hash()`，故定义层
+//! 哈希参与取值变化、基线必变。五字段缺省全取合成中性值（木材税率
+//! 100% / 建筑开关 1 / 召唤物因子 50 / 力量换算 0），既有行为逐字节
+//! 不变；数值一律 `[待核]`、运行时读本机导出数据、不入库、不冻结真值
+//! （ADR 0001 / 0004）。不新增 `UnitState` 权威字段 / 帧阶段 / 不改
+//! proto / Spawn 命令面 / 快照形状，`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 仍 12（ADR 0002 §6）。与 2026-11-29 阶段 1–3 /
+//! 块二～块十四同一先例。
+//! 上文块十四的旧值 `final_hash=0x32597532972973a7`、整份文本旧 sha256
+//! 为 `7eb5cef90c5516bd4fd38a13234c8bfe5637803fcc859c43924a5b6f71062f45`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮合并两部分后按最终
+//! 实现连跑两次实跑重取（非沿用旧记录），查漏补缺阶段单独实跑的中间值
+//! 因块十五继续新增定义层字段未作为基线、不冒充可免跑。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x23016dc45c42b7cb`；
+//! - 整份输出文本 sha256
+//!   为 `4768a6848295b5cd40013fb006d841de3b60ca4449769c58fb637570dec2e909`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

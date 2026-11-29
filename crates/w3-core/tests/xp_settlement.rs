@@ -374,3 +374,123 @@ fn injection_changes_content_hash() {
         "reason=xp_constants_enter_defs_hash"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 查漏补缺：R6.5 建筑击杀开关 / 召唤物折减因子改为可注入
+// ---------------------------------------------------------------------------
+
+/// 经真实快照 / 恢复把击杀者设为不可移动实体（运行时建筑判据
+/// `speed == 0`），供 `killer_is_building` 门控验红。
+fn with_building_killer(sim: RtsMatch, content: u64, killer: u64) -> RtsMatch {
+    let mut snapshot = sim.capture_snapshot();
+    let record = snapshot
+        .positions
+        .iter_mut()
+        .find(|record| record.entity == killer)
+        .expect("reason=entity_exists");
+    record.speed = 0;
+    RtsMatch::restore_snapshot(snapshot, StaticWorld::default(), content)
+        .expect("reason=snapshot_restore_ok")
+}
+
+fn evidence_xp(combat: CombatConstants, building: bool, summon: Option<u64>) -> i64 {
+    let (sim, creep_ids, content) = setup(combat, &[(1, 1)], summon);
+    let mut sim = if building {
+        with_building_killer(sim, content, 1)
+    } else {
+        sim
+    };
+    settle_one_kill(&mut sim, 1, creep_ids[0]);
+    hero_xp(&sim, 1)
+}
+
+fn gate_baseline() -> CombatConstants {
+    CombatConstants {
+        xp_settlement_gate: true,
+        ..CombatConstants::default()
+    }
+}
+
+#[test]
+fn injected_summon_factor_scales_kill_xp() {
+    let combat = CombatConstants {
+        summon_kill_xp_factor: 25,
+        ..gate_baseline()
+    };
+    let reduced = evidence_xp(combat, false, Some(1));
+    let full = evidence_xp(gate_baseline(), false, Some(1));
+    assert!(full > 0, "reason=baseline_summon_kill_credits_xp");
+    assert!(reduced < full, "reason=injected_factor_reduces_xp");
+}
+
+#[test]
+fn injected_building_kill_switch_blocks_xp() {
+    let combat = CombatConstants {
+        building_kill_xp_switch: 0,
+        ..gate_baseline()
+    };
+    assert_eq!(
+        evidence_xp(combat, true, None),
+        0,
+        "reason=building_kill_gives_no_xp_when_switch_is_zero"
+    );
+    assert!(
+        evidence_xp(gate_baseline(), true, None) > 0,
+        "reason=default_switch_keeps_existing_behavior"
+    );
+}
+
+#[test]
+fn default_neutral_keeps_compiled_constant_values() {
+    // 默认注入值与既有编译期合成中性值一致 → 既有行为逐字节不变。
+    let neutral = CombatConstants::default();
+    assert_eq!(neutral.building_kill_xp_switch, 1, "reason=switch_is_1");
+    assert_eq!(neutral.summon_kill_xp_factor, 50, "reason=factor_is_50");
+    assert_eq!(neutral.upkeep_lumber_low_percent, 100, "reason=wood_low");
+    assert_eq!(neutral.upkeep_lumber_high_percent, 100, "reason=wood_high");
+}
+
+/// 形态①不变量：注入折减因子 MUST 让召唤物击杀经验低于基准。
+fn summon_factor_is_effective(reduced: i64, full: i64) -> bool {
+    full > 0 && reduced < full
+}
+
+#[test]
+fn reverse_validation_summon_factor_formal_passes_the_assertion() {
+    let combat = CombatConstants {
+        summon_kill_xp_factor: 25,
+        ..gate_baseline()
+    };
+    assert!(
+        summon_factor_is_effective(
+            evidence_xp(combat, false, Some(1)),
+            evidence_xp(gate_baseline(), false, Some(1))
+        ),
+        "reason=formal_summon_factor_is_effective"
+    );
+}
+
+#[test]
+fn reverse_validation_summon_factor_neutral_degenerate_fails_the_same_assertion() {
+    let combat = CombatConstants {
+        summon_kill_xp_factor: 25,
+        ..gate_baseline()
+    };
+    let formal = evidence_xp(combat, false, Some(1));
+    let full = evidence_xp(gate_baseline(), false, Some(1));
+    // 退化态：两次都取基准因子，必不满足不变量。
+    let degenerate = evidence_xp(gate_baseline(), false, Some(1));
+    assert!(
+        summon_factor_is_effective(formal, full),
+        "reason=formal_still_passes"
+    );
+    assert!(
+        !summon_factor_is_effective(degenerate, full),
+        "reason=neutral_degenerate_must_fail"
+    );
+    // 元断言：正式态与退化态 MUST 可分辨，防「缺陷态必失败」退化成恒真。
+    assert_ne!(
+        formal, degenerate,
+        "reason=degenerate_must_differ_from_formal"
+    );
+}

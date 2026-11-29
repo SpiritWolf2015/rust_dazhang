@@ -473,3 +473,86 @@ fn armor_reduction_is_deterministic_across_two_instances() {
     }
     assert_eq!(hero_hp(&a), hero_hp(&b));
 }
+
+// ---------------------------------------------------------------------------
+// 块十五：R6.4 力量→攻击换算（按反编译证据补齐可注入通道）
+// ---------------------------------------------------------------------------
+
+fn strength_damage_combat() -> CombatConstants {
+    CombatConstants {
+        hero_auto_level: true,
+        hero_level_cap: 10,
+        hero_str_per_level: 2,
+        damage_per_str: 3,
+        ..CombatConstants::default()
+    }
+}
+
+fn strength_neutral_combat() -> CombatConstants {
+    CombatConstants {
+        hero_auto_level: true,
+        hero_level_cap: 10,
+        hero_str_per_level: 2,
+        ..CombatConstants::default()
+    }
+}
+
+/// 返回 `(攻击伤害累计增量, 升级次数)`。
+fn attack_after_levels(combat: CombatConstants) -> (i64, u32) {
+    let (mut sim, _) = match_with(combat);
+    let before = hero(&sim).2;
+    creep_common::kill_both_and_settle(&mut sim, 1);
+    let (level, _, damage) = hero(&sim);
+    (damage - before, level - 1)
+}
+
+#[test]
+fn strength_to_damage_conversion_grows_attack_on_level_up() {
+    let (gain, levels) = attack_after_levels(strength_damage_combat());
+    assert!(levels > 0, "reason=hero_actually_leveled");
+    // 每级力量 2 × damage_per_str 3 = 6，攻击伤害按等级累加。
+    assert_eq!(
+        gain,
+        i64::from(levels) * 6,
+        "reason=strength_grows_attack_damage"
+    );
+}
+
+#[test]
+fn strength_to_damage_default_neutral_keeps_attack() {
+    let (gain, levels) = attack_after_levels(strength_neutral_combat());
+    assert!(levels > 0, "reason=hero_actually_leveled");
+    assert_eq!(gain, 0, "reason=neutral_has_no_damage_conversion");
+}
+
+/// 形态①不变量：注入力量换算后攻击 MUST 随升级增长。
+fn strength_damage_is_effective(gain: i64) -> bool {
+    gain > 0
+}
+
+#[test]
+fn reverse_validation_strength_damage_formal_passes_the_assertion() {
+    assert!(
+        strength_damage_is_effective(attack_after_levels(strength_damage_combat()).0),
+        "reason=formal_strength_damage_is_effective"
+    );
+}
+
+#[test]
+fn reverse_validation_strength_damage_neutral_degenerate_fails_the_same_assertion() {
+    let formal = attack_after_levels(strength_damage_combat()).0;
+    let degenerate = attack_after_levels(strength_neutral_combat()).0;
+    assert!(
+        strength_damage_is_effective(formal),
+        "reason=formal_still_passes"
+    );
+    assert!(
+        !strength_damage_is_effective(degenerate),
+        "reason=neutral_degenerate_must_fail"
+    );
+    // 元断言：正式态与退化态 MUST 可分辨，防「缺陷态必失败」退化成恒真。
+    assert_ne!(
+        formal, degenerate,
+        "reason=degenerate_must_differ_from_formal"
+    );
+}

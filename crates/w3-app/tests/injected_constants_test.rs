@@ -213,7 +213,12 @@ const COMBAT_JSON: &str = r#"{
     "combat_aura_regen_hp_per_tick": 7,
     "combat_aura_regen_mana_per_tick": 5,
     "combat_zone_damage_per_tick": 6,
-    "combat_zone_regen_hp_per_tick": 3
+    "combat_zone_regen_hp_per_tick": 3,
+    "combat_upkeep_lumber_low_percent": 80,
+    "combat_upkeep_lumber_high_percent": 55,
+    "combat_building_kill_xp_switch": 0,
+    "combat_summon_kill_xp_factor": 25,
+    "combat_damage_per_str": 3
   }]
 }"#;
 
@@ -287,6 +292,13 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块十四：R5 / R6 区域状态真正参与结算补丁。
     assert_eq!(combat.zone_damage_per_tick, 6);
     assert_eq!(combat.zone_regen_hp_per_tick, 3);
+    // 查漏补缺：R3.2 木材维护费 / R6.5 建筑击杀与召唤物折减补丁。
+    assert_eq!(combat.upkeep_lumber_low_percent, 80);
+    assert_eq!(combat.upkeep_lumber_high_percent, 55);
+    assert_eq!(combat.building_kill_xp_switch, 0);
+    assert_eq!(combat.summon_kill_xp_factor, 25);
+    // 块十五：R6.4 力量→攻击换算补丁。
+    assert_eq!(combat.damage_per_str, 3);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

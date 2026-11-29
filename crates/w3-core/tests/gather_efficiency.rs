@@ -303,3 +303,94 @@ fn gather_efficiency_snapshot_roundtrip_preserves_state() {
     assert_eq!(original.compute_state_hash(), restored.compute_state_hash());
     assert_eq!(original.first_difference(&restored), None);
 }
+
+// ---------------------------------------------------------------------------
+// 查漏补缺：R3.2 木材维护费（黄金 / 木材两套独立税率）
+// ---------------------------------------------------------------------------
+
+/// 让人口进入高维护费档（阈值 0），木材税率单独注入。
+fn lumber_upkeep_combat(high_percent: i64) -> CombatConstants {
+    CombatConstants {
+        gather_lumber_base: 10,
+        upkeep_low_threshold: 0,
+        upkeep_high_threshold: 0,
+        upkeep_lumber_high_percent: high_percent,
+        ..CombatConstants::default()
+    }
+}
+
+fn lumber_after_gather(combat: CombatConstants) -> i64 {
+    let mut sim = match_with(combat);
+    spawn_units(&mut sim, 1);
+    gather_all(&mut sim, 1);
+    lumber(&sim)
+}
+
+#[test]
+fn lumber_upkeep_reduces_wood_when_injected() {
+    assert_eq!(
+        lumber_after_gather(lumber_upkeep_combat(50)),
+        5,
+        "reason=wood_is_scaled_by_its_own_tax_rate"
+    );
+}
+
+#[test]
+fn lumber_upkeep_default_neutral_keeps_full_wood() {
+    assert_eq!(
+        lumber_after_gather(lumber_upkeep_combat(100)),
+        10,
+        "reason=neutral_wood_tax_is_100_percent"
+    );
+}
+
+#[test]
+fn gold_and_lumber_tax_rates_are_independent() {
+    let combat = CombatConstants {
+        upkeep_low_threshold: 0,
+        upkeep_high_threshold: 0,
+        upkeep_high_percent: 30,
+        upkeep_lumber_high_percent: 50,
+        ..CombatConstants::default()
+    };
+    assert_eq!(combat.upkeep_percent(0), 30, "reason=gold_rate_is_30");
+    assert_eq!(
+        combat.upkeep_lumber_percent(0),
+        50,
+        "reason=lumber_rate_is_50"
+    );
+    assert_ne!(
+        combat.upkeep_percent(0),
+        combat.upkeep_lumber_percent(0),
+        "reason=rates_must_not_be_shared"
+    );
+}
+
+/// 形态①不变量：注入木材税率后木材收益 MUST 低于基准 10。
+fn lumber_tax_is_reduced(value: i64) -> bool {
+    value < 10
+}
+
+#[test]
+fn reverse_validation_lumber_tax_formal_passes_the_assertion() {
+    assert!(
+        lumber_tax_is_reduced(lumber_after_gather(lumber_upkeep_combat(50))),
+        "reason=formal_lumber_tax_is_effective"
+    );
+}
+
+#[test]
+fn reverse_validation_lumber_tax_neutral_degenerate_fails_the_same_assertion() {
+    let formal = lumber_after_gather(lumber_upkeep_combat(50));
+    let degenerate = lumber_after_gather(lumber_upkeep_combat(100));
+    assert!(lumber_tax_is_reduced(formal), "reason=formal_still_passes");
+    assert!(
+        !lumber_tax_is_reduced(degenerate),
+        "reason=neutral_degenerate_must_fail"
+    );
+    // 元断言：正式态与退化态 MUST 可分辨，防「缺陷态必失败」退化成恒真。
+    assert_ne!(
+        formal, degenerate,
+        "reason=degenerate_must_differ_from_formal"
+    );
+}

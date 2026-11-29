@@ -349,6 +349,24 @@ pub struct CombatConstants {
     /// 区域效果，由注入数据决定启用哪一类；数值一律 `[待核]`、运行时读
     /// 本机导出数据、不入库、不冒充原版区域法术（ADR 0001 / 0004）。
     pub zone_regen_hp_per_tick: i64,
+    /// 查漏补缺 R3.2：木材维护费低 / 高人口档采木倍率（百分比整数，
+    /// 默认 100 中性、既有木材不折减行为逐字节不变）。维护费对黄金 /
+    /// 木材分别配置税率，木材 MUST 按同一人口档位查表折减；数值
+    /// `[待核]` 由本机导出注入、不入库（ADR 0001 / 0004）。
+    pub upkeep_lumber_low_percent: i64,
+    pub upkeep_lumber_high_percent: i64,
+    /// 查漏补缺 R6.5：建筑击杀是否授予经验的开关（默认 1 沿用既有合成
+    /// 中性值、逐字节不变）；0 表示不授予。此前是编译期常量、本机导出
+    /// 真值进不来，现由 `ConstantsPatch` 注入后参与结算。
+    pub building_kill_xp_switch: i64,
+    /// 查漏补缺 R6.5：召唤物击杀经验折减因子百分比（默认 50 沿用既有
+    /// 合成中性值、逐字节不变）；同上也由编译期常量改为可注入。
+    pub summon_kill_xp_factor: i64,
+    /// 块十五 R6.4：每点力量换算的攻击伤害（默认 0 中性、既有属性成长
+    /// 只落生命 / 法力的行为逐字节不变）；力量成长经此系数在升级时落
+    /// 进既有权威字段 `attack_damage`，数值 `[待核]` 由本机导出注入、
+    /// 不入库（ADR 0001 / 0004）。
+    pub damage_per_str: i64,
 }
 
 impl Default for CombatConstants {
@@ -401,6 +419,11 @@ impl Default for CombatConstants {
             aura_regen_mana_per_tick: 0,
             zone_damage_per_tick: 0,
             zone_regen_hp_per_tick: 0,
+            upkeep_lumber_low_percent: 100,
+            upkeep_lumber_high_percent: 100,
+            building_kill_xp_switch: 1,
+            summon_kill_xp_factor: 50,
+            damage_per_str: 0,
         }
     }
 }
@@ -412,6 +435,19 @@ impl CombatConstants {
             self.upkeep_high_percent
         } else if supply_used >= self.upkeep_low_threshold {
             self.upkeep_low_percent
+        } else {
+            100
+        }
+    }
+
+    /// 查漏补缺 R3.2：按当前人口查档返回木材采集倍率（默认恒 100，
+    /// 既有木材不折减行为逐字节不变）；档位阈值沿用黄金维护费人口档，
+    /// 木材税率是独立注入列、与黄金税率 MUST NOT 串用。
+    pub fn upkeep_lumber_percent(&self, supply_used: i64) -> i64 {
+        if supply_used >= self.upkeep_high_threshold {
+            self.upkeep_lumber_high_percent
+        } else if supply_used >= self.upkeep_low_threshold {
+            self.upkeep_lumber_low_percent
         } else {
             100
         }
@@ -465,6 +501,15 @@ impl CombatConstants {
                 .saturating_mul(self.mana_per_int)
                 .max(0),
         )
+    }
+
+    /// 块十五 R6.4：单级力量成长换算到既有权威字段的攻击伤害增量。
+    /// 与 [`Self::attribute_growth_per_level`] 同源（每级一份力量成长），
+    /// 默认 `damage_per_str == 0` 恒返回 0（中性、行为不变）。
+    pub fn strength_damage_per_level(&self) -> i64 {
+        self.hero_str_per_level
+            .saturating_mul(self.damage_per_str)
+            .max(0)
     }
 
     /// R8.2：按营地档位缩放野怪击杀经验 / 金币（默认中性逐字节不变）。
@@ -536,6 +581,11 @@ impl CombatConstants {
         hasher.write_i64(self.aura_regen_mana_per_tick);
         hasher.write_i64(self.zone_damage_per_tick);
         hasher.write_i64(self.zone_regen_hp_per_tick);
+        hasher.write_i64(self.upkeep_lumber_low_percent);
+        hasher.write_i64(self.upkeep_lumber_high_percent);
+        hasher.write_i64(self.building_kill_xp_switch);
+        hasher.write_i64(self.summon_kill_xp_factor);
+        hasher.write_i64(self.damage_per_str);
     }
 }
 

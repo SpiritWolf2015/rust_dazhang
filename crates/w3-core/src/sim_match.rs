@@ -18,8 +18,8 @@ use crate::angle::{Angle, slope_speed_scale};
 use crate::command::{Command, CommandError, CommandKind, CommandQueue};
 use crate::creep::{
     CREEP_RNG_SALT, CampState, CreepCampState, CreepDeathNotice, CreepState, GROUND_ITEM_ID_BASE,
-    GroundItemState, ItemInstanceState, KillReward, LeashPhase, MECHANISM_BUILDING_XP_SWITCH,
-    MECHANISM_SUMMON_XP_FACTOR, NEUTRAL_OWNER, NeutralCategory, RngDraw,
+    GroundItemState, ItemInstanceState, KillReward, LeashPhase, NEUTRAL_OWNER, NeutralCategory,
+    RngDraw,
 };
 use crate::entity::{EntityId, EntityStore};
 use crate::faction_mechanics::{
@@ -2516,7 +2516,12 @@ impl RtsMatch {
             let (attr_hp, attr_mana) = combat.attribute_growth_per_level();
             (
                 combat.hero_hp_per_level.saturating_add(attr_hp),
-                combat.hero_damage_per_level,
+                // 块十五 R6.4：力量成长经 `damage_per_str` 换算落进攻击
+                // 伤害（默认 0 中性、既有只按 `hero_damage_per_level`
+                // 成长的行为逐字节不变）。
+                combat
+                    .hero_damage_per_level
+                    .saturating_add(combat.strength_damage_per_level()),
                 combat.hero_mana_per_level.saturating_add(attr_mana),
             )
         };
@@ -3965,7 +3970,14 @@ impl RtsMatch {
                         combat.gather_gold_base,
                         combat.upkeep_percent(supply_used),
                     ),
-                    combat.gather_lumber_base.max(0),
+                    // 查漏补缺 R3.2：木材此前完全不按维护费折减，与黄金 /
+                    // 木材分别配置税率的结构不符；注入开启后按同一人口
+                    // 档位查木材专用倍率（默认 100 中性、既有逐字节不变），
+                    // 数值 `[待核]` 由本机导出注入、不入库。
+                    scale_damage_by_ratio(
+                        combat.gather_lumber_base.max(0),
+                        combat.upkeep_lumber_percent(supply_used),
+                    ),
                 )
             } else {
                 (0, 0)
@@ -5609,9 +5621,12 @@ impl RtsMatch {
                     .is_some_and(|unit| unit.speed.raw() == 0);
             let killer_is_summon = notice.killer != EntityId::NONE
                 && self.gameplay.abilities.summons.contains_key(&notice.killer);
-            let building_switch = MECHANISM_BUILDING_XP_SWITCH;
+            // 查漏补缺 R6.5：此前两项取编译期合成常量、本机导出真值
+            // 进不来；改由 `ConstantsPatch` 注入的冻结常量读取（缺省时
+            // 回落合成中性值、既有行为逐字节不变），让真值参与结算。
+            let building_switch = mechanisms.combat.building_kill_xp_switch;
             let summon_factor_percent = if killer_is_summon {
-                MECHANISM_SUMMON_XP_FACTOR
+                mechanisms.combat.summon_kill_xp_factor
             } else {
                 100
             };
@@ -5695,7 +5710,9 @@ impl RtsMatch {
             self.melee_mechanisms.xp_settlements.insert(
                 creep,
                 XpSettlementRecord {
-                    building_switch,
+                    // 查漏补缺：注入开关是 i64 域，登记记录沿用既有 u8，
+                    // 越界钳到 0 / 255（无效注入不产生异常分支）。
+                    building_switch: building_switch.clamp(0, i64::from(u8::MAX)) as u8,
                     summon_factor_percent,
                     tier_factors,
                     adjusted_xp_total,

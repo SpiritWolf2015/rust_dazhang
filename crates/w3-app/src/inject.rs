@@ -413,6 +413,23 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_zone_regen_hp_per_tick,
             neutral.zone_regen_hp_per_tick,
         ),
+        upkeep_lumber_low_percent: i64_or(
+            p.combat_upkeep_lumber_low_percent,
+            neutral.upkeep_lumber_low_percent,
+        ),
+        upkeep_lumber_high_percent: i64_or(
+            p.combat_upkeep_lumber_high_percent,
+            neutral.upkeep_lumber_high_percent,
+        ),
+        building_kill_xp_switch: i64_or(
+            p.combat_building_kill_xp_switch,
+            neutral.building_kill_xp_switch,
+        ),
+        summon_kill_xp_factor: i64_or(
+            p.combat_summon_kill_xp_factor,
+            neutral.summon_kill_xp_factor,
+        ),
+        damage_per_str: i64_or(p.combat_damage_per_str, neutral.damage_per_str),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

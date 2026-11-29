@@ -680,6 +680,13 @@ pub struct ConstantsPatch {
     // 块十四：R5 / R6 区域状态真正参与结算（默认中性）。
     pub combat_zone_damage_per_tick: Option<i64>,
     pub combat_zone_regen_hp_per_tick: Option<i64>,
+    // 查漏补缺：R3.2 木材维护费 / R6.5 建筑击杀与召唤物折减（默认中性）。
+    pub combat_upkeep_lumber_low_percent: Option<i64>,
+    pub combat_upkeep_lumber_high_percent: Option<i64>,
+    pub combat_building_kill_xp_switch: Option<i64>,
+    pub combat_summon_kill_xp_factor: Option<i64>,
+    // 块十五：R6.4 力量→攻击换算（默认中性）。
+    pub combat_damage_per_str: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1386,7 +1393,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 114] = [
+    let fields: [Option<i64>; 119] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1501,6 +1508,11 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_aura_regen_mana_per_tick,
         p.combat_zone_damage_per_tick,
         p.combat_zone_regen_hp_per_tick,
+        p.combat_upkeep_lumber_low_percent,
+        p.combat_upkeep_lumber_high_percent,
+        p.combat_building_kill_xp_switch,
+        p.combat_summon_kill_xp_factor,
+        p.combat_damage_per_str,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

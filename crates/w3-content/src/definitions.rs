@@ -529,6 +529,114 @@ pub struct UpgradeDef {
 /// 机制数值注入扩展点（合成配置，不是导出真值字段名）。
 ///
 /// 字段全部为纯整数；矩阵 / 阈值 / 分档表用 JSON 数组列承载，避免为 16 个
+/// 全量机制常量注入补丁（列名是内容层自定义键、非导出真值字段名）。
+///
+/// 覆盖内核 7 段冻结常量中 `MechanismValues` 尚未暴露的字段：复活 / 主城
+/// 升级 / 族特色机制 / 技能系统 / 商店道具 / 野怪剩余常量 / 买活木材段。
+/// 每个字段 `None` 表示该常量未注入，app 层回落内核 `SYNTHETIC_*`
+/// 合成占位默认值（`[待核]`）；`Some(value)` 表示本机导出表提供了该常量，
+/// 注入优先。缺表 / 缺列时全部 `None`，`defs_hash` / `content_hash` 与既有
+/// fallback 逐字节一致、既有行为不变（ADR 0001 / 0004）。
+///
+/// 数值统一用 `Option<i64>` 承载：帧数 / 类别码 / 比例 / 半径（Q47.16 raw）
+/// 均为非负小整数，app 层按目标字段类型显式 `clamp` 转换，不静默溢出。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ConstantsPatch {
+    // 英雄复活（ReviveConstants）。
+    pub revive_gold_base: Option<i64>,
+    pub revive_gold_per_level: Option<i64>,
+    pub revive_gold_cap: Option<i64>,
+    pub revive_lumber_base: Option<i64>,
+    pub revive_lumber_per_level: Option<i64>,
+    pub revive_lumber_cap: Option<i64>,
+    pub revive_food_cost: Option<i64>,
+    pub revive_frames_base: Option<i64>,
+    pub revive_frames_per_level: Option<i64>,
+    pub revive_frames_cap: Option<i64>,
+    pub revive_hp_restore_percent: Option<i64>,
+    pub revive_mana_restore_percent: Option<i64>,
+    // 主城升级（TownHallConstants）。
+    pub town_hall_tier2_gold: Option<i64>,
+    pub town_hall_tier2_lumber: Option<i64>,
+    pub town_hall_price_delta_gold: Option<i64>,
+    pub town_hall_price_delta_lumber: Option<i64>,
+    pub town_hall_frames: Option<i64>,
+    // 族特色机制（FactionMechanicsConstants）。
+    pub faction_day_frames: Option<i64>,
+    pub faction_night_frames: Option<i64>,
+    pub faction_blight_expansion_frames: Option<i64>,
+    pub faction_corpse_decay_frames: Option<i64>,
+    pub faction_blight_regen_per_frame: Option<i64>,
+    pub faction_moon_well_restore: Option<i64>,
+    pub faction_entangle_mine_interval: Option<i64>,
+    pub faction_haunted_mine_interval: Option<i64>,
+    pub faction_stealth_detect_radius: Option<i64>,
+    // 技能系统（AbilitySystemConstants）。
+    pub ability_zone_frames: Option<i64>,
+    pub ability_summon_frames: Option<i64>,
+    pub ability_summon_hp: Option<i64>,
+    pub ability_aura_radius_raw: Option<i64>,
+    pub ability_proc_modulus: Option<i64>,
+    pub ability_transform_frames: Option<i64>,
+    pub ability_chain_bounces: Option<i64>,
+    pub ability_chain_damage: Option<i64>,
+    pub ability_point_radius_raw: Option<i64>,
+    pub ability_rng_mix_salt: Option<i64>,
+    // 商店 / 道具（ItemShopConstants）。
+    pub item_shop_bag_slots: Option<i64>,
+    pub item_shop_pickup_radius_raw: Option<i64>,
+    pub item_shop_shop_interact_radius_raw: Option<i64>,
+    pub item_shop_sell_ratio_percent: Option<i64>,
+    pub item_shop_default_charges: Option<i64>,
+    pub item_shop_default_cooldown_frames: Option<i64>,
+    pub item_shop_town_portal_cast_frames: Option<i64>,
+    pub item_shop_town_portal_max_uses: Option<i64>,
+    pub item_shop_town_portal_charge_cost: Option<i64>,
+    pub item_shop_default_stock_max: Option<i64>,
+    pub item_shop_default_replenish_interval_frames: Option<i64>,
+    pub item_shop_town_hall_class: Option<i64>,
+    pub item_shop_shop_class: Option<i64>,
+    // 野怪剩余常量（CreepConstants）。
+    pub creep_acquisition_range_raw: Option<i64>,
+    pub creep_day_frames: Option<i64>,
+    pub creep_night_frames: Option<i64>,
+    pub creep_camp_tier_0: Option<i64>,
+    pub creep_camp_tier_1: Option<i64>,
+    pub creep_camp_tier_2: Option<i64>,
+    pub creep_random_pool_category: Option<i64>,
+    pub creep_item_charges: Option<i64>,
+    pub creep_item_cooldown_frames: Option<i64>,
+    pub creep_ai_decision_period: Option<i64>,
+    // 买活木材段（BuybackConstants 的剩余字段）。
+    pub melee_buyback_lumber_base: Option<i64>,
+    pub melee_buyback_lumber_per_level: Option<i64>,
+    pub melee_buyback_lumber_cap: Option<i64>,
+    // 块二：R3.2 维护费 / R5.4 溅射弹射 / R5.6 空中单位 / R4.5 防御建筑
+    // 的可注入战斗机制常量（缺列全部 `None` → 回落中性默认、行为不变）。
+    pub combat_gather_gold_base: Option<i64>,
+    pub combat_upkeep_low_threshold: Option<i64>,
+    pub combat_upkeep_high_threshold: Option<i64>,
+    pub combat_upkeep_low_percent: Option<i64>,
+    pub combat_upkeep_high_percent: Option<i64>,
+    pub combat_splash_radius_raw: Option<i64>,
+    pub combat_splash_falloff_percent: Option<i64>,
+    pub combat_bounce_targets: Option<i64>,
+    pub combat_bounce_falloff_percent: Option<i64>,
+    // 攻击方式码：0=Normal / 1=Splash / 2=Bounce，按攻击类型码 0..3 定长。
+    pub combat_attack_mode_0: Option<i64>,
+    pub combat_attack_mode_1: Option<i64>,
+    pub combat_attack_mode_2: Option<i64>,
+    pub combat_attack_mode_3: Option<i64>,
+    // 空中单位布尔码：0=地面 / 1=空中，按攻击类型码 0..3 定长。
+    pub combat_flying_0: Option<i64>,
+    pub combat_flying_1: Option<i64>,
+    pub combat_flying_2: Option<i64>,
+    pub combat_flying_3: Option<i64>,
+    pub combat_defense_auto_engage: Option<i64>,
+    pub combat_defense_acquisition_range_raw: Option<i64>,
+}
+
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
 /// 整数（`[待核]` 占位口径），不臆造语义、不冒充原版真值（ADR 0001 / 0004）。
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -560,6 +668,14 @@ pub struct MechanismValues {
     pub leash_radius: i64,
     pub return_threshold: i64,
     pub xp_share_radius: i64,
+    /// 全量机制常量注入补丁（缺列全部 `None` → 回落 `SYNTHETIC_*`）。
+    ///
+    /// `flatten`：本机导出的 misc 表是「一行多列」的平铺键值，补丁字段
+    /// MUST 与 `damage_matrix` / `hero_xp_thresholds` 等既有列同级解析，
+    /// 不能要求额外的 `constants` 嵌套对象（否则整段被 serde 当未知列
+    /// 静默忽略、注入永远不生效）。
+    #[serde(default, flatten)]
+    pub constants: ConstantsPatch,
 }
 
 impl Default for MechanismValues {
@@ -584,6 +700,8 @@ impl Default for MechanismValues {
             leash_radius: 12 * FIXED_SCALE as i64,
             return_threshold: 2 * FIXED_SCALE as i64,
             xp_share_radius: 10 * FIXED_SCALE as i64,
+            // 缺 misc 表 / 缺列：7 段常量全部回落 `SYNTHETIC_*`，既有行为不变。
+            constants: ConstantsPatch::default(),
         }
     }
 }
@@ -1214,6 +1332,108 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
     hasher.write_i64(m.leash_radius);
     hasher.write_i64(m.return_threshold);
     hasher.write_i64(m.xp_share_radius);
+    hash_constants_patch(hasher, &m.constants);
+}
+
+/// 把全量机制常量补丁显式编码进内容哈希（注入值变化即改变 content_hash）。
+///
+/// 每个 `Option` 先写存在标记再写值；`None` 只写 `false` 标记，保证缺列时
+/// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
+/// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
+fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
+    let fields: [Option<i64>; 81] = [
+        p.revive_gold_base,
+        p.revive_gold_per_level,
+        p.revive_gold_cap,
+        p.revive_lumber_base,
+        p.revive_lumber_per_level,
+        p.revive_lumber_cap,
+        p.revive_food_cost,
+        p.revive_frames_base,
+        p.revive_frames_per_level,
+        p.revive_frames_cap,
+        p.revive_hp_restore_percent,
+        p.revive_mana_restore_percent,
+        p.town_hall_tier2_gold,
+        p.town_hall_tier2_lumber,
+        p.town_hall_price_delta_gold,
+        p.town_hall_price_delta_lumber,
+        p.town_hall_frames,
+        p.faction_day_frames,
+        p.faction_night_frames,
+        p.faction_blight_expansion_frames,
+        p.faction_corpse_decay_frames,
+        p.faction_blight_regen_per_frame,
+        p.faction_moon_well_restore,
+        p.faction_entangle_mine_interval,
+        p.faction_haunted_mine_interval,
+        p.faction_stealth_detect_radius,
+        p.ability_zone_frames,
+        p.ability_summon_frames,
+        p.ability_summon_hp,
+        p.ability_aura_radius_raw,
+        p.ability_proc_modulus,
+        p.ability_transform_frames,
+        p.ability_chain_bounces,
+        p.ability_chain_damage,
+        p.ability_point_radius_raw,
+        p.ability_rng_mix_salt,
+        p.item_shop_bag_slots,
+        p.item_shop_pickup_radius_raw,
+        p.item_shop_shop_interact_radius_raw,
+        p.item_shop_sell_ratio_percent,
+        p.item_shop_default_charges,
+        p.item_shop_default_cooldown_frames,
+        p.item_shop_town_portal_cast_frames,
+        p.item_shop_town_portal_max_uses,
+        p.item_shop_town_portal_charge_cost,
+        p.item_shop_default_stock_max,
+        p.item_shop_default_replenish_interval_frames,
+        p.item_shop_town_hall_class,
+        p.item_shop_shop_class,
+        p.creep_acquisition_range_raw,
+        p.creep_day_frames,
+        p.creep_night_frames,
+        p.creep_camp_tier_0,
+        p.creep_camp_tier_1,
+        p.creep_camp_tier_2,
+        p.creep_random_pool_category,
+        p.creep_item_charges,
+        p.creep_item_cooldown_frames,
+        p.creep_ai_decision_period,
+        p.melee_buyback_lumber_base,
+        p.melee_buyback_lumber_per_level,
+        p.melee_buyback_lumber_cap,
+        p.combat_gather_gold_base,
+        p.combat_upkeep_low_threshold,
+        p.combat_upkeep_high_threshold,
+        p.combat_upkeep_low_percent,
+        p.combat_upkeep_high_percent,
+        p.combat_splash_radius_raw,
+        p.combat_splash_falloff_percent,
+        p.combat_bounce_targets,
+        p.combat_bounce_falloff_percent,
+        p.combat_attack_mode_0,
+        p.combat_attack_mode_1,
+        p.combat_attack_mode_2,
+        p.combat_attack_mode_3,
+        p.combat_flying_0,
+        p.combat_flying_1,
+        p.combat_flying_2,
+        p.combat_flying_3,
+        p.combat_defense_auto_engage,
+        p.combat_defense_acquisition_range_raw,
+    ];
+    hasher.write_u64(fields.len() as u64);
+    for value in fields {
+        match value {
+            Some(v) => {
+                hasher.write_bool(true);
+                hasher.write_i64(v);
+            }
+            None => hasher.write_bool(false),
+        }
+    }
 }
 
 /// 单位角色映射段显式小端编码进内容哈希（注入变化即改变 content_hash）。

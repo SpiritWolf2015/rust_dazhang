@@ -44,8 +44,8 @@ use crate::item_shop::{
     ShopRefreshDraw, TownPortalCast, shop_fixture_id,
 };
 use crate::melee_mechanisms::{
-    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, BuybackRecord, MeleeMechanismsState, RepurchaseRecord,
-    XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,
+    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AttackMode, BuybackRecord, MeleeMechanismsState,
+    RepurchaseRecord, XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,
 };
 use crate::nav::{self, DEFAULT_NODE_BUDGET, DynamicObstacles, GridArea};
 use crate::snapshot::{
@@ -901,6 +901,16 @@ impl RtsMatch {
         self.config
     }
 
+    /// 只读派生：返回指定玩家的权威资源快照 `(gold, supply_used)`，供
+    /// 表现层 HUD 显示与 R3.2 维护费回归观测。返回值是整数拷贝、修改它
+    /// 不影响模拟；不新增权威状态字段、不进状态哈希（ADR 0002）。
+    pub fn player_resources(&self, player: u8) -> Option<(i64, i64)> {
+        self.gameplay
+            .players
+            .get(&player)
+            .map(|economy| (economy.gold, economy.supply_used))
+    }
+
     pub fn submit_command(&mut self, command: Command) -> Result<u64, CommandError> {
         if command.execute_frame.value() < self.clock.current().value() {
             return Err(CommandError::FrameInPast);
@@ -976,6 +986,12 @@ impl RtsMatch {
         //     `run_ai` 确定性重算框架，内部命令不写回队列、不注入重放，
         //     产出的攻击对汇入本帧同一结算序列（R8.5 / D3）。
         self.run_creep_ai(frame, &mut attacks);
+
+        // 5c. R4.5 防御建筑自动索敌（注入开启、默认中性关闭）：`speed == 0`
+        //     且有攻击力的建筑按稳定 EntityId 顺序在索敌半径内查最近敌人，
+        //     产出的攻击对汇入本帧同一结算序列，复用 `resolve_attacks`
+        //     统一结算射程 / 伤害 / 死亡（不新增权威字段，ADR 0002）。
+        self.run_defense_ai(&mut attacks);
 
         // 6. 同帧攻击结算，按稳定顺序、带存活复核。
         self.resolve_attacks(frame, &attacks);
@@ -1347,12 +1363,17 @@ impl RtsMatch {
         }) else {
             return;
         };
+        // R5.6：按攻击类型码（稳定 EntityId 派生，与 R5.3 克制矩阵同源）
+        // 查冻结定义判空中单位；未注入真值时全地面，行为与既有逐字节一致。
+        let attack_code = (entity.value() % ATTACK_TYPE_COUNT as u64) as usize;
+        let flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
         let Some(cells) = nav::find_path(
             &self.world,
             &self.obstacles,
             start_cell,
             goal_cell,
             DEFAULT_NODE_BUDGET,
+            flying,
         ) else {
             let unit = self.units.get_mut(&entity).expect("checked above");
             unit.path.clear();
@@ -1474,11 +1495,17 @@ impl RtsMatch {
                 snapshot;
 
             // 拥堵检测：当前格被动态障碍覆盖或无有效路径 → 停下累计。
+            // R5.6 空中单位忽略动态占地（与 `nav::find_path` 的 flying
+            // 判据同源、按稳定 EntityId 派生），只保留无路径判据；
+            // 未注入真值时全地面，既有拥堵行为逐字节不变（ADR 0002）。
+            let attack_code = (id.value() % ATTACK_TYPE_COUNT as u64) as usize;
+            let flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
             let current_cell = self.world.world_to_cell(x, y);
-            let obstructed = self
-                .obstacles
-                .values()
-                .any(|area| area.contains(current_cell));
+            let obstructed = !flying
+                && self
+                    .obstacles
+                    .values()
+                    .any(|area| area.contains(current_cell));
             if obstructed || path.is_empty() {
                 let blocked = blocked_frames.saturating_add(1);
                 if let Some(unit) = self.units.get_mut(&id) {
@@ -1796,42 +1823,208 @@ impl RtsMatch {
             );
             let died = !self.is_alive(target);
             if died {
-                // 沿用现状语义：只清订单 / 路径、不删实体、不判负。
-                if let Some(unit) = self.units.get_mut(&target) {
-                    unit.order = Order::Idle;
-                    unit.pending.clear();
-                    unit.goal = None;
-                    unit.path.clear();
-                    unit.path_index = 0;
-                    unit.blocked_frames = 0;
-                    unit.group = 0;
-                }
-                // 英雄阵亡登记：整数帧号 + 完整玩法运行态快照（等级 / 经验 /
-                // 背包 / 技能登记 / 法力），不删实体、不判负（R6.3 / R11.2）。
-                let hero_snapshot = self.units.get(&target).and_then(|unit| {
-                    unit.gameplay
-                        .hero
-                        .map(|_| (unit.gameplay.clone(), unit.owner, unit.max_hp))
-                });
-                if let Some((gameplay, owner, max_hp)) = hero_snapshot {
-                    self.register_hero_death(target, frame, gameplay, owner, max_hp);
-                }
-                // P8.5c：野怪死亡通知进共享结算服务（幂等，Q6 / tasks 4.2）。
-                // 击杀方 owner 用于 R8.3 金币结算；MUST NOT 由表现层反写。
-                if self.creep_camps.creeps.contains_key(&target) {
-                    let killer_owner = self
-                        .units
-                        .get(&attacker)
-                        .map(|unit| unit.owner)
-                        .unwrap_or(NEUTRAL_OWNER);
-                    self.notify_creep_death(target, attacker, killer_owner);
-                }
+                self.settle_attack_death(attacker, target, frame);
             }
             if outcome == EffectOutcome::Applied {
                 self.push_event(frame, target, EventKind::AttackHit);
             }
             if died {
                 self.push_event(frame, target, EventKind::Died);
+            }
+            // R5.4 溅射 / 弹射：主目标结算后对附近敌人施加递减副伤害
+            // （默认中性不触发、注入真值后生效，见 `apply_combat_effects`）。
+            self.apply_combat_effects(attacker, target, settled_damage, frame);
+        }
+    }
+
+    /// 单位被攻击致死的权威后处理（订单 / 路径清理 + 英雄死亡登记 +
+    /// 野怪击杀通知）。从 `resolve_attacks` 主循环抽出，供 R5.4 溅射 /
+    /// 弹射副伤害击杀时复用同一套登记，避免副目标死亡却漏登记造成状态
+    /// 不一致（ADR 0002）。事件顺序仍由调用方保持（AttackHit → Died）。
+    fn settle_attack_death(&mut self, attacker: EntityId, target: EntityId, frame: Frame) {
+        // 沿用现状语义：只清订单 / 路径、不删实体、不判负。
+        if let Some(unit) = self.units.get_mut(&target) {
+            unit.order = Order::Idle;
+            unit.pending.clear();
+            unit.goal = None;
+            unit.path.clear();
+            unit.path_index = 0;
+            unit.blocked_frames = 0;
+            unit.group = 0;
+        }
+        // 英雄阵亡登记：整数帧号 + 完整玩法运行态快照（等级 / 经验 /
+        // 背包 / 技能登记 / 法力），不删实体、不判负（R6.3 / R11.2）。
+        let hero_snapshot = self.units.get(&target).and_then(|unit| {
+            unit.gameplay
+                .hero
+                .map(|_| (unit.gameplay.clone(), unit.owner, unit.max_hp))
+        });
+        if let Some((gameplay, owner, max_hp)) = hero_snapshot {
+            self.register_hero_death(target, frame, gameplay, owner, max_hp);
+        }
+        // P8.5c：野怪死亡通知进共享结算服务（幂等，Q6 / tasks 4.2）。
+        // 击杀方 owner 用于 R8.3 金币结算；MUST NOT 由表现层反写。
+        if self.creep_camps.creeps.contains_key(&target) {
+            let killer_owner = self
+                .units
+                .get(&attacker)
+                .map(|unit| unit.owner)
+                .unwrap_or(NEUTRAL_OWNER);
+            self.notify_creep_death(target, attacker, killer_owner);
+        }
+    }
+
+    /// R5.4 溅射 / 弹射副伤害结算（注入优先、默认中性）。
+    ///
+    /// 按攻击类型码查 [`CombatConstants::attack_mode`]：`Normal` 不触发、
+    /// `Splash` 对主目标落点半径内全部敌方存活单位施加固定递减伤害、
+    /// `Bounce` 按稳定 `EntityId` 顺序顺延前 N 个目标并逐级递减。副伤害
+    /// 一律经 `apply_effect`（单一结算所有者）改变受击方权威生命值，
+    /// 击杀复用 `settle_attack_death` 完整登记；默认中性时 mode 全
+    /// `Normal`、半径 0、目标 0，既有行为逐字节不变（ADR 0002）。
+    fn apply_combat_effects(
+        &mut self,
+        attacker: EntityId,
+        primary: EntityId,
+        settled_damage: i64,
+        frame: Frame,
+    ) {
+        if settled_damage <= 0 {
+            return;
+        }
+        let (mode, radius, splash_falloff, bounce_targets, bounce_falloff) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            let attack_code = (attacker.value() % ATTACK_TYPE_COUNT as u64) as usize;
+            (
+                combat.attack_mode(attack_code),
+                combat.splash_radius_raw,
+                combat.splash_falloff_percent,
+                combat.bounce_targets,
+                combat.bounce_falloff_percent,
+            )
+        };
+        let (limit, cx, cy) = match mode {
+            AttackMode::Normal => return,
+            AttackMode::Splash => {
+                if radius <= 0 {
+                    return;
+                }
+                (
+                    usize::MAX,
+                    self.units.get(&primary).map(|u| u.x.raw()).unwrap_or(0),
+                    self.units.get(&primary).map(|u| u.y.raw()).unwrap_or(0),
+                )
+            }
+            AttackMode::Bounce => {
+                if bounce_targets == 0 || radius <= 0 {
+                    return;
+                }
+                (
+                    bounce_targets as usize,
+                    self.units.get(&primary).map(|u| u.x.raw()).unwrap_or(0),
+                    self.units.get(&primary).map(|u| u.y.raw()).unwrap_or(0),
+                )
+            }
+        };
+        let secondaries = self.collect_secondary_targets(attacker, primary, cx, cy, radius, limit);
+        let mut damage = settled_damage;
+        for secondary in secondaries {
+            damage = match mode {
+                AttackMode::Splash => scale_damage_by_ratio(settled_damage, splash_falloff),
+                AttackMode::Bounce => scale_damage_by_ratio(damage, bounce_falloff),
+                AttackMode::Normal => 0,
+            };
+            if damage <= 0 {
+                continue;
+            }
+            let outcome = self.apply_effect(
+                secondary,
+                &EffectDef {
+                    kind: EffectKind::Damage,
+                    amount: damage,
+                    duration_frames: 0,
+                },
+                None,
+            );
+            let died = !self.is_alive(secondary);
+            if died {
+                self.settle_attack_death(attacker, secondary, frame);
+            }
+            if outcome == EffectOutcome::Applied {
+                self.push_event(frame, secondary, EventKind::AttackHit);
+            }
+            if died {
+                self.push_event(frame, secondary, EventKind::Died);
+            }
+        }
+    }
+
+    /// 收集以 `(cx, cy)` 为圆心、半径内、敌方、存活、非攻击者非主目标的
+    /// 单位，按稳定 `EntityId` 顺序取前 `limit` 个（BTreeMap 已有序）。
+    /// 半径用 Q47.16 raw 平方距离比较（纯整数，与主攻击射程判据同源）。
+    fn collect_secondary_targets(
+        &self,
+        attacker: EntityId,
+        primary: EntityId,
+        cx: i64,
+        cy: i64,
+        radius_raw: i64,
+        limit: usize,
+    ) -> Vec<EntityId> {
+        let attacker_owner = self
+            .units
+            .get(&attacker)
+            .map(|u| u.owner)
+            .unwrap_or(NEUTRAL_OWNER);
+        let radius_sq = (radius_raw as i128).saturating_mul(radius_raw as i128);
+        let mut out = Vec::new();
+        for (&id, unit) in &self.units {
+            if id == attacker || id == primary || !unit.alive || unit.owner == attacker_owner {
+                continue;
+            }
+            let dx = (unit.x.raw().saturating_sub(cx)) as i128;
+            let dy = (unit.y.raw().saturating_sub(cy)) as i128;
+            let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            if dist_sq > radius_sq {
+                continue;
+            }
+            out.push(id);
+            if out.len() >= limit {
+                break;
+            }
+        }
+        out
+    }
+
+    /// R4.5 防御建筑自动索敌（注入开启、默认中性关闭）。
+    ///
+    /// `speed == 0 && attack_damage > 0` 的不移动且有攻击力的建筑按稳定
+    /// `EntityId` 顺序在 `defense_acquisition_range_raw` 内查最近敌人，
+    /// 产出的攻击对汇入本帧同一 `attacks` 序列、由 `resolve_attacks`
+    /// 统一结算射程 / 伤害 / 死亡（单一结算所有者，ADR 0002）。
+    fn run_defense_ai(&mut self, attacks: &mut Vec<(EntityId, EntityId)>) {
+        let (enabled, radius) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.defense_auto_engage,
+                combat.defense_acquisition_range_raw,
+            )
+        };
+        if !enabled || radius <= 0 {
+            return;
+        }
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        for tower in ids {
+            let Some((ax, ay, owner)) = self
+                .units
+                .get(&tower)
+                .filter(|u| u.alive && u.speed.raw() == 0 && u.attack_damage > 0)
+                .map(|u| (u.x.raw(), u.y.raw(), u.owner))
+            else {
+                continue;
+            };
+            if let Some(enemy) = self.nearest_enemy(tower, owner, ax, ay, radius) {
+                attacks.push((tower, enemy));
             }
         }
     }
@@ -3447,8 +3640,22 @@ impl RtsMatch {
         if let Some(state) = self.units.get_mut(&unit) {
             state.gameplay.gathered = state.gameplay.gathered.saturating_add(1);
         }
+        // R3.2 维护费：按当前人口查档折减采金收益（注入优先、默认中性）。
+        // 无 misc 补丁时 `gather_gold_base=1` / 倍率 100% → `gain=1`，与
+        // 既有行为逐字节一致；注入真值后档位倍率真正乘入权威金币（gold
+        // 已进状态哈希，不新增权威字段，ADR 0002）。
+        let gain = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            let supply_used = self
+                .gameplay
+                .players
+                .get(&player)
+                .map(|e| e.supply_used)
+                .unwrap_or(0);
+            scale_damage_by_ratio(combat.gather_gold_base, combat.upkeep_percent(supply_used))
+        };
         let economy = self.gameplay.players.entry(player).or_default();
-        economy.gold = economy.gold.saturating_add(1);
+        economy.gold = economy.gold.saturating_add(gain);
     }
 
     fn register_behavior(&mut self, id: DefId, effect: EffectDef) {

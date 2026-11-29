@@ -17,16 +17,20 @@ use std::fmt;
 use std::path::Path;
 
 use w3_content::{
-    DefinitionTables, FrozenDefinitions as ContentDefinitions, HeightfieldError, MechanismValues,
-    ParsedMap, SlkTable, UnitRoleRow, from_slk_tables, load_table,
+    ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions, HeightfieldError,
+    MechanismValues, ParsedMap, SlkTable, UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
-    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, BuybackConstants, Command,
-    CommandKind, CreepConstants, DefId, DefinitionError as CoreDefinitionError, EffectDef,
-    EffectKind, FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions,
-    ItemDef as CoreItemDef, MatchConfig, MeleeMechanismsConstants, NeutralBuildingInstance,
-    NeutralBuildingKind, RtsMatch, SCALE, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
-    SimFixed, StaticWorld, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
+    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, AbilitySystemConstants,
+    AttackMode, BuybackConstants, CombatConstants, Command, CommandKind, CreepConstants, DefId,
+    DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
+    FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions,
+    ItemDef as CoreItemDef, ItemShopConstants, MatchConfig, MeleeMechanismsConstants,
+    NeutralBuildingInstance, NeutralBuildingKind, ReviveConstants, RtsMatch, SCALE,
+    SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
+    SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS,
+    SYNTHETIC_TOWN_HALL_CONSTANTS, SimFixed, StaticWorld, TownHallConstants,
+    UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
@@ -245,11 +249,15 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
         })
         .collect();
     let (mechanisms, creep) = freeze_mechanisms(&defs.mechanisms);
+    let (revive, town_hall, faction_mechanics, ability_system, item_shop) =
+        freeze_constants(&defs.mechanisms);
     CoreDefinitions::new(units, abilities, items, upgrades)
         .map_err(InjectError::Definition)
-        // 机制数值注入优先；未注入（缺 misc 表）时 `MechanismValues::default()`
-        // 与内核 `MeleeMechanismsConstants::default()` / `SYNTHETIC_CREEP_CONSTANTS`
-        // 的 `[待核]` 合成占位 fallback 同值，不改变既有行为。
+        // 全量机制数值注入优先：Melee / Creep 两段由 freeze_mechanisms、
+        // 复活 / 主城 / 族特色 / 技能 / 商店 5 段由 freeze_constants。
+        // 未注入（缺 misc 表 / 缺列）时 `MechanismValues::default()` 与
+        // `ConstantsPatch::default()`（全 None）逐字段回落内核 `SYNTHETIC_*`
+        // 合成占位 fallback，`defs_hash` / `content_hash` 与既有行为逐字节一致。
         .map(|core| {
             // 四族角色 / 8 类中立建筑类别：从真实 SLK `race` / `spd` 列与
             // 可选本机角色表注入（零真值硬编码，ADR 0001）。缺表时四族
@@ -258,23 +266,100 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             let (roles, categories, instances) = freeze_faction_roles(defs);
             core.with_melee_mechanisms(mechanisms)
                 .with_creep_camps(creep, BTreeMap::new(), BTreeMap::new(), BTreeMap::new())
+                .with_injected_constants(
+                    revive,
+                    town_hall,
+                    faction_mechanics,
+                    ability_system,
+                    item_shop,
+                )
                 .with_faction_unit_roles(roles)
                 .with_neutral_buildings(categories)
                 .with_neutral_building_instances(instances)
         })
 }
 
+/// 补丁数值 → 有界整数转换辅助（显式 clamp，不静默溢出；缺列回落 fallback）。
+fn i64_or(value: Option<i64>, fallback: i64) -> i64 {
+    value.unwrap_or(fallback)
+}
+
+fn u32_or(value: Option<i64>, fallback: u32) -> u32 {
+    value
+        .map(|v| v.clamp(0, u32::MAX as i64) as u32)
+        .unwrap_or(fallback)
+}
+
+fn u64_or(value: Option<i64>, fallback: u64) -> u64 {
+    value.map(|v| v.max(0) as u64).unwrap_or(fallback)
+}
+
+fn u8_or(value: Option<i64>, fallback: u8) -> u8 {
+    value
+        .map(|v| v.clamp(0, u8::MAX as i64) as u8)
+        .unwrap_or(fallback)
+}
+
+/// 布尔码（0=false / 非 0=true）→ 布尔；缺列回落 fallback。
+fn bool_or(value: Option<i64>, fallback: bool) -> bool {
+    value.map(|v| v != 0).unwrap_or(fallback)
+}
+
 /// 把内容层机制数值转换成内核可注入冻结常量。
 ///
-/// 矩阵 / 阈值 / 分档表按固定维度补中性默认值（不臆造语义）；买活木材段与
-/// 野怪其余常量沿用内核 `SYNTHETIC_*` 合成占位默认值（非真值、仅 fallback）。
+/// `MechanismValues` 的既有字段 + `ConstantsPatch` 的野怪剩余 / 买活木材
+/// 字段一并映射；补丁缺列（`None`）一律回落内核 `SYNTHETIC_*` 合成占位
+/// 默认值（`[待核]`），故缺 misc 表时 `defs_hash` / `content_hash` 与既有
+/// fallback 逐字节一致、既有行为不变（ADR 0001 / 0004）。
 fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepConstants) {
+    let p: &ConstantsPatch = &m.constants;
     let mut damage_matrix = [[100i64; ARMOR_TYPE_COUNT]; ATTACK_TYPE_COUNT];
     for (row_index, row) in m.damage_matrix.iter().enumerate().take(ATTACK_TYPE_COUNT) {
         for (col_index, &value) in row.iter().enumerate().take(ARMOR_TYPE_COUNT) {
             damage_matrix[row_index][col_index] = value;
         }
     }
+    // 块二四个已核机制的可注入常量：缺列逐字段回落 `CombatConstants::default()`
+    // 中性值（采金 1 / 无维护费 / 无溅射弹射 / 全地面 / 塔不自动索敌），
+    // 故无 misc 补丁时既有结算行为逐字节不变（ADR 0001 / 0004）。
+    let neutral = CombatConstants::default();
+    let combat = CombatConstants {
+        gather_gold_base: i64_or(p.combat_gather_gold_base, neutral.gather_gold_base),
+        upkeep_low_threshold: i64_or(p.combat_upkeep_low_threshold, neutral.upkeep_low_threshold),
+        upkeep_high_threshold: i64_or(
+            p.combat_upkeep_high_threshold,
+            neutral.upkeep_high_threshold,
+        ),
+        upkeep_low_percent: i64_or(p.combat_upkeep_low_percent, neutral.upkeep_low_percent),
+        upkeep_high_percent: i64_or(p.combat_upkeep_high_percent, neutral.upkeep_high_percent),
+        attack_modes: [
+            AttackMode::from_code(i64_or(p.combat_attack_mode_0, 0)),
+            AttackMode::from_code(i64_or(p.combat_attack_mode_1, 0)),
+            AttackMode::from_code(i64_or(p.combat_attack_mode_2, 0)),
+            AttackMode::from_code(i64_or(p.combat_attack_mode_3, 0)),
+        ],
+        splash_radius_raw: i64_or(p.combat_splash_radius_raw, neutral.splash_radius_raw),
+        splash_falloff_percent: i64_or(
+            p.combat_splash_falloff_percent,
+            neutral.splash_falloff_percent,
+        ),
+        bounce_targets: u32_or(p.combat_bounce_targets, neutral.bounce_targets),
+        bounce_falloff_percent: i64_or(
+            p.combat_bounce_falloff_percent,
+            neutral.bounce_falloff_percent,
+        ),
+        flying_by_attack_type: [
+            bool_or(p.combat_flying_0, false),
+            bool_or(p.combat_flying_1, false),
+            bool_or(p.combat_flying_2, false),
+            bool_or(p.combat_flying_3, false),
+        ],
+        defense_auto_engage: bool_or(p.combat_defense_auto_engage, false),
+        defense_acquisition_range_raw: i64_or(
+            p.combat_defense_acquisition_range_raw,
+            neutral.defense_acquisition_range_raw,
+        ),
+    };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,
         hero_xp_thresholds: m.hero_xp_thresholds.clone(),
@@ -283,24 +368,167 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             gold_base: m.buyback_gold_base,
             gold_per_level: m.buyback_gold_per_level,
             gold_cap: m.buyback_gold_cap,
+            lumber_base: i64_or(
+                p.melee_buyback_lumber_base,
+                SYNTHETIC_BUYBACK_CONSTANTS.lumber_base,
+            ),
+            lumber_per_level: i64_or(
+                p.melee_buyback_lumber_per_level,
+                SYNTHETIC_BUYBACK_CONSTANTS.lumber_per_level,
+            ),
+            lumber_cap: i64_or(
+                p.melee_buyback_lumber_cap,
+                SYNTHETIC_BUYBACK_CONSTANTS.lumber_cap,
+            ),
             frames_base: m.buyback_frames_base.clamp(0, u32::MAX as i64) as u32,
             frames_per_level: m.buyback_frames_per_level.clamp(0, u32::MAX as i64) as u32,
             frames_cap: m.buyback_frames_cap.clamp(0, u32::MAX as i64) as u32,
-            ..SYNTHETIC_BUYBACK_CONSTANTS
         },
         buyback_hp_percent: m.buyback_hp_percent,
         buyback_mana_percent: m.buyback_mana_percent,
         repurchase_ratio_percent: m.repurchase_ratio_percent,
         repurchase_interact_radius_raw: m.repurchase_interact_radius,
+        combat,
     };
     let creep = CreepConstants {
         leash_radius_raw: m.leash_radius,
         return_threshold_raw: m.return_threshold,
+        acquisition_range_raw: i64_or(
+            p.creep_acquisition_range_raw,
+            SYNTHETIC_CREEP_CONSTANTS.acquisition_range_raw,
+        ),
         xp_share_radius_raw: m.xp_share_radius,
+        day_frames: u32_or(p.creep_day_frames, SYNTHETIC_CREEP_CONSTANTS.day_frames),
+        night_frames: u32_or(p.creep_night_frames, SYNTHETIC_CREEP_CONSTANTS.night_frames),
         hero_level_xp_factor: m.hero_level_xp_factor,
-        ..SYNTHETIC_CREEP_CONSTANTS
+        camp_tiers: [
+            u8_or(p.creep_camp_tier_0, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[0]),
+            u8_or(p.creep_camp_tier_1, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[1]),
+            u8_or(p.creep_camp_tier_2, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[2]),
+        ],
+        random_pool_category: u32_or(
+            p.creep_random_pool_category,
+            SYNTHETIC_CREEP_CONSTANTS.random_pool_category,
+        ),
+        item_charges: u32_or(p.creep_item_charges, SYNTHETIC_CREEP_CONSTANTS.item_charges),
+        item_cooldown_frames: u32_or(
+            p.creep_item_cooldown_frames,
+            SYNTHETIC_CREEP_CONSTANTS.item_cooldown_frames,
+        ),
+        ai_decision_period: u32_or(
+            p.creep_ai_decision_period,
+            SYNTHETIC_CREEP_CONSTANTS.ai_decision_period,
+        ),
     };
     (mechanisms, creep)
+}
+
+/// 把内容层全量常量补丁转换成内核 5 段冻结常量（复活 / 主城 / 族特色 /
+/// 技能系统 / 商店道具）。
+///
+/// 逐字段 `unwrap_or(SYNTHETIC_*.field)`：缺列（`None`）保持合成占位默认，
+/// 有注入值则覆盖。`with_injected_constants` 只替换常量、保留合成清单 /
+/// 类别集合，故注入后 `content_hash()` 如实变化而清单语义不变。
+#[allow(clippy::type_complexity)]
+fn freeze_constants(
+    m: &MechanismValues,
+) -> (
+    ReviveConstants,
+    TownHallConstants,
+    FactionMechanicsConstants,
+    AbilitySystemConstants,
+    ItemShopConstants,
+) {
+    let p: &ConstantsPatch = &m.constants;
+    let r = SYNTHETIC_REVIVE_CONSTANTS;
+    let revive = ReviveConstants {
+        gold_base: i64_or(p.revive_gold_base, r.gold_base),
+        gold_per_level: i64_or(p.revive_gold_per_level, r.gold_per_level),
+        gold_cap: i64_or(p.revive_gold_cap, r.gold_cap),
+        lumber_base: i64_or(p.revive_lumber_base, r.lumber_base),
+        lumber_per_level: i64_or(p.revive_lumber_per_level, r.lumber_per_level),
+        lumber_cap: i64_or(p.revive_lumber_cap, r.lumber_cap),
+        food_cost: i64_or(p.revive_food_cost, r.food_cost),
+        frames_base: u32_or(p.revive_frames_base, r.frames_base),
+        frames_per_level: u32_or(p.revive_frames_per_level, r.frames_per_level),
+        frames_cap: u32_or(p.revive_frames_cap, r.frames_cap),
+        hp_restore_percent: i64_or(p.revive_hp_restore_percent, r.hp_restore_percent),
+        mana_restore_percent: i64_or(p.revive_mana_restore_percent, r.mana_restore_percent),
+    };
+    let t = SYNTHETIC_TOWN_HALL_CONSTANTS;
+    let town_hall = TownHallConstants {
+        tier2_gold: i64_or(p.town_hall_tier2_gold, t.tier2_gold),
+        tier2_lumber: i64_or(p.town_hall_tier2_lumber, t.tier2_lumber),
+        price_delta_gold: i64_or(p.town_hall_price_delta_gold, t.price_delta_gold),
+        price_delta_lumber: i64_or(p.town_hall_price_delta_lumber, t.price_delta_lumber),
+        frames: u32_or(p.town_hall_frames, t.frames),
+    };
+    let f = SYNTHETIC_FACTION_MECHANICS;
+    let faction_mechanics = FactionMechanicsConstants {
+        day_frames: u32_or(p.faction_day_frames, f.day_frames),
+        night_frames: u32_or(p.faction_night_frames, f.night_frames),
+        blight_expansion_frames: u32_or(
+            p.faction_blight_expansion_frames,
+            f.blight_expansion_frames,
+        ),
+        corpse_decay_frames: u32_or(p.faction_corpse_decay_frames, f.corpse_decay_frames),
+        blight_regen_per_frame: i64_or(p.faction_blight_regen_per_frame, f.blight_regen_per_frame),
+        moon_well_restore: i64_or(p.faction_moon_well_restore, f.moon_well_restore),
+        entangle_mine_interval: u32_or(p.faction_entangle_mine_interval, f.entangle_mine_interval),
+        haunted_mine_interval: u32_or(p.faction_haunted_mine_interval, f.haunted_mine_interval),
+        stealth_detect_radius: i64_or(p.faction_stealth_detect_radius, f.stealth_detect_radius),
+    };
+    let a = SYNTHETIC_ABILITY_SYSTEM_CONSTANTS;
+    let ability_system = AbilitySystemConstants {
+        zone_frames: u32_or(p.ability_zone_frames, a.zone_frames),
+        summon_frames: u32_or(p.ability_summon_frames, a.summon_frames),
+        summon_hp: i64_or(p.ability_summon_hp, a.summon_hp),
+        aura_radius_raw: i64_or(p.ability_aura_radius_raw, a.aura_radius_raw),
+        proc_modulus: u64_or(p.ability_proc_modulus, a.proc_modulus),
+        transform_frames: u32_or(p.ability_transform_frames, a.transform_frames),
+        chain_bounces: u32_or(p.ability_chain_bounces, a.chain_bounces),
+        chain_damage: i64_or(p.ability_chain_damage, a.chain_damage),
+        point_radius_raw: i64_or(p.ability_point_radius_raw, a.point_radius_raw),
+        rng_mix_salt: u64_or(p.ability_rng_mix_salt, a.rng_mix_salt),
+    };
+    let s = SYNTHETIC_ITEM_SHOP_CONSTANTS;
+    let item_shop = ItemShopConstants {
+        bag_slots: u8_or(p.item_shop_bag_slots, s.bag_slots),
+        pickup_radius_raw: i64_or(p.item_shop_pickup_radius_raw, s.pickup_radius_raw),
+        shop_interact_radius_raw: i64_or(
+            p.item_shop_shop_interact_radius_raw,
+            s.shop_interact_radius_raw,
+        ),
+        sell_ratio_percent: i64_or(p.item_shop_sell_ratio_percent, s.sell_ratio_percent),
+        default_charges: u32_or(p.item_shop_default_charges, s.default_charges),
+        default_cooldown_frames: u32_or(
+            p.item_shop_default_cooldown_frames,
+            s.default_cooldown_frames,
+        ),
+        town_portal_cast_frames: u32_or(
+            p.item_shop_town_portal_cast_frames,
+            s.town_portal_cast_frames,
+        ),
+        town_portal_max_uses: u32_or(p.item_shop_town_portal_max_uses, s.town_portal_max_uses),
+        town_portal_charge_cost: u32_or(
+            p.item_shop_town_portal_charge_cost,
+            s.town_portal_charge_cost,
+        ),
+        default_stock_max: u32_or(p.item_shop_default_stock_max, s.default_stock_max),
+        default_replenish_interval_frames: u32_or(
+            p.item_shop_default_replenish_interval_frames,
+            s.default_replenish_interval_frames,
+        ),
+        town_hall_class: u32_or(p.item_shop_town_hall_class, s.town_hall_class),
+        shop_class: u32_or(p.item_shop_shop_class, s.shop_class),
+    };
+    (
+        revive,
+        town_hall,
+        faction_mechanics,
+        ability_system,
+        item_shop,
+    )
 }
 
 /// 把内容层 SLK `race` 列与可选角色表映射成内核四族角色 / 中立建筑类别。

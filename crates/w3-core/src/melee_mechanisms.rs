@@ -170,6 +170,149 @@ pub const SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW: i64 = 8 * SCALE;
 /// 结构占位（`[待核]`），若把它乘进真实伤害，等于用占位数值冒充真值改变
 /// 既有攻击结算；p18 的 `damage_outcomes` 结构登记仍由
 /// `synthetic_damage_ratio()` 表达。只有注入真值后，倍率才乘入实际伤害。
+// ---------------------------------------------------------------------------
+// 块二（1.0 迭代）：R3.2 / R5.4 / R5.6 / R4.5 可注入战斗机制常量
+// ---------------------------------------------------------------------------
+
+/// 普通攻击的攻击方式（R5.4 溅射 / 弹射）。
+///
+/// 由「攻击类型码」（稳定 `EntityId` 派生，与 R5.3 克制矩阵同源）查
+/// [`CombatConstants::attack_modes`] 得到；默认全 `Normal`（无副伤害），
+/// 只有注入本机导出真值后才出现 Splash / Bounce。枚举码为合成结构码、
+/// 非原版字段名 / rawcode（ADR 0001 / 0004）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AttackMode {
+    Normal,
+    Splash,
+    Bounce,
+}
+
+impl AttackMode {
+    /// 从注入的整数码还原（0=Normal / 1=Splash / 2=Bounce，越界回落 Normal）。
+    pub fn from_code(code: i64) -> Self {
+        match code {
+            1 => Self::Splash,
+            2 => Self::Bounce,
+            _ => Self::Normal,
+        }
+    }
+
+    fn code(self) -> i64 {
+        match self {
+            Self::Normal => 0,
+            Self::Splash => 1,
+            Self::Bounce => 2,
+        }
+    }
+}
+
+/// 四个已核 Melee 机制的可注入冻结常量集合（默认中性）。
+///
+/// **默认中性**：无本机导出 misc 补丁时，全部字段取「不改变既有行为」的值
+/// （采金基数 1 / 维护费阈值 `i64::MAX` 且倍率 100% / 攻击方式全 Normal /
+/// 溅射半径 0 / 弹射目标 0 / 非空中 / 防御建筑不自动索敌），故
+/// `compute_state_hash()` 逐帧取值与 P19 逐字节一致、golden hash 同值、
+/// 不 bump 三版本号。注入真值后机制真正生效，且本段经
+/// [`MeleeMechanismsConstants::hash`] 进 `defs_hash` / `content_hash`
+/// 锚定回放身份（ADR 0002 / ADR 0004）。
+///
+/// 数值一律 `[待核]`、由本机导出数据运行时注入、不入库、不冒充原版真值
+/// （ADR 0001 / 0004 / §14）。R3.5 资源共享 / R5.5 高地加成是「1.0 是否
+/// 纳入待拍板」项，MUST NOT 静默纳入本段。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CombatConstants {
+    /// R3.2：单次采集基础收益（默认 1，保持既有 `gather()` 行为）。
+    pub gather_gold_base: i64,
+    /// R3.2：低 / 高维护费人口阈值（`supply_used` 超过即进入该档）。
+    pub upkeep_low_threshold: i64,
+    pub upkeep_high_threshold: i64,
+    /// R3.2：低 / 高维护费采金倍率（百分比整数）。
+    pub upkeep_low_percent: i64,
+    pub upkeep_high_percent: i64,
+    /// R5.4：按攻击类型码查攻击方式（`ATTACK_TYPE_COUNT` 定长）。
+    pub attack_modes: [AttackMode; ATTACK_TYPE_COUNT],
+    /// R5.4：溅射作用半径（Q47.16 raw）与后续目标伤害递减比例。
+    pub splash_radius_raw: i64,
+    pub splash_falloff_percent: i64,
+    /// R5.4：弹射顺延目标数与逐级递减比例。
+    pub bounce_targets: u32,
+    pub bounce_falloff_percent: i64,
+    /// R5.6：按攻击类型码判空中单位（穿越地形障碍）。
+    pub flying_by_attack_type: [bool; ATTACK_TYPE_COUNT],
+    /// R4.5：防御建筑是否自动索敌与索敌半径（Q47.16 raw）。
+    pub defense_auto_engage: bool,
+    pub defense_acquisition_range_raw: i64,
+}
+
+impl Default for CombatConstants {
+    /// 默认中性：无导出真值时既有行为逐字节不变（见结构注释）。
+    fn default() -> Self {
+        Self {
+            gather_gold_base: 1,
+            upkeep_low_threshold: i64::MAX,
+            upkeep_high_threshold: i64::MAX,
+            upkeep_low_percent: 100,
+            upkeep_high_percent: 100,
+            attack_modes: [AttackMode::Normal; ATTACK_TYPE_COUNT],
+            splash_radius_raw: 0,
+            splash_falloff_percent: 100,
+            bounce_targets: 0,
+            bounce_falloff_percent: 100,
+            flying_by_attack_type: [false; ATTACK_TYPE_COUNT],
+            defense_auto_engage: false,
+            defense_acquisition_range_raw: 0,
+        }
+    }
+}
+
+impl CombatConstants {
+    /// R3.2 按当前人口查档返回采金倍率（高维护费优先）。
+    pub fn upkeep_percent(&self, supply_used: i64) -> i64 {
+        if supply_used >= self.upkeep_high_threshold {
+            self.upkeep_high_percent
+        } else if supply_used >= self.upkeep_low_threshold {
+            self.upkeep_low_percent
+        } else {
+            100
+        }
+    }
+
+    /// R5.4 按攻击类型码查攻击方式（越界钳到末类）。
+    pub fn attack_mode(&self, attack_code: usize) -> AttackMode {
+        let index = attack_code.min(ATTACK_TYPE_COUNT - 1);
+        self.attack_modes[index]
+    }
+
+    /// R5.6 按攻击类型码判空中单位（穿越障碍）。
+    pub fn is_flying(&self, attack_code: usize) -> bool {
+        let index = attack_code.min(ATTACK_TYPE_COUNT - 1);
+        self.flying_by_attack_type[index]
+    }
+
+    /// 显式小端编码进 `compute_defs_hash`；任一常量变化都改变内容哈希。
+    pub fn hash(&self, hasher: &mut StateHasher) {
+        hasher.write_i64(self.gather_gold_base);
+        hasher.write_i64(self.upkeep_low_threshold);
+        hasher.write_i64(self.upkeep_high_threshold);
+        hasher.write_i64(self.upkeep_low_percent);
+        hasher.write_i64(self.upkeep_high_percent);
+        hasher.write_u64(self.attack_modes.len() as u64);
+        for mode in &self.attack_modes {
+            hasher.write_i64(mode.code());
+        }
+        hasher.write_i64(self.splash_radius_raw);
+        hasher.write_i64(self.splash_falloff_percent);
+        hasher.write_u32(self.bounce_targets);
+        hasher.write_i64(self.bounce_falloff_percent);
+        hasher.write_u64(self.flying_by_attack_type.len() as u64);
+        for &flying in &self.flying_by_attack_type {
+            hasher.write_u8(u8::from(flying));
+        }
+        hasher.write_u8(u8::from(self.defense_auto_engage));
+        hasher.write_i64(self.defense_acquisition_range_raw);
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct MeleeMechanismsConstants {
     /// 「攻击类型 × 护甲类型」克制倍率表（百分比整数）。
@@ -188,6 +331,8 @@ pub struct MeleeMechanismsConstants {
     pub repurchase_ratio_percent: i64,
     /// 回购交互距离（Q47.16 raw）。
     pub repurchase_interact_radius_raw: i64,
+    /// 块二：R3.2 / R5.4 / R5.6 / R4.5 可注入战斗机制常量（默认中性）。
+    pub combat: CombatConstants,
 }
 
 impl Default for MeleeMechanismsConstants {
@@ -204,6 +349,7 @@ impl Default for MeleeMechanismsConstants {
             buyback_mana_percent: SYNTHETIC_BUYBACK_MANA_PERCENT,
             repurchase_ratio_percent: SYNTHETIC_REPURCHASE_RATIO_PERCENT,
             repurchase_interact_radius_raw: SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW,
+            combat: CombatConstants::default(),
         }
     }
 }
@@ -280,6 +426,7 @@ impl MeleeMechanismsConstants {
         hasher.write_i64(self.buyback_mana_percent);
         hasher.write_i64(self.repurchase_ratio_percent);
         hasher.write_i64(self.repurchase_interact_radius_raw);
+        self.combat.hash(hasher);
     }
 }
 

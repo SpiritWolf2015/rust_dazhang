@@ -48,18 +48,23 @@ fn heuristic(from: GridCell, to: GridCell) -> i64 {
 
 /// 同步八方向 A*。搜索状态属于每次调用；`None` 表示端点非法、
 /// 不可达或超出节点预算。路径含起终点，不做平滑或吸附。
+///
+/// R5.6 空中单位：`flying = true` 时忽略静态地形阻挡与动态占地
+/// （可穿越地形障碍），只保留世界边界与节点预算约束；
+/// `flying = false` 时与既有地面寻路逐字节一致（默认行为）。
 pub fn find_path(
     world: &StaticWorld,
     obstacles: &DynamicObstacles,
     start: GridCell,
     goal: GridCell,
     budget: usize,
+    flying: bool,
 ) -> Option<Vec<GridCell>> {
     let width = world.width();
     let height = world.height();
     let start_index = start.index(width, height)?;
     let goal_index = goal.index(width, height)?;
-    if is_blocked(world, obstacles, start) || is_blocked(world, obstacles, goal) {
+    if !flying && (is_blocked(world, obstacles, start) || is_blocked(world, obstacles, goal)) {
         return None;
     }
     let count = (width as usize).checked_mul(height as usize)?;
@@ -101,11 +106,11 @@ pub fn find_path(
                 let Some(next_index) = next.index(width, height) else {
                     continue;
                 };
-                if closed[next_index] || is_blocked(world, obstacles, next) {
+                if closed[next_index] || (!flying && is_blocked(world, obstacles, next)) {
                     continue;
                 }
                 let diagonal = dx != 0 && dy != 0;
-                if diagonal {
+                if diagonal && !flying {
                     // 对角线两侧也必须可走，避免贴角穿越。
                     let side_a = GridCell::new(cell.x, next.y);
                     let side_b = GridCell::new(next.x, cell.y);
@@ -157,6 +162,7 @@ mod tests {
             GridCell::new(0, 0),
             GridCell::new(3, 0),
             DEFAULT_NODE_BUDGET,
+            false,
         )
         .unwrap();
         assert_eq!(path.first(), Some(&GridCell::new(0, 0)));
@@ -184,6 +190,7 @@ mod tests {
             GridCell::new(0, 0),
             GridCell::new(5, 0),
             DEFAULT_NODE_BUDGET,
+            false,
         )
         .unwrap();
         assert!(path.iter().all(|cell| cell.x != 3 || cell.y == 7));
@@ -199,6 +206,7 @@ mod tests {
             GridCell::new(0, 0),
             GridCell::new(4, 0),
             DEFAULT_NODE_BUDGET,
+            false,
         )
         .unwrap();
         let mut obstacles = BTreeMap::new();
@@ -217,6 +225,7 @@ mod tests {
             GridCell::new(0, 0),
             GridCell::new(4, 0),
             DEFAULT_NODE_BUDGET,
+            false,
         )
         .unwrap();
         assert!(detour.len() > empty.len());
@@ -252,6 +261,7 @@ mod tests {
                 GridCell::new(0, 0),
                 GridCell::new(1, 1),
                 DEFAULT_NODE_BUDGET,
+                false,
             )
             .is_none()
         );
@@ -262,8 +272,57 @@ mod tests {
                 GridCell::new(0, 0),
                 GridCell::new(1, 1),
                 1,
+                false,
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn flying_path_ignores_static_and_dynamic_obstacles() {
+        // 第 3 列整列静态阻挡 + 动态占地把同一列再封一层：地面绕不过去，
+        // 空中单位沿直线穿越（R5.6）。`false` 时行为与既有地面寻路一致。
+        let mut blocked = vec![false; 8 * 8];
+        for y in 0..8 {
+            blocked[(y * 8 + 3) as usize] = true;
+        }
+        let world = StaticWorld::new(
+            8,
+            8,
+            SimFixed::ONE,
+            (SimFixed::ZERO, SimFixed::ZERO),
+            blocked,
+            Vec::new(),
+        );
+        let mut obstacles = BTreeMap::new();
+        obstacles.insert(
+            1u64,
+            GridArea {
+                x: 3,
+                y: 0,
+                w: 1,
+                h: 8,
+            },
+        );
+        let ground = find_path(
+            &world,
+            &obstacles,
+            GridCell::new(0, 0),
+            GridCell::new(5, 0),
+            DEFAULT_NODE_BUDGET,
+            false,
+        );
+        assert!(ground.is_none(), "reason=ground_unit_cannot_cross_wall");
+        let air = find_path(
+            &world,
+            &obstacles,
+            GridCell::new(0, 0),
+            GridCell::new(5, 0),
+            DEFAULT_NODE_BUDGET,
+            true,
+        )
+        .unwrap();
+        assert_eq!(air.len(), 6, "reason=flying_unit_crosses_obstacles");
+        assert!(air.iter().all(|cell| cell.y == 0));
     }
 }

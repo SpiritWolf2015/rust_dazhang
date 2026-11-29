@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ability_runtime::AbilityRosterRuntimeState;
-use crate::ability_system::{AbilitySystemDefinitions, AbilitySystemState, BuffCategory};
+use crate::ability_system::{
+    AbilitySystemConstants, AbilitySystemDefinitions, AbilitySystemState, BuffCategory,
+};
 use crate::creep::{
     CampScript, CreepConstants, DropTable, NeutralCategory, SYNTHETIC_CREEP_CONSTANTS,
 };
@@ -28,7 +30,7 @@ use crate::faction_neutral::{
     hash_faction_unit_roles, hash_neutral_building_categories, hash_neutral_building_instances,
 };
 use crate::frame::Frame;
-use crate::item_shop::ItemShopDefinitions;
+use crate::item_shop::{ItemShopConstants, ItemShopDefinitions};
 use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
 
@@ -790,6 +792,33 @@ impl FrozenDefinitions {
     /// 注入值经 `compute_defs_hash` 进 `content_hash()` / `defs_hash` 快照头部。
     pub fn with_melee_mechanisms(mut self, constants: MeleeMechanismsConstants) -> Self {
         self.melee_mechanisms = constants;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 全量机制常量注入：只替换 5 段**冻结常量部分**，保留全部清单 /
+    /// 类别集合 / 营地脚本 / 掉落表 / 角色登记。
+    ///
+    /// `with_hero_revive` / `with_town_hall_upgrade` / `with_item_shop` /
+    /// `with_ability_system` 会连带覆盖类别集合与合成清单，不适合「只把
+    /// 本机导出机制数值注入、不改清单」的场景；本方法只改各段常量，供
+    /// app 层 `freeze_definitions` 一次性注入而不破坏合成定义。未注入
+    /// 字段由调用方回落 `SYNTHETIC_*`，故缺表时 `content_hash()` 与既有
+    /// fallback 逐字节一致。改任一常量即改变 `defs_hash` / `content_hash`
+    /// 快照头部（ADR 0004），联机两端不一致按既有内容身份校验显式拒绝。
+    pub fn with_injected_constants(
+        mut self,
+        revive: ReviveConstants,
+        town_hall: TownHallConstants,
+        faction_mechanics: FactionMechanicsConstants,
+        ability_system: AbilitySystemConstants,
+        item_shop: ItemShopConstants,
+    ) -> Self {
+        self.revive = revive;
+        self.town_hall = town_hall;
+        self.faction_mechanics = faction_mechanics;
+        self.ability_system.constants = ability_system;
+        self.item_shop.constants = item_shop;
         self.hash = compute_defs_hash(&self);
         self
     }

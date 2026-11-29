@@ -1,0 +1,230 @@
+//! 全量机制常量注入回归（块一）：本机导出 misc 表 → `from_slk_tables` →
+//! `freeze_definitions` → 内核 7 段冻结常量。
+//!
+//! 全部为合成 fixture（内容层自定义列名 + 原创整数），不读任何真实导出数据、
+//! 不入库、不打印真值（ADR 0001 / 0004）。验证三件事：
+//! ① 缺表 / 缺列逐字段回落 `SYNTHETIC_*`，`content_hash` 与既有 fallback
+//!    逐字节一致、既有行为不变；② 注入值逐段覆盖常量并改变 `content_hash`；
+//! ③ `CODEBUDDY.md §5` 形态①反向验证：漏注入退化态必失败、正式态必通过，
+//!    元断言防「缺陷态必失败」退化成恒真。
+
+use w3_app::inject::freeze_definitions;
+use w3_content::{DefinitionTables, SlkTable, from_slk_tables};
+use w3_core::{
+    AttackMode, CombatConstants, FrozenDefinitions, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS,
+    SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS,
+    SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS,
+};
+
+/// 覆盖 7 段的合成注入补丁（每段至少 2 个字段）。
+const MISC_JSON: &str = r#"{
+  "records": [{
+    "revive_gold_base": 111, "revive_frames_cap": 222,
+    "town_hall_tier2_gold": 333, "town_hall_frames": 44,
+    "faction_day_frames": 555, "faction_stealth_detect_radius": 666,
+    "ability_zone_frames": 77, "ability_proc_modulus": 88, "ability_rng_mix_salt": 99,
+    "item_shop_bag_slots": 6, "item_shop_sell_ratio_percent": 42,
+    "item_shop_town_portal_cast_frames": 13,
+    "creep_acquisition_range_raw": 1234, "creep_camp_tier_0": 9,
+    "creep_day_frames": 500, "creep_ai_decision_period": 6,
+    "melee_buyback_lumber_base": 10, "melee_buyback_lumber_cap": 200
+  }]
+}"#;
+
+fn table(json: &str) -> SlkTable {
+    serde_json::from_str(json).expect("reason=synthetic_slk_table_is_valid")
+}
+
+fn freeze(misc: Option<&SlkTable>) -> FrozenDefinitions {
+    let content = from_slk_tables(&DefinitionTables {
+        misc,
+        ..DefinitionTables::default()
+    })
+    .expect("reason=from_slk_tables_ok");
+    freeze_definitions(&content).expect("reason=freeze_definitions_ok")
+}
+
+#[test]
+fn missing_misc_table_falls_back_to_synthetic_without_changing_content_hash() {
+    let fallback = freeze(None);
+    let empty = FrozenDefinitions::empty();
+    assert_eq!(
+        fallback.content_hash(),
+        empty.content_hash(),
+        "reason=missing_table_must_not_change_defs_hash"
+    );
+    assert_eq!(fallback.revive_constants(), &SYNTHETIC_REVIVE_CONSTANTS);
+    assert_eq!(
+        fallback.town_hall_constants(),
+        &SYNTHETIC_TOWN_HALL_CONSTANTS
+    );
+    assert_eq!(fallback.faction_mechanics(), &SYNTHETIC_FACTION_MECHANICS);
+    assert_eq!(
+        fallback.ability_system().constants,
+        SYNTHETIC_ABILITY_SYSTEM_CONSTANTS
+    );
+    assert_eq!(
+        fallback.item_shop().constants,
+        SYNTHETIC_ITEM_SHOP_CONSTANTS
+    );
+    assert_eq!(fallback.creep_constants(), &SYNTHETIC_CREEP_CONSTANTS);
+    assert_eq!(
+        fallback.melee_mechanisms().buyback,
+        SYNTHETIC_BUYBACK_CONSTANTS
+    );
+}
+
+#[test]
+fn all_seven_constant_segments_are_injected_and_change_content_hash() {
+    let misc = table(MISC_JSON);
+    let injected = freeze(Some(&misc));
+    let fallback_hash = freeze(None).content_hash();
+    assert_ne!(
+        injected.content_hash(),
+        fallback_hash,
+        "reason=injection_changes_defs_hash"
+    );
+
+    // 复活：注入 2 字段，未注入字段保持 SYNTHETIC。
+    assert_eq!(injected.revive_constants().gold_base, 111);
+    assert_eq!(injected.revive_constants().frames_cap, 222);
+    assert_eq!(
+        injected.revive_constants().lumber_base,
+        SYNTHETIC_REVIVE_CONSTANTS.lumber_base
+    );
+    // 主城升级。
+    assert_eq!(injected.town_hall_constants().tier2_gold, 333);
+    assert_eq!(injected.town_hall_constants().frames, 44);
+    // 族特色机制。
+    assert_eq!(injected.faction_mechanics().day_frames, 555);
+    assert_eq!(injected.faction_mechanics().stealth_detect_radius, 666);
+    // 技能系统（只替换 constants，清单保持）。
+    assert_eq!(injected.ability_system().constants.zone_frames, 77);
+    assert_eq!(injected.ability_system().constants.proc_modulus, 88);
+    assert_eq!(injected.ability_system().constants.rng_mix_salt, 99);
+    // 商店 / 道具。
+    assert_eq!(injected.item_shop().constants.bag_slots, 6);
+    assert_eq!(injected.item_shop().constants.sell_ratio_percent, 42);
+    assert_eq!(injected.item_shop().constants.town_portal_cast_frames, 13);
+    // 野怪剩余常量。
+    assert_eq!(injected.creep_constants().acquisition_range_raw, 1234);
+    assert_eq!(injected.creep_constants().camp_tiers[0], 9);
+    assert_eq!(injected.creep_constants().day_frames, 500);
+    assert_eq!(injected.creep_constants().ai_decision_period, 6);
+    // 买活木材段。
+    assert_eq!(injected.melee_mechanisms().buyback.lumber_base, 10);
+    assert_eq!(injected.melee_mechanisms().buyback.lumber_cap, 200);
+}
+
+/// 形态①不变量：正式注入态 MUST 同时满足「哈希变化 + 复活基数被覆盖」。
+fn injection_is_effective(defs: &FrozenDefinitions, fallback_hash: u64) -> bool {
+    defs.content_hash() != fallback_hash && defs.revive_constants().gold_base == 111
+}
+
+#[test]
+fn reverse_validation_omitted_patch_formal_passes_the_assertion() {
+    let injected = freeze(Some(&table(MISC_JSON)));
+    let fallback_hash = freeze(None).content_hash();
+    assert!(
+        injection_is_effective(&injected, fallback_hash),
+        "reason=formal_injection_is_effective"
+    );
+}
+
+#[test]
+fn reverse_validation_omitted_patch_degenerate_fails_the_same_assertion() {
+    let injected = freeze(Some(&table(MISC_JSON)));
+    let fallback_hash = freeze(None).content_hash();
+    // 退化态：misc 表存在但补丁列全部缺失（模拟「漏注入」）。
+    let degenerate = freeze(Some(&table(r#"{"records":[{}]}"#)));
+    assert!(
+        injection_is_effective(&injected, fallback_hash),
+        "reason=formal_still_passes"
+    );
+    assert!(
+        !injection_is_effective(&degenerate, fallback_hash),
+        "reason=degenerate_omitted_patch_must_fail"
+    );
+    assert_eq!(
+        degenerate.content_hash(),
+        fallback_hash,
+        "reason=omitted_patch_collapses_to_fallback_hash"
+    );
+    // 元断言：正式态与退化态 MUST 可分辨，防「缺陷态必失败」退化成恒真。
+    assert_ne!(
+        injected.revive_constants().gold_base,
+        degenerate.revive_constants().gold_base,
+        "reason=degenerate_must_differ_from_formal"
+    );
+}
+
+/// 块二四个机制常量的合成注入补丁（平铺一行多列，验证 `flatten` 解析
+/// 与 app 层 `freeze_mechanisms` → 内核 `CombatConstants` 全链路）。
+const COMBAT_JSON: &str = r#"{
+  "records": [{
+    "combat_gather_gold_base": 10,
+    "combat_upkeep_low_threshold": 5,
+    "combat_upkeep_high_threshold": 9,
+    "combat_upkeep_low_percent": 70,
+    "combat_upkeep_high_percent": 40,
+    "combat_splash_radius_raw": 655360,
+    "combat_splash_falloff_percent": 50,
+    "combat_bounce_targets": 2,
+    "combat_bounce_falloff_percent": 50,
+    "combat_attack_mode_0": 1,
+    "combat_attack_mode_1": 2,
+    "combat_attack_mode_2": 0,
+    "combat_attack_mode_3": 0,
+    "combat_flying_0": 0,
+    "combat_flying_1": 1,
+    "combat_flying_2": 0,
+    "combat_flying_3": 0,
+    "combat_defense_auto_engage": 1,
+    "combat_defense_acquisition_range_raw": 262144
+  }]
+}"#;
+
+#[test]
+fn combat_constants_patch_is_injected_into_frozen_definitions() {
+    let fallback = freeze(None);
+    assert_eq!(
+        fallback.melee_mechanisms().combat,
+        CombatConstants::default(),
+        "reason=missing_table_keeps_neutral_combat_defaults"
+    );
+
+    let injected = freeze(Some(&table(COMBAT_JSON)));
+    let combat = &injected.melee_mechanisms().combat;
+    assert_eq!(combat.gather_gold_base, 10);
+    assert_eq!(combat.upkeep_low_threshold, 5);
+    assert_eq!(combat.upkeep_high_threshold, 9);
+    assert_eq!(combat.upkeep_low_percent, 70);
+    assert_eq!(combat.upkeep_high_percent, 40);
+    assert_eq!(combat.splash_radius_raw, 655360);
+    assert_eq!(combat.splash_falloff_percent, 50);
+    assert_eq!(combat.bounce_targets, 2);
+    assert_eq!(combat.bounce_falloff_percent, 50);
+    assert_eq!(combat.attack_modes[0], AttackMode::Splash);
+    assert_eq!(combat.attack_modes[1], AttackMode::Bounce);
+    assert!(combat.flying_by_attack_type[1]);
+    assert!(combat.defense_auto_engage);
+    assert_eq!(combat.defense_acquisition_range_raw, 262144);
+    assert_ne!(
+        injected.content_hash(),
+        fallback.content_hash(),
+        "reason=combat_injection_changes_defs_hash"
+    );
+
+    // 元断言：中性退化态（空记录表）MUST 回落中性、与注入态可分辨。
+    let degenerate = freeze(Some(&table(r#"{"records":[{}]}"#)));
+    assert_eq!(
+        degenerate.melee_mechanisms().combat,
+        CombatConstants::default(),
+        "reason=empty_record_collapses_to_neutral"
+    );
+    assert_ne!(
+        injected.melee_mechanisms().combat,
+        degenerate.melee_mechanisms().combat,
+        "reason=degenerate_must_differ_from_formal"
+    );
+}

@@ -3664,6 +3664,18 @@ impl RtsMatch {
                 .entry(consumer)
                 .or_insert(0);
             *counter = counter.saturating_add(1);
+            // R1.5：食尸此前只累计次数 / 登记事件、未落权威生命值；注入
+            // 开启后按可注入量给 consumer 恢复既有 `UnitState.hp` 并封顶
+            // `max_hp`（默认 0 中性、既有行为逐字节不变）。
+            let heal = self.defs.melee_mechanisms().combat.corpse_consume_hp;
+            if heal > 0 {
+                if let Some(unit) = self.units.get_mut(&consumer) {
+                    if unit.alive {
+                        let cap = unit.max_hp;
+                        unit.hp = unit.hp.saturating_add(heal).min(cap);
+                    }
+                }
+            }
             self.push_event(frame, consumer, EventKind::CorpseConsumed);
         } else {
             self.push_event(frame, consumer, EventKind::FactionMechanicRejected);
@@ -3708,6 +3720,30 @@ impl RtsMatch {
         let fallback = self.defs.faction_mechanics().moon_well_restore;
         let amount = if restore == 0 { fallback } else { restore };
         self.faction_mechanics.moon_wells.insert(well, amount);
+        // R3.4 / R10.3：月亮井此前只登记恢复量 / 发事件、未落权威生命值；
+        // 开关开启后按井 owner 给存活友方单位恢复既有 `UnitState.hp`
+        // 并封顶 `max_hp`（默认关闭、既有行为逐字节不变）。使用命令面 /
+        // 存量消耗未承接，属绑定触发一次的结构接线。
+        let auto_restore = self.defs.melee_mechanisms().combat.moon_well_auto_restore;
+        let owner = self
+            .units
+            .get(&well)
+            .map(|unit| unit.owner)
+            .unwrap_or(NEUTRAL_OWNER);
+        if auto_restore && amount > 0 && owner != NEUTRAL_OWNER {
+            let allies: Vec<EntityId> = self
+                .units
+                .iter()
+                .filter(|(_, unit)| unit.alive && unit.owner == owner)
+                .map(|(&id, _)| id)
+                .collect();
+            for id in allies {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    let cap = unit.max_hp;
+                    unit.hp = unit.hp.saturating_add(amount).min(cap);
+                }
+            }
+        }
         self.push_event(frame, well, EventKind::MoonWellBound);
     }
 

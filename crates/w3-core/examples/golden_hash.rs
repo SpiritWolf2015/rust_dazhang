@@ -381,6 +381,32 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块十基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R1.5 食尸回血量与 R3.4 / R10.3 月亮井恢复开关两个可注入字段，经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()`
+//! → `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! `faction_consume_corpse` 成功消费尸体时按注入给 consumer 写既有
+//! `UnitState.hp`（封顶 `max_hp`），`faction_bind_moon_well` 开关开启后
+//! 按既有 `moon_wells` 登记量给井 owner 的存活友方单位恢复 HP；默认
+//! 全 0 / false 中性、既有「只计数 / 只登记」行为逐字节不变。两者都
+//! 不新增 `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照形状，
+//! `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 12
+//! （ADR 0002 §6）。与 2026-11-29 阶段 1–3 / 块二 / 块三 / 块四 / 块五 /
+//! 块六 / 块七 / 块八 / 块九同一先例。上文块九的旧值
+//! `final_hash=0xef4b33b68ad3eebe`、整份文本旧 sha256 为
+//! `f649fcf890a27cd7a3f920c7e3b7783e19fe1c82514bf44e3233655522961982`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x28e979ff74ee9939`；
+//! - 整份输出文本 sha256
+//!   `bac64b1d3ca2541eba3c3a7d85d379fb76a2f12a66808cea00ad71f5f06069cd`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

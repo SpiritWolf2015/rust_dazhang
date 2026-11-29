@@ -203,7 +203,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_victory_requires_buildings": 1,
     "combat_stealth_blocks_attacks": 1,
     "combat_mine_gold_per_settle": 9,
-    "combat_regen_hp_per_tick": 5
+    "combat_regen_hp_per_tick": 5,
+    "combat_corpse_consume_hp": 12,
+    "combat_moon_well_auto_restore": 1
   }]
 }"#;
 
@@ -262,6 +264,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块九：R1.5 金矿结算产金 / R10.3 回血实际恢复生命补丁。
     assert_eq!(combat.mine_gold_per_settle, 9);
     assert_eq!(combat.regen_hp_per_tick, 5);
+    // 块十：R1.5 食尸回血 / R3.4 月亮井恢复补丁。
+    assert_eq!(combat.corpse_consume_hp, 12);
+    assert!(combat.moon_well_auto_restore);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

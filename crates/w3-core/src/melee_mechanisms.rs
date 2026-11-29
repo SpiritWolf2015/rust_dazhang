@@ -303,6 +303,15 @@ pub struct CombatConstants {
     /// `RegenRecord.accumulated` 只登记行为逐字节不变）；恢复落在既有
     /// 权威字段 `UnitState.hp`，封顶 `max_hp`。
     pub regen_hp_per_tick: i64,
+    /// R1.5：食尸成功消费尸体时给 consumer 恢复的生命值（默认 0，中性、
+    /// 既有只累计 `corpse_consumptions` 行为逐字节不变）；恢复落在既有
+    /// 权威字段 `UnitState.hp`，封顶 `max_hp`。
+    pub corpse_consume_hp: i64,
+    /// R3.4 / R10.3：月亮井绑定时是否按既有 `moon_wells` 登记量给井
+    /// owner 的存活友方单位恢复生命（默认关闭、既有只登记行为逐字节
+    /// 不变）；恢复落在既有 `UnitState.hp`，封顶 `max_hp`。使用命令面 /
+    /// 存量消耗未承接，属绑定触发一次的结构接线。
+    pub moon_well_auto_restore: bool,
 }
 
 impl Default for CombatConstants {
@@ -345,6 +354,8 @@ impl Default for CombatConstants {
             stealth_blocks_attacks: false,
             mine_gold_per_settle: 0,
             regen_hp_per_tick: 0,
+            corpse_consume_hp: 0,
+            moon_well_auto_restore: false,
         }
     }
 }
@@ -470,6 +481,8 @@ impl CombatConstants {
         hasher.write_u8(u8::from(self.stealth_blocks_attacks));
         hasher.write_i64(self.mine_gold_per_settle);
         hasher.write_i64(self.regen_hp_per_tick);
+        hasher.write_i64(self.corpse_consume_hp);
+        hasher.write_u8(u8::from(self.moon_well_auto_restore));
     }
 }
 

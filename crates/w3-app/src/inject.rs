@@ -391,6 +391,8 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
         stealth_blocks_attacks: bool_or(p.combat_stealth_blocks_attacks, false),
         mine_gold_per_settle: i64_or(p.combat_mine_gold_per_settle, neutral.mine_gold_per_settle),
         regen_hp_per_tick: i64_or(p.combat_regen_hp_per_tick, neutral.regen_hp_per_tick),
+        corpse_consume_hp: i64_or(p.combat_corpse_consume_hp, neutral.corpse_consume_hp),
+        moon_well_auto_restore: bool_or(p.combat_moon_well_auto_restore, false),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

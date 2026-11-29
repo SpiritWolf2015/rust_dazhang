@@ -1802,12 +1802,27 @@ impl RtsMatch {
             let armor_code = (target.value() % ARMOR_TYPE_COUNT as u64) as usize;
             let damage_outcome =
                 scale_damage_by_ratio(damage, synthetic_damage_ratio(attack_code, armor_code));
-            let settled_damage = scale_damage_by_ratio(
+            let matrix_damage = scale_damage_by_ratio(
                 damage,
                 self.defs
                     .melee_mechanisms()
                     .damage_ratio(attack_code, armor_code),
             );
+            // R6.4：英雄敏捷派生护甲 → 减伤（纯函数、不落权威状态）。
+            // 只有英雄目标按等级派生；非英雄 / 默认中性恒 ratio=100，
+            // 既有伤害结算逐字节不变（ADR 0002）。
+            let armor_ratio = self
+                .units
+                .get(&target)
+                .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
+                .map(|level| {
+                    self.defs
+                        .melee_mechanisms()
+                        .combat
+                        .armor_damage_ratio(level)
+                })
+                .unwrap_or(100);
+            let settled_damage = scale_damage_by_ratio(matrix_damage, armor_ratio);
             self.melee_mechanisms
                 .damage_outcomes
                 .insert((attacker, target), damage_outcome);
@@ -2407,10 +2422,13 @@ impl RtsMatch {
     fn apply_hero_level_up(&mut self, hero: EntityId) {
         let (hp_gain, damage_gain, mana_gain) = {
             let combat = &self.defs.melee_mechanisms().combat;
+            // R6.4：三属性按等级纯派生，单级成长换算到既有生命 / 法力
+            // 字段（护甲不落权威状态、在结算时派生）；默认全 0 中性。
+            let (attr_hp, attr_mana) = combat.attribute_growth_per_level();
             (
-                combat.hero_hp_per_level,
+                combat.hero_hp_per_level.saturating_add(attr_hp),
                 combat.hero_damage_per_level,
-                combat.hero_mana_per_level,
+                combat.hero_mana_per_level.saturating_add(attr_mana),
             )
         };
         if let Some(unit) = self.units.get_mut(&hero) {

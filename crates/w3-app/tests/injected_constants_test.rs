@@ -185,7 +185,14 @@ const COMBAT_JSON: &str = r#"{
     "combat_hero_level_cap": 10,
     "combat_hero_hp_per_level": 12,
     "combat_hero_damage_per_level": 4,
-    "combat_hero_mana_per_level": 6
+    "combat_hero_mana_per_level": 6,
+    "combat_hero_str_per_level": 2,
+    "combat_hero_agi_per_level": 3,
+    "combat_hero_int_per_level": 4,
+    "combat_hp_per_str": 5,
+    "combat_mana_per_int": 6,
+    "combat_armor_per_agi": 7,
+    "combat_armor_reduction_percent_per_point": 8
   }]
 }"#;
 
@@ -220,6 +227,14 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert_eq!(combat.hero_hp_per_level, 12);
     assert_eq!(combat.hero_damage_per_level, 4);
     assert_eq!(combat.hero_mana_per_level, 6);
+    // 块四：R6.4 三属性派生 / 护甲减伤补丁。
+    assert_eq!(combat.hero_str_per_level, 2);
+    assert_eq!(combat.hero_agi_per_level, 3);
+    assert_eq!(combat.hero_int_per_level, 4);
+    assert_eq!(combat.hp_per_str, 5);
+    assert_eq!(combat.mana_per_int, 6);
+    assert_eq!(combat.armor_per_agi, 7);
+    assert_eq!(combat.armor_reduction_percent_per_point, 8);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

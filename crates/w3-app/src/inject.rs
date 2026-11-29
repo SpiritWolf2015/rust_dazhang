@@ -367,6 +367,16 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             neutral.hero_damage_per_level,
         ),
         hero_mana_per_level: i64_or(p.combat_hero_mana_per_level, neutral.hero_mana_per_level),
+        hero_str_per_level: i64_or(p.combat_hero_str_per_level, neutral.hero_str_per_level),
+        hero_agi_per_level: i64_or(p.combat_hero_agi_per_level, neutral.hero_agi_per_level),
+        hero_int_per_level: i64_or(p.combat_hero_int_per_level, neutral.hero_int_per_level),
+        hp_per_str: i64_or(p.combat_hp_per_str, neutral.hp_per_str),
+        mana_per_int: i64_or(p.combat_mana_per_int, neutral.mana_per_int),
+        armor_per_agi: i64_or(p.combat_armor_per_agi, neutral.armor_per_agi),
+        armor_reduction_percent_per_point: i64_or(
+            p.combat_armor_reduction_percent_per_point,
+            neutral.armor_reduction_percent_per_point,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

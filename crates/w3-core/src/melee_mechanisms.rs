@@ -252,6 +252,18 @@ pub struct CombatConstants {
     pub hero_hp_per_level: i64,
     pub hero_damage_per_level: i64,
     pub hero_mana_per_level: i64,
+    /// R6.4 三属性：力量 / 敏捷 / 智力按英雄等级**纯派生**（每级成长），
+    /// MUST NOT 新增权威状态字段——属性是 `HeroState.level` 的确定性函数，
+    /// 输入 level 已进哈希 / 快照（ADR 0002）。默认全 0 即中性。
+    pub hero_str_per_level: i64,
+    pub hero_agi_per_level: i64,
+    pub hero_int_per_level: i64,
+    /// R6.4：每点属性换算系数（力量→生命上限、智力→法力上限、
+    /// 敏捷→护甲值）；护甲值再按每点减伤百分比参与攻击结算。
+    pub hp_per_str: i64,
+    pub mana_per_int: i64,
+    pub armor_per_agi: i64,
+    pub armor_reduction_percent_per_point: i64,
 }
 
 impl Default for CombatConstants {
@@ -276,6 +288,13 @@ impl Default for CombatConstants {
             hero_hp_per_level: 0,
             hero_damage_per_level: 0,
             hero_mana_per_level: 0,
+            hero_str_per_level: 0,
+            hero_agi_per_level: 0,
+            hero_int_per_level: 0,
+            hp_per_str: 0,
+            mana_per_int: 0,
+            armor_per_agi: 0,
+            armor_reduction_percent_per_point: 0,
         }
     }
 }
@@ -304,6 +323,44 @@ impl CombatConstants {
         self.flying_by_attack_type[index]
     }
 
+    /// R6.4：按英雄等级纯派生三属性 `(力量, 敏捷, 智力)`。
+    /// 每级一份成长、等级钳到 64 防极端注入；默认成长 0 即恒 (0,0,0)。
+    /// 属性 MUST NOT 单独进权威状态——`HeroState.level` 已是哈希 / 快照
+    /// 的唯一输入（ADR 0002 §6）。
+    pub fn hero_attributes(&self, level: u32) -> (i64, i64, i64) {
+        let steps = i64::from(level.min(64));
+        (
+            steps.saturating_mul(self.hero_str_per_level),
+            steps.saturating_mul(self.hero_agi_per_level),
+            steps.saturating_mul(self.hero_int_per_level),
+        )
+    }
+
+    /// R6.4：敏捷派生护甲值 → 伤害倍率（100 - 减伤百分比）。
+    /// 减伤封顶 80% 防止免伤；默认全 0 恒返回 100（中性、行为不变）。
+    pub fn armor_damage_ratio(&self, level: u32) -> i64 {
+        let (_, agility, _) = self.hero_attributes(level);
+        let armor = agility.saturating_mul(self.armor_per_agi).max(0);
+        let reduction = armor
+            .saturating_mul(self.armor_reduction_percent_per_point.max(0))
+            .min(80);
+        100 - reduction
+    }
+
+    /// R6.4：单级属性成长换算到既有权威字段的生命 / 法力增量。
+    /// 与 [`Self::hero_attributes`] 同源（每级一份成长），护甲不落权威状态、
+    /// 由等级在结算时派生；默认全 0 恒返回 (0, 0)。
+    pub fn attribute_growth_per_level(&self) -> (i64, i64) {
+        (
+            self.hero_str_per_level
+                .saturating_mul(self.hp_per_str)
+                .max(0),
+            self.hero_int_per_level
+                .saturating_mul(self.mana_per_int)
+                .max(0),
+        )
+    }
+
     /// 显式小端编码进 `compute_defs_hash`；任一常量变化都改变内容哈希。
     pub fn hash(&self, hasher: &mut StateHasher) {
         hasher.write_i64(self.gather_gold_base);
@@ -330,6 +387,13 @@ impl CombatConstants {
         hasher.write_i64(self.hero_hp_per_level);
         hasher.write_i64(self.hero_damage_per_level);
         hasher.write_i64(self.hero_mana_per_level);
+        hasher.write_i64(self.hero_str_per_level);
+        hasher.write_i64(self.hero_agi_per_level);
+        hasher.write_i64(self.hero_int_per_level);
+        hasher.write_i64(self.hp_per_str);
+        hasher.write_i64(self.mana_per_int);
+        hasher.write_i64(self.armor_per_agi);
+        hasher.write_i64(self.armor_reduction_percent_per_point);
     }
 }
 

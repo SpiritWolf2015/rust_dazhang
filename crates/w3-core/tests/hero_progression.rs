@@ -13,8 +13,8 @@
 mod creep_common;
 
 use w3_core::{
-    CombatConstants, EntityId, Frame, GameplayCommand, GameplayCommandKind, MatchConfig,
-    MeleeMechanismsConstants, RtsMatch, StaticWorld,
+    CombatConstants, Command, CommandKind, EntityId, Frame, GameplayCommand, GameplayCommandKind,
+    MatchConfig, MeleeMechanismsConstants, RtsMatch, SimFixed, StaticWorld,
 };
 
 const HERO: u64 = 1;
@@ -230,4 +230,246 @@ fn progression_injection_changes_content_hash() {
         formal_content, neutral_content,
         "reason=hero_constants_enter_defs_hash"
     );
+}
+
+// ---------------------------------------------------------------------------
+// 块四：R6.4 三属性派生 / 护甲减伤
+// ---------------------------------------------------------------------------
+
+/// 英雄（id1）作为受击目标、普通单位（id2）作为攻击者的干净对局；
+/// 经 `with_hero` 真实快照 / 恢复路径把 id1 标记为 1 级英雄。
+fn duel_match(combat: CombatConstants) -> (RtsMatch, u64) {
+    let mut constants = MeleeMechanismsConstants::default();
+    constants.combat = combat;
+    let frozen = creep_common::defs().with_melee_mechanisms(constants);
+    let content = frozen.content_hash();
+    let config = MatchConfig {
+        seed: creep_common::SEED,
+        logic_fps: 30,
+        content_hash: content,
+    };
+    let mut sim = RtsMatch::create_with_definitions(config, StaticWorld::default(), frozen);
+    sim.submit_command(Command::new(
+        Frame::new(0),
+        1,
+        1,
+        CommandKind::Spawn {
+            x: SimFixed::from_raw(0),
+            y: SimFixed::from_raw(0),
+            hp: 200,
+            speed: SimFixed::from_int(3).unwrap(),
+            attack_damage: 40,
+            attack_range: SimFixed::from_int(100).unwrap(),
+        },
+    ))
+    .expect("reason=valid_hero_spawn");
+    sim.submit_command(Command::new(
+        Frame::new(0),
+        2,
+        1,
+        CommandKind::Spawn {
+            x: SimFixed::from_raw(creep_common::SCALE),
+            y: SimFixed::from_raw(0),
+            hp: 200,
+            speed: SimFixed::from_int(3).unwrap(),
+            attack_damage: 40,
+            attack_range: SimFixed::from_int(100).unwrap(),
+        },
+    ))
+    .expect("reason=valid_attacker_spawn");
+    sim.step();
+    let sim = creep_common::with_hero(sim, content);
+    (sim, content)
+}
+
+fn hero_hp(sim: &RtsMatch) -> i64 {
+    sim.read_view()
+        .entities
+        .iter()
+        .find(|entity| entity.id == HERO)
+        .expect("reason=hero_entity_exists")
+        .hp
+}
+
+fn hero_mana(sim: &RtsMatch) -> i64 {
+    sim.capture_snapshot()
+        .positions
+        .iter()
+        .find(|record| record.entity == HERO)
+        .expect("reason=hero_entity_exists")
+        .gameplay
+        .mana
+}
+
+/// 一次确定性攻击后的英雄最终生命值。
+fn run_duel(combat: CombatConstants) -> i64 {
+    let (mut sim, _) = duel_match(combat);
+    sim.submit_command(Command::new(
+        Frame::new(1),
+        2,
+        1,
+        CommandKind::Attack {
+            attacker: EntityId::new(2).unwrap(),
+            target: EntityId::new(HERO).unwrap(),
+        },
+    ))
+    .expect("reason=valid_attack");
+    sim.step();
+    hero_hp(&sim)
+}
+
+fn armor_combat() -> CombatConstants {
+    CombatConstants {
+        hero_agi_per_level: 2,
+        armor_per_agi: 3,
+        armor_reduction_percent_per_point: 5,
+        ..CombatConstants::default()
+    }
+}
+
+#[test]
+fn armor_reduction_lowers_damage_against_hero() {
+    // 1 级敏捷 = 1×2 = 2 → 护甲 = 2×3 = 6 → 减伤 = 6×5 = 30% → 伤害 ×70%。
+    // 40 点基础伤害 → 28；中性态无减伤 → 40。
+    assert_eq!(
+        run_duel(armor_combat()),
+        172,
+        "reason=agility_derived_armor_reduces_incoming_damage"
+    );
+    assert_eq!(
+        run_duel(CombatConstants::default()),
+        160,
+        "reason=neutral_takes_full_damage"
+    );
+}
+
+#[test]
+fn armor_reduction_is_capped_at_eighty_percent() {
+    let combat = CombatConstants {
+        hero_agi_per_level: 100,
+        armor_per_agi: 100,
+        armor_reduction_percent_per_point: 100,
+        ..CombatConstants::default()
+    };
+    // 极端注入 MUST 封顶 80%（40 × 20% = 8），不出现免伤 / 负伤害。
+    assert_eq!(run_duel(combat), 192, "reason=armor_reduction_is_capped");
+}
+
+#[test]
+fn armor_reduction_does_not_apply_to_non_hero_targets() {
+    // 反向让英雄打非英雄目标：护甲派生只作用于英雄目标，不受影响。
+    let (mut sim, _) = duel_match(armor_combat());
+    sim.submit_command(Command::new(
+        Frame::new(1),
+        1,
+        1,
+        CommandKind::Attack {
+            attacker: EntityId::new(HERO).unwrap(),
+            target: EntityId::new(2).unwrap(),
+        },
+    ))
+    .unwrap();
+    sim.step();
+    let attacker_hp = sim
+        .read_view()
+        .entities
+        .iter()
+        .find(|entity| entity.id == 2)
+        .unwrap()
+        .hp;
+    assert_eq!(attacker_hp, 160, "reason=non_hero_target_takes_full_damage");
+}
+
+fn attribute_combat() -> CombatConstants {
+    CombatConstants {
+        hero_auto_level: true,
+        hero_level_cap: 10,
+        hero_str_per_level: 2,
+        hero_int_per_level: 3,
+        hp_per_str: 5,
+        mana_per_int: 4,
+        ..CombatConstants::default()
+    }
+}
+
+#[test]
+fn attribute_growth_adds_hp_and_mana_on_level_up() {
+    let (mut sim, _) = match_with(attribute_combat());
+    let before_hp = hero(&sim).1;
+    let before_mana = hero_mana(&sim);
+    creep_common::kill_both_and_settle(&mut sim, 1);
+    let levels = hero(&sim).0 - 1;
+    assert!(levels > 0, "reason=hero_actually_leveled");
+    // 每级力量 2 × hp_per_str 5 = 10、智力 3 × mana_per_int 4 = 12。
+    assert_eq!(
+        hero(&sim).1 - before_hp,
+        i64::from(levels) * 10,
+        "reason=strength_grows_max_hp_per_level"
+    );
+    assert_eq!(
+        hero_mana(&sim) - before_mana,
+        i64::from(levels) * 12,
+        "reason=intelligence_grows_mana_per_level"
+    );
+}
+
+/// 形态①不变量：注入护甲 MUST 让英雄比中性态少掉血。
+fn armor_is_effective(injected_hp: i64, neutral_hp: i64) -> bool {
+    injected_hp > neutral_hp
+}
+
+#[test]
+fn reverse_validation_armor_formal_passes_the_assertion() {
+    assert!(
+        armor_is_effective(
+            run_duel(armor_combat()),
+            run_duel(CombatConstants::default())
+        ),
+        "reason=formal_armor_is_effective"
+    );
+}
+
+#[test]
+fn reverse_validation_armor_neutral_degenerate_fails_the_same_assertion() {
+    let neutral_hp = run_duel(CombatConstants::default());
+    let degenerate_hp = run_duel(CombatConstants::default());
+    let formal_hp = run_duel(armor_combat());
+    assert!(
+        armor_is_effective(formal_hp, neutral_hp),
+        "reason=formal_still_passes"
+    );
+    assert!(
+        !armor_is_effective(degenerate_hp, neutral_hp),
+        "reason=neutral_degenerate_must_fail"
+    );
+    // 元断言：正式态与退化态 MUST 可分辨，防「缺陷态必失败」退化成恒真。
+    assert_ne!(
+        formal_hp, degenerate_hp,
+        "reason=degenerate_must_differ_from_formal"
+    );
+}
+
+#[test]
+fn armor_reduction_is_deterministic_across_two_instances() {
+    let mut a = duel_match(armor_combat()).0;
+    let mut b = duel_match(armor_combat()).0;
+    for sim in [&mut a, &mut b] {
+        sim.submit_command(Command::new(
+            Frame::new(1),
+            2,
+            1,
+            CommandKind::Attack {
+                attacker: EntityId::new(2).unwrap(),
+                target: EntityId::new(HERO).unwrap(),
+            },
+        ))
+        .unwrap();
+    }
+    for _ in 0..6 {
+        a.step();
+        b.step();
+        assert_eq!(a.compute_state_hash(), b.compute_state_hash());
+        assert_eq!(a.first_difference(&b), None);
+    }
+    assert_eq!(hero_hp(&a), hero_hp(&b));
 }

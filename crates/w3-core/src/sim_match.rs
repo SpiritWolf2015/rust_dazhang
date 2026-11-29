@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
     AbilityCategory, AbilityRngDraw, AbilitySystemState, AbilityTargetKind, AuraBeneficiarySet,
     BehaviorKind, BuffCategory, ChainState, PassiveProcState, PendingAbilityCast, PointTargetState,
@@ -368,13 +369,13 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 10）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 11）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
     /// 字段私有，仅本结构可写；全部落 `BTreeMap` / `BTreeSet`
     /// 确定性有序容器、按稳定 `EntityId` 顺序遍历；四处同步进 FNV-1a
-    /// 状态哈希、由 `SNAPSHOT_VERSION`（10）定义的 `Snapshot` 顶层字段、
+    /// 状态哈希、由 `SNAPSHOT_VERSION`（11）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8）。
     /// 迷雾 / 视野可见性 MUST 表现层只读派生，MUST NOT 进本字段 /
     /// 哈希 / 快照 / `first_difference()`（R10.5 / §0.3 T3 / Q2'）。
@@ -383,7 +384,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 10）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 11）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。机制常量属冻结占位层、MUST NOT 编入
     /// `compute_defs_hash()`，不改 `content_hash()`（沿用 p17 体例）。
@@ -664,6 +665,14 @@ impl RtsMatch {
     /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）。
     pub fn ability_system_state(&self) -> AbilitySystemState {
         self.gameplay.abilities.clone()
+    }
+
+    /// P13 顺延项全量技能系统权威运行态的只读 owned 拷贝（只读投影）。
+    /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）；
+    /// 七字段与 `compute_state_hash` / `Snapshot.ability_roster` /
+    /// `first_difference()` / `restore_snapshot` 四处同步一致。
+    pub fn ability_roster_state(&self) -> AbilityRosterRuntimeState {
+        self.gameplay.ability_roster.clone()
     }
 
     /// P18 全量 Melee 机制顶层权威运行态的只读 owned 拷贝（只读投影）。
@@ -4639,7 +4648,8 @@ impl RtsMatch {
         }
         // P5：冻结定义的内容哈希与全部玩法运行态进入权威状态哈希。
         // P11：技能系统全部权威运行态经 WorldGameplayState::hash 进入；
-        // 定义层技能常量只在此处通过既有 defs.content_hash() 身份出现。
+        // P13：顺延项全量技能系统七字段也由 WorldGameplayState::hash
+        // 接入同一条 FNV-1a 链，定义层技能常量仍只以内容哈希身份出现。
         hasher.write_u64(self.defs.content_hash());
         self.gameplay.hash(&mut hasher);
         // P8.5a：英雄复活三组权威状态（死亡登记 / 队列 / 费用）必须进入哈希。
@@ -4719,6 +4729,7 @@ impl RtsMatch {
         }
         // P11：技能系统字段由 WorldGameplayState::first_difference 按同一
         // 稳定顺序返回，漏接任一新权威字段 MUST 在反向验证中验红。
+        // P13：顺延项全量技能系统七字段也经同一稳定顺序返回首个差异字段。
         if let Some(field) = self.gameplay.first_difference(&other.gameplay) {
             return Some(field);
         }
@@ -4851,7 +4862,7 @@ impl RtsMatch {
             // 恢复后从 N+1 继续不残留、不重复购买或刷新（ADR 0002 §6-8 / R11.5）。
             item_shop: self.item_shop.clone(),
             // P9 / Q2 / Q4：帧 N 提交后的完整状态 MUST 含族特色机制顶层
-            // 权威状态（由 SNAPSHOT_VERSION = 10 定义的 Snapshot 顶层字段），
+            // 权威状态（由 SNAPSHOT_VERSION = 11 定义的 Snapshot 顶层字段），
             // 恢复后从 N+1 继续不残留、不重复结算（ADR 0002 §6-8）。
             // fog 可见性 MUST NOT 进入快照（R10.5 / §0.3 T3）。
             faction_mechanics: self.faction_mechanics.clone(),
@@ -4859,6 +4870,9 @@ impl RtsMatch {
             // 运行态（六字段全落 BTreeMap 稳定序），恢复后从 N+1 继续
             // 不残留、不重复结算（ADR 0002 §6-8 / D1 / D5 / R12.4）。
             melee_mechanisms: self.melee_mechanisms.clone(),
+            // P13：顶层字段与 Snapshot.gameplay.ability_roster 镜像一致，
+            // 恢复时两处不一致 MUST 明确拒绝，避免半初始化权威状态。
+            ability_roster: self.gameplay.ability_roster.clone(),
         }
     }
 
@@ -4890,6 +4904,11 @@ impl RtsMatch {
         }
         if snapshot.world_identity != world.identity() {
             return Err(SnapshotError::WorldMismatch);
+        }
+        // P13：顶层字段与 Snapshot.gameplay 镜像 MUST 一致；任一侧漏写或
+        // 被抹去都按明确错误拒绝，不静默恢复半初始化技能权威运行态。
+        if snapshot.ability_roster != snapshot.gameplay.ability_roster {
+            return Err(SnapshotError::AbilityRosterMismatch);
         }
 
         let config = MatchConfig {
@@ -4994,6 +5013,11 @@ impl RtsMatch {
             );
         }
 
+        // P13：以 Snapshot 顶层字段为权威副本回填 WorldGameplayState 镜像，
+        // 恢复后 compute_state_hash / first_difference / 后续逐帧推进一致。
+        let mut gameplay = snapshot.gameplay.clone();
+        gameplay.ability_roster = snapshot.ability_roster.clone();
+
         Ok(Self {
             config,
             clock: FrameClock::at(Frame::new(snapshot.tick), snapshot.logic_fps),
@@ -5007,14 +5031,14 @@ impl RtsMatch {
             events: Vec::new(),
             next_event_seq: snapshot.next_event_seq,
             defs: snapshot.defs.clone(),
-            // P11：从 v10 快照恢复技能权威运行态；五重头部校验通过后，
-            // 克隆完整 `WorldGameplayState` 即可逐帧哈希与销毁前一致。
-            gameplay: snapshot.gameplay.clone(),
+            // P11 / P13：头部校验通过后恢复完整 `WorldGameplayState`，
+            // 技能权威运行态与新增七字段逐帧哈希与销毁前一致。
+            gameplay,
             revive: snapshot.revive.clone(),
             town_hall: snapshot.town_hall.clone(),
             creep_camps: snapshot.creep_camps.clone(),
             item_shop: snapshot.item_shop.clone(),
-            // P9 / Q2 / Q4：从 v10 快照恢复族特色机制顶层权威状态，
+            // P9 / Q2 / Q4：从 v11 快照恢复族特色机制顶层权威状态，
             // 逐帧哈希与销毁前一致（ADR 0002 §6-8 / Q3）。
             faction_mechanics: snapshot.faction_mechanics.clone(),
             // P18：从快照恢复全量 Melee 机制顶层权威运行态，四处同步，
@@ -5356,12 +5380,12 @@ mod tests {
     }
 
     /// 确定性零冲击：同一对局序列的两个同构实例逐帧哈希 / 快照 / 只读视图一致，
-    /// 快照版本为 10（P18 新增全量 Melee 机制顶层权威状态；族特色机制由 P9 引入），
-    /// 只读视图消费与快照往返均不改变权威状态。
+    /// 快照版本为 11（P13 批次 3 bump；P18 / P9 机制保持），只读视图消费与
+    /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 10, "snapshot version must be 10");
-        assert_eq!(SIM_VERSION, 10, "sim version must be 10");
+        assert_eq!(SNAPSHOT_VERSION, 11, "snapshot version must be 11");
+        assert_eq!(SIM_VERSION, 11, "sim version must be 11");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {
@@ -5435,11 +5459,11 @@ mod tests {
         let snapshot = a.capture_snapshot();
         assert_eq!(
             snapshot.version, SNAPSHOT_VERSION,
-            "snapshot version must stay 10"
+            "snapshot version must stay 11"
         );
         assert_eq!(
             snapshot.sim_version, SIM_VERSION,
-            "sim version must stay 10"
+            "sim version must stay 11"
         );
         assert_eq!(
             snapshot.defs_hash,

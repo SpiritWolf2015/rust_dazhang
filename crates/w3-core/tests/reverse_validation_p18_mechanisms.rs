@@ -470,7 +470,7 @@ fn reverse_validation_missing_hash_field_degenerate_fails_the_same_assertion() {
 // ---------------------------------------------------------------------------
 
 /// 版本闸门不变量：`gate_enabled = true` 为正式实现（明确拒绝 v9）；
-/// `gate_enabled = false` 为退化实现（静默把 v9 头部改写为当前 v10 后恢复）。
+/// `gate_enabled = false` 为退化实现（静默把 v9 头部改写为当前 v11 后恢复）。
 /// 两者 MUST 经同一个断言辅助函数，退化态同一断言必失败。
 fn version_gate_rejects_v9(sim: &w3_core::RtsMatch, content: u64, gate_enabled: bool) -> bool {
     let mut old = sim.capture_snapshot();
@@ -492,10 +492,10 @@ fn version_gate_rejects_v9(sim: &w3_core::RtsMatch, content: u64, gate_enabled: 
         w3_core::RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 9,
-            expected: 10
+            expected: 11
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 10 && SIM_VERSION == 10
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 11 && SIM_VERSION == 11
 }
 
 #[test]

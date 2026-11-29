@@ -65,7 +65,23 @@
 //! `content_hash()`。同步 `SNAPSHOT_VERSION` 与 `SIM_VERSION` 到 10，
 //! 旧 v9 及更早快照 / 回放按 `UnsupportedVersion` /
 //! `SimVersionMismatch` 明确拒绝、不提供跨版本迁移（ADR 0002 §7 / D3）。
+//!
+//! P13 apply 批次 2 曾保持 `SNAPSHOT_VERSION` / `SIM_VERSION` 仍为 10，
+//! 追加顶层权威运行态 `ability_roster`，并要求其与
+//! `Snapshot.gameplay.ability_roster` 镜像一致；恢复时镜像不一致按
+//! `SnapshotError::AbilityRosterMismatch` 明确拒绝。字段经
+//! `WorldGameplayState::hash` / `first_difference` 与四处同步进入状态哈希、
+//! 快照、差异诊断和恢复（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+//!
+//! v11 由 P13 apply 批次 3 引入：把 `SNAPSHOT_VERSION` / `SIM_VERSION`
+//! bump 10→11，按 v11 新实现重取 golden hash，不沿用 v10 基线；旧 v10
+//! 及更早快照 / 回放按 `UnsupportedVersion` / `SimVersionMismatch` 明确
+//! 拒绝，不提供跨版本迁移、不静默降级（ADR 0002 §7）。本批只改版本标签
+//! 与拒绝守卫 / 测试，不动新增权威状态字段集合；`PROTOCOL_VERSION` 与
+//! 上层协议仍留后续批次同步。清单逐项 SLK 人工核对尚未执行、实际条目数
+//! 未核实，MUST NOT 冒充已核对完成，也不声称双平台 / 全平台确定性有新结论。
 
+use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::command::Command;
 use crate::creep::CreepCampState;
 use crate::faction_mechanics::FactionMechanicsState;
@@ -75,8 +91,8 @@ use crate::gameplay::{
 use crate::item_shop::ItemShopState;
 use crate::melee_mechanisms::MeleeMechanismsState;
 
-pub const SNAPSHOT_VERSION: u32 = 10;
-pub const SIM_VERSION: u32 = 10;
+pub const SNAPSHOT_VERSION: u32 = 11;
+pub const SIM_VERSION: u32 = 11;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -195,15 +211,30 @@ pub struct Snapshot {
     /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。机制常量属冻结占位层、
     /// MUST NOT 进本字段 / 哈希 / 快照 / `first_difference()`（D1）。
     pub melee_mechanisms: MeleeMechanismsState,
+    /// P13 顺延项全量技能系统顶层权威运行态（技能学习 / 冷却 / 施放记录 /
+    /// 分类计数 / 族别计数 / 已登记技能 / 施放序号）。
+    /// 本字段与 `Snapshot.gameplay.ability_roster` 是同一状态的镜像；
+    /// 帧 N 提交后的完整状态 MUST 同时含两处，恢复时不一致明确拒绝。
+    /// 全部落 `BTreeMap` / `BTreeSet` 稳定序，四处同步进 FNV-1a 状态哈希 /
+    /// 本快照 / `first_difference()` / `restore_snapshot`（ADR 0002 §6-8）。
+    /// 本批未 bump 版本、未重取 golden hash，不声称跨平台确定性有新结论。
+    pub ability_roster: AbilityRosterRuntimeState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SnapshotError {
-    UnsupportedVersion { found: u32 },
-    SimVersionMismatch { found: u32, expected: u32 },
+    UnsupportedVersion {
+        found: u32,
+    },
+    SimVersionMismatch {
+        found: u32,
+        expected: u32,
+    },
     ContentMismatch,
     DefsMismatch,
     WorldMismatch,
+    /// 顶层技能权威运行态与 `Snapshot.gameplay` 镜像不一致。
+    AbilityRosterMismatch,
     UnknownEntity(u64),
     MissingMotion,
     MalformedGroupPlan,

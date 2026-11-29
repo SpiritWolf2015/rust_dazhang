@@ -182,13 +182,13 @@ fn defs_hash_is_fixed_and_content_sensitive_meta_assertion() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn versions_are_bumped_to_10_and_old_v7_snapshot_is_explicitly_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 10, "reason=snapshot_version_10");
-    assert_eq!(SIM_VERSION, 10, "reason=sim_version_10");
+fn versions_are_bumped_to_11_and_old_v7_snapshot_is_explicitly_rejected() {
+    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
     let (sim, content) = base_match();
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 10);
-    assert_eq!(snapshot.sim_version, 10);
+    assert_eq!(snapshot.version, 11);
+    assert_eq!(snapshot.sim_version, 11);
 
     let mut old = snapshot.clone();
     old.version = 7;
@@ -202,13 +202,13 @@ fn versions_are_bumped_to_10_and_old_v7_snapshot_is_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 7,
-            expected: 10
+            expected: 11
         })
     ));
-    // v10 快照自身合法（无静默拒绝、无迁移歧义）。
+    // v11 快照自身合法（无静默拒绝、无迁移歧义）。
     assert!(
         RtsMatch::restore_snapshot(snapshot, StaticWorld::default(), content).is_ok(),
-        "reason=v10_snapshot_valid"
+        "reason=v11_snapshot_valid"
     );
 }
 
@@ -336,10 +336,10 @@ fn all_new_authoritative_fields_are_four_way_synced_and_located() {
     assert_eq!(a.compute_state_hash(), b.compute_state_hash());
 }
 
-/// v10 快照契约：销毁实例 → restore_snapshot → 逐帧哈希与快照一致，
+/// v11 快照契约：销毁实例 → restore_snapshot → 逐帧哈希与快照一致，
 /// `first_difference()` 恒为 None（ADR 0002 §7 / Q3）。
 #[test]
-fn v10_snapshot_restore_keeps_frame_hashes_identical() {
+fn v11_snapshot_restore_keeps_frame_hashes_identical() {
     let (original, content) = base_match();
     // 注入一批族特色机制权威状态，确保恢复路径携带新顶层字段。
     let mut prepared = with_state(&original, content, |snapshot| {
@@ -349,7 +349,7 @@ fn v10_snapshot_restore_keeps_frame_hashes_identical() {
     });
     let snapshot = prepared.capture_snapshot();
     let mut restored = RtsMatch::restore_snapshot(snapshot, StaticWorld::default(), content)
-        .expect("faction_forward: reason=v10_restore_ok");
+        .expect("faction_forward: reason=v11_restore_ok");
     assert_eq!(prepared.compute_state_hash(), restored.compute_state_hash());
     for _ in 0..16 {
         prepared.step();

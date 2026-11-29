@@ -2,12 +2,14 @@
 
 ## Context
 
+> apply 阶段订正登记（2026-11-28）：本文件成文于提案期。用户 2026-11-28 经 `AskUserQuestion` 拍板 apply 三项结论（授权 AI 读本机导出清单 / 确定新增权威运行态 / 订正四件套并重走规格门）与三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 10→11 全套、「本会话走完重审+apply」；三版本号当前权威值已由 p18 bump 为 10。本文件内「当前 9 / 9→10 / 旧 v9 / 若新增权威状态 / 是否 bump 属待确认项 / 条件式任务」等口径已按 `CODEBUDDY.md §8` 同步回查四份一起订正为确定式；「本轮只成文 / apply 是后续独立会话」等属成文期历史流程记录、保留不改，规格门批准状态一律以 `decision-memo.md`「## 规格门」小节为准。本次订正使四件套指纹由 `7c776a14…` 失配、规格进入解锁→`critic` 规格门重审→用户重新拍板→回填新 `approved` + 新指纹→重新锁定流程（详见 `decision-memo.md`「## apply 拍板与规格重审登记」）；AI 不 self-approve。
+
 见 `proposal.md` 的 Why / What Changes；本文件只写「怎么实现这两项承接」。事实来源为已归档 `openspec/changes/archive/2026-11-25-p11-ability-system/` 的「## 已知限制」与本仓库 artifacts（可核验锚）：
 
 - **P11 顺延项**：本期范围 = 四族英雄技能全量 + 各族代表性单位 / 道具技能；**中立英雄 / 野怪 / 全部单位技能顺延、标已知限制**（P11 `decision-memo.md`「已知限制」第 1 条、`design.md` D1 /「Risks」、`tasks.md` 2.1、`spec.md` Req1 Scenario）。依据 1.0 范围 S3 / S5 / S6（`WC3-MELEE-RULES.md:27-30`）与 R6（`:165-171`）/ R8（`:188-196`）/ R9（`:200-218`）/ R7.6（`:184`）/ §14（`:418-424`）。
 - **Q1 清单水位**：P11 apply 实际落地是「经典结构口径的合成占位表 72 条」——`crates/w3-core/src/ability_system.rs:31`（`ABILITY_CATALOG_LEN = 72`）/ `:121-177`（`SYNTHETIC_ABILITY_CATALOG`，4 席位 ×(4 英雄 × 4 技能 + 1 单位 + 1 道具)，`levels` / `level_req` 硬编码结构值）、`crates/w3-client/src/melee/defs.rs:734`（`FOUR_RACE_ABILITY_CATALOG`，四席位同构）/ `:783`（编译期与内核 72 对齐）/ `:1321-1322`（自述「72 条合成原创 `DefId` 占位」）——**均无任何条目来自本机 SLK 逐项核对**（P11 `decision-memo.md`「已知限制」第 11 条）。
 - **收尾实测（仓库文件外证据 / 人工确认项）**：leader 只读实测本机导出 `UnitAbilities.json` heroAbilList 非空 85 单位 / 344 技能 ID、每英雄技能数 {3:1,4:79,5:5}、`reqLevel=6` 大招每英雄 {0:33,1:51,2:1}；`AbilityData.json` 四族 `hero=1` 技能 human 16 / orc 24 / undead 17 / nightelf 17、`levels` {0:18,1:668,2:6,3:93,4:14}、大招 44 条——与「每族 4 英雄 × 4 技能、英雄 3 普通 + 1 大招」整齐结构**系统性不一致**（P11 `decision-memo.md`「已知限制」第 11 条）。导出数据留玩家本机、gitignored `config.toml` 提供路径、不入库（ADR 0001）。用户 2026-11-25 已拍板「接受水位为已知限制、由后续独立 change 承接」。
-- **确定性现状**：三版本号权威值 **9**（`crates/w3-core/src/snapshot.rs:67-68`、`crates/w3-net/src/packet.rs:50`）；四处同步在 `crates/w3-core/src/sim_match.rs:4328`（`compute_state_hash` 写 `config.content_hash`）/ `:4375`（`defs.content_hash()`）/ `:4418-4419`（`first_difference`）、定义层 `compute_defs_hash`；`CODEBUDDY.md §5` 形态①反向验证、`tests/determinism.rs` 为硬门禁。是否新增权威状态 / 是否 bump 9→10 **未经本轮拍板**（待确认项）。
+- **确定性现状**：三版本号权威值 **10**（p18 已 bump 9→10；`crates/w3-core/src/snapshot.rs:78-79`、`crates/w3-net/src/packet.rs:54`）；四处同步在 `crates/w3-core/src/sim_match.rs:4588`（`compute_state_hash`）/ `:4672`（`first_difference`）/ `:4763`（`capture_snapshot`）/ `:4867`（`restore_snapshot`）、定义层 `compute_defs_hash`；`CODEBUDDY.md §5` 形态①反向验证、`tests/determinism.rs` 为硬门禁。用户 2026-11-28 已拍板确定新增权威运行态 + bump 10→11 全套。
 - **参考矩阵命中**：`docs/references/UPSTREAM.md:108`（T3 数据格式 / SLK）、`:109`（T4 玩法语义 / 技能）、`:106`（T1 确定性内核 / 状态哈希，因涉及可能 bump）命中；可选交叉 `:110`（T5）`/`:112`（T7）；`:107`（T2 移动 / 寻路）、`:111`（T6 网络传输 W3N1 帧头 / relay）**不命中**（本 change 不改移动语义 / 帧头 / 可靠层，版本号与 proto tag 属 ADR 0002 / 0005）。对照小节见本文件「## 参考项目对照」，沿用 P11 归档件已核实结论、缺口如实登记。
 
 ## Goals / Non-Goals
@@ -15,7 +17,7 @@
 **Goals:**
 - 承接 P11 已知限制 1（顺延项全量）与 11（Q1 清单逐项 SLK 对齐），把技能清单由「合成占位表 72 条结构口径」替换为「本机导出逐项人工核对后的真实条目与分类」，并保持合成原创 `DefId`、两层张力、零资产合规。
 - 玩法 requirement / Scenario / tasks 引用 `WC3-MELEE-RULES.md` 的 `R-x.y` 与 S1–S6、给可执行验证；引用只作需求依据、不冒充已实现。
-- 若新增权威状态，完成 ADR 0002 四处同步 + `WorldGameplayState::hash` + bump 评估 + `determinism` 形态①改坏验红；守表现层只读边界。
+- 新增权威运行态完成 ADR 0002 四处同步（`compute_state_hash` / `capture_snapshot` / `restore_snapshot` / `first_difference`）+ `WorldGameplayState::hash` + bump 10→11 全套 + `cargo test -p w3-core --test determinism` 形态①改坏验红；守表现层只读边界。
 
 **Non-Goals:**
 - 不做 N1–N6，尤其 **N2 地图编辑器 / N3 RPG 自定义地图 / N5 JASS·wtg 触发器 VM**（`WC3-MELEE-RULES.md:43-49` / `0003-scope.md:15,38`）；道具技能经既有 `EffectDef` 组合走 R7.6、MUST NOT 直接执行任意 JASS。
@@ -25,7 +27,7 @@
 
 ## Decisions
 
-> 每个决策统一给出：决策、备选方案（alternatives considered，含被否理由）、依据（`R-x.y` + 核实状态 `[已核]` / `[待核]` / `[取舍]` + ADR）、代价、对跨平台确定性的影响（ADR 0002）、分层依赖 / 架构原则（SRP / OCP / DIP / CARP）。`[待核]` 数值一律不冻结进权威定义、回到人拍板。**用户本轮只拍板「建两个 change、各自 Scope 划分」，其余范围 / 方案 / 数值 / 验收线一律进 `decision-memo.md`「待确认项」，不臆造为已定案**；以下决策只固定「怎么承接已拍板的两项」，具体实现口径（是否新增权威状态、是否 bump、清单实际条目数）保持待拍板。
+> 每个决策统一给出：决策、备选方案（alternatives considered，含被否理由）、依据（`R-x.y` + 核实状态 `[已核]` / `[待核]` / `[取舍]` + ADR）、代价、对跨平台确定性的影响（ADR 0002）、分层依赖 / 架构原则（SRP / OCP / DIP / CARP）。`[待核]` 数值一律不冻结进权威定义、回到人拍板。**用户 2026-11-25 拍板「建两个 change、各自 Scope 划分」；2026-11-28 追加拍板 apply 三项（授权 AI 读本机导出清单 / 确定新增权威运行态 / 订正四件套并重走规格门）+ 三版本号 bump 10→11 全套 + 本会话走完重审+apply；「是否新增权威状态 / 是否 bump」已由待确认项收敛为已定案**；以下决策固定「怎么承接已拍板的两项」与已定案口径，清单实际条目数与数值 `[待核]` 仍属人工确认项、apply 阶段由 `content-owner` 据实登记、不臆造。
 
 ### D0 capability 组织：MODIFIED 既有 `ability-system` + ADDED 新 requirements
 
@@ -42,7 +44,7 @@
 - **备选方案（被否）**：① 继续把顺延项标已知限制、本期只补清单对齐 —— 被否：与用户拍板「顺延项全量由后续独立 change 承接」的 Scope 冲突；② 把「引用 `R-x.y`」写成「已实现」—— 被否：`WC3-MELEE-RULES.md:393` 三态判定 / §14 第 5 条 / `critic.md` 清单第 13 项；③ 借 `ConcordRTS` 的 RA2/YR 规则推导 WC3 顺延项 —— 被否：`UPSTREAM.md:114` / `WC3-MELEE-RULES.md:3,351` 唯一权威。
 - **依据**：S3 `[已核]` 范围 / R6 `[已核]` 机制 `[待核]` 数值 / R8 `[已核]` 机制 `[待核]` 数值 / R9 `[已核]` 机制 / R7.6 `[取舍]` / §14 `[已核]` 流程；ADR 0003（不做 N5）。
 - **代价**：顺延项全量排期落到 apply 阶段（各 owner）；具体技能条目 / 分类须人工核对（D3）。
-- **对跨平台确定性的影响**：若顺延项新增权威运行态，须按 D4 四处同步；未新增时零影响；定义层冻结常量经 `compute_defs_hash` 进 `defs_hash` / `content_hash` 快照头部、与权威运行态严格区分（ADR 0002 §6-8）。
+- **对跨平台确定性的影响**：新增权威运行态须按 D4 四处同步；定义层冻结常量经 `compute_defs_hash`（`gameplay.rs:492`）进 `defs_hash` / `content_hash` 快照头部、与新增权威运行态严格区分（ADR 0002 §6-8）。
 - **分层依赖 / 架构原则**：SRP / OCP（新技能 = 新定义条目）、DIP（表现层只消费冻结定义）。
 
 ### D2 Q1 清单逐项 SLK 对齐：人工核对后固化真实条目与分类、保留两层张力
@@ -63,12 +65,12 @@
 - **对跨平台确定性的影响**：无（人工确认项，不进哈希 / 快照）。
 - **分层依赖 / 架构原则**：显式失败不静默降级、不拿沉默当授权、`CODEBUDDY.md §8` 决策纪要纪律。
 
-### D4 确定性契约：若新增权威状态则四处同步 + bump 评估 + 形态①
+### D4 确定性契约：新增权威运行态四处同步 + bump 10→11 全套 + 形态①
 
-- **决策**：**若**全量实现新增权威状态，SHALL 令其用 `BTreeMap` / `BTreeSet` 稳定序、按稳定 `EntityId` 顺序，同步进入 `compute_state_hash` / `capture_snapshot` / `restore_snapshot` / `first_difference` 四处与 `WorldGameplayState::hash`（及其 `first_difference` / restore 五重校验），并进入 FNV-1a 状态哈希与由 `SNAPSHOT_VERSION`（当前 9）定义的快照；按 ADR 0002 评估是否 bump `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION`，**若规格门拍板 9→10 则全套同步**（全仓消费者 / Grep 旧版本号无残留 / 旧 v9 明确拒绝 / `w3net.proto` 只追加 tag + 保留 `reserved` / golden hash 如实重取 / ADR 0002·0005 复核记录）。`cargo test -p w3-core --test determinism` 必须全绿并含 `CODEBUDDY.md §5` 形态①「改坏验红」反向验证（测试内反例 + 元断言防退化）。表现层只读派生、不反写权威状态（R10.5）。
-- **备选方案（被否）**：① 本轮即拍板「一定新增权威状态 / 一定 bump 9→10」—— 被否：用户本轮只拍板了「建两个 change、各自 Scope 划分」，是否新增权威状态 / 是否 bump 属待确认项、不臆造；② 新增权威状态却不进四处同步或跳过形态①—— 被否：ADR 0002 §6-8 / §8 / `CODEBUDDY.md §5` 硬门禁、`critic.md` 清单第 11 项③；③ 沿用旧 golden hash 或声称 bump 后双平台已验证 —— 被否：`0002-determinism.md:118` 口径、CI 双平台由人工 push 后跑、不预先声称通过。
-- **依据**：R12.4 `[已核]` / R10.5 `[取舍]`；ADR 0002 §4 / §5 / §6-8 / §7 复核记录（P9 7→8、P11 8→9 全套先例）/ ADR 0005 §3；`crates/w3-core/src/sim_match.rs:4328,4375,4418-4419`、`crates/w3-core/src/snapshot.rs:67-68`、`crates/w3-net/src/packet.rs:50`。
-- **代价**：若新增权威状态，客户端与 relay 同步发布、无兼容垫片、旧 v9 全部拒绝；golden hash 新值须如实重取、Debian 12 / macOS / ARM64 / 其它 rustc 逐字节比对登记为待 VM / 人工。
+- **决策**：本 change 已拍板新增权威运行态，SHALL 令其用 `BTreeMap` / `BTreeSet` 稳定序、按稳定 `EntityId` 顺序，同步进入 `compute_state_hash` / `capture_snapshot` / `restore_snapshot` / `first_difference` 四处与 `WorldGameplayState::hash`（及其 `first_difference` / restore 五重校验），并进入 FNV-1a 状态哈希与由 `SNAPSHOT_VERSION`（当前 10）定义的快照；按 ADR 0002 评估是否 bump `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION`，用户已拍板 **10→11 全套同步**（全仓消费者 / Grep 旧版本号无残留 / 旧 v10 明确拒绝 / `w3net.proto` 只追加新 tag（沿用 p18 tag 64 之后从 65 起）+ 保留 `reserved` / golden hash 按 v11 如实重取 / ADR 0002·0005 复核记录）。`cargo test -p w3-core --test determinism` 必须全绿并含 `CODEBUDDY.md §5` 形态①「改坏验红」反向验证（测试内反例 + 元断言防退化）。表现层只读派生、不反写权威状态（R10.5）。
+- **备选方案（被否）**：① 本轮即拍板「一定新增权威状态 / 一定 bump 9→10」—— 被否（成文期前提）：用户 2026-11-25 只拍板了「建两个 change、各自 Scope 划分」，是否新增权威状态 / 是否 bump 属待确认项、不臆造；该否决基于成文期前提、按 `critic` 清单第 10 项②「前提变化须整体重估、不沿用旧否决」不再沿用：用户 2026-11-28 已追加拍板「确定新增权威运行态 + bump 10→11 全套」，该项已由待确认项收敛为已定案（见 `decision-memo.md` P3/P4/P5 与「apply 拍板与规格重审登记」）；② 新增权威状态却不进四处同步或跳过形态①—— 被否：ADR 0002 §6-8 / §8 / `CODEBUDDY.md §5` 硬门禁、`critic.md` 清单第 11 项③；③ 沿用旧 golden hash 或声称 bump 后双平台已验证 —— 被否：`0002-determinism.md:118` 口径、CI 双平台由人工 push 后跑、不预先声称通过。
+- **依据**：R12.4 `[已核]` / R10.5 `[取舍]`；ADR 0002 §4 / §5 / §6-8 / §7 复核记录（P9 7→8、P11 8→9、p18 9→10 全套先例）/ ADR 0005 §3；`crates/w3-core/src/sim_match.rs:4588,4672,4763,4867`（`compute_state_hash` / `first_difference` / `capture_snapshot` / `restore_snapshot`，p18 后实测）、`crates/w3-core/src/snapshot.rs:78-79`、`crates/w3-net/src/packet.rs:54`。
+- **代价**：新增权威运行态，客户端与 relay 同步发布、无兼容垫片、旧 v10 全部拒绝；golden hash 新值须如实重取、Debian 12 / macOS / ARM64 / 其它 rustc 逐字节比对登记为待 VM / 人工。
 - **对跨平台确定性的影响**：定宽整数 + 显式小端 + 稳定 ID 顺序不变、新增字段须四处同步；proto 生成代码 Windows / Linux 双平台字节一致（ADR 0005 §3）；**不得声称 bump 后双平台 / 全平台确定性已验证**（`0002-determinism.md:118`）。
 - **分层依赖 / 架构原则**：唯一状态所有者（`RtsMatch` 独占）、`w3-core` 不反向依赖上层、表现层只读、显式失败不静默降级、测试即契约。
 
@@ -130,7 +132,7 @@
 - **参考项目 / 路径**：`vera20k@305ea3a75:src/net/lockstep.rs:1-20,35-39`、`vera20k@305ea3a75:src/net/command_exchange.rs:39,52,80`、`vera20k@305ea3a75:docs/Networking.md`（**T1 承重锚双标**，见下「锚纪律」）。
 - **借鉴**：`0002-determinism.md:55-60,62-67,69-72`（哈希 / 快照 / 验收门槛）、`:117`（P9 7→8 全套先例）、`:113`（P8.5c `rng_draws`）、`:44-47`（单 LCG）、`:49-53`（表现层只读）；`0005-protobuf-payload.md:38-43,87`（proto 只追加 tag / 删字段保留 `reserved` / schema 变更同步 bump）。
 - **不借鉴（含许可证理由）**：`vera20k` 为 GPLv3 + Section 7 附加条款，**只有真的复制其代码时**才进入（`0001-license.md:30` / `UPSTREAM.md:50`）；本次只借确定性内核 / 哈希 / 排序 / 快照方法论，不复制代码、不引入其 crate 依赖。
-- **边界**：三版本号当前 **9**，是否 bump 9→10 属待确认项（D4）；golden hash v9 值不沿用、如 bump 须按新实现如实重取；**不得声称 bump 后双平台 / 全平台确定性已验证**（`0002-determinism.md:118`）。
+- **边界**：三版本号当前 **10**（p18 已 bump），用户 2026-11-28 已拍板 10→11 全套（D4）；golden hash v10 值 `0x313ebf22ede567ef` 不沿用、按 v11 新实现如实重取；**不得声称 bump 后双平台 / 全平台确定性已验证**（`0002-determinism.md:118`）。
 - **可核验锚**：矩阵条目 `UPSTREAM.md:106`（T1）+ **双标** `vera20k@305ea3a75:src/net/lockstep.rs:1-20,35-39` 等；P11 C9 / `design.md` D10 / 结论 9（`UPSTREAM.md:11,19-25` 固定提交 + 「保留原锚、不据工作树 HEAD 前进改写」先例）。
 
 ### 结论 G6（沿用 P11 结论 6，T4 / T5 / T7）catalog 架构与 RA2 红线
@@ -158,7 +160,7 @@
 2. **具名技能数值 / 快捷键参考项目不作权威**（对应 D2 / D3）——`WC3-MELEE-RULES.md:7,351,374` 一律 `[待核]`、以本机导出 SLK 核对、不入库。
 3. **无「Melee 不依赖 JASS」直接原文断言**（结论 G2 为多锚推论）——已标「论证性结论」+ 诚实边界。
 4. **独立对照报告已产出并回填**——本轮独立 `reference-researcher` 对照报告已产出并回填；报告结论与现有对照小节实质一致，未新增 / 删改任何 Scope / Requirement / Scenario / 决策 / 验证口径；本小节沿用 P11 归档件已核实结论、参考缺口如实登记、不臆造。
-5. **golden hash 双平台比对排期**（对应 D4 / D5）——Debian 12 / macOS / ARM64 / 其它 rustc 逐字节比对登记为待 VM / 人工、CI 双平台由人工 push 后跑，不写成已验证。
+5. **golden hash 双平台比对排期**（对应 D4 / D5）——Debian 12 / macOS / ARM64 / 其它 rustc 逐字节比对登记为待 VM / 人工、CI 双平台由人工 push 后跑，不写成已验证；bump 10→11 后 golden hash v11 双平台同样待 VM / 人工、按新实现如实重取、不沿用 v10 值。
 6. **`vera20k` 工作树 HEAD 前进**（人事项）——按 `UPSTREAM.md:19-25` 先例保留原锚，登记为待 `docs-owner` 独立 change 处理，本 change 不因此阻塞。
 
 ## Risks / Trade-offs
@@ -166,23 +168,23 @@
 - **[Risk] 把 Q1 两层张力判成自相矛盾**：「清单条目与分类逐项对齐经典具名技能」与「合成原创命名、不冒充经典具名技能 / 数值」→ Mitigation：D2 / `spec.md` MODIFIED Req1 与 ADDED Req「全量清单的两层张力」显式区分两个层次——对齐的是清单条目与分类、不是照搬名称 / rawcode / 数值。
 - **[Risk] 清单逐项人工核对被冒充「已完成」或臆造精确条目数** → Mitigation：D3 + `spec.md` ADDED Req「人工确认项边界」+ `decision-memo.md`「待确认项」如实登记，收尾实测数字标为粗统计 / 仓库文件外证据。
 - **[Risk] 新增权威状态漏进哈希 / 快照 / `first_difference` / restore / `WorldGameplayState::hash` 之一** → Mitigation：D4 + `tasks.md` 形态①反向验证（缺陷态失败 / 修复态通过）+ 四处同步清单 + `critic` 第 11 项③。
-- **[Risk] 是否新增权威状态 / 是否 bump 9→10 被臆造为已定案** → Mitigation：D4 条件式表述、「待确认项」明列由规格门拍板、不臆造；无 bump 时写明「零新增权威状态」依据。
+- **[Risk] 新增权威状态 / bump 10→11 已由用户 2026-11-28 拍板定案** → Mitigation：D4 改确定式、`decision-memo.md` 拍板决策 P3/P4/P5 登记、不再作为待确认项。
 - **[Risk] `@305ea3a75` 双标退化成工作树 HEAD 行号** → Mitigation：本文件「锚纪律」+ `critic` 第 12 项验锚。
 - **[Risk] 把 Warsmash AGPLv3 代码 / `double` 路线 / 原创三族 / RA2-YR 设定 / README 自述带进来** → Mitigation：结论 G2 / G6 红线 + `UPSTREAM.md:35,114`；WC3 业务规则唯一权威 `WC3-MELEE-RULES.md`。
 - **[Risk] 提案阶段误改活文档 / 把「引用 `R-x.y`」冒充「已实现」** → Mitigation：D6 + `tasks.md` 单条复选框 + `decision-memo.md`「## 规则文档同步」诚实边界 + `WC3-MELEE-RULES.md:393` 三态判定。
 - **[Risk] 真窗口 8.x / golden hash 双平台 / CI 双平台 / 参考缺口被冒充通过** → Mitigation：D5 + `tasks.md` 人工清单全部 `- [ ]` 未勾、标「待人工 / 待 VM / 人工」+ `decision-memo.md`「已知限制」如实登记。
 - **[Risk] 把 p12 的三项文档订正串进本 change** → Mitigation：Scope 严格划分（用户拍板），`proposal.md`「不纳入」+ 本文件 Non-Goals；`git status --short` 两 change 目录互不串味。
-- **[Risk] 规格门 `pending` 被绕过或填 `approved` / fingerprint / 省略说明** → Mitigation：`decision-memo.md`「## 规格门」只写 `status: pending`、由 leader 在用户拍板后回填；`spec_gate_check()` fail-closed 属预期。
+- **[Risk] 重审期规格解锁不得由 AI self-approve / 提前回填新指纹** → Mitigation：`decision-memo.md`「## 规格门」保持 `approved` + 旧指纹、待 `critic` 重审 + 用户重新拍板后回填；`spec_gate_check()` 保持 fail-closed 红灯属预期、不绕过。
 - **[Trade-off] 按本机导出清单逐项人工核对 vs 继续合成占位表** → 用户 2026-11-25 拍板承接逐项对齐；代价 = 清单逐项人工核对 + 数值 `[待核]` 排期落到 apply 阶段 + 真实条目数本轮保持待确认项。
 
 ## Migration Plan
 
-1. **本轮（成文、不实施）**：按 `openspec/decision-memo.template.md` 站稳承重约束与拍板决策后，四件套 + `decision-memo.md` 按 `CODEBUDDY.md §8` 一次成文；`openspec validate p13-ability-full-roster --strict` + `python tools/check_encoding.py`；规格门 `status: pending`，不改 `crates/**` / 活文档 / CI / 权限配置，不 archive / commit / push。
-2. **规格门**：`critic` 按清单第 7 / 10 / 12 / 13 项出报告 → **用户拍板**（不拿沉默当授权；待确认项：是否新增权威状态 / 是否 bump 9→10 / 清单实际条目数 / 验收线）→ leader 回填 `status: approved` + 四件套指纹 + `approved_by` + `date` → 规格锁定。`reference-researcher` 独立对照报告由 leader / 用户在此阶段回填、不臆造。
-3. **apply 阶段（后续独立会话）**：先按 Q-A 已拍板顺序由 `docs-owner` 落定活文档细化（附录 R6 技能独立行 / §15，不新增 S / R 编号）；再由 `content-owner` 对本机导出 SLK 清单**人工逐项核对**（仓库文件外证据）、`sim-owner` / `net-owner` / `client-owner` 各自目录串行实施全量技能定义与（若拍板）bump 9→10 全套；`critic` 代码门 → 本地 commit（中文描述）→ **人工 push** → CI 双平台 `verify_all.py` → `/opsx:archive`。一个 change 一个 owner，不同时改多 owner 文件。
-4. **回滚**：若 bump 9→10，不提供跨版本迁移（ADR 0002 §7）；旧 v9 快照 / 回放 / 包明确拒绝，回滚到 v9 实现须整组 revert + golden hash 按 v9 重取，不在本期承诺。
+1. **本轮（成文、不实施）**：按 `openspec/decision-memo.template.md` 站稳承重约束与拍板决策后，四件套 + `decision-memo.md` 按 `CODEBUDDY.md §8` 一次成文；`openspec validate p13-ability-full-roster --strict` + `python tools/check_encoding.py`；规格门已于 2026-11-25 `approved` 锁定，不改 `crates/**` / 活文档 / CI / 权限配置，不 archive / commit / push。
+2. **规格门**：`critic` 按清单第 7 / 10 / 12 / 13 项出报告 → **用户拍板**（不拿沉默当授权；待确认项：清单实际条目数 / 验收线）→ leader 回填 `status: approved` + 四件套指纹 + `approved_by` + `date` → 规格锁定。`reference-researcher` 独立对照报告由 leader / 用户在此阶段回填、不臆造。**2026-11-28 规格解锁重审**：用户已拍板 apply 三项（授权 AI 读本机导出清单 / 确定新增权威运行态 / 订正四件套并重走规格门）+ bump 10→11 全套 + 本会话走完重审+apply；四件套按 `CODEBUDDY.md §8` 同步回查订正后重出 `critic` 规格门报告、重新由人拍板、回填新 `approved` + 新指纹 + `approved_by` + `date` 后重新锁定；「是否新增权威状态 / 是否 bump」已由待确认项收敛为已定案（P3/P4/P5），AI 不 self-approve。
+3. **apply 阶段（后续独立会话）**：先按 Q-A 已拍板顺序由 `docs-owner` 落定活文档细化（附录 R6 技能独立行 / §15，不新增 S / R 编号）；再由 `content-owner` 对本机导出 SLK 清单**人工逐项核对**（仓库文件外证据）、`sim-owner` / `net-owner` / `client-owner` 各自目录串行实施全量技能定义与 bump 10→11 全套；`critic` 代码门 → 本地 commit（中文描述）→ **人工 push** → CI 双平台 `verify_all.py` → `/opsx:archive`。一个 change 一个 owner，不同时改多 owner 文件。
+4. **回滚**：bump 10→11，不提供跨版本迁移（ADR 0002 §7）；旧 v10 快照 / 回放 / 包明确拒绝，回滚到 v10 实现须整组 revert + golden hash 按 v10 重取，不在本期承诺。
 5. **待 VM / 人工**：golden hash 新值的 Debian 12 / macOS / ARM64 / 其它 rustc 逐字节比对、CI 双平台门禁、真窗口 8.x 人工清单一律如实登记为「待」，不冒充通过。
 
 ## Open Questions
 
-Q1–Q7 等范围 / 方案 / 数值 / 验收线未决项一律列入 `decision-memo.md`「待确认项」（是否新增权威状态、是否 bump 9→10、清单实际条目数与人工逐项核对、数值 `[待核]` 核实、规则文档同步拍板顺序、真窗口 8.x / golden hash 双平台 / CI 双平台 / 参考缺口与独立对照报告回填、规格门批准记录），由规格门用户拍板，不在 tasks 里烘焙未拍板假设。本 change 无「可以安全延后而不改变 spec / 方案 / task 拆解」的 Open Question。
+Q1–Q7 等范围 / 方案 / 数值 / 验收线未决项一律列入 `decision-memo.md`「待确认项」（bump 10→11 已定案、不再列为待确认项；清单实际条目数与人工逐项核对、数值 `[待核]` 核实、验收线、规则文档同步拍板顺序、真窗口 8.x / golden hash 双平台 / CI 双平台 / 参考缺口与独立对照报告回填、规格门批准记录重审），由规格门用户拍板，不在 tasks 里烘焙未拍板假设。本 change 无「可以安全延后而不改变 spec / 方案 / task 拆解」的 Open Question。

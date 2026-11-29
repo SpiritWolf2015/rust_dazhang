@@ -1,4 +1,4 @@
-//! P11 技能系统：冻结定义层、行为目录与权威运行态。
+//! P11 技能系统：冻结定义层、行为目录与权威运行态；P13 顺延项全量分类。
 //!
 //! 本模块只承载定宽整数与 `BTreeMap` / `BTreeSet` 稳定序数据，不读取文件、
 //! 不依赖内容层 / 网络 / 表现层，不持有闭包或独立随机流。技能清单与行为
@@ -7,9 +7,23 @@
 //! 链接 / `rng_draws` 属权威运行态，MUST 同时进入状态哈希、快照、
 //! `first_difference()` 与恢复路径（ADR 0002 §6-8）。
 //!
-//! 清单结构按四个席位 × 四英雄 × 四技能与代表性单位 / 道具技能登记，
-//! 全部为合成原创 `DefId`、合成原创整数 `[待核]`，不含经典技能名、
-//! 四字符 rawcode、导出数值或资产路径。
+//! P13 apply 批次 2 把清单由「四席位 × 四英雄 × 四技能」的整齐占位结构
+//! 改为「按分类分段」的全量结构：四族英雄普通 / 大招、中立英雄、
+//! 野怪 · 普通单位技能、道具技能各成一段，并新增 `AbilityRace`
+//! （四族 + 非四族）族别维度。**顺延项全量纳入全量实现、不再标
+//! 「顺延 / 已知限制」**（spec MODIFIED Req1 THEN / S3 / S5 / S6）。
+//!
+//! 每段席位数量是**合成占位量级**（结构席位、非精确条目数、以人工逐项
+//! SLK 核对为准）；清单逐项人工核对**尚未执行**、实际条目数**未核实**，
+//! MUST NOT 冒充「已逐项核对完成」、MUST NOT 臆造「全量 = 某精确数字」
+//!（P3 / D3 / R2）。全部为合成原创 `DefId`、合成原创整数 `[待核]`，
+//! 不含经典技能名、四字符 rawcode、导出数值或资产路径，也 MUST NOT
+//! 引入四字符 ID → `DefId` 映射层（C4 / R1 / ADR 0001 / 0004）。
+//!
+//! 本批定义层新定义经 `compute_defs_hash` 进入 `defs_hash` /
+//! `content_hash` 快照头部，与新增权威运行态
+//! [`crate::ability_runtime::AbilityRosterRuntimeState`] 严格区分
+//! （ADR 0004 / spec MODIFIED Req1 THEN）。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,20 +41,88 @@ pub const ABILITY_ZONE_ID_BASE: u64 = 30_000;
 pub const ABILITY_CHAIN_ID_BASE: u64 = 40_000;
 /// 行为目录种类数量；新增原语时只扩展注册表，不改既有码。
 pub const BEHAVIOR_KIND_COUNT: usize = 9;
-/// 四席位 × 四英雄 × 四技能 + 每席位代表性单位 / 道具技能的清单规模。
-pub const ABILITY_CATALOG_LEN: usize = 72;
 
-/// 四个族席位的合成占位；不对应经典名称 / rawcode，也不作规则数值来源。
+// ---------------------------------------------------------------------------
+// P13 顺延项全量：按分类分段的合成结构席位（结构席位、非精确条目数、
+// 以人工逐项 SLK 核对为准；MUST NOT 读作导出真值，也不冒充已逐项核对完成）。
+// ---------------------------------------------------------------------------
+
+/// 四族英雄段：每族四英雄席位的技能数（3/4/5 分布、各英雄不均，
+/// 不再「4 英雄 × 4 技能」整齐切分）。这是**合成占位量级**的结构席位，
+/// 非精确条目数、以人工逐项 SLK 核对为准（P3 / D3 / R2）。
+const FOUR_RACE_HERO_SKILL_SEATS: [[u8; 4]; 4] =
+    [[4, 3, 5, 4], [3, 5, 4, 4], [5, 4, 3, 4], [4, 4, 5, 3]];
+/// 四族英雄段：每族四英雄的 6 级大招数（0/1/2 分档，不规则结构）。
+/// 这是**合成占位量级**的结构席位，非精确条目数（P3 / D3 / R2）。
+const FOUR_RACE_HERO_ULTIMATE_SEATS: [[u8; 4]; 4] =
+    [[1, 0, 2, 1], [0, 2, 1, 1], [2, 1, 0, 1], [1, 1, 2, 0]];
+/// 中立英雄段：合成结构席位数（非精确条目数，以人工逐项核对为准）。
+const NEUTRAL_HERO_SEATS: usize = 12;
+/// 野怪技能段：合成结构席位数（非精确条目数，以人工逐项核对为准）。
+const CREEP_SEATS: usize = 12;
+/// 四族普通单位技能段：合成结构席位数（非精确条目数，以人工逐项核对为准）。
+const RACE_UNIT_SEATS: usize = 8;
+/// 非四族普通单位技能段：合成结构席位数（非精确条目数，以人工逐项核对为准）。
+const NEUTRAL_UNIT_SEATS: usize = 8;
+/// 道具技能段：合成结构席位数（非精确条目数，以人工逐项核对为准）。
+const ITEM_SEATS: usize = 8;
+/// 中立英雄段中标记为大招的合成结构席位数（非精确条目数）。
+const NEUTRAL_HERO_ULTIMATE_SEATS: usize = 2;
+/// 道具段四族 / 非四族结构分类的轮换分母（非精确条目数）。
+const ITEM_RACE_SPLIT: usize = 2;
+/// 普通技能等级的合成 `[待核]` 结构占位，不是导出数值。
+const STRUCT_LEVELS_BASIC: u8 = 3;
+/// 单级技能等级的合成 `[待核]` 结构占位，不是导出数值。
+const STRUCT_LEVELS_SINGLE: u8 = 1;
+/// 普通技能等级需求的合成 `[待核]` 结构占位，不是导出数值。
+const STRUCT_LEVEL_REQ_BASIC: u8 = 1;
+/// 大招等级需求的合成 `[待核]` 结构占位，不是导出数值。
+const STRUCT_LEVEL_REQ_ULTIMATE: u8 = 6;
+
+/// 统计四族英雄段的合成结构席位总数（编译期常量，零运行时开销）。
+/// 每族另含 1 个普通单位技能 + 1 个道具技能的代表性席位（结构占位）。
+const fn four_race_seat_total() -> usize {
+    let mut total = 0usize;
+    let mut faction = 0usize;
+    while faction < FOUR_RACE_HERO_SKILL_SEATS.len() {
+        let mut hero = 0usize;
+        while hero < FOUR_RACE_HERO_SKILL_SEATS[faction].len() {
+            total += FOUR_RACE_HERO_SKILL_SEATS[faction][hero] as usize;
+            hero += 1;
+        }
+        total += 2;
+        faction += 1;
+    }
+    total
+}
+
+/// 全量分段清单的**合成结构席位总数**（结构席位、非精确条目数、
+/// 以人工逐项核对为准；MUST NOT 冒充「全量 = 某精确导出数字」）。
+/// 由各分段席位常量编译期求和，清单逐项人工核对与实际条目数仍未核实
+/// （P3 / D3 / R2 / ADR 0001）。
+pub const ABILITY_CATALOG_LEN: usize = four_race_seat_total()
+    + NEUTRAL_HERO_SEATS
+    + CREEP_SEATS
+    + RACE_UNIT_SEATS
+    + NEUTRAL_UNIT_SEATS
+    + ITEM_SEATS;
+
+/// 族别席位：四个四族席位 + 非四族（中立 / 野怪 / 中立单位 / 道具挂载均归此席位）。
+///
+/// [`Self::ALL`] 只列四个四族席位，保持既有 `ability_common` 夹具与四族行为轮换
+/// 的 4 席位口径不变；`Neutral` 只用于顺延项分段，MUST NOT 加入 `ALL`（否则会
+/// 改动 `FactionAbilityLayout` 数组长度契约）。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum FactionSlot {
     First,
     Second,
     Third,
     Fourth,
+    Neutral,
 }
 
 impl FactionSlot {
-    /// 全部四席位的稳定顺序。
+    /// 全部四族席位的稳定顺序（不含 `Neutral`）。
     pub const ALL: [Self; 4] = [Self::First, Self::Second, Self::Third, Self::Fourth];
 
     /// 冻结定义哈希使用的稳定字节编码。
@@ -50,6 +132,7 @@ impl FactionSlot {
             Self::Second => 2,
             Self::Third => 3,
             Self::Fourth => 4,
+            Self::Neutral => 5,
         }
     }
 
@@ -64,16 +147,45 @@ impl FactionSlot {
     }
 }
 
-/// 技能清单条目的分类；对齐清单结构，不登记经典具名技能。
+/// 技能清单条目的分类维度；覆盖四族英雄普通 / 大招、中立英雄、野怪·普通单位、
+/// 道具技能全量（顺延项不再标「顺延 / 已知限制」，spec MODIFIED Req1 THEN）。
+/// 数值均为结构占位，不登记经典具名技能，也不对应四字符 ID。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum AbilityCategory {
+    /// 四族英雄普通技能。
     HeroBasic,
+    /// 四族英雄 6 级大招。
     HeroUltimate,
+    /// 四族普通单位技能。
     Unit,
+    /// 道具技能（四族挂载形态）。
     Item,
+    /// 中立英雄技能（顺延项全量）。
+    NeutralHero,
+    /// 中立英雄 6 级大招（顺延项全量）。
+    NeutralHeroUltimate,
+    /// 野怪技能（顺延项全量）。
+    Creep,
+    /// 非四族普通单位技能（顺延项全量）。
+    NeutralUnit,
+    /// 非四族道具技能（顺延项全量）。
+    NeutralItem,
 }
 
 impl AbilityCategory {
+    /// 全部类别的稳定顺序（新增类别只追加，不改既有码）。
+    pub const ALL: [Self; 9] = [
+        Self::HeroBasic,
+        Self::HeroUltimate,
+        Self::Unit,
+        Self::Item,
+        Self::NeutralHero,
+        Self::NeutralHeroUltimate,
+        Self::Creep,
+        Self::NeutralUnit,
+        Self::NeutralItem,
+    ];
+
     /// 冻结定义哈希使用的稳定字节编码。
     pub const fn code(self) -> u8 {
         match self {
@@ -81,6 +193,66 @@ impl AbilityCategory {
             Self::HeroUltimate => 2,
             Self::Unit => 3,
             Self::Item => 4,
+            Self::NeutralHero => 5,
+            Self::NeutralHeroUltimate => 6,
+            Self::Creep => 7,
+            Self::NeutralUnit => 8,
+            Self::NeutralItem => 9,
+        }
+    }
+}
+
+/// 技能来源族别维度：四族 + 非四族，与 [`FactionSlot`] 席位区分。
+/// 这是结构分类登记，不对应经典种族名 / rawcode，也不作规则数值来源
+/// （R1 / R7.6 / ADR 0001 / 0004）。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum AbilityRace {
+    First,
+    Second,
+    Third,
+    Fourth,
+    NonFaction,
+}
+
+impl AbilityRace {
+    /// 全部族别的稳定顺序（四族 + 非四族）。
+    pub const ALL: [Self; 5] = [
+        Self::First,
+        Self::Second,
+        Self::Third,
+        Self::Fourth,
+        Self::NonFaction,
+    ];
+
+    /// 冻结定义哈希使用的稳定字节编码。
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::First => 1,
+            Self::Second => 2,
+            Self::Third => 3,
+            Self::Fourth => 4,
+            Self::NonFaction => 5,
+        }
+    }
+
+    /// 由索引稳定轮换四族；非四族由调用方显式选择 `NonFaction`。
+    pub const fn from_index(index: usize) -> Self {
+        match index % 4 {
+            0 => Self::First,
+            1 => Self::Second,
+            2 => Self::Third,
+            _ => Self::Fourth,
+        }
+    }
+
+    /// 由四族席位映射族别；非四族席位映射到 `NonFaction`。
+    pub const fn from_faction(slot: FactionSlot) -> Self {
+        match slot {
+            FactionSlot::First => Self::First,
+            FactionSlot::Second => Self::Second,
+            FactionSlot::Third => Self::Third,
+            FactionSlot::Fourth => Self::Fourth,
+            FactionSlot::Neutral => Self::NonFaction,
         }
     }
 }
@@ -90,6 +262,8 @@ impl AbilityCategory {
 pub struct AbilityCatalogEntry {
     pub id: DefId,
     pub faction: FactionSlot,
+    /// 族别结构分类（四族 + 非四族），与四族命令席位区分。
+    pub race: AbilityRace,
     pub hero_slot: u8,
     pub category: AbilityCategory,
     pub levels: u8,
@@ -100,6 +274,7 @@ pub struct AbilityCatalogEntry {
 const EMPTY_ABILITY_CATALOG_ENTRY: AbilityCatalogEntry = AbilityCatalogEntry {
     id: 0,
     faction: FactionSlot::First,
+    race: AbilityRace::First,
     hero_slot: 0,
     category: AbilityCategory::HeroBasic,
     levels: 0,
@@ -112,67 +287,208 @@ const fn ability_id(index: usize) -> DefId {
     ABILITY_CATALOG_BASE + index as DefId
 }
 
-/// 由全局索引轮换行为 ID，保证四席位清单覆盖全部最小必要原语。
+/// 由全局索引轮换行为 ID，保证全量分段清单覆盖全部最小必要原语。
 const fn behavior_id(index: usize) -> DefId {
     BEHAVIOR_CATALOG_BASE + (index % BEHAVIOR_KIND_COUNT) as DefId
+}
+
+/// 编译期清单写入宏；只生成合成原创 `DefId` 与 `[待核]` 结构整数。
+macro_rules! push_ability_entry {
+    ($entries:ident, $index:ident, $faction:expr, $race:expr, $hero_slot:expr, $category:expr, $levels:expr, $level_req:expr) => {{
+        $entries[$index] = AbilityCatalogEntry {
+            id: ability_id($index),
+            faction: $faction,
+            race: $race,
+            hero_slot: $hero_slot,
+            category: $category,
+            levels: $levels,
+            level_req: $level_req,
+            behavior_id: behavior_id($index),
+        };
+        $index += 1;
+    }};
 }
 
 /// 生成纯编译期常量表；零文件 IO、零资产、零宿主环境输入。
 const fn synthetic_ability_catalog() -> [AbilityCatalogEntry; ABILITY_CATALOG_LEN] {
     let mut entries = [EMPTY_ABILITY_CATALOG_ENTRY; ABILITY_CATALOG_LEN];
-    let mut faction = 0usize;
     let mut index = 0usize;
+
+    // 四族英雄段按 3/4/5 技能与大招 0/1/2 分档生成不规则结构；
+    // 每族仍保留一个普通单位技能与一个道具技能代表项，使既有四族夹具聚合不变。
+    let mut faction = 0usize;
     while faction < FactionSlot::ALL.len() {
         let slot = FactionSlot::from_index(faction);
+        let race = AbilityRace::from_faction(slot);
         let mut hero = 0usize;
-        while hero < 4 {
+        while hero < FOUR_RACE_HERO_SKILL_SEATS[faction].len() {
+            let total = FOUR_RACE_HERO_SKILL_SEATS[faction][hero] as usize;
+            let ultimates = FOUR_RACE_HERO_ULTIMATE_SEATS[faction][hero] as usize;
+            let basics = total - ultimates;
             let mut skill = 0usize;
-            while skill < 4 {
-                let ultimate = skill == 3;
-                entries[index] = AbilityCatalogEntry {
-                    id: ability_id(index),
-                    faction: slot,
-                    hero_slot: hero as u8,
-                    category: if ultimate {
-                        AbilityCategory::HeroUltimate
-                    } else {
-                        AbilityCategory::HeroBasic
-                    },
-                    levels: if ultimate { 1 } else { 3 },
-                    level_req: if ultimate { 6 } else { 1 },
-                    behavior_id: behavior_id(index),
+            while skill < total {
+                let ultimate = skill >= basics;
+                let category = if ultimate {
+                    AbilityCategory::HeroUltimate
+                } else {
+                    AbilityCategory::HeroBasic
                 };
-                index += 1;
+                let levels = if ultimate {
+                    STRUCT_LEVELS_SINGLE
+                } else {
+                    STRUCT_LEVELS_BASIC
+                };
+                let level_req = if ultimate {
+                    STRUCT_LEVEL_REQ_ULTIMATE
+                } else {
+                    STRUCT_LEVEL_REQ_BASIC
+                };
+                push_ability_entry!(
+                    entries, index, slot, race, hero as u8, category, levels, level_req
+                );
                 skill += 1;
             }
             hero += 1;
         }
-        entries[index] = AbilityCatalogEntry {
-            id: ability_id(index),
-            faction: slot,
-            hero_slot: 0,
-            category: AbilityCategory::Unit,
-            levels: 1,
-            level_req: 1,
-            behavior_id: behavior_id(index),
-        };
-        index += 1;
-        entries[index] = AbilityCatalogEntry {
-            id: ability_id(index),
-            faction: slot,
-            hero_slot: 0,
-            category: AbilityCategory::Item,
-            levels: 1,
-            level_req: 1,
-            behavior_id: behavior_id(index),
-        };
-        index += 1;
+        push_ability_entry!(
+            entries,
+            index,
+            slot,
+            race,
+            0u8,
+            AbilityCategory::Unit,
+            STRUCT_LEVELS_SINGLE,
+            STRUCT_LEVEL_REQ_BASIC
+        );
+        push_ability_entry!(
+            entries,
+            index,
+            slot,
+            race,
+            0u8,
+            AbilityCategory::Item,
+            STRUCT_LEVELS_SINGLE,
+            STRUCT_LEVEL_REQ_BASIC
+        );
         faction += 1;
+    }
+
+    // 中立英雄段含少量大招结构席位，全部登记为非四族族别。
+    let neutral = FactionSlot::Neutral;
+    let non_faction = AbilityRace::NonFaction;
+    let mut seat = 0usize;
+    while seat < NEUTRAL_HERO_SEATS {
+        let ultimate = seat >= NEUTRAL_HERO_SEATS - NEUTRAL_HERO_ULTIMATE_SEATS;
+        let category = if ultimate {
+            AbilityCategory::NeutralHeroUltimate
+        } else {
+            AbilityCategory::NeutralHero
+        };
+        let levels = if ultimate {
+            STRUCT_LEVELS_SINGLE
+        } else {
+            STRUCT_LEVELS_BASIC
+        };
+        let level_req = if ultimate {
+            STRUCT_LEVEL_REQ_ULTIMATE
+        } else {
+            STRUCT_LEVEL_REQ_BASIC
+        };
+        push_ability_entry!(
+            entries,
+            index,
+            neutral,
+            non_faction,
+            (seat % 4) as u8,
+            category,
+            levels,
+            level_req
+        );
+        seat += 1;
+    }
+
+    // 野怪技能段按非四族分类登记。
+    seat = 0;
+    while seat < CREEP_SEATS {
+        push_ability_entry!(
+            entries,
+            index,
+            neutral,
+            non_faction,
+            0u8,
+            AbilityCategory::Creep,
+            STRUCT_LEVELS_SINGLE,
+            STRUCT_LEVEL_REQ_BASIC
+        );
+        seat += 1;
+    }
+
+    // 四族普通单位技能段用族别维度轮换四族，席位仍归非四族分段。
+    seat = 0;
+    while seat < RACE_UNIT_SEATS {
+        let race = AbilityRace::from_faction(FactionSlot::from_index(seat));
+        push_ability_entry!(
+            entries,
+            index,
+            neutral,
+            race,
+            0u8,
+            AbilityCategory::Unit,
+            STRUCT_LEVELS_SINGLE,
+            STRUCT_LEVEL_REQ_BASIC
+        );
+        seat += 1;
+    }
+
+    // 非四族普通单位技能段与道具技能段继续按稳定顺序登记。
+    seat = 0;
+    while seat < NEUTRAL_UNIT_SEATS {
+        push_ability_entry!(
+            entries,
+            index,
+            neutral,
+            non_faction,
+            0u8,
+            AbilityCategory::NeutralUnit,
+            STRUCT_LEVELS_SINGLE,
+            STRUCT_LEVEL_REQ_BASIC
+        );
+        seat += 1;
+    }
+    seat = 0;
+    while seat < ITEM_SEATS {
+        let neutral_item = seat % ITEM_RACE_SPLIT == 1;
+        let race = if neutral_item {
+            non_faction
+        } else {
+            AbilityRace::from_faction(FactionSlot::from_index(seat / ITEM_RACE_SPLIT))
+        };
+        let category = if neutral_item {
+            AbilityCategory::NeutralItem
+        } else {
+            AbilityCategory::Item
+        };
+        push_ability_entry!(
+            entries,
+            index,
+            neutral,
+            race,
+            0u8,
+            category,
+            STRUCT_LEVELS_SINGLE,
+            STRUCT_LEVEL_REQ_BASIC
+        );
+        seat += 1;
+    }
+
+    if index != ABILITY_CATALOG_LEN {
+        panic!("reason=ability_catalog_seat_mismatch");
     }
     entries
 }
 
-/// 四席位技能清单的编译期常量表；条目与分类是结构口径，不冒充经典具名技能。
+/// 全量分段技能清单的编译期常量表；条目与分类是合成结构口径，
+/// 不冒充经典具名技能、四字符 ID 或导出数值，也不冒充已逐项人工核对完成。
 pub const SYNTHETIC_ABILITY_CATALOG: [AbilityCatalogEntry; ABILITY_CATALOG_LEN] =
     synthetic_ability_catalog();
 
@@ -395,14 +711,19 @@ pub struct AbilityCatalog {
 }
 
 impl AbilityCatalog {
-    /// 由编译期常量表构造目录。
-    pub fn synthetic() -> Self {
-        let entries = SYNTHETIC_ABILITY_CATALOG
+    /// 由显式条目切片构造目录；用于装配层注入与定义哈希敏感性测试。
+    pub fn from_entries(entries: &[AbilityCatalogEntry]) -> Self {
+        let entries = entries
             .iter()
             .copied()
             .map(|entry| (entry.id, entry))
             .collect();
         Self { entries }
+    }
+
+    /// 由编译期常量表构造目录。
+    pub fn synthetic() -> Self {
+        Self::from_entries(&SYNTHETIC_ABILITY_CATALOG)
     }
 
     /// 按 `DefId` 读取清单条目。
@@ -421,6 +742,8 @@ impl AbilityCatalog {
         for (&id, entry) in &self.entries {
             hasher.write_u32(id);
             hasher.write_u8(entry.faction.code());
+            // P13：族别维度（四族 + 非四族）属冻结定义层，MUST 进入 `defs_hash`。
+            hasher.write_u8(entry.race.code());
             hasher.write_u8(entry.hero_slot);
             hasher.write_u8(entry.category.code());
             hasher.write_u8(entry.levels);

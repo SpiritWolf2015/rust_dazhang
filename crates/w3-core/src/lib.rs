@@ -17,6 +17,7 @@
 //! `drain_events`、`capture_snapshot`、`restore_snapshot`、
 //! `compute_state_hash`、`first_difference`。
 
+pub mod ability_runtime;
 pub mod ability_system;
 pub mod angle;
 pub mod command;
@@ -34,6 +35,9 @@ pub mod snapshot;
 pub mod state_hash;
 pub mod world;
 
+pub use ability_runtime::{
+    ABILITY_ROSTER_HASHED_FIELDS, AbilityCastRecord, AbilityRosterRuntimeState,
+};
 pub use ability_system::*;
 pub use angle::{ANGLE_SCALE, Angle, slope_speed_scale};
 pub use command::{Command, CommandError, CommandKind, CommandQueue};

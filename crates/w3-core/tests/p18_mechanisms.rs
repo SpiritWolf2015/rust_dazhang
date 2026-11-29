@@ -299,7 +299,7 @@ fn per_frame_hash_matches_same_script_baseline_after_mechanism_wiring() {
         );
         assert_eq!(a.first_difference(&b), None, "reason=no_first_difference");
     }
-    // 快照往返：恢复后与销毁前逐帧一致（新增字段进 v10 快照）。
+    // 快照往返：恢复后与销毁前逐帧一致（新增字段进 v11 快照）。
     let snapshot = a.capture_snapshot();
     let mut restored = RtsMatch::restore_snapshot(
         snapshot.clone(),

@@ -814,12 +814,12 @@ fn new_revive_fields_are_hashed_and_snapshot_safe() {
 }
 
 /// Q1：旧版本快照被 `SnapshotError` 明确拒绝，且 `SNAPSHOT_VERSION` /
-/// `SIM_VERSION` 已随 P18 bump 到 10（v3 / v4 / v5 / v6 / v7 / v8 / v9
+/// `SIM_VERSION` 已随 P13 bump 到 11（v3 / v4 / v5 / v6 / v7 / v8 / v9
 /// 均属旧版本，不提供迁移）。
 #[test]
 fn old_v3_snapshot_is_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 10, "reason=snapshot_version_10");
-    assert_eq!(SIM_VERSION, 10, "reason=sim_version_10");
+    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
     let (sim, content) = dead_hero_match(100_000, 100_000);
     let mut old = sim.capture_snapshot();
     old.version = 3;
@@ -833,7 +833,7 @@ fn old_v3_snapshot_is_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 3,
-            expected: 10
+            expected: 11
         })
     ));
 }

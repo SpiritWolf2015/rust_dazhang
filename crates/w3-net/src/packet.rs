@@ -50,8 +50,13 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 ///     `GameplayCommand.oneof` 只追加 tag 64，`reserved 14 to 32` 与
 ///     tag 4–13 / 33–63 一字不动）；明确拒绝 v9，玩法命令字段不被静默
 ///     当作 unknown field，客户端与 relay 同步发布。
+/// 11 = 仅因 `SIM_VERSION` 10→11 同步 bump（ADR 0002 §7 / ADR 0005 §3），
+///     `GameplayCommand.oneof` 无新增 tag：技能命令 tag 4 / 59–64 已齐备、
+///     新增权威运行态为模拟内部结算状态由已有命令驱动、不进线格式；
+///     `reserved 14 to 32` 与既有 tag 4–64 一字不动；明确拒绝 v10，
+///     玩法命令字段不被静默当作 unknown field，客户端与 relay 同步发布。
 /// 与 `w3-core` 的 `SNAPSHOT_VERSION` / `SIM_VERSION` 是相互独立的版本号。
-pub const PROTOCOL_VERSION: u8 = 10;
+pub const PROTOCOL_VERSION: u8 = 11;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -428,9 +433,9 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=10"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=11"
         );
-        assert_eq!(PROTOCOL_VERSION, 10);
+        assert_eq!(PROTOCOL_VERSION, 11);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -642,7 +647,7 @@ mod tests {
         use w3_core::{EntityId, GameplayCommand, GameplayCommandKind};
 
         // PROTOCOL_VERSION 由 9 bump 到 10（P18 新增酒馆买活 BuybackHero，
-        // tag 64）。构造一个携带 tag 64 新玩法命令字段的 v10 载荷，再把
+        // tag 64）。构造一个携带 tag 64 新玩法命令字段的当前版本载荷，再把
         // 包头版本字节伪装成旧 v9；v9 端会把 tag 64 字段当 unknown field
         // 静默丢弃，两端命令流不等 -> desync 不可见。因此必须在解码
         // payload 之前按 VersionMismatch 明确拒绝，不提供跨版本迁移、
@@ -665,10 +670,47 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 10);
+                assert_eq!(expected, 11);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn version_ten_packet_is_rejected_before_payload_decode() {
+        use w3_core::{GameplayCommand, GameplayCommandKind};
+
+        // PROTOCOL_VERSION 由 10 bump 到 11（仅因 SIM_VERSION 10→11 同步
+        // bump；玩法 oneof 无新增 tag，技能命令 tag 4 / 59–64 已齐备，
+        // 新增权威运行态为模拟内部结算状态由已有命令驱动、不进线格式）。
+        // 构造一个携带技能命令字段的当前版本载荷，再把包头版本字节伪装成
+        // 旧 v10；v10 端与 v11 端的权威运行态、逐帧哈希都不相等，若放行
+        // 则 desync 不可见。因此必须在解码 payload 之前按 VersionMismatch
+        // 明确拒绝，不提供跨版本迁移、不静默兼容，玩法命令字段绝不被
+        // 静默当作 unknown field（ADR 0005 §3）。
+        let gameplay = GameplayCommand::new(
+            Frame::new(3),
+            1,
+            1,
+            GameplayCommandKind::LearnAbility {
+                hero: EntityId::new(20).unwrap(),
+                ability: 62,
+            },
+        );
+        let payload = encode_commands(&sample_commands(), &[gameplay]).unwrap();
+        let mut bytes = Packet::new(PacketKind::Frame, 0, 7, 4, payload)
+            .encode()
+            .unwrap();
+        bytes[4] = 10;
+
+        match Packet::decode(&bytes) {
+            Err(NetError::VersionMismatch { expected, found }) => {
+                assert_eq!(expected, PROTOCOL_VERSION);
+                assert_eq!(expected, 11);
+                assert_eq!(found, 10);
+            }
+            other => panic!("version=10 must be rejected decisively: {other:?}"),
         }
     }
 }

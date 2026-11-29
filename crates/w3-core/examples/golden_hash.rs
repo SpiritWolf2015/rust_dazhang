@@ -120,6 +120,28 @@
 //! 其它 CPU 架构（ARM64 等）与其它 rustc 版本的逐字节离线比对仍待 VM / 人工
 //! 执行**，不得据本记录扩大为跨平台确定性结论或声称本 change 有新验证
 //! 结论；不声称 Debian 12 侧 v4–v10 逐字节比对已完成。
+//!
+//! P13 apply 批次 3 基线重取（v11；ADR 0002 §6-7 / D1 / D3）：批次 2 新增
+//! `AbilityRosterRuntimeState` 七字段经 `WorldGameplayState::hash` 进入
+//! `compute_state_hash()`，全量分段技能常量表 72→120 的新分类 / 族别 / 分段
+//! 席位经 `compute_defs_hash()` 进入 `defs_hash` / `content_hash` 快照头部；
+//! 批次 3 把 `SNAPSHOT_VERSION` / `SIM_VERSION` bump 10→11，并按 v11 新实现
+//! 如实重取 golden hash。诚实说明：版本号常量本身 MUST NOT 进入
+//! `compute_state_hash()`（哈希参与字段固定，ADR 0002 §6），基线变化的主因
+//! 是新增权威运行态字段与定义层内容哈希，不是版本号字面量。上文 P18 的
+//! 旧 v10 值 `final_hash=0x313ebf22ede567ef`、整份文本 sha256
+//! `39b9c82c958109807c8930807cc30d1f8ba2b3f3b9ec1152ddd12f07aa2e969c`
+//! 已失效、不沿用、不声称逐字节不变。本文件输出格式未变，`GOLDEN_SCHEMA`
+//! 仍为 `golden-hash/1`；记录值仅作人工比对留档，不作自动断言。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按 v11 实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0xbeb63c62b651caff`；
+//! - 整份输出文本 sha256 `9235c724ccad7937a61a4fe3c4efe55c8694b29f147816af4f76111677e455e5`。
+//! **Debian 12 x86_64 侧 v4 / v5 / v6 / v7 / v8 / v9 / v10 / v11、macOS、
+//! 其它 CPU 架构（ARM64 等）与其它 rustc 版本的逐字节离线比对仍待 VM / 人工
+//! 执行**，不得据本记录扩大为跨平台确定性结论或声称本 change 有新验证
+//! 结论；不声称 Debian 12 侧 v4–v11 逐字节比对已完成，也不声称全平台 /
+//! 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

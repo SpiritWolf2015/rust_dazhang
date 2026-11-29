@@ -12,7 +12,7 @@
 //! `DEFAULT_UNIT_DEF` / `SOLDIER` / `BARRACKS` 等既有入口行为不变。
 //! P8.5b 主城升级需求链另用独立 `8xxx` 段真实定义，不属于两族 / 中立分段，
 //! 也不改既有命令行为。分段差异只经既有 `defs_hash` 字段天然覆盖，
-//! 不新增权威状态字段、不改 `SNAPSHOT_VERSION`（当前 10）与快照头部布局
+//! 不新增权威状态字段、不改 `SNAPSHOT_VERSION`（当前 11）与快照头部布局
 //! （ADR 0002）。
 //!
 //! P8.1 人族完整化：在人族段 `1xx` 追加远程 / 反重甲 / 人口 / 祭坛 /
@@ -83,8 +83,8 @@
 //! 的 `Player` / `RtsMatch`（Q6），本文件仍是纯装配层 / 定义层数据。
 //!
 //! P11 四族技能清单（Q1 两层口径 / design D1 / 结论 7 / C13）：本文件以
-//! 编译期常量表 [`FOUR_RACE_ABILITY_CATALOG`] 固化四族技能**清单的结构与
-//! 分类**；真实装配在 [`synthetic_definitions`] 末尾经内核
+//! 编译期常量表 [`FOUR_RACE_ABILITY_CATALOG`] 固化四族英雄段技能**清单的
+//! 结构与分类**；真实装配在 [`synthetic_definitions`] 末尾经内核
 //! `FrozenDefinitions::with_ability_system` 注入与该结构对齐的内核合成占位
 //! 冻结定义（`SYNTHETIC_ABILITY_CATALOG`，`ABILITY_CATALOG_LEN` 条）。两层
 //! 张力务必区分：对齐的是**清单条目与分类**（哪些技能、每族 4 英雄 ×
@@ -98,13 +98,27 @@
 //! （ADR 0001 / 0002 / 0004）。道具技能按 R7.6 走既有 `EffectDef` 组合
 //! 结算，MUST NOT 直接执行任意 JASS 技能（N5）。
 //!
+//! P13 顺延项全量分段（spec MODIFIED Req1 THEN / design D2 / D3）：内核把
+//! 清单由「四族英雄段 72 席」扩为「四族英雄段 + 中立英雄 / 野怪 / 四族
+//! 普通单位 / 非四族普通单位 / 道具五个顺延项分段」共 `ABILITY_CATALOG_LEN`
+//! 席，并新增 `AbilityCategory`（9 类）/ `AbilityRace`（四族 + 非四族）
+//! 分类维度。本文件相应以 [`DEFERRED_ABILITY_SEGMENTS`] 编译期常量表登记
+//! 五个顺延项分段的**合成结构席位量级与内核分类**，使装配层清单与内核
+//! 「结构与分类对齐」；两段求和即 [`FOUR_RACE_ABILITY_CATALOG_LEN`]，
+//! 与内核 `w3_core::ABILITY_CATALOG_LEN` 由编译期守卫静态对齐。顺延项
+//! 席位同样是合成占位量级（结构席位、非精确条目数、以人工逐项 SLK
+//! 核对为准），MUST NOT 冒充已逐项核对完成、不臆造精确条目数
+//! （P3 / D3 / R2）。分类只借用内核合成原创分类枚举，不含经典技能名 /
+//! 四字符 rawcode / 数值，MUST NOT 引入四字符 ID → `DefId` 映射层
+//! （C4 / D2 / ADR 0001 / 0004）。
+//!
 //! 诚实边界（关键）：Q1「清单逐项按本机导出 SLK 人工核对」是 apply 阶段
-//! 人工确认项（decision-memo C2 / C10 / C13 / 已知限制）。本表只按经典
-//! 清单结构口径（每族 4 英雄 × 4 技能）固化**清单结构与分类**，与内核
-//! `ABILITY_CATALOG_LEN=72` 的合成占位结构对齐，具体条目数与数值的逐项
-//! 人工核对属「待人工」，MUST NOT 冒充已逐项对齐 SLK、不臆造「四族全量
-//! = 某精确数字」。规模元数据只登记规模与分类，不写任何具体技能名 /
-//! rawcode / 数值；纯编译期常量、零文件 IO（见本文件 1–6 行）。
+//! 人工确认项（decision-memo C2 / C10 / C13 / 已知限制）。四族段只按经典
+//! 清单结构口径（每族 4 英雄 × 4 技能）、顺延项段只按内核分段口径固化
+//! **清单结构与分类**，与内核 `ABILITY_CATALOG_LEN` 的合成占位结构对齐；
+//! 具体条目数与数值的逐项人工核对属「待人工」，MUST NOT 冒充已逐项对齐
+//! SLK、不臆造「全量 = 某精确数字」。规模元数据只登记规模与分类，不写
+//! 任何具体技能名 / rawcode / 数值；纯编译期常量、零文件 IO（见 1–6 行）。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -766,7 +780,104 @@ pub const FOUR_RACE_ABILITY_CATALOG: [FactionAbilityLayout; w3_core::FactionSlot
     },
 ];
 
-/// 由四席位结构表推导的清单总条目数（编译期常量）。
+// ---------------------------------------------------------------------------
+// P13 顺延项分段：与内核 `SYNTHETIC_ABILITY_CATALOG` 按分类分段的顺延项
+// 结构席位对齐（结构席位、非精确条目数，以人工逐项 SLK 核对为准；
+// MUST NOT 冒充已逐项核对完成、不臆造精确条目数，P3 / D3 / R2 / ADR 0001）。
+// 分类直接锚内核合成原创枚举 `w3_core::AbilityCategory`（9 类），不含
+// 经典技能名 / 四字符 rawcode / 数值，MUST NOT 引入「四字符 ID / 具名
+// 技能名 → `DefId`」映射层（C4 / D2 / ADR 0001 / 0004）；族别维度
+// （`w3_core::AbilityRace` 四族 + 非四族）由内核清单承载，本表只登记
+// 分类与规模、不臆造逐条族别归属。全部编译期整数常量、零文件 IO、
+// 零资产、零 `f64`。
+// ---------------------------------------------------------------------------
+
+/// 顺延项单个分类分段的合成结构席位布局（编译期常量，规模口径 `[待核]`）。
+///
+/// 只登记「该分段对应哪个内核分类、多少合成结构席位」这类**规模与
+/// 分类**，MUST NOT 登记任何具体技能名 / 四字符 rawcode / 玩法数值。
+/// `category` 锚内核合成原创分类枚举，是结构与分类对齐的编译期证据；
+/// `seats` 是合成占位量级的结构席位、非精确条目数，以人工逐项 SLK
+/// 核对为准，MUST NOT 冒充已逐项核对完成（design D2 / D3 / C4）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeferredAbilitySegment {
+    /// 该分段对应的内核技能分类（`w3_core::AbilityCategory`，9 类之一）。
+    pub category: w3_core::AbilityCategory,
+    /// 该分段的合成结构席位数（非精确条目数，以人工逐项核对为准）。
+    pub seats: u8,
+}
+
+impl DeferredAbilitySegment {
+    /// 按结构口径推导的该分段席位总数；合成占位规模，不是精确条目数。
+    pub const fn catalog_len(self) -> usize {
+        self.seats as usize
+    }
+}
+
+/// 顺延项按分类分段的编译期常量表（结构席位、非精确条目数，
+/// 以人工逐项 SLK 核对为准；MUST NOT 冒充已逐项核对完成）。
+///
+/// 逐段对应内核 `SYNTHETIC_ABILITY_CATALOG` 四族英雄段之后的顺延项
+/// 分类：中立英雄普通 / 中立英雄 6 级大招、野怪、四族普通单位（族别
+/// 轮换四族）、非四族普通单位、四族挂载道具形态 / 非四族道具形态。
+/// 各段 `seats` 为合成结构席位量级、`[待核]`，不登记经典精确条目数；
+/// 与内核分段常量同量级对齐，逐项条目与数值核对属「待人工」。
+/// 纯编译期常量、零文件 IO、零资产、零 `f64`。
+pub const DEFERRED_ABILITY_SEGMENTS: [DeferredAbilitySegment; 7] = [
+    // 中立英雄段（10 普通分类席位），族别归非四族。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::NeutralHero,
+        seats: 10,
+    },
+    // 中立英雄段内含的 6 级大招分类席位（2 席），族别归非四族。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::NeutralHeroUltimate,
+        seats: 2,
+    },
+    // 野怪技能段，族别归非四族。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::Creep,
+        seats: 12,
+    },
+    // 四族普通单位技能段（`Unit` 分类、族别轮换四族）。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::Unit,
+        seats: 8,
+    },
+    // 非四族普通单位技能段。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::NeutralUnit,
+        seats: 8,
+    },
+    // 道具段四族挂载形态（`Item` 分类）。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::Item,
+        seats: 4,
+    },
+    // 道具段非四族形态（`NeutralItem` 分类）。
+    DeferredAbilitySegment {
+        category: w3_core::AbilityCategory::NeutralItem,
+        seats: 4,
+    },
+];
+
+/// 顺延项分段的合成结构席位总数（编译期常量，零运行时开销）。
+pub const DEFERRED_ABILITY_CATALOG_LEN: usize = {
+    let mut total = 0usize;
+    let mut index = 0usize;
+    while index < DEFERRED_ABILITY_SEGMENTS.len() {
+        total += DEFERRED_ABILITY_SEGMENTS[index].catalog_len();
+        index += 1;
+    }
+    total
+};
+
+/// 由四席位结构表 + 顺延项分段表推导的全量清单总条目数（编译期常量）。
+///
+/// P11 期该常量只累加四族英雄段（[`FOUR_RACE_ABILITY_CATALOG`]）；P13 起
+/// 内核清单扩为「四族英雄段 + 顺延项分段」，本常量相应同时累加两段，
+/// 语义扩展为**装配层全量结构席位总数**（结构席位、非精确条目数，
+/// 以人工逐项 SLK 核对为准），常量名沿用 P11 以保持既有引用稳定。
 pub const FOUR_RACE_ABILITY_CATALOG_LEN: usize = {
     let mut total = 0usize;
     let mut index = 0usize;
@@ -774,12 +885,17 @@ pub const FOUR_RACE_ABILITY_CATALOG_LEN: usize = {
         total += FOUR_RACE_ABILITY_CATALOG[index].catalog_len();
         index += 1;
     }
+    let mut segment = 0usize;
+    while segment < DEFERRED_ABILITY_SEGMENTS.len() {
+        total += DEFERRED_ABILITY_SEGMENTS[segment].catalog_len();
+        segment += 1;
+    }
     total
 };
 
 // 编译期守卫：装配层清单规模 MUST 与内核合成占位清单长度对齐，
-// 防止两侧结构悄悄漂移；该断言只表达「合成占位结构对齐」，不声称
-// 已逐项对齐本机导出 SLK、不臆造经典精确条目数。
+// 防止两侧结构悄悄漂移；该断言只表达「合成占位结构对齐」（四族英雄段
+// + 顺延项分段），不声称已逐项对齐本机导出 SLK、不臆造经典精确条目数。
 const _: () = assert!(FOUR_RACE_ABILITY_CATALOG_LEN == w3_core::ABILITY_CATALOG_LEN);
 
 /// 合成冻结定义：既有 6 个基线单位 + 人族 / 兽族 / 中立资源分段单位 +
@@ -795,7 +911,7 @@ const _: () = assert!(FOUR_RACE_ABILITY_CATALOG_LEN == w3_core::ABILITY_CATALOG_
 /// **相对大小**表达、标 `[取舍]`，是本项目在 R2 / R5 / R5.1 / R5.3
 /// `[已核]` 框架下的原创取舍，不是参考项目得来的经典事实（design D1 / D10）。
 /// 新增定义只改变 `FrozenDefinitions` 的内容哈希（`defs_hash` / `content_hash`），
-/// 不改 `SNAPSHOT_VERSION`（当前 10）、状态哈希字段集合或命令排序键（ADR 0002）。
+/// 不改 `SNAPSHOT_VERSION`（当前 11）、状态哈希字段集合或命令排序键（ADR 0002）。
 /// P8.5a 起额外经 [`FrozenDefinitions::with_hero_revive`] 登记复活冻结常量与
 /// 两族祭坛 / 英雄类别集合，使真实对局的复活命令面可达（Q3 / D2 / R1.2）。
 /// P8.5b 起再经 [`FrozenDefinitions::with_town_hall_upgrade`] 登记主城升级冻结
@@ -803,7 +919,7 @@ const _: () = assert!(FOUR_RACE_ABILITY_CATALOG_LEN == w3_core::ABILITY_CATALOG_
 /// 写进 `units` / `upgrades` 表，使 `Train` / `Research` 在 T1 被拒、T2 完成后
 /// 能生成实体 / 结算科技效果（Q3 / Q4 / D2 / R1.2）。新增定义只改变
 /// `FrozenDefinitions` 的内容哈希（`defs_hash` / `content_hash`），不改
-/// `SNAPSHOT_VERSION`（当前 10）、状态哈希字段集合或命令排序键（ADR 0002）。
+/// `SNAPSHOT_VERSION`（当前 11）、状态哈希字段集合或命令排序键（ADR 0002）。
 /// P8.5c 起再经 [`FrozenDefinitions::with_creep_camps`] 登记野怪冻结常量、
 /// 营地脚本、掉落表与中立类别；`9301` 野怪 DefId 同时写进 `units` 表，
 /// `9401` / `9402` 只作为掉落表与类别登记的道具 DefId，不新增资产 / 模型键。
@@ -1316,18 +1432,21 @@ pub fn synthetic_definitions() -> FrozenDefinitions {
         // P8.5d：第五段冻结定义登记商店货架 / 道具类别 / 回城常量，
         // 使真实装配的购买 / 使用 / 回城 / 刷新命令面可达。
         .with_item_shop(synthetic_item_shop_definitions())
-        // P11：按内核 `with_ability_system` 注入路径登记四族技能冻结定义。
-        // 注入的是内核 `AbilitySystemDefinitions::synthetic()` 编译期常量表
-        // （`SYNTHETIC_ABILITY_CATALOG`，72 条合成原创 `DefId` 占位），与本
-        // 装配层 [`FOUR_RACE_ABILITY_CATALOG`] 的规模 / 分类结构对齐；两层
-        // 张力见模块头说明：对齐清单条目与分类，不照搬经典名称 / rawcode /
-        // 数值，不引入「四字符 ID → `DefId`」映射层，数值 `[待核]`、不入库。
-        // 道具技能走既有 `EffectDef` 组合（R7.6），MUST NOT 执行任意 JASS
-        // 技能（N5）。该段是**定义层冻结内容**，经 `compute_defs_hash` 进
-        // `defs_hash` / `content_hash` 快照头部，与技能权威运行态严格区分；
-        // 内核 `new` 默认即同一份 `synthetic()`，故显式注入内容幂等，
-        // 不新增权威状态字段、不改状态哈希字段集合或命令排序键（ADR 0002）。
-        // 清单逐项按本机导出 SLK 人工核对属「待人工」，此处不冒充已对齐。
+        // P11 / P13：按内核 `with_ability_system` 注入路径登记全量分段技能
+        // 冻结定义。注入的是内核 `AbilitySystemDefinitions::synthetic()`
+        // 编译期常量表（`SYNTHETIC_ABILITY_CATALOG`，`ABILITY_CATALOG_LEN`
+        // 条合成原创 `DefId` 占位：四族英雄段 + 顺延项分段），与本装配层
+        // [`FOUR_RACE_ABILITY_CATALOG`] 四席位结构表与
+        // [`DEFERRED_ABILITY_SEGMENTS`] 顺延项分类分段表的规模 / 分类结构
+        // 对齐；两层张力见模块头说明：对齐清单条目与分类，不照搬经典名称 /
+        // rawcode / 数值，不引入「四字符 ID → `DefId`」映射层，数值
+        // `[待核]`、不入库。道具技能走既有 `EffectDef` 组合（R7.6），
+        // MUST NOT 执行任意 JASS 技能（N5）。该段是**定义层冻结内容**，经
+        // `compute_defs_hash` 进 `defs_hash` / `content_hash` 快照头部，与
+        // 技能权威运行态严格区分；内核 `new` 默认即同一份 `synthetic()`，
+        // 故显式注入内容幂等，不新增权威状态字段、不改状态哈希字段集合或
+        // 命令排序键（ADR 0002）。清单逐项按本机导出 SLK 人工核对属
+        // 「待人工」，此处不冒充已逐项对齐、不臆造精确条目数。
         .with_ability_system(AbilitySystemDefinitions::synthetic())
 }
 
@@ -3115,6 +3234,54 @@ mod tests {
             FOUR_RACE_ABILITY_CATALOG_LEN,
             w3_core::ABILITY_CATALOG_LEN,
             "reason=catalog_len_matches_kernel_synthetic_placeholder"
+        );
+    }
+
+    /// P13：顺延项分段表按内核 9 类分类登记合成结构席位（design D2 / D3 /
+    /// C4 / R2）。只断言结构与分类对齐、不臆造精确条目数、不冒充已逐项
+    /// 对齐本机导出 SLK；数值一律 `[待核]`、以人工逐项核对为准。
+    #[test]
+    fn deferred_ability_segments_align_with_kernel_categories() {
+        let all = w3_core::AbilityCategory::ALL;
+        let mut seen: BTreeSet<w3_core::AbilityCategory> = BTreeSet::new();
+        for segment in DEFERRED_ABILITY_SEGMENTS {
+            assert!(
+                all.contains(&segment.category),
+                "reason=deferred_category_is_kernel_category category={:?}",
+                segment.category
+            );
+            assert!(
+                segment.seats > 0 && segment.catalog_len() == segment.seats as usize,
+                "reason=deferred_segment_structural_seats category={:?}",
+                segment.category
+            );
+            seen.insert(segment.category);
+        }
+        // 四族英雄普通 / 大招由 [`FOUR_RACE_ABILITY_CATALOG`] 承载，其余
+        // 7 类分类由顺延项分段承载，合起来覆盖内核全量 9 类分类。
+        for category in all {
+            let is_hero_segment = matches!(
+                category,
+                w3_core::AbilityCategory::HeroBasic | w3_core::AbilityCategory::HeroUltimate
+            );
+            if !is_hero_segment {
+                assert!(
+                    seen.contains(&category),
+                    "reason=deferred_classification_covers_category category={category:?}"
+                );
+            }
+        }
+        // 两段求和 = 内核合成占位清单长度（编译期守卫已静态断言，此处
+        // 运行期复核结构与分类对齐不被悄悄改写）。
+        assert_eq!(
+            FOUR_RACE_ABILITY_CATALOG_LEN,
+            w3_core::ABILITY_CATALOG_LEN,
+            "reason=two_segment_sum_matches_kernel_catalog_len"
+        );
+        assert!(
+            DEFERRED_ABILITY_CATALOG_LEN > 0
+                && DEFERRED_ABILITY_CATALOG_LEN < FOUR_RACE_ABILITY_CATALOG_LEN,
+            "reason=deferred_segment_is_proper_part_of_full_catalog"
         );
     }
 

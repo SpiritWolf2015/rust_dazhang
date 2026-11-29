@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn relay_welcomes_players_and_rejects_bad_version() {
-        assert_eq!(PROTOCOL_VERSION, 10);
+        assert_eq!(PROTOCOL_VERSION, 11);
         let bus = LoopbackBus::shared();
         let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
         let mut client = LoopbackTransport::new(1, &bus);
@@ -655,7 +655,7 @@ mod tests {
         let mut client = LoopbackTransport::new(1, &bus);
 
         // 伪装成旧 v9 的 Input 包，载荷携带 PROTOCOL_VERSION 10 新增的
-        // BuybackHero 玩法命令（tag 64）；v10 relay 必须在解码 payload
+        // BuybackHero 玩法命令（tag 64）；当前版本 relay 必须在解码 payload
         // 之前回 Reject("protocol version mismatch")，tag 64 玩法命令
         // 字段绝不被静默当作 unknown field 丢弃后进入权威命令流
         //（ADR 0005 §3 / R12.2）。
@@ -673,6 +673,50 @@ mod tests {
             .encode()
             .unwrap();
         stale[4] = 9;
+
+        client.send(&Endpoint::Loopback(0), &stale).unwrap();
+        relay.poll().unwrap();
+        let (_, bytes) = client.recv().unwrap().unwrap();
+        let reject = Packet::decode(&bytes).unwrap();
+        assert_eq!(reject.kind, PacketKind::Reject);
+        assert_eq!(
+            parse_reject(&reject.payload).unwrap(),
+            "protocol version mismatch"
+        );
+        assert!(
+            relay.log().is_empty(),
+            "stale payload must not enter command stream"
+        );
+    }
+
+    #[test]
+    fn relay_rejects_version_ten_before_decoding_payload() {
+        use w3_core::{GameplayCommand, GameplayCommandKind};
+
+        let bus = LoopbackBus::shared();
+        let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
+        let mut client = LoopbackTransport::new(1, &bus);
+
+        // 伪装成旧 v10 的 Input 包，载荷携带当前版本技能命令字段；
+        // 本次仅因 SIM_VERSION 10→11 同步把 PROTOCOL_VERSION bump 到 11，
+        // 玩法 oneof 无新增 tag，但两端权威运行态、逐帧哈希不同，若放行
+        // 则 desync 不可见。v11 relay 必须在解码 payload 之前回
+        // Reject("protocol version mismatch")，玩法命令字段绝不进入权威
+        // 命令流（ADR 0005 §3 / R12.2）。
+        let gameplay = GameplayCommand::new(
+            w3_core::Frame::new(0),
+            1,
+            1,
+            GameplayCommandKind::LearnAbility {
+                hero: w3_core::EntityId::new(20).unwrap(),
+                ability: 62,
+            },
+        );
+        let payload = encode_commands(&[], &[gameplay]).unwrap();
+        let mut stale = Packet::new(PacketKind::Input, 1, 7, 0, payload)
+            .encode()
+            .unwrap();
+        stale[4] = 10;
 
         client.send(&Endpoint::Loopback(0), &stale).unwrap();
         relay.poll().unwrap();

@@ -31,6 +31,11 @@
 //! （tag 64，kind 码 42），玩法变体累计 42 类；两个 EntityId 字段
 //! 均用 uint64 的 value() 无损承载、解码无符号不溢出；既有 1–41
 //! kind 码与 tag 33–63 编码逐字节不变（ADR 0005 §3）。
+//! `PROTOCOL_VERSION = 11` 仅因 `SIM_VERSION` 10→11 同步 bump 版本号：
+//! 技能命令 tag 4 / 59–64 已齐备、新增权威运行态为模拟内部结算状态
+//! 由已有命令驱动、不进 proto 线格式，故玩法 oneof 无新增 tag、
+//! 无新增 message / 变体 / 字段 / reserved；旧 v10 明确拒绝，
+//! 既有 canonical 往返与双向穷尽映射逐字节不变（ADR 0002 / ADR 0005 §3）。
 
 use prost::Message;
 use w3_core::{
@@ -1283,6 +1288,51 @@ mod tests {
             assert_eq!(a.sequence, b.sequence);
             assert_eq!(a.kind, b.kind);
         }
+    }
+
+    #[test]
+    fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
+        // 本次仅因 SIM_VERSION 10→11 同步把 PROTOCOL_VERSION 10→11；技能
+        // 命令 tag 4 / 59–64 已齐备、新增权威运行态为模拟内部结算状态由
+        // 已有命令驱动、不进 proto 线格式，故玩法 oneof 无新增 tag、
+        // 无新增 message / 变体 / 字段 / reserved，旧 v10 明确拒绝。
+        assert_eq!(crate::packet::PROTOCOL_VERSION, 11);
+        let schema = include_str!("proto/w3net.proto");
+        // 顶部只追加一条 PROTOCOL_VERSION 11 修订记录注释。
+        assert_eq!(
+            schema.matches("PROTOCOL_VERSION 11").count(),
+            1,
+            "version 11 revision record must be appended once"
+        );
+        // 既有 oneof tag 顶点仍是 64，reserved 14 to 32 原样保留，tag 65 未使用。
+        assert!(schema.contains("reserved 14 to 32;"));
+        assert_eq!(schema.matches("= 64;").count(), 1);
+        assert!(!schema.contains("= 65;"));
+        // 禁 map / 禁 float / 禁 double 继续适用（只看去掉行内注释后的代码）。
+        for line in schema.lines() {
+            let code = line.split("//").next().unwrap_or("");
+            for forbidden in ["map<", "float", "double"] {
+                assert!(
+                    !code.contains(forbidden),
+                    "schema must not declare {forbidden}: {line}"
+                );
+            }
+        }
+        // canonical 往返：同批命令两次编码逐字节一致、解码→再编码一致。
+        let commands = sample();
+        let gameplay = sample_gameplay();
+        let first = encode_commands(&commands, &gameplay).unwrap();
+        assert_eq!(
+            encode_commands(&commands, &gameplay).unwrap(),
+            first,
+            "two encodes must be byte-identical"
+        );
+        let (decoded_commands, decoded_gameplay) = decode_commands(&first).unwrap();
+        assert_eq!(
+            encode_commands(&decoded_commands, &decoded_gameplay).unwrap(),
+            first,
+            "decode -> encode must be canonical"
+        );
     }
 
     #[test]
@@ -4044,8 +4094,8 @@ mod tests {
 
         // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
         let baseline = p9_test_match().capture_snapshot();
-        assert_eq!(baseline.version, 10, "SNAPSHOT_VERSION must be 10");
-        assert_eq!(baseline.sim_version, 10, "SIM_VERSION must be 10");
+        assert_eq!(baseline.version, 11, "SNAPSHOT_VERSION must be 11");
+        assert_eq!(baseline.sim_version, 11, "SIM_VERSION must be 11");
         let mut replay = p9_test_match();
         for (index, (commands, gameplay)) in decoded.iter().enumerate() {
             let hash = apply_frame(&mut replay, commands, gameplay).unwrap();
@@ -4066,7 +4116,7 @@ mod tests {
         }
         assert_eq!(replay.first_difference(&a), None);
 
-        // v9 快照恢复后逐帧哈希一致，恢复后再推进一帧仍与权威实例一致。
+        // 当前版本快照恢复后逐帧哈希一致，恢复后再推进一帧仍与权威实例一致。
         let world = w3_core::StaticWorld::open_world(8, 8, SimFixed::from_int(4).unwrap());
         let mut restored = w3_core::RtsMatch::restore_snapshot(
             snapshots_a.last().unwrap().clone(),

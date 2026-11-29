@@ -1119,14 +1119,15 @@ fn stun_buff_blocks_player_actions() {
 }
 
 // ---------------------------------------------------------------------------
-// P11 技能系统确定性硬门禁（四席位 / 回放 / 联机 / v10 快照 / 旧 v8 拒绝）
+// P11 / P13 技能系统确定性硬门禁（四席位 / 回放 / 联机 / v11 快照 /
+// 旧 v8 与旧 v10 拒绝）
 // ---------------------------------------------------------------------------
 
 /// 四席位技能帧流各自双实例交错逐帧哈希一致，且技能随机消费序列非空。
 #[test]
 fn four_faction_ability_streams_are_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 10, "reason=snapshot_version_10");
-    assert_eq!(SIM_VERSION, 10, "reason=sim_version_10");
+    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
     for faction in FactionSlot::ALL {
         let stream = ability_common::command_stream(faction);
         let (mut a, _, _) = ability_common::setup(&stream);
@@ -1195,17 +1196,17 @@ fn ability_replay_and_lockstep_paths_match_frame_hashes() {
     }
 }
 
-/// v10 快照销毁重建后从 N+1 续算一致；含进行中权威技能运行态与 `rng_draws`。
+/// v11 快照销毁重建后从 N+1 续算一致；含进行中权威技能运行态与 `rng_draws`。
 #[test]
-fn ability_v10_snapshot_roundtrip_continues_identically() {
+fn ability_v11_snapshot_roundtrip_continues_identically() {
     let stream = ability_common::command_stream(FactionSlot::Fourth);
     let (mut original, _, content) = ability_common::setup(&stream);
     for _ in 0..10 {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 10, "reason=snapshot_version_10");
-    assert_eq!(snapshot.sim_version, 10, "reason=sim_version_10");
+    assert_eq!(snapshot.version, 11, "reason=snapshot_version_11");
+    assert_eq!(snapshot.sim_version, 11, "reason=sim_version_11");
     assert_eq!(
         snapshot.gameplay.abilities,
         original.ability_system_state(),
@@ -1258,6 +1259,53 @@ fn old_v8_snapshot_and_sim_version_are_explicitly_rejected() {
         ),
         "reason=old_v8_sim_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 10, "reason=snapshot_version_10");
-    assert_eq!(SIM_VERSION, 10, "reason=sim_version_10");
+    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
+}
+
+/// 旧 v10 快照 / 回放明确拒绝；当前 v11 快照仍合法，不提供跨版本迁移。
+#[test]
+fn old_v10_snapshot_and_replay_are_explicitly_rejected() {
+    let mut sim = RtsMatch::create(config());
+    sim.step();
+    let baseline_hash = sim.compute_state_hash();
+    let snapshot = sim.capture_snapshot();
+
+    // version = 10 是被拒的旧版本（历史值，MUST NOT 当作当前版本）。
+    let mut old_version = snapshot.clone();
+    old_version.version = 10;
+    assert!(
+        matches!(
+            RtsMatch::restore_snapshot(old_version, StaticWorld::default(), config().content_hash),
+            Err(SnapshotError::UnsupportedVersion { found: 10 })
+        ),
+        "reason=old_v10_snapshot_rejected"
+    );
+
+    // sim_version = 10 对应旧版本回放头部，MUST 由版本闸门明确拒绝。
+    let mut old_sim = snapshot;
+    old_sim.sim_version = 10;
+    assert!(
+        matches!(
+            RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), config().content_hash),
+            Err(SnapshotError::SimVersionMismatch {
+                found: 10,
+                expected: SIM_VERSION,
+            })
+        ),
+        "reason=old_v10_sim_version_rejected"
+    );
+
+    assert_eq!(
+        sim.compute_state_hash(),
+        baseline_hash,
+        "reason=rejection_does_not_mutate_state"
+    );
+    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
+    let current = sim.capture_snapshot();
+    assert!(
+        RtsMatch::restore_snapshot(current, StaticWorld::default(), config().content_hash).is_ok(),
+        "reason=v11_snapshot_valid"
+    );
 }

@@ -2,7 +2,7 @@
 //!
 //! 八类（每类一个独立 `#[test]`，全部经 `RtsMatch` 公开 API 连到生产路径）：
 //! 三类机制接线 / 买活半血无蓝 / 经验阈值分档 / 克制矩阵 / 回购交互距离 /
-//! leash 三级归巢 / v10 快照往返 / 旧 v9 明确拒绝。
+//! leash 三级归巢 / v11 快照往返 / 旧 v9 明确拒绝。
 //!
 //! 每类都带双实例交错逐帧 `compute_state_hash()` 一致或
 //! `capture_snapshot()` / `restore_snapshot()` 往返逐字节一致，MUST NOT
@@ -204,7 +204,7 @@ fn regression_buyback_half_hp_no_mana_is_frame_deterministic() {
         record.hp_percent, 50,
         "reason=buyback_half_hp_param_recorded"
     );
-    // 快照往返逐字节一致（新增字段进 v10 快照）。
+    // 快照往返逐字节一致（新增字段进 v11 快照）。
     let mut restored = RtsMatch::restore_snapshot(
         snapshot.clone(),
         StaticWorld::default(),
@@ -450,14 +450,14 @@ fn regression_leash_three_phase_return_is_frame_deterministic() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. v10 快照往返（ADR 0002 §7）
+// 7. v11 快照往返（ADR 0002 §7）
 // ---------------------------------------------------------------------------
 
-/// v10 快照头部完整、恢复后逐帧哈希与销毁前一致、无残留。
+/// v11 快照头部完整、恢复后逐帧哈希与销毁前一致、无残留。
 #[test]
-fn regression_v10_snapshot_roundtrip_is_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 10, "reason=snapshot_version_10");
-    assert_eq!(SIM_VERSION, 10, "reason=sim_version_10");
+fn regression_v11_snapshot_roundtrip_is_frame_deterministic() {
+    assert_eq!(SNAPSHOT_VERSION, 11, "reason=snapshot_version_11");
+    assert_eq!(SIM_VERSION, 11, "reason=sim_version_11");
     let (a, content) = seeded_match();
     let mut a = with_hero(a, content);
     let creeps = a.creep_camps().creeps.keys().copied().collect::<Vec<_>>();
@@ -466,11 +466,11 @@ fn regression_v10_snapshot_roundtrip_is_frame_deterministic() {
     }
     a.step();
     let snapshot = a.capture_snapshot();
-    assert_eq!(snapshot.version, 10, "reason=snapshot_header_v10");
-    assert_eq!(snapshot.sim_version, 10, "reason=sim_header_v10");
+    assert_eq!(snapshot.version, 11, "reason=snapshot_header_v11");
+    assert_eq!(snapshot.sim_version, 11, "reason=sim_header_v11");
     assert!(
         !snapshot.melee_mechanisms.xp_settlements.is_empty(),
-        "reason=v10_snapshot_carries_mechanism_state"
+        "reason=v11_snapshot_carries_mechanism_state"
     );
     let mut restored =
         RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content).unwrap();
@@ -483,7 +483,7 @@ fn regression_v10_snapshot_roundtrip_is_frame_deterministic() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. 旧 v9 快照 / 回放明确拒绝（tasks §3.4 / spec Req 7）
+// 8. 旧 v9 / 旧 v10 快照 / 回放明确拒绝（tasks §3.4 / spec Req 7）
 // ---------------------------------------------------------------------------
 
 /// 注入被拒的旧版本 9 头部：UnsupportedVersion / SimVersionMismatch 明确拒绝，
@@ -507,7 +507,7 @@ fn regression_old_v9_snapshot_and_replay_are_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 9,
-            expected: 10
+            expected: 11
         })
     ));
     // 拒单 MUST NOT 改写原对局权威状态。
@@ -516,11 +516,56 @@ fn regression_old_v9_snapshot_and_replay_are_explicitly_rejected() {
         baseline_hash,
         "reason=rejection_does_not_mutate_state"
     );
-    // 当前 v10 快照自身合法（无静默拒绝、无迁移歧义）；改坏验红反例见
+    // 当前 v11 快照自身合法（无静默拒绝、无迁移歧义）；改坏验红反例见
     // `reverse_validation_p18_mechanisms.rs` 的 version gate。
     let current = sim.capture_snapshot();
     assert!(
         RtsMatch::restore_snapshot(current, StaticWorld::default(), content).is_ok(),
-        "reason=v10_snapshot_valid"
+        "reason=v11_snapshot_valid"
+    );
+}
+
+/// 注入被拒的旧版本 10 头部：旧 v10 快照 / 回放 MUST 由版本闸门明确拒绝，
+/// 当前 v11 快照合法，不静默降级、不提供跨版本迁移。
+#[test]
+fn regression_old_v10_snapshot_and_replay_are_explicitly_rejected() {
+    let (sim, content) = seeded_match();
+    let baseline_hash = sim.compute_state_hash();
+    let snapshot = sim.capture_snapshot();
+
+    // version = 10 是被拒的旧版本（历史注入值，MUST NOT 当作当前版本）。
+    let mut old_version = snapshot.clone();
+    old_version.version = 10;
+    assert!(
+        matches!(
+            RtsMatch::restore_snapshot(old_version, StaticWorld::default(), content),
+            Err(SnapshotError::UnsupportedVersion { found: 10 })
+        ),
+        "reason=old_v10_snapshot_rejected"
+    );
+
+    // sim_version = 10 对应旧版本回放头部，MUST 由版本闸门明确拒绝。
+    let mut old_sim = snapshot;
+    old_sim.sim_version = 10;
+    assert!(
+        matches!(
+            RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
+            Err(SnapshotError::SimVersionMismatch {
+                found: 10,
+                expected: 11
+            })
+        ),
+        "reason=old_v10_sim_version_rejected"
+    );
+
+    assert_eq!(
+        sim.compute_state_hash(),
+        baseline_hash,
+        "reason=rejection_does_not_mutate_state"
+    );
+    let current = sim.capture_snapshot();
+    assert!(
+        RtsMatch::restore_snapshot(current, StaticWorld::default(), content).is_ok(),
+        "reason=v11_snapshot_valid"
     );
 }

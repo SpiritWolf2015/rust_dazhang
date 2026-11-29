@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{AbilitySystemDefinitions, AbilitySystemState, BuffCategory};
 use crate::creep::{
     CampScript, CreepConstants, DropTable, NeutralCategory, SYNTHETIC_CREEP_CONSTANTS,
@@ -2204,6 +2205,9 @@ impl GameplayCommandQueue {
 ///
 /// P11：`abilities` 承载技能系统新增权威运行态，与 `commands` 的未执行命令
 /// 分离；该字段 MUST 同时进入本容器哈希、本容器差异诊断、快照克隆与恢复。
+/// P13：`ability_roster` 承载顺延项全量技能系统新增权威运行态，与冻结定义
+/// 层技能清单严格区分；本容器哈希 / 差异诊断、快照顶层镜像和恢复校验
+/// MUST 同时同步全部字段（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct WorldGameplayState {
     pub players: BTreeMap<u8, PlayerEconomy>,
@@ -2213,6 +2217,8 @@ pub struct WorldGameplayState {
     pub auras: BTreeMap<u32, AuraState>,
     pub behaviors: BTreeMap<DefId, BehaviorSpec>,
     pub abilities: AbilitySystemState,
+    /// P13 顺延项全量技能系统权威运行态（只读表现层消费 owned 投影）。
+    pub ability_roster: AbilityRosterRuntimeState,
     pub commands: GameplayCommandQueue,
 }
 
@@ -2284,6 +2290,9 @@ impl WorldGameplayState {
         // P11：技能系统全部权威运行态进入 FNV-1a，字段顺序与
         // AbilitySystemState::first_difference() 一致。
         self.abilities.hash(hasher);
+        // P13：顺延项全量技能系统权威运行态进入同一条 FNV-1a 链，
+        // 字段顺序与 AbilityRosterRuntimeState::first_difference() 一致。
+        self.ability_roster.hash(hasher);
         self.commands.hash(hasher);
     }
 
@@ -2307,6 +2316,10 @@ impl WorldGameplayState {
             return Some("behaviors");
         }
         if let Some(field) = self.abilities.first_difference(&other.abilities) {
+            return Some(field);
+        }
+        // P13：新增权威运行态按同一稳定顺序返回首个差异字段。
+        if let Some(field) = self.ability_roster.first_difference(&other.ability_roster) {
             return Some(field);
         }
         if self.commands != other.commands {

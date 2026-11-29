@@ -432,6 +432,31 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块十二基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R6.1 / R6.5 三类经验机制真正参与入账两个可注入开关
+//! （`xp_settlement_gate` / `xp_per_hero_tier_factor`，默认中性），经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()` →
+//! `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! 两开关只把 `xp_settlements` 已登记的 `adjusted_xp_total` /
+//! `tier_factors` 消费进既有 `HeroState.xp` 入账，默认关闭时既有
+//! 「`total` 均分 + 统一首档因子」路径逐字节不变、p17 锁定语义不受
+//! 影响；不新增 `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照
+//! 形状，`SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 12
+//! （ADR 0002 §6）。与 2026-11-29 阶段 1–3 / 块二～块十一同一先例。
+//! 上文块十一的旧值 `final_hash=0x9e65337b85b65a69`、整份文本旧 sha256
+//! 为 `6a02928876a6d6c64866a40d6529de298c76d4597ecb3efe89e89db19e25da80`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0xf82677457bb164a0`；
+//! - 整份输出文本 sha256
+//!   为 `8ddc7d6ebcb8c1346339efd8fe9fd383e9f5693820c5ed7ea1f1f834470dc240`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

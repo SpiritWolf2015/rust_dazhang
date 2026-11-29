@@ -5567,21 +5567,32 @@ impl RtsMatch {
             let adjusted_xp_total = (gated_total * i128::from(summon_factor_percent.max(0)) / 100)
                 .clamp(0, i128::from(i64::MAX)) as i64;
 
-            // R6.5 第二环节：实际入账（整数分摊 + 注入分档因子，不反写表现层）。
+            // R6.5 第二环节：实际入账（整数分摊，不反写表现层）。
             // 2026-11-26 按 `WC3-MELEE-RULES.md §14` 核对：满级英雄参与分摊
-            // （见 §15）；集合内英雄统一均分入账（R6.5，p17 锁定语义保持）。
-            // 注入首档经验因子（默认 100，即中性）统一乘入每个英雄的 share：
-            // 默认不改变既有均分数值，注入非 100 时结算结果确实变化。
+            // （见 §15）；默认中性保持集合内统一均分入账（p17 锁定语义）。
+            // 块十二：注入 `xp_settlement_gate` 后改用 `xp_settlements` 登记的
+            // `adjusted_xp_total`（R6.1 建筑门控 + 召唤物折减）作入账基数；
+            // 注入 `xp_per_hero_tier_factor` 后按每个英雄自身等级的
+            // `tier_factors` 乘入各自 share（不再是均分）。两开关默认关闭时
+            // 既有 `total` / 统一首档因子路径逐字节不变（ADR 0002）。
             let mut xp_credited = BTreeMap::new();
             let count = xp_candidates.len() as i64;
             if count > 0 {
                 let total = scaled_xp.saturating_mul(constants.hero_level_xp_factor) / 100;
-                let even_share = total / count;
-                let share = (i128::from(even_share)
-                    * i128::from(mechanisms.hero_level_xp_factor(1).max(0))
-                    / 100)
-                    .clamp(0, i128::from(i64::MAX)) as i64;
+                let credit_base = if mechanisms.combat.xp_settlement_gate {
+                    adjusted_xp_total
+                } else {
+                    total
+                };
+                let even_share = credit_base / count;
                 for &hero in &xp_candidates {
+                    let factor = if mechanisms.combat.xp_per_hero_tier_factor {
+                        tier_factors.get(&hero).copied().unwrap_or(100)
+                    } else {
+                        mechanisms.hero_level_xp_factor(1)
+                    };
+                    let share = (i128::from(even_share) * i128::from(factor.max(0)) / 100)
+                        .clamp(0, i128::from(i64::MAX)) as i64;
                     if let Some(unit) = self.units.get_mut(&hero) {
                         if let Some(state) = unit.gameplay.hero.as_mut() {
                             state.xp = state.xp.saturating_add(share);

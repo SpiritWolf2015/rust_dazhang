@@ -398,6 +398,8 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_sight_blocker_radius_raw,
             neutral.sight_blocker_radius_raw,
         ),
+        xp_settlement_gate: bool_or(p.combat_xp_settlement_gate, false),
+        xp_per_hero_tier_factor: bool_or(p.combat_xp_per_hero_tier_factor, false),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

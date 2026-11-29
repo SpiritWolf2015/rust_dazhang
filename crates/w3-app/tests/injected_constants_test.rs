@@ -207,7 +207,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_corpse_consume_hp": 12,
     "combat_moon_well_auto_restore": 1,
     "combat_rooted_ancients_block_move": 1,
-    "combat_sight_blocker_radius_raw": 65536
+    "combat_sight_blocker_radius_raw": 65536,
+    "combat_xp_settlement_gate": 1,
+    "combat_xp_per_hero_tier_factor": 1
   }]
 }"#;
 
@@ -272,6 +274,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块十一：R1.2 扎根古树不可移动 / R5.6 视线阻挡补丁。
     assert!(combat.rooted_ancients_block_move);
     assert_eq!(combat.sight_blocker_radius_raw, 65536);
+    // 块十二：R6.1 / R6.5 三类经验机制真正参与入账补丁。
+    assert!(combat.xp_settlement_gate);
+    assert!(combat.xp_per_hero_tier_factor);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

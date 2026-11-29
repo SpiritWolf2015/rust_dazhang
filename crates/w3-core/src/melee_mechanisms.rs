@@ -320,6 +320,15 @@ pub struct CombatConstants {
     /// 开启后按整数椭圆判定（阻挡实体到攻守双方距离之和 <= 双方距离
     /// + 半径）跳过被阻挡的攻击。属结构近似、非原版视线射线算法。
     pub sight_blocker_radius_raw: i64,
+    /// R6.1：开启后 `xp_settlements` 登记的机制调整后经验池
+    /// （建筑击杀布尔开关 + 召唤物击杀折减因子，即 `adjusted_xp_total`）
+    /// MUST 作为经验入账基数，而非只登记进权威状态（默认关闭、既有独立
+    /// `total` 入账路径逐字节不变）。
+    pub xp_settlement_gate: bool,
+    /// R6.5：开启后每个英雄按其自身等级的分档递减因子（`tier_factors`）
+    /// 乘入各自 share，而非统一首档因子均分（默认关闭、既有均分逐字节
+    /// 不变）；开启后不再是均分，属注入真值后的分档语义。
+    pub xp_per_hero_tier_factor: bool,
 }
 
 impl Default for CombatConstants {
@@ -366,6 +375,8 @@ impl Default for CombatConstants {
             moon_well_auto_restore: false,
             rooted_ancients_block_move: false,
             sight_blocker_radius_raw: 0,
+            xp_settlement_gate: false,
+            xp_per_hero_tier_factor: false,
         }
     }
 }
@@ -495,6 +506,8 @@ impl CombatConstants {
         hasher.write_u8(u8::from(self.moon_well_auto_restore));
         hasher.write_u8(u8::from(self.rooted_ancients_block_move));
         hasher.write_i64(self.sight_blocker_radius_raw);
+        hasher.write_u8(u8::from(self.xp_settlement_gate));
+        hasher.write_u8(u8::from(self.xp_per_hero_tier_factor));
     }
 }
 

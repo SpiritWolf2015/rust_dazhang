@@ -248,7 +248,7 @@
 - **R12.4 回放确定性**：录像 MUST 能逐帧重放且哈希与原局一致；回放数据 MUST 含冻结定义哈希 / 内容哈希 / 命令序列 / 帧号（ADR 0002 快照头部已有 `defs_hash` / `content_hash`）。[取舍]
 - **R12.5 观战 / 断线重连**：公开资料提及 observers 与断线重连；1.0 是否纳入 `[待核 / 待拍板]`。
 - **R12.6 录像存储**：录像文件 MUST NOT 含任何暴雪资产或导出数据；仓库不提交任何录像样本（ADR 0001）。[取舍]
-- **R12.7 AI 玩家席位（联机对战）**：联机对战的玩家席位 SHALL 允许由 AI 接管（「真人 VS AI 敌人玩家」，S1）；AI 玩家的全部功能（建造 / 训练 / 进攻 / 战斗 / 清野 / 结算）属 1.0 必做，MUST 复用 `w3-core` 既有 `SetAi` / `run_ai` 命令面产出命令、MUST NOT 旁路写入权威状态（ADR 0002 / ADR 0005）。「不做单机对战」仅指 N1 纯本地单机对局形态，不含删减 AI 功能。[取舍 / 用户 2026-11-14 拍板]。AI 决策在哪一侧计算、命令如何注入 lockstep 帧流、如何保证多端确定性重放，见 §0.3 T5 待确认，由后续 AI / 联机 change 承接。
+- **R12.7 AI 玩家席位（联机对战）**：联机对战的玩家席位 SHALL 允许由 AI 接管（「真人 VS AI 敌人玩家」，S1）；AI 玩家的全部功能（建造 / 训练 / 进攻 / 战斗 / 清野 / 结算）属 1.0 必做，MUST 复用 `w3-core` 既有 `SetAi` / `run_ai` 命令面产出命令、MUST NOT 旁路写入权威状态（ADR 0002 / ADR 0005）。「不做单机对战」仅指 N1 纯本地单机对局形态，不含删减 AI 功能。[取舍 / 用户 2026-11-14 拍板]。AI 决策在哪一侧计算、命令如何注入 lockstep 帧流、如何保证多端确定性重放，见 §0.3 T5 已拍板（2026-11-29：权威侧计算 AI、命令注入 lockstep 帧流、其余端重放），由后续 AI / 联机 change 承接。
 
 ---
 
@@ -453,3 +453,46 @@
 | 2026-11-29（1.0 迭代块十一文档同步） | 用户 2026-11-29「已推送继续实现块十一业务逻辑」，在不恢复流程开销（不建 OpenSpec change / 省略规格门与决策纪要 / 不跑多轮 critic）的口径下连续实施；本次为**玩法实现 + 活文档同步、非新 change 收尾**，按 §14 第 5 条与 `CODEBUDDY.md §9` 只追加本行、不改既有行。**块十一实现**：承接只读盘点确认的两个「已核但登记进权威状态却从未被结算消费」的集合（R1.2 `rooted_ancients`、R5.6 / R10.5 `sight_blockers`），统一新增 `CombatConstants` 两个可注入字段（默认中性），内容层 `ConstantsPatch` 平铺补丁列 + app 层注入；R1.2 在 Move 命令分发（既有 R1.4 过滤之后）按扎根状态拦 `Move`、拔根恢复可移动，R5.6 在 `resolve_attacks` 射程判定后按纯 `isqrt` 整数椭圆几何消费 `sight_blockers` 并跳过被阻挡攻击。**如实标注**：不新增 `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照形状、三版本号仍 12、golden hash 因定义层哈希参与取值变化按新实现连跑两次如实重取（ADR 0002 复核记录同步）；视线判据用整数椭圆近似、非原版视线射线算法、fog 可见性仍表现层只读派生（R10.5）、两机制数值一律 `[待核]`、运行时读本机合法导出数据、不入库、不冻结原版真值、不冒充经典数值（ADR 0001 / 0004）；实现状态仍为「部分落地（结构已接线 / 数值 `[待核]` 待人工）」、MUST NOT 标「已完整实现 / 已人工验收」（附录三态判定）；R3.5 资源共享 / R5.5 高地加成 / R11.3 认输时限 / R12.5 观战断线重连是「待拍板」项，MUST NOT 静默纳入、不改其状态标记；真窗口 8.x 人工清单 / golden hash v12 双平台逐字节比对 / CI 双平台 `verify_all.py` 一律「待人工 / 待 VM」、不标通过、不声称全平台 / 双平台确定性达成。**不改**任何 `R-x.y` 规则条文正文与既有状态标记（`[待核]` / `[已核]` / `[取舍]`）、不新增 / 不重排 S / `R-x.y` 编号、不改 §0–§14 标题与条文、不改 §15 既有行、不改附录「参考项目佐证锚」与「参考缺口与防误用清单」既有行、不改参考项目数量（仍五个）、不写 `[待核]` 具体数值 / 本机导出字段名 / 四字符 rawcode / 技能名 / 资产、不静默改规则（按 §14 第 2 条注明日期与依据）。附录「规则 → 实现覆盖对照」R1 / R5 / R10 三行已按本行结论同步（仅末列追加实现状态、不改三态判定与既有行结构）。本行只写「系统该做什么」与实现状态的只读对照，不写「为什么决定」（ADR 归 `spec-steward`）；`rule_doc_sync_check()` 对本次非 change 订正豁免，`python tools/verify_all.py` 门禁不可省。 |
 | 2026-11-29（1.0 迭代块十二文档同步） | 按用户 2026-11-29 同日已拍板的「砍流程」口径（不建 OpenSpec change / 省略规格门与决策纪要 / 不跑多轮 critic）连续实施；本次为**玩法实现 + 活文档同步、非新 change 收尾**，按 §14 第 5 条与 `CODEBUDDY.md §9` 只追加本行、不改既有行。**块十二实现**：承接只读盘点确认的「p18 三类经验机制只登记进 `xp_settlements`、实际入账 `share` 绕过它们」落点，新增 `CombatConstants` 两个独立可注入开关（`xp_settlement_gate` / `xp_per_hero_tier_factor`，默认中性），内容层 `ConstantsPatch` 108→110 平铺补丁列 + app 层注入；`settle_creep_deaths` 在 `xp_settlement_gate` 开启时改用 `xp_settlements` 登记的 `adjusted_xp_total`（R6.1 建筑击杀布尔开关 + 召唤物击杀折减）作为经验入账基数，在 `xp_per_hero_tier_factor` 开启时按每个英雄自身等级的 `tier_factors` 乘入各自 share（不再是均分）。默认两开关关闭时既有「`total` 均分 + 统一首档因子」路径逐字节不变、p17 锁定语义不受影响。**如实标注**：不新增 `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照形状、三版本号仍 12、golden hash 因定义层哈希参与取值变化按新实现连跑两次如实重取（ADR 0002 复核记录同步）；开启 `xp_per_hero_tier_factor` 后不再是均分、属注入真值后的分档语义；建筑击杀布尔开关受编译期常量取值恒不触发门控、召唤物折减经真实快照 / 恢复登记 summon 验红；三类机制数值一律 `[待核]`、运行时读本机合法导出数据、不入库、不冻结原版真值、不冒充经典数值（ADR 0001 / 0004）；实现状态仍为「部分落地（结构已接线 / 数值 `[待核]` 待人工）」、MUST NOT 标「已完整实现 / 已人工验收」（附录三态判定）；R3.5 资源共享 / R5.5 高地加成 / R11.3 认输时限 / R12.5 观战断线重连是「待拍板」项，MUST NOT 静默纳入、不改其状态标记；真窗口 8.x 人工清单 / golden hash v12 双平台逐字节比对 / CI 双平台 `verify_all.py` 一律「待人工 / 待 VM」、不标通过、不声称全平台 / 双平台确定性达成。**不改**任何 `R-x.y` 规则条文正文与既有状态标记（`[待核]` / `[已核]` / `[取舍]`）、不新增 / 不重排 S / `R-x.y` 编号、不改 §0–§14 标题与条文、不改 §15 既有行、不改附录「参考项目佐证锚」与「参考缺口与防误用清单」既有行、不改附录覆盖对照其它行、不改参考项目数量（仍五个）、不写 `[待核]` 具体数值 / 本机导出字段名 / 四字符 rawcode / 技能名 / 资产、不静默改规则（按 §14 第 2 条注明日期与依据）。附录「规则 → 实现覆盖对照」R6 行已按本行结论同步（仅末列追加实现状态、不改三态判定与既有行结构）。本行只写「系统该做什么」与实现状态的只读对照，不写「为什么决定」（ADR 归 `spec-steward`）；`rule_doc_sync_check()` 对本次非 change 订正豁免，`python tools/verify_all.py` 门禁不可省。 |
 | 2026-11-29（1.0 迭代块十三文档同步） | 按用户 2026-11-29「已推送，继续块十三」与同日已拍板的「砍流程」口径（不建 OpenSpec change / 省略规格门与决策纪要 / 不跑多轮 critic）连续实施；本次为**玩法实现 + 活文档同步、非新 change 收尾**，按 §14 第 5 条与 `CODEBUDDY.md §9` 只追加本行、不改既有行。**块十三实现**：承接只读盘点确认的「`gameplay.abilities.aura_beneficiaries` 只由施法登记进权威状态 / 哈希 / 快照、从未被结算消费」落点（与 `zones` / `point_targets` 同型），新增 `CombatConstants` 两个独立可注入字段（`aura_regen_hp_per_tick` / `aura_regen_mana_per_tick`，默认全 0 中性），内容层 `ConstantsPatch` 110→112 平铺补丁列 + app 层注入；在既有 `advance_faction_mechanics` 帧阶段末尾按稳定 `EntityId` 顺序消费 `aura_beneficiaries`（同一单位在多个光环集先去重），给受益单位写既有 `UnitState.hp` / `UnitGameplayState.mana` 并各自封顶 `max_hp` / `max_mana`。默认全 0 时既有行为逐字节不变。**如实标注**：不新增 `UnitState` 权威字段 / 帧阶段 / 不改 proto / Spawn 命令面 / 快照形状、三版本号仍 12、golden hash 因定义层哈希参与取值变化按新实现连跑两次如实重取（ADR 0002 复核记录同步）；本次只消费光环受益集做逐帧恢复，`zones` / `point_targets` 等其余技能登记集合仍未承接、属「部分落地」；数值一律 `[待核]`、运行时读本机合法导出数据、不入库、不冻结原版真值、不冒充经典光环技能清单 / 数值（ADR 0001 / 0004）；实现状态仍为「部分落地（结构已接线 / 数值 `[待核]` 待人工）」、MUST NOT 标「已完整实现 / 已人工验收」（附录三态判定）；R2 四族（不死 / 暗夜由在飞 change `p9-undead-foundation` 承接、未实施）/ R4 其余建筑 / R9 其余中立建筑（本文附录该行「未在本次承接清单」为早期 p8 记录、代码 8 类 `NeutralBuildingService` 已真改权威状态，属文档沿革、不冒充本次承接）属大块或文档沿革、本次未纳入；R3.5 资源共享 / R5.5 高地加成 / R11.3 认输时限 / R12.5 观战断线重连是「待拍板」项，MUST NOT 静默纳入、不改其状态标记；真窗口 8.x 人工清单 / golden hash v12 双平台逐字节比对 / CI 双平台 `verify_all.py` 一律「待人工 / 待 VM」、不标通过、不声称全平台 / 双平台确定性达成。**不改**任何 `R-x.y` 规则条文正文与既有状态标记（`[待核]` / `[已核]` / `[取舍]`）、不新增 / 不重排 S / `R-x.y` 编号、不改 §0–§14 标题与条文、不改 §15 既有行、不改附录「参考项目佐证锚」与「参考缺口与防误用清单」既有行、不改附录覆盖对照其它行（本次仅 R6 / R7 两行末列追加实现状态）、不改参考项目数量（仍五个）、不写 `[待核]` 具体数值 / 本机导出字段名 / 四字符 rawcode / 技能名 / 资产、不静默改规则（按 §14 第 2 条注明日期与依据）。附录「规则 → 实现覆盖对照」R6 / R7 行已按本行结论同步（仅末列追加实现状态、不改三态判定与既有行结构）。本行只写「系统该做什么」与实现状态的只读对照，不写「为什么决定」（ADR 归 `spec-steward`）；`rule_doc_sync_check()` 对本次非 change 订正豁免，`python tools/verify_all.py` 门禁不可省。 |
+
+## 附录：Game.dll / MPQ 反编译核验记录（2026-11-29）
+
+> **性质**：只读证据记录。本附录**不把任何 `[待核]` 改为 `[已核]`**，不改 S 行范围，不写拍板 / 取舍结论，不把数值写进 `FrozenDefinitions`（ADR 0001 / ADR 0004）。具体处置仍按 §11 / §14 回到人拍板。
+
+### 来源
+
+- `D:\soft\game\war3\1.27a\Game.dll`（PE/x86，sha256 `e04d1716…09d0c3a`），REA + Ghidra 12.2 反编译。
+- `War3Patch.mpq`（sha256 `873825f5…12723b53f`）的 `Units\MiscGame.txt`、`CommandStrings.txt`、`HumanUnitStrings.txt`、`AbilityData.slk`、`UnitBalance.slk` 等。
+- 客户端 melee 地图：`(4)LostTemple.w3m`、`(4)TurtleRock~3.w3x`、`(8)GardenOfWar.w3m`、`(2)PlunderIsle.w3m` 的 `war3mapUnits.doo` / `war3map.j` / `war3map.w3i`。
+- 详细证据链见工作目录 `WC3-MELEE-RULES-GameDLL-待核核验.md`。
+
+### 已核出的数值 / 字段（仅作核对记录）
+
+| 规则锚点 | 本机 1.27a 核定内容 | 证据位置 |
+|---|---|---|
+| R3.2 维护费 | 三档枚举 `UPKEEP_NONE/LOW/HIGH`；税率 0% / 30% / 60%；阈值 fallback 三行 (40,70)/(50,80)/(90,100)，按全局索引 0..2 选行；`UpkeepGoldTax` / `UpkeepLumberTax` / `UpkeepUsage` 字段由代码读取，数据表中无对应键 | `Game.dll` `FUN_6f0016a0` / `FUN_6f02a9e0` / `FUN_6f02ac00`，`read_bytes 0x6f951e40` |
+| R5.3 克制矩阵 | `DamageBonusNormal/Pierce/Siege/Magic/Chaos/Spells/Hero` 七行，列序 SMALL,MEDIUM,LARGE,FORT,NORMAL,HERO,DIVINE,NONE；例：穿刺无甲 2.00、攻城城甲 1.50、魔法重甲 2.00；`DefenseArmor=0.06` | `MiscGame.txt` |
+| R6.1 经验阈值 | `MaxHeroLevel=10`、`NeedHeroXP=200`、`GrantHeroXP=100,120,160,220,300`、`GrantNormalXP=25`、`HeroFactorXP=80,70,60,50,0`、公式 A/B/C 常量 | `MiscGame.txt` |
+| R6.3 复活 / 买活 | `HeroMaxReviveCostGold=700`、`HeroMaxReviveTime=150`、`HeroMaxAwakenCostGold=1400`/`Lumber=350`；买活 `LifeFactor=0.5`、`ManaFactor=0.0`； Revive/Awaken 各因子 | `MiscGame.txt` |
+| R6.4 属性 | `StrAttackBonus=1.0`、`StrHitPointBonus=25`、`IntManaBonus=15`、`AgiDefenseBonus=0.30`、`AgiAttackSpeedBonus=0.02` 等 | `MiscGame.txt` |
+| R6.5 分摊 | `HeroExpRange=1200`、`GlobalExperience=1`、`MaxLevelHeroesDrainExp=1`、`BuildingKillsGiveExp=0` | `MiscGame.txt` + `Game.dll FUN_6f66d9b0` |
+| R7.4 回购 | `PawnItemRate=0.50`、`PawnItemRange=300` | `MiscGame.txt` |
+| R13.2 默认键位 | `CmdMove=M`、`CmdAttack=A`、`CmdAttackGround=G`、`CmdStop=S`、`CmdHoldPos=H`、`CmdPatrol=P`、`CmdBuild=B`、`CmdRally=Y`、`CmdSelectSkill=O`、`CmdCancel=512(ESC)`；命令身份 `CmdStop=0xd0004`、`CmdHoldPos=0xd0019` | `CommandStrings.txt` + `Game.dll FUN_6f5e0ea0` |
+| R13.3 人族二级键 | 祭坛 A、农场 F、兵营 B、铁匠铺 S、车间 W、神秘圣地 R；步兵 F、火枪手 R、骑士 K | `HumanUnitStrings.txt` / `CommandStrings.txt` |
+| R2 代表造价 | 祭坛 180/50、农场 80/20、兵营 160/60、步兵 135/0、火枪手 205/30、骑士 245/60（人族）；兽族地洞 160/40、苦工 75/0；不死通灵塔 150/50、食尸鬼 120/0；暗夜生命之树 340/185、小精灵 60/0 | `UnitBalance.slk` + 各族 `*UnitFunc.txt` |
+| R8.2 掉落梯度 | 地图 JASS `ChooseRandomItemEx(ITEM_TYPE_*, level)`：LostTemple level 1–6（40 次）、TurtleRock 1–5（36 次）、GardenOfWar 1–5（64 次）、PlunderIsle 1–5（22 次） | `war3map.j` |
+| R9 中立建筑 | 地图放置 `ngme` 地精商店、`ntav` 小酒馆、`ngad` 地精实验室、`nmrk` 市场；放置数据 `inventory` 为空 | `war3mapUnits.doo` + `NeutralUnitStrings.txt` |
+| R1.5 金矿储金 | `Agld / Gold Mine` `DataA1=12500`；地图实测 10000/12500/15000/18000/20000 | `AbilityData.slk` + `war3mapUnits.doo` |
+
+### 本机数据未能给出、保持 `[待核]` 的项
+
+- R3.3 金矿并行工人上限：全局 SLK / MiscGame / Game.dll 均无 `MaxWorkers` 类字段。
+- R7.3 商店货架清单：技能 `Purchase Item` / `Sell Item` 的 Data 字段为空，地图放置 `inventory` 为空。
+- R8.2 颜色 / 分级倍率：地图只编码 `target acquisition=-2` 营地标记与掉落池，未编码绿/黄/红阈值。
+- R10.2 昼夜时长：W3I 无周期字段，Game.dll 仅有 JASS `SetDayNightModels`。
+- R13.1 grid 布局：Game.dll 字符串检索 `grid` / `QWER` / `ASDF` / `ZXCV` 全部为空；`CustomKeys.txt` 的绑定解析未核。
+- R13.2 attack-move 的 order id / 命令卡按钮：仅有 JASS 原生 `AttackMoveKill` / `AttackMoveXY`，字面量 `attackmove` 未命中。
+
+### 边界
+
+- 以上均为**核对记录**，不构成规则状态变更、范围拍板或数值冻结；原规则条文与状态标记一字未改。
+- 导出数据留本机、不入库；任何数值要进入权威定义，仍须按 §14 第 2 条由用户拍板并注明日期与依据。

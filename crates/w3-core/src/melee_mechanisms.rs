@@ -279,6 +279,13 @@ pub struct CombatConstants {
     /// 中性、既有行为逐字节不变）；野怪经验仍由 `settle_creep_deaths`
     /// 单独结算，MUST NOT 在此重复授予。
     pub kill_unit_xp: i64,
+    /// R3.1：采集同时产出的木材基数（默认 0，中性、既有只产黄金行为
+    /// 逐字节不变）；木材落在既有权威字段 `PlayerEconomy.lumber`。
+    pub gather_lumber_base: i64,
+    /// R3.3：并行采集工人数上限（默认 0 表示不限，中性）。开启后按稳定
+    /// `EntityId` 顺序，只有前 N 个活跃采集者获得收益，其余为 0——总
+    /// 收益封顶、超过上限不再提升效率（全局近似，单个金矿分组未承接）。
+    pub max_parallel_gatherers: i64,
 }
 
 impl Default for CombatConstants {
@@ -315,6 +322,8 @@ impl Default for CombatConstants {
             tier_gold_percent: 0,
             creep_sleep_blocks_attacks: false,
             kill_unit_xp: 0,
+            gather_lumber_base: 0,
+            max_parallel_gatherers: 0,
         }
     }
 }
@@ -434,6 +443,8 @@ impl CombatConstants {
         hasher.write_i64(self.tier_gold_percent);
         hasher.write_u8(u8::from(self.creep_sleep_blocks_attacks));
         hasher.write_i64(self.kill_unit_xp);
+        hasher.write_i64(self.gather_lumber_base);
+        hasher.write_i64(self.max_parallel_gatherers);
     }
 }
 

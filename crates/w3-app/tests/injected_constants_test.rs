@@ -197,7 +197,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_tier_xp_percent": 20,
     "combat_tier_gold_percent": 30,
     "combat_creep_sleep_blocks_attacks": 1,
-    "combat_kill_unit_xp": 25
+    "combat_kill_unit_xp": 25,
+    "combat_gather_lumber_base": 7,
+    "combat_max_parallel_gatherers": 3
   }]
 }"#;
 
@@ -247,6 +249,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块六：R8.4 野怪夜间睡眠 / R6.1 击杀敌方单位经验补丁。
     assert!(combat.creep_sleep_blocks_attacks);
     assert_eq!(combat.kill_unit_xp, 25);
+    // 块七：R3.1 木材采集 / R3.3 并行采集工人数上限补丁。
+    assert_eq!(combat.gather_lumber_base, 7);
+    assert_eq!(combat.max_parallel_gatherers, 3);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

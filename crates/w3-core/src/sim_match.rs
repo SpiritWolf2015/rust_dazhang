@@ -3727,10 +3727,13 @@ impl RtsMatch {
             state.gameplay.gathered = state.gameplay.gathered.saturating_add(1);
         }
         // R3.2 维护费：按当前人口查档折减采金收益（注入优先、默认中性）。
-        // 无 misc 补丁时 `gather_gold_base=1` / 倍率 100% → `gain=1`，与
-        // 既有行为逐字节一致；注入真值后档位倍率真正乘入权威金币（gold
-        // 已进状态哈希，不新增权威字段，ADR 0002）。
-        let gain = {
+        // R3.1 木材：`gather_lumber_base` 默认 0 中性，注入后采金同时产
+        // 木材，落在既有权威字段 `PlayerEconomy.lumber`（已进哈希 / 快照）。
+        // R3.3 采集效率：按稳定 `EntityId` 顺序统计该玩家活跃采集者，
+        // 只有前 `max_parallel_gatherers` 个获收益、其余为 0——总收益封顶、
+        // 超过上限不再提升效率（默认 0 表示不限、既有行为逐字节不变）；
+        // 单个金矿分组未承接，属全局近似 `[取舍]`。
+        let (gold_gain, lumber_gain) = {
             let combat = &self.defs.melee_mechanisms().combat;
             let supply_used = self
                 .gameplay
@@ -3738,10 +3741,30 @@ impl RtsMatch {
                 .get(&player)
                 .map(|e| e.supply_used)
                 .unwrap_or(0);
-            scale_damage_by_ratio(combat.gather_gold_base, combat.upkeep_percent(supply_used))
+            let active_rank = self
+                .units
+                .iter()
+                .filter(|(_, unit)| {
+                    unit.alive && unit.owner == player && unit.gameplay.gathered > 0
+                })
+                .position(|(id, _)| *id == unit);
+            let eligible = combat.max_parallel_gatherers <= 0
+                || active_rank.is_some_and(|rank| (rank as i64) < combat.max_parallel_gatherers);
+            if eligible {
+                (
+                    scale_damage_by_ratio(
+                        combat.gather_gold_base,
+                        combat.upkeep_percent(supply_used),
+                    ),
+                    combat.gather_lumber_base.max(0),
+                )
+            } else {
+                (0, 0)
+            }
         };
         let economy = self.gameplay.players.entry(player).or_default();
-        economy.gold = economy.gold.saturating_add(gain);
+        economy.gold = economy.gold.saturating_add(gold_gain);
+        economy.lumber = economy.lumber.saturating_add(lumber_gain);
     }
 
     fn register_behavior(&mut self, id: DefId, effect: EffectDef) {

@@ -382,6 +382,11 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
         tier_gold_percent: i64_or(p.combat_tier_gold_percent, neutral.tier_gold_percent),
         creep_sleep_blocks_attacks: bool_or(p.combat_creep_sleep_blocks_attacks, false),
         kill_unit_xp: i64_or(p.combat_kill_unit_xp, neutral.kill_unit_xp),
+        gather_lumber_base: i64_or(p.combat_gather_lumber_base, neutral.gather_lumber_base),
+        max_parallel_gatherers: i64_or(
+            p.combat_max_parallel_gatherers,
+            neutral.max_parallel_gatherers,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

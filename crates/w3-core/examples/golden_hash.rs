@@ -305,6 +305,30 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块七基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R3.1 木材采集基数与 R3.3 并行采集工人数上限两个可注入字段，经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()`
+//! → `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! `gather()` 按注入同时写既有权威字段 `PlayerEconomy.lumber`，并按稳定
+//! `EntityId` 顺序统计活跃采集者、只有前 N 个获收益（总收益封顶）；
+//! 默认全 0 中性、既有只产黄金行为逐字节不变。两者都不新增
+//! `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照形状，
+//! `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 12
+//! （ADR 0002 §6）。与 2026-11-29 阶段 1–3 / 块二 / 块三 / 块四 / 块五 /
+//! 块六同一先例。上文块六的旧值 `final_hash=0x7f7bd624cefe0d94`、整份文本旧
+//! sha256 为 `1e5b54c2b39831119bab0b7cce81b767ec9767038d671e603becd4ba2ffc01f4`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x2b90dc674d8e1a7a`；
+//! - 整份输出文本 sha256
+//!   `a0632b8af3cfe9ce4bb21d386477bd4a50230f8884574d0c30681f16e2f43aef`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

@@ -312,6 +312,14 @@ pub struct CombatConstants {
     /// 不变）；恢复落在既有 `UnitState.hp`，封顶 `max_hp`。使用命令面 /
     /// 存量消耗未承接，属绑定触发一次的结构接线。
     pub moon_well_auto_restore: bool,
+    /// R1.2：开启后扎根古树（`rooted_ancients[id] == true`）MUST NOT
+    /// 响应 `Move`（默认关闭、既有行为逐字节不变）；复用既有权威集合，
+    /// 拔根（`false`）后恢复可移动，判据落在既有 R1.4 过滤之后。
+    pub rooted_ancients_block_move: bool,
+    /// R5.6 / R10.5：视线阻挡半径（Q47.16 raw，默认 0 表示不启用）；
+    /// 开启后按整数椭圆判定（阻挡实体到攻守双方距离之和 <= 双方距离
+    /// + 半径）跳过被阻挡的攻击。属结构近似、非原版视线射线算法。
+    pub sight_blocker_radius_raw: i64,
 }
 
 impl Default for CombatConstants {
@@ -356,6 +364,8 @@ impl Default for CombatConstants {
             regen_hp_per_tick: 0,
             corpse_consume_hp: 0,
             moon_well_auto_restore: false,
+            rooted_ancients_block_move: false,
+            sight_blocker_radius_raw: 0,
         }
     }
 }
@@ -483,6 +493,8 @@ impl CombatConstants {
         hasher.write_i64(self.regen_hp_per_tick);
         hasher.write_i64(self.corpse_consume_hp);
         hasher.write_u8(u8::from(self.moon_well_auto_restore));
+        hasher.write_u8(u8::from(self.rooted_ancients_block_move));
+        hasher.write_i64(self.sight_blocker_radius_raw);
     }
 }
 

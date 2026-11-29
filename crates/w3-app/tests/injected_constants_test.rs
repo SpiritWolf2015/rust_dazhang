@@ -205,7 +205,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_mine_gold_per_settle": 9,
     "combat_regen_hp_per_tick": 5,
     "combat_corpse_consume_hp": 12,
-    "combat_moon_well_auto_restore": 1
+    "combat_moon_well_auto_restore": 1,
+    "combat_rooted_ancients_block_move": 1,
+    "combat_sight_blocker_radius_raw": 65536
   }]
 }"#;
 
@@ -267,6 +269,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块十：R1.5 食尸回血 / R3.4 月亮井恢复补丁。
     assert_eq!(combat.corpse_consume_hp, 12);
     assert!(combat.moon_well_auto_restore);
+    // 块十一：R1.2 扎根古树不可移动 / R5.6 视线阻挡补丁。
+    assert!(combat.rooted_ancients_block_move);
+    assert_eq!(combat.sight_blocker_radius_raw, 65536);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

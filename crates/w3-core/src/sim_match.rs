@@ -1113,6 +1113,19 @@ impl RtsMatch {
                 if !self.is_movable_entity(entity) {
                     return;
                 }
+                // R1.2：扎根古树 MUST NOT 响应 `Move`（默认中性关闭、既有
+                // 行为逐字节不变）。复用既有 `rooted_ancients` 权威集合，
+                // 拔根（`false`）后恢复可移动；判据落在既有 R1.4 可移动性
+                // 过滤之后，MUST NOT 绕过分层判据。
+                if self
+                    .defs
+                    .melee_mechanisms()
+                    .combat
+                    .rooted_ancients_block_move
+                    && self.faction_mechanics.rooted_ancients.get(&entity).copied() == Some(true)
+                {
+                    return;
+                }
                 if append {
                     if let Some(unit) = self.units.get_mut(&entity) {
                         if unit.pending.len() < MAX_PENDING_ORDERS {
@@ -1803,8 +1816,40 @@ impl RtsMatch {
             };
             let dx = tx.saturating_sub(ax);
             let dy = ty.saturating_sub(ay);
-            if isqrt((dx as i128) * (dx as i128) + (dy as i128) * (dy as i128)) > range as i128 {
+            let distance = isqrt((dx as i128) * (dx as i128) + (dy as i128) * (dy as i128));
+            if distance > range as i128 {
                 continue;
+            }
+            // R5.6 / R10.5：视线阻挡（默认半径 0 不启用、既有行为逐字节
+            // 不变）。复用既有 `sight_blockers` 权威集合；按整数椭圆判定
+            // 阻挡实体到攻守双方距离之和 <= 双方距离 + 注入半径时视为
+            // 阻挡并跳过本次攻击（纯 `isqrt` 整数几何、稳定 EntityId 序、
+            // 属结构近似、非原版视线射线算法）。
+            let sight_radius = self.defs.melee_mechanisms().combat.sight_blocker_radius_raw;
+            if sight_radius > 0 && !self.faction_mechanics.sight_blockers.is_empty() {
+                let blockers: Vec<EntityId> = self
+                    .faction_mechanics
+                    .sight_blockers
+                    .iter()
+                    .copied()
+                    .collect();
+                let blocked = blockers.iter().any(|blocker| {
+                    self.units.get(blocker).is_some_and(|unit| {
+                        if !unit.alive {
+                            return false;
+                        }
+                        let bdx = unit.x.raw().saturating_sub(ax) as i128;
+                        let bdy = unit.y.raw().saturating_sub(ay) as i128;
+                        let tdx = tx.saturating_sub(unit.x.raw()) as i128;
+                        let tdy = ty.saturating_sub(unit.y.raw()) as i128;
+                        let d_ab = isqrt(bdx * bdx + bdy * bdy);
+                        let d_bt = isqrt(tdx * tdx + tdy * tdy);
+                        d_ab.saturating_add(d_bt) <= distance.saturating_add(sight_radius as i128)
+                    })
+                });
+                if blocked {
+                    continue;
+                }
             }
             // R5.3：攻击类型 × 护甲类型二维克制矩阵查表。类型码由稳定
             // `EntityId` 确定性派生（纯整数、零文件 IO、干净环境可构造）。

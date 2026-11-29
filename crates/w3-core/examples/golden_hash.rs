@@ -407,6 +407,31 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块十一基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R1.2 扎根古树拦 `Move` 开关与 R5.6 视线阻挡半径两个可注入字段，经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()`
+//! → `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! Move 命令分发在既有 R1.4 过滤之后按 `rooted_ancients` 拦扎根古树，
+//! `resolve_attacks` 在射程判定后按整数椭圆几何消费 `sight_blockers`
+//! 并跳过被阻挡攻击；默认全 false / 0 中性、既有行为逐字节不变。
+//! 两者都不新增 `UnitState` 权威字段 / 不改 proto / Spawn 命令面 /
+//! 快照形状，`SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 12
+//! （ADR 0002 §6）。与 2026-11-29 阶段 1–3 / 块二 / 块三 / 块四 / 块五 /
+//! 块六 / 块七 / 块八 / 块九 / 块十同一先例。上文块十的旧值
+//! `final_hash=0x28e979ff74ee9939`、整份文本旧 sha256 为
+//! `bac64b1d3ca2541eba3c3a7d85d379fb76a2f12a66808cea00ad71f5f06069cd`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x9e65337b85b65a69`；
+//! - 整份输出文本 sha256
+//!   `6a02928876a6d6c64866a40d6529de298c76d4597ecb3efe89e89db19e25da80`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

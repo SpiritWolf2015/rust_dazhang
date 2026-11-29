@@ -393,6 +393,11 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
         regen_hp_per_tick: i64_or(p.combat_regen_hp_per_tick, neutral.regen_hp_per_tick),
         corpse_consume_hp: i64_or(p.combat_corpse_consume_hp, neutral.corpse_consume_hp),
         moon_well_auto_restore: bool_or(p.combat_moon_well_auto_restore, false),
+        rooted_ancients_block_move: bool_or(p.combat_rooted_ancients_block_move, false),
+        sight_blocker_radius_raw: i64_or(
+            p.combat_sight_blocker_radius_raw,
+            neutral.sight_blocker_radius_raw,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

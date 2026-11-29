@@ -180,7 +180,12 @@ const COMBAT_JSON: &str = r#"{
     "combat_flying_2": 0,
     "combat_flying_3": 0,
     "combat_defense_auto_engage": 1,
-    "combat_defense_acquisition_range_raw": 262144
+    "combat_defense_acquisition_range_raw": 262144,
+    "combat_hero_auto_level": 1,
+    "combat_hero_level_cap": 10,
+    "combat_hero_hp_per_level": 12,
+    "combat_hero_damage_per_level": 4,
+    "combat_hero_mana_per_level": 6
   }]
 }"#;
 
@@ -209,6 +214,12 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert!(combat.flying_by_attack_type[1]);
     assert!(combat.defense_auto_engage);
     assert_eq!(combat.defense_acquisition_range_raw, 262144);
+    // 块三：R6.1 经验自动升级 / 等级上限 / R6.4 属性成长补丁。
+    assert!(combat.hero_auto_level);
+    assert_eq!(combat.hero_level_cap, 10);
+    assert_eq!(combat.hero_hp_per_level, 12);
+    assert_eq!(combat.hero_damage_per_level, 4);
+    assert_eq!(combat.hero_mana_per_level, 6);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

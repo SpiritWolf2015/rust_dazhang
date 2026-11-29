@@ -242,6 +242,16 @@ pub struct CombatConstants {
     /// R4.5：防御建筑是否自动索敌与索敌半径（Q47.16 raw）。
     pub defense_auto_engage: bool,
     pub defense_acquisition_range_raw: i64,
+    /// R6.1：经验阈值自动升级开关（默认关闭，保持既有「仅显式
+    /// `LevelUpHero` 命令升级」行为；注入开启后按 `hero_tiers` 抬等级）。
+    pub hero_auto_level: bool,
+    /// R6.1：英雄等级上限（默认 `u32::MAX` 无上限；注入 10 即经典 1–10 级）。
+    pub hero_level_cap: u32,
+    /// R6.4：每级属性成长（作用于既有权威字段 `max_hp` / `hp` /
+    /// `attack_damage` / `mana` / `max_mana`，不新增 `UnitState` 槽）。
+    pub hero_hp_per_level: i64,
+    pub hero_damage_per_level: i64,
+    pub hero_mana_per_level: i64,
 }
 
 impl Default for CombatConstants {
@@ -261,6 +271,11 @@ impl Default for CombatConstants {
             flying_by_attack_type: [false; ATTACK_TYPE_COUNT],
             defense_auto_engage: false,
             defense_acquisition_range_raw: 0,
+            hero_auto_level: false,
+            hero_level_cap: u32::MAX,
+            hero_hp_per_level: 0,
+            hero_damage_per_level: 0,
+            hero_mana_per_level: 0,
         }
     }
 }
@@ -310,6 +325,11 @@ impl CombatConstants {
         }
         hasher.write_u8(u8::from(self.defense_auto_engage));
         hasher.write_i64(self.defense_acquisition_range_raw);
+        hasher.write_u8(u8::from(self.hero_auto_level));
+        hasher.write_u32(self.hero_level_cap);
+        hasher.write_i64(self.hero_hp_per_level);
+        hasher.write_i64(self.hero_damage_per_level);
+        hasher.write_i64(self.hero_mana_per_level);
     }
 }
 

@@ -635,6 +635,12 @@ pub struct ConstantsPatch {
     pub combat_flying_3: Option<i64>,
     pub combat_defense_auto_engage: Option<i64>,
     pub combat_defense_acquisition_range_raw: Option<i64>,
+    // 块三：R6.1 经验自动升级 / 等级上限 / R6.4 升级属性成长（默认中性）。
+    pub combat_hero_auto_level: Option<i64>,
+    pub combat_hero_level_cap: Option<i64>,
+    pub combat_hero_hp_per_level: Option<i64>,
+    pub combat_hero_damage_per_level: Option<i64>,
+    pub combat_hero_mana_per_level: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1341,7 +1347,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 81] = [
+    let fields: [Option<i64>; 86] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1423,6 +1429,11 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_flying_3,
         p.combat_defense_auto_engage,
         p.combat_defense_acquisition_range_raw,
+        p.combat_hero_auto_level,
+        p.combat_hero_level_cap,
+        p.combat_hero_hp_per_level,
+        p.combat_hero_damage_per_level,
+        p.combat_hero_mana_per_level,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

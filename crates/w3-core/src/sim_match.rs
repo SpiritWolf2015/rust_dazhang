@@ -2386,17 +2386,45 @@ impl RtsMatch {
         if !self.is_actionable(hero, player) {
             return;
         }
-        let Self {
-            units, gameplay, ..
-        } = self;
-        let Some(unit) = units.get_mut(&hero) else {
+        // R6.1 等级上限门控（默认 u32::MAX 无上限、注入 10 即经典 1–10 级）。
+        // 显式命令与经验自动升级共用同一上限，MUST NOT 出现越级英雄。
+        let cap = self.defs.melee_mechanisms().combat.hero_level_cap;
+        let level = self
+            .units
+            .get(&hero)
+            .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
+            .unwrap_or(0);
+        if level >= cap {
             return;
+        }
+        self.apply_hero_level_up(hero);
+    }
+
+    /// 英雄升一级：等级 / 技能点 + R6.4 属性成长（作用在既有权威字段，
+    /// 不新增 `UnitState` 槽；`max_hp` / `hp` / `attack_damage` 进
+    /// `hash_unit`，`mana` / `max_mana` 进 `UnitGameplayState::hash`，
+    /// ADR 0002 四处同步无需改动）。显式命令与经验自动升级共用同一入口。
+    fn apply_hero_level_up(&mut self, hero: EntityId) {
+        let (hp_gain, damage_gain, mana_gain) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.hero_hp_per_level,
+                combat.hero_damage_per_level,
+                combat.hero_mana_per_level,
+            )
         };
-        let Some(state) = unit.gameplay.hero.as_mut() else {
-            return;
-        };
-        state.level = state.level.saturating_add(1);
-        let points = gameplay
+        if let Some(unit) = self.units.get_mut(&hero) {
+            if let Some(state) = unit.gameplay.hero.as_mut() {
+                state.level = state.level.saturating_add(1);
+            }
+            unit.max_hp = unit.max_hp.saturating_add(hp_gain.max(0));
+            unit.hp = unit.hp.saturating_add(hp_gain.max(0));
+            unit.attack_damage = unit.attack_damage.saturating_add(damage_gain);
+            unit.gameplay.mana = unit.gameplay.mana.saturating_add(mana_gain.max(0));
+            unit.gameplay.max_mana = unit.gameplay.max_mana.saturating_add(mana_gain.max(0));
+        }
+        let points = self
+            .gameplay
             .abilities
             .hero_skill_points
             .entry(hero)
@@ -5426,19 +5454,44 @@ impl RtsMatch {
 
         // R6.1 升级触发：整轮结算按注入阈值得到的最终档位**门控升级**，
         // 把 `HeroState.level` 抬到该档位（不降级、不跳过既有 `LevelUpHero`
-        // 命令面）。默认阈值下与既有行为一致；注入不同阈值时升级触发点
-        // 确实变化。按稳定 EntityId 顺序遍历，纯整数、进权威状态哈希。
+        // 命令面）。按稳定 EntityId 顺序遍历，纯整数、进权威状态哈希。
+        // 块三：注入 `hero_auto_level` 开启时逐档走 `apply_hero_level_up`
+        // （等级 + 技能点 + R6.4 属性成长）并钳到 `hero_level_cap`；
+        // 未注入（默认中性）保持既有 `level = max(tier)` 行为逐字节不变
+        // （ADR 0002 / p18 既有语义）。
         let level_gates: Vec<(EntityId, u32)> = self
             .melee_mechanisms
             .hero_tiers
             .iter()
             .map(|(&hero, &tier)| (hero, tier))
             .collect();
+        let (auto_level, cap) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (combat.hero_auto_level, combat.hero_level_cap)
+        };
         for (hero, tier) in level_gates {
-            if let Some(unit) = self.units.get_mut(&hero) {
-                if let Some(state) = unit.gameplay.hero.as_mut() {
-                    state.level = state.level.max(tier);
+            if !auto_level {
+                // 既有 p18 行为：只抬等级到档位、不改技能点 / 属性 / 上限。
+                if let Some(unit) = self.units.get_mut(&hero) {
+                    if let Some(state) = unit.gameplay.hero.as_mut() {
+                        state.level = state.level.max(tier);
+                    }
                 }
+                continue;
+            }
+            let target = tier.min(cap);
+            let level = self
+                .units
+                .get(&hero)
+                .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
+                .unwrap_or(0);
+            if level >= target {
+                continue;
+            }
+            // 有界步进：档位由冻结阈值表派生、本身有限；再钳 64 防极端注入。
+            let steps = (target - level).min(64);
+            for _ in 0..steps {
+                self.apply_hero_level_up(hero);
             }
         }
 

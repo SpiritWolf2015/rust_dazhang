@@ -359,6 +359,14 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_defense_acquisition_range_raw,
             neutral.defense_acquisition_range_raw,
         ),
+        hero_auto_level: bool_or(p.combat_hero_auto_level, false),
+        hero_level_cap: u32_or(p.combat_hero_level_cap, neutral.hero_level_cap),
+        hero_hp_per_level: i64_or(p.combat_hero_hp_per_level, neutral.hero_hp_per_level),
+        hero_damage_per_level: i64_or(
+            p.combat_hero_damage_per_level,
+            neutral.hero_damage_per_level,
+        ),
+        hero_mana_per_level: i64_or(p.combat_hero_mana_per_level, neutral.hero_mana_per_level),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

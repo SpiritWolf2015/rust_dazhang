@@ -209,6 +209,29 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块三基线重取（仍 v12，未 bump）：新增 `CombatConstants` 的
+//! R6.1 经验自动升级 / 等级上限 / R6.4 属性成长五个可注入字段，经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()` →
+//! `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! 新增字段默认中性（无导出表时结算行为与块二逐字节一致），不新增
+//! `UnitState` 权威字段 / 不改 proto / Spawn 命令面 / 快照形状，复用既有
+//! 命令面未触发协议版本 bump；`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 仍 12，版本号字面量本身不进哈希（ADR 0002 §6）。
+//! 与 2026-11-29 阶段 1–3 / 块二「定义层哈希变化、未 bump」同一先例。
+//! 上文块二的旧值 `final_hash=0x961490706fe2af59`、整份文本旧 sha256
+//! 为 `975b0a97c1a896b3b0ae733d1ba59fdc973d2f1caee297f07a485f080bfa3623`，
+//! 作为历史沿革保留，不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0x398df32145467d32`；
+//! - 整份输出文本 sha256
+//!   `81067c8b73764a3f8cb28899b716c89951373bb84b4ab0526c8507a33e11170b`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

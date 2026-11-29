@@ -1887,6 +1887,35 @@ impl RtsMatch {
                 .unwrap_or(NEUTRAL_OWNER);
             self.notify_creep_death(target, attacker, killer_owner);
         }
+        // R6.1：击杀敌方（非野怪）单位授予击杀方英雄基础经验（默认
+        // `kill_unit_xp=0` 中性、既有行为逐字节不变）。野怪击杀经验由
+        // `settle_creep_deaths` 单独结算，MUST NOT 在此重复授予；经验落
+        // 在既有权威字段 `HeroState.xp`（已进哈希 / 快照，不新增字段）。
+        let kill_xp = self.defs.melee_mechanisms().combat.kill_unit_xp;
+        if kill_xp > 0 && !self.creep_camps.creeps.contains_key(&target) {
+            let killer_owner = self
+                .units
+                .get(&attacker)
+                .map(|unit| unit.owner)
+                .unwrap_or(NEUTRAL_OWNER);
+            if killer_owner != NEUTRAL_OWNER {
+                let heroes: Vec<EntityId> = self
+                    .units
+                    .iter()
+                    .filter(|(_, unit)| {
+                        unit.alive && unit.owner == killer_owner && unit.gameplay.hero.is_some()
+                    })
+                    .map(|(&id, _)| id)
+                    .collect();
+                for hero in heroes {
+                    if let Some(unit) = self.units.get_mut(&hero) {
+                        if let Some(state) = unit.gameplay.hero.as_mut() {
+                            state.xp = state.xp.saturating_add(kill_xp);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// R5.4 溅射 / 弹射副伤害结算（注入优先、默认中性）。
@@ -5106,14 +5135,28 @@ impl RtsMatch {
             // 决策点：与 `run_ai` 同构，只在整数帧周期重算路径，
             // 其余帧沿用既有订单，不写回命令队列、不注入重放。
             let decision = frame.value() % period == 0;
+            // R8.4 夜间睡眠：开关开启后 `sleeping_creeps` 集合内野怪
+            // MUST NOT 主动索敌 / 下发攻击对（默认中性关闭、既有行为逐字节
+            // 不变）。集合由既有昼夜结算帧末阶段更新、AI 下一帧消费，
+            // 确定性一致；归巢状态机不受影响。
+            let sleeping = self
+                .defs
+                .melee_mechanisms()
+                .combat
+                .creep_sleep_blocks_attacks
+                && self.faction_mechanics.sleeping_creeps.contains(&id);
             match state.phase {
                 LeashPhase::Idle => {
-                    let found = self.nearest_creep_target(
-                        id,
-                        state.home_x,
-                        state.home_y,
-                        constants.acquisition_range_raw,
-                    );
+                    let found = if sleeping {
+                        None
+                    } else {
+                        self.nearest_creep_target(
+                            id,
+                            state.home_x,
+                            state.home_y,
+                            constants.acquisition_range_raw,
+                        )
+                    };
                     if let Some(target) = found {
                         if let Some(creep) = self.creep_camps.creeps.get_mut(&id) {
                             creep.phase = LeashPhase::Engaged;
@@ -5149,10 +5192,13 @@ impl RtsMatch {
                     } else if let Some(target) = state.target {
                         // 每帧确定性重算：决策点重算追击路径，攻击对汇入
                         // 本帧同一结算序列（不新设 AI × lockstep 架构）。
-                        if decision {
-                            self.chase_target(id, target);
+                        // 睡眠野怪不追击、不下发攻击（R8.4）。
+                        if !sleeping {
+                            if decision {
+                                self.chase_target(id, target);
+                            }
+                            attacks.push((id, target));
                         }
-                        attacks.push((id, target));
                     }
                 }
                 LeashPhase::Returning => {

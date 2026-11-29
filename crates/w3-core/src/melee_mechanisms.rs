@@ -271,6 +271,14 @@ pub struct CombatConstants {
     /// （默认 0，即中性、既有 `script.xp` / `script.gold` 逐字节不变）。
     pub tier_xp_percent: i64,
     pub tier_gold_percent: i64,
+    /// R8.4：野怪夜间睡眠是否抑制主动索敌 / 攻击（默认关闭，保持既有
+    /// 「睡眠只登记进权威状态、不影响行为」口径）；开启后
+    /// `sleeping_creeps` 集合内野怪 MUST NOT 主动索敌或下发攻击对。
+    pub creep_sleep_blocks_attacks: bool,
+    /// R6.1：击杀敌方（非野怪）单位授予击杀方英雄的基础经验（默认 0，
+    /// 中性、既有行为逐字节不变）；野怪经验仍由 `settle_creep_deaths`
+    /// 单独结算，MUST NOT 在此重复授予。
+    pub kill_unit_xp: i64,
 }
 
 impl Default for CombatConstants {
@@ -305,6 +313,8 @@ impl Default for CombatConstants {
             build_placement_check: false,
             tier_xp_percent: 0,
             tier_gold_percent: 0,
+            creep_sleep_blocks_attacks: false,
+            kill_unit_xp: 0,
         }
     }
 }
@@ -422,6 +432,8 @@ impl CombatConstants {
         hasher.write_u8(u8::from(self.build_placement_check));
         hasher.write_i64(self.tier_xp_percent);
         hasher.write_i64(self.tier_gold_percent);
+        hasher.write_u8(u8::from(self.creep_sleep_blocks_attacks));
+        hasher.write_i64(self.kill_unit_xp);
     }
 }
 

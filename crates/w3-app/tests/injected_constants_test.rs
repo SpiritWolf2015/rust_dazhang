@@ -195,7 +195,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_armor_reduction_percent_per_point": 8,
     "combat_build_placement_check": 1,
     "combat_tier_xp_percent": 20,
-    "combat_tier_gold_percent": 30
+    "combat_tier_gold_percent": 30,
+    "combat_creep_sleep_blocks_attacks": 1,
+    "combat_kill_unit_xp": 25
   }]
 }"#;
 
@@ -242,6 +244,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert!(combat.build_placement_check);
     assert_eq!(combat.tier_xp_percent, 20);
     assert_eq!(combat.tier_gold_percent, 30);
+    // 块六：R8.4 野怪夜间睡眠 / R6.1 击杀敌方单位经验补丁。
+    assert!(combat.creep_sleep_blocks_attacks);
+    assert_eq!(combat.kill_unit_xp, 25);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

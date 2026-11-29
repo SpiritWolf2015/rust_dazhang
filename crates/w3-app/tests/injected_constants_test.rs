@@ -199,7 +199,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_creep_sleep_blocks_attacks": 1,
     "combat_kill_unit_xp": 25,
     "combat_gather_lumber_base": 7,
-    "combat_max_parallel_gatherers": 3
+    "combat_max_parallel_gatherers": 3,
+    "combat_victory_requires_buildings": 1,
+    "combat_stealth_blocks_attacks": 1
   }]
 }"#;
 
@@ -252,6 +254,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块七：R3.1 木材采集 / R3.3 并行采集工人数上限补丁。
     assert_eq!(combat.gather_lumber_base, 7);
     assert_eq!(combat.max_parallel_gatherers, 3);
+    // 块八：R11.1 摧毁全部建筑判胜 / R10.4 隐身目标免被攻击补丁。
+    assert!(combat.victory_requires_buildings);
+    assert!(combat.stealth_blocks_attacks);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

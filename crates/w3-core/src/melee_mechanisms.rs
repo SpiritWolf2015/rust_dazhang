@@ -286,6 +286,15 @@ pub struct CombatConstants {
     /// `EntityId` 顺序，只有前 N 个活跃采集者获得收益，其余为 0——总
     /// 收益封顶、超过上限不再提升效率（全局近似，单个金矿分组未承接）。
     pub max_parallel_gatherers: i64,
+    /// R11.1：开启后按「摧毁对手全部建筑」判胜（默认关闭，保持既有
+    /// 「仅剩一个活跃玩家」判胜行为）；按稳定玩家序统计存活建筑
+    /// （运行时 `speed == 0` 实体），无建筑玩家被淘汰、恰有一名玩家
+    /// 仍有建筑时判其胜。
+    pub victory_requires_buildings: bool,
+    /// R10.4：开启后隐身且未被反隐揭示的目标 MUST NOT 被攻击（默认关闭、
+    /// 既有行为不变）；复用既有 `faction_mechanics.stealth` / `detected`
+    /// 权威集合，被 `detected` 揭示的目标仍可被攻击。
+    pub stealth_blocks_attacks: bool,
 }
 
 impl Default for CombatConstants {
@@ -324,6 +333,8 @@ impl Default for CombatConstants {
             kill_unit_xp: 0,
             gather_lumber_base: 0,
             max_parallel_gatherers: 0,
+            victory_requires_buildings: false,
+            stealth_blocks_attacks: false,
         }
     }
 }
@@ -445,6 +456,8 @@ impl CombatConstants {
         hasher.write_i64(self.kill_unit_xp);
         hasher.write_i64(self.gather_lumber_base);
         hasher.write_i64(self.max_parallel_gatherers);
+        hasher.write_u8(u8::from(self.victory_requires_buildings));
+        hasher.write_u8(u8::from(self.stealth_blocks_attacks));
     }
 }
 

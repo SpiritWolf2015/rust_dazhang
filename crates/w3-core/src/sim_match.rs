@@ -1772,6 +1772,21 @@ impl RtsMatch {
             if !self.is_alive(attacker) || !self.is_alive(target) {
                 continue;
             }
+            // R10.4 / R10.2：隐身且未被反隐揭示的目标 MUST NOT 被攻击
+            // （默认中性关闭、既有行为逐字节不变）。`stealth` 登记隐身态、
+            // `detected` 是既有反隐揭示判定结果（帧末结算产出、本帧消费
+            // 上一帧值，确定性一致）；被揭示的目标仍可被攻击。
+            if self.defs.melee_mechanisms().combat.stealth_blocks_attacks {
+                let hidden = self
+                    .faction_mechanics
+                    .stealth
+                    .get(&target)
+                    .is_some_and(|record| record.cloaked)
+                    && !self.faction_mechanics.detected.contains(&target);
+                if hidden {
+                    continue;
+                }
+            }
             let (damage, range, ax, ay) = {
                 let unit = self.units.get(&attacker).expect("checked above");
                 (
@@ -4941,6 +4956,44 @@ impl RtsMatch {
             self.gameplay.victory = VictoryState {
                 resolved: true,
                 winner: Some(active[0]),
+                resolved_frame: frame.value(),
+            };
+            return;
+        }
+        // R11.1：开关开启后按「摧毁对手全部建筑」判胜（默认关闭、既有
+        // 「仅剩一个活跃玩家」判胜行为逐字节不变）。按稳定玩家序统计
+        // 存活建筑（运行时权威 `speed == 0` 实体，`Spawn` 与
+        // `complete_production` 同源）；无建筑玩家被淘汰，恰有一名玩家
+        // 仍有建筑时判其胜（R11.4 只结算一次、稳定顺序）。
+        if !self
+            .defs
+            .melee_mechanisms()
+            .combat
+            .victory_requires_buildings
+        {
+            return;
+        }
+        let mut building_counts: BTreeMap<u8, usize> = BTreeMap::new();
+        for &player in &active {
+            building_counts.insert(player, 0);
+        }
+        for unit in self.units.values() {
+            if unit.alive && unit.speed.raw() == 0 {
+                if let Some(count) = building_counts.get_mut(&unit.owner) {
+                    *count = count.saturating_add(1);
+                }
+            }
+        }
+        let survivors: Vec<u8> = active
+            .iter()
+            .copied()
+            .filter(|player| building_counts.get(player).copied().unwrap_or(0) > 0)
+            .collect();
+        let eliminated = active.len().saturating_sub(survivors.len());
+        if eliminated > 0 && survivors.len() == 1 {
+            self.gameplay.victory = VictoryState {
+                resolved: true,
+                winner: Some(survivors[0]),
                 resolved_frame: frame.value(),
             };
         }

@@ -387,6 +387,8 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_max_parallel_gatherers,
             neutral.max_parallel_gatherers,
         ),
+        victory_requires_buildings: bool_or(p.combat_victory_requires_buildings, false),
+        stealth_blocks_attacks: bool_or(p.combat_stealth_blocks_attacks, false),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

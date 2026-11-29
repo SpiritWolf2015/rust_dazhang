@@ -1,4 +1,9 @@
 //! app 层端到端注入测试：合成 fixture，不含任何真实导出数据。
+//!
+//! 步骤 B 追加：用**真实导出列名 + 合成整数值**验证
+//! `load_table` → `from_slk_tables` → `freeze_definitions` → `CoreDefinitions`
+//! 逐字段传递且内容哈希随值变化；并补一个本机导出目录存在时的只读冒烟
+//! （路径由运行时环境变量给出，不写仓库、不打印任何真值）。
 
 use w3_app::{create_match, freeze_f64, inject_map};
 use w3_content::{ParsedMap, TerrainHeightfield, UnitsFile};
@@ -258,5 +263,180 @@ fn slk_definitions_are_injected_and_settle_in_a_real_match() {
             other_injection.content_hash,
         )
         .is_err()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 步骤 B：真实列名（合成值）逐字段传递 + 内容哈希敏感性
+// ---------------------------------------------------------------------------
+
+/// 合成 SLK 表用**真实导出列名**，但所有值都是合成整数，不含任何导出真值。
+/// 经 `load_table` 真实入口读入（写 OS 临时目录，不写仓库）。
+fn write_temp_table(name: &str, json: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("w3_app_step_b_{name}.json"));
+    std::fs::write(&path, json.as_bytes()).expect("write synthetic temp table");
+    path
+}
+
+#[test]
+fn real_unit_columns_flow_load_table_to_core_definitions() {
+    use w3_app::{definition_id, freeze_definitions};
+    use w3_content::{DefinitionTables, load_table};
+
+    let balance = write_temp_table(
+        "unit_balance",
+        r#"{"recordCount":1,"records":[
+            {"unitBalanceID":"U001","HP":420,"realM":150,"spd":2.5,"goldcost":135,
+             "bldtm":20,"fused":3,"regenHP":0.25}
+        ]}"#,
+    );
+    let weapons = write_temp_table(
+        "unit_weapons",
+        r#"{"recordCount":1,"records":[
+            {"unitWeapID":"U001","avgdmg1":18.5,"rangeN1":4,"dice1":2,"sides1":6,
+             "cool1":1.5,"acquire":6}
+        ]}"#,
+    );
+    let data = write_temp_table(
+        "unit_data",
+        r#"{"recordCount":1,"records":[{"unitID":"U001","race":"synthetic"}]}"#,
+    );
+    let abils = write_temp_table(
+        "unit_abilities",
+        r#"{"recordCount":1,"records":[{"unitAbilID":"U001","abilList":"S001 S002"}]}"#,
+    );
+    let balance_table = load_table(&balance).unwrap();
+    let weapons_table = load_table(&weapons).unwrap();
+    let data_table = load_table(&data).unwrap();
+    let abils_table = load_table(&abils).unwrap();
+    for path in [&balance, &weapons, &data, &abils] {
+        let _ = std::fs::remove_file(path);
+    }
+
+    let content = w3_content::from_slk_tables(&DefinitionTables {
+        unit_data: Some(&data_table),
+        unit_balance: Some(&balance_table),
+        unit_weapons: Some(&weapons_table),
+        unit_abilities: Some(&abils_table),
+        ..Default::default()
+    })
+    .unwrap();
+    let content_hash_a = content.content_hash();
+    let core = freeze_definitions(&content).unwrap();
+    let core_hash_a = core.content_hash();
+    let id = definition_id("U001");
+    let unit = core.units().get(&id).unwrap();
+
+    // 逐字段：内容层定点 / 整数 → 内核冻结字段（全整数，无 f64）。
+    assert_eq!(unit.hp, 420);
+    assert_eq!(unit.mana, 150);
+    assert_eq!(unit.speed_raw, 5 * 65536 / 2);
+    assert_eq!(unit.damage, 19); // fixed_to_int(round(18.5)) = 19
+    assert_eq!(unit.range_raw, 4 * 65536);
+    assert_eq!(unit.supply, 3);
+    assert_eq!(unit.train_frames, 20);
+
+    // 内容哈希随注入值变化（内容层与内核层都应改变）。
+    let mut changed = content.clone();
+    changed.units[0].max_hp = 421;
+    changed.units[0].avg_damage += 65536;
+    assert_ne!(changed.content_hash(), content_hash_a);
+    assert_ne!(
+        freeze_definitions(&changed).unwrap().content_hash(),
+        core_hash_a
+    );
+}
+
+#[test]
+fn real_ability_item_upgrade_columns_flow_to_core_definitions() {
+    use w3_app::{definition_id, freeze_definitions};
+    use w3_content::{DefinitionTables, SlkTable};
+
+    let ability_data: SlkTable = serde_json::from_str(
+        r#"{"recordCount":1,"records":[
+            {"alias":"A001","code":"X000","hero":1,"levels":3,"Cost1":25,"Cool1":1.5,
+             "Cast1":0.5,"Dur1":2,"DataA1":40,"DataB1":7}
+        ]}"#,
+    )
+    .unwrap();
+    let item_data: SlkTable = serde_json::from_str(
+        r#"{"recordCount":1,"records":[
+            {"itemID":"I001","class":"permanent","Level":2,"uses":3,"goldcost":175,
+             "HP":12,"sellable":1,"perishable":0}
+        ]}"#,
+    )
+    .unwrap();
+    let upgrade_data: SlkTable = serde_json::from_str(
+        r#"{"recordCount":1,"records":[
+            {"upgradeid":"G001","maxlevel":3,"goldbase":100,"timebase":30,
+             "base1":5,"mod1":2}
+        ]}"#,
+    )
+    .unwrap();
+    let content = w3_content::from_slk_tables(&DefinitionTables {
+        ability_data: Some(&ability_data),
+        item_data: Some(&item_data),
+        upgrade_data: Some(&upgrade_data),
+        ..Default::default()
+    })
+    .unwrap();
+    let core = freeze_definitions(&content).unwrap();
+
+    let ability = core.abilities().get(&definition_id("A001")).unwrap();
+    assert_eq!(ability.mana_cost, 25);
+    assert_eq!(ability.cooldown_frames, 2); // round(1.5)
+    assert_eq!(ability.cast_frames, 1); // round(0.5) = 1（half away from zero）
+    assert_eq!(ability.effects.len(), 2);
+    assert_eq!(ability.effects[0].amount, 40);
+    assert_eq!(ability.effects[1].amount, 7);
+    assert_eq!(ability.effects[0].duration_frames, 2);
+
+    let item = core.items().get(&definition_id("I001")).unwrap();
+    assert_eq!(item.hp_mod, 12);
+    assert_eq!(item.damage_mod, 0);
+
+    let upgrade = core.upgrades().get(&definition_id("G001")).unwrap();
+    assert_eq!(upgrade.damage_mod, 5);
+    assert_eq!(upgrade.hp_mod, 2);
+    assert_eq!(upgrade.research_frames, 30);
+}
+
+/// 本机导出目录存在时的只读冒烟：路径由运行时环境变量 `W3_SLK_EXPORT_DIR`
+/// 给出（来自 gitignored 本机路径，绝不入库）。未提供时如实跳过、不假装执行。
+/// 断言只检查聚合性质，绝不打印任何导出真值 / 具体条目。
+#[test]
+fn local_export_dir_loads_read_only_when_present() {
+    let Ok(dir) = std::env::var("W3_SLK_EXPORT_DIR") else {
+        return;
+    };
+    let path = std::path::Path::new(&dir);
+    if !path.exists() {
+        return;
+    }
+    let defs = w3_app::load_export_definitions(path).expect("read-only export load must succeed");
+    let core = w3_app::freeze_definitions(&defs).expect("freeze must succeed");
+    // 只校验链路可用、哈希非零、且真值确实进入内核定义（不输出任何导出数值）。
+    assert_ne!(defs.content_hash(), 0);
+    assert_ne!(core.content_hash(), 0);
+    assert!(!defs.units.is_empty());
+    // 至少部分单位带非默认生命 / 伤害 / 速度，证明真实列值参与了冻结，
+    // 而不是全部取 0 默认（不打印具体值）。
+    let non_default_units = core
+        .units()
+        .values()
+        .filter(|unit| unit.hp > 0 || unit.damage > 0 || unit.speed_raw > 0)
+        .count();
+    assert!(
+        non_default_units > 0,
+        "reason=real_slk_values_reach_core_definitions"
+    );
+    let non_default_abilities = core
+        .abilities()
+        .values()
+        .filter(|ability| ability.mana_cost > 0 || !ability.effects.is_empty())
+        .count();
+    assert!(
+        non_default_abilities > 0,
+        "reason=real_ability_values_reach_core_definitions"
     );
 }

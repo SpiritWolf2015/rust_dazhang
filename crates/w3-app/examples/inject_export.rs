@@ -7,44 +7,27 @@
 //! 本示例从地图头部冻结 `tileSize` / `centerOffset`，注入地形与单位摆放，
 //! 并推进若干帧验证链路可用。
 //!
-//! 可选的 `defs-dir` 是 SLK 派生定义目录，按 app 层约定读取
-//! `units.json` / `abilities.json` / `items.json` / `upgrades.json`
-//! （缺失的文件视为空定义集）。提供该目录时走 `inject_map_with_definitions`，
-//! 把冻结定义与组合内容哈希注入对局；否则退化为仅地图注入。
-//! 第一版列名是内容层的规范化合成列名，真实导出表头的字段映射属后续扩展。
+//! 可选的 `defs-dir` 是 SLK 导出表目录：优先读真实导出表
+//! `Units/UnitData.json` / `UnitBalance.json` / `UnitWeapons.json` /
+//! `UnitAbilities.json` / `AbilityData.json` / `ItemData.json` /
+//! `UpgradeData.json`（按主键 join 合并），缺文件视为空定义集；也兼容旧版
+//! `units.json` / `abilities.json` / `items.json` / `upgrades.json` 合成夹具。
+//! 提供该目录时走 `inject_map_with_definitions`，把冻结定义与组合内容哈希
+//! 注入对局；否则退化为仅地图注入。
 
 use std::path::Path;
 
-use w3_app::{Injection, create_match, inject_map, inject_map_with_definitions};
-use w3_content::{DefinitionTables, ParsedMap, SlkTable, from_slk_tables, load_map, load_table};
-
-/// 读取可选的 SLK 定义表文件；文件不存在视为该类空定义集。
-fn optional_table(path: &Path) -> Result<Option<SlkTable>, String> {
-    if !path.exists() {
-        return Ok(None);
-    }
-    load_table(path)
-        .map(Some)
-        .map_err(|error| format!("load_table failed for {}: {error}", path.display()))
-}
+use w3_app::{
+    Injection, create_match, inject_map, inject_map_with_definitions, load_export_definitions,
+};
+use w3_content::{ParsedMap, load_map};
 
 /// 按是否提供定义目录，选择「仅地图注入」或「地图 + SLK 定义注入」。
 fn build_injection(map: &ParsedMap, defs_dir: Option<&String>) -> Result<Injection, String> {
     let Some(defs_dir) = defs_dir else {
         return inject_map(map).map_err(|error| format!("inject_map failed: {error}"));
     };
-    let dir = Path::new(defs_dir);
-    let units = optional_table(&dir.join("units.json"))?;
-    let abilities = optional_table(&dir.join("abilities.json"))?;
-    let items = optional_table(&dir.join("items.json"))?;
-    let upgrades = optional_table(&dir.join("upgrades.json"))?;
-    let defs = from_slk_tables(&DefinitionTables {
-        units: units.as_ref(),
-        abilities: abilities.as_ref(),
-        items: items.as_ref(),
-        upgrades: upgrades.as_ref(),
-    })
-    .map_err(|error| format!("from_slk_tables failed: {error}"))?;
+    let defs = load_export_definitions(Path::new(defs_dir))?;
     inject_map_with_definitions(map, &defs)
         .map_err(|error| format!("inject_map_with_definitions failed: {error}"))
 }
@@ -76,6 +59,7 @@ fn main() {
         sim.step();
     }
     let origin = injection.world.origin();
+    // 只输出聚合计数与哈希，绝不打印任何导出真值 / 具体条目。
     println!(
         "injected=1 cells={}x{} origin={},{} cell_size={} spawns={} definitions={} content_hash={:#x} defs_hash={:#x} state_hash={:#x}",
         injection.world.width(),

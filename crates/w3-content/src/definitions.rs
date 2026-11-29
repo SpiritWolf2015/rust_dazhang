@@ -1,10 +1,7 @@
 //! SLK 中立行到冻结定义的转换，以及冻结定义的内容哈希。
 //!
 //! 对应 OpenSpec change `p5-gameplay-systems` 任务 1.1（SLK 表 → 冻结定义与
-//! 内容哈希）与任务 1.3 中属于内容层的「重复 ID 定义拒绝」部分；需求见
-//! `specs/gameplay-systems/spec.md` 的 `Frozen content definitions`。
-//! `design.md` 把「SLK 表到冻结定义的字段映射与默认值口径」列为 Open Question，
-//! 本模块的字段映射表与默认值规则即为该问题的第一版答案。
+//! 内容哈希）；需求见 `specs/gameplay-systems/spec.md` 的 `Frozen content definitions`。
 //!
 //! ## 定位与边界
 //!
@@ -12,95 +9,73 @@
 //!   `w3-core` 依赖的冻结定义。字段只用 `String` / `i64` / `bool`，不含
 //!   `SimFixed`、不含任何 `f64`。`w3-core` 不依赖本 crate，app 层参照
 //!   `inject.rs` 的冻结边界，再把中立定义转换成 `w3-core` 类型并注入对局。
-//! - 上游数值列若是浮点（如 `1.5`）会在边界被拒绝，而不是被截断或四舍五入，
-//!   以保持「P2 之前不把浮点混入模拟」的硬红线。
-//! - 内容哈希在一次转换后作为对局配置的一部分（进快照头，见 spec），不在
-//!   运行时读表、不支持热更新；热更新与恢复校验由 `w3-core` 侧负责。
+//! - 上游 SLK 的数值列既可能是 JSON 整数，也可能是十进制字符串或浮点字符串
+//!   （如 `spd` / `cool1` / `avgdmg1`）。本层在边界把浮点字符串按
+//!   `SimFixed` Q47.16 意图**显式转成定宽整数**（[`de_i64`] 取整数部分，
+//!   [`de_fixed_raw`] 取 `round(value × 2^16)` 的 raw），全程纯整数运算、
+//!   不执行任何 `f64` 算术，因此 `f64` 绝不进入冻结定义 / 权威状态 / 快照 /
+//!   状态哈希（ADR 0002 / ADR 0004）。
+//! - 内容哈希在一次转换后作为对局配置的一部分（进快照头），不在运行时读表、
+//!   不支持热更新；热更新与恢复校验由 `w3-core` 侧负责。
 //!
 //! ## 输入组织
 //!
-//! [`DefinitionTables`] 用具名字段显式标注每张表属于哪一类定义，而不是从
-//! `SlkTable::source` 猜测类别（导出文件名不可靠、也随上游变化）。第一版
-//! **每类定义对应一张规范表**，字段为 `Option`：某类表缺失即视为空定义集，
-//! 与 `units.json` / `doodads.json` 可选文件的既有口径一致。将来若需把同一类
-//! 的多张上游表合并，只需扩展输入结构与转换函数，公共定义结构保持不变（开闭原则）。
+//! [`DefinitionTables`] 用具名字段显式标注每张表属于哪一类定义。第一版只支持
+//! 四类「规范化合成表」（`units` / `abilities` / `items` / `upgrades`，列名是
+//! 内容层自定义键，保留以兼容既有合成 fixture）。真实导出表以 `*_data` /
+//! `*_balance` 等可选字段给出；单位定义跨 `unit_data` / `unit_balance` /
+//! `unit_weapons` / `unit_abilities` 四张表按主键 join（见下）。同一类既有
+//! 规范化表又有真实表时，**真实表优先**、规范化表忽略，避免两套主键 /
+//! 列名落进同一行产生歧义。
 //!
-//! ## 字段映射（第一版规范化列名，均为合成口径）
+//! ## 字段映射
 //!
-//! 列名是内容层自定义的规范化键，与 `table.rs` 中既有 fixture 的
-//! `unitID` / `Name` / `hitPoints` 风格一致；真实导出列名若有差异，属后续
-//! 字段映射扩展，不影响本层公共结构。所有未列出的列一律忽略。
+//! 字段映射用 `#[serde(rename = "...", alias = "...")]`：
+//! - 旧合成 fixture 的规范化列名（`unitID` / `hitPoints` / `abilityID` /
+//!   `manaCost` …）以 `rename` / `alias` 保留，既有测试不破坏；
+//! - 真实导出列名（见 `WC3-MELEE-RULES.md` 事实清单）以 `alias` 或独立字段
+//!   接入；真实表未列出的列由 serde 忽略，schema 增长不破坏读取器。
 //!
-//! 单位表（主键列 `unitID`）：
-//!
-//! | 字段 | 列名 | 类型 | 缺失默认值 |
-//! |---|---|---|---|
-//! | `id` | `unitID` | `String` | `""`，空值按 [`DefinitionError::MissingId`] 拒绝 |
-//! | `name` | `Name` | `String` | `""` |
-//! | `max_hp` | `hitPoints` | `i64` | `0` |
-//! | `max_mana` | `manaPoints` | `i64` | `0` |
-//! | `armor` | `armor` | `i64` | `0` |
-//! | `is_hero` | `isHero` | `bool` | `false` |
-//!
-//! 技能表（主键列 `abilityID`）：`id`←`abilityID`、`name`←`Name`、
-//! `mana_cost`←`manaCost`、`cooldown`←`cooldown`、`is_hero_ability`←`hero`。
-//!
-//! 物品表（主键列 `itemID`）：`id`←`itemID`、`name`←`Name`、
-//! `gold_cost`←`goldCost`、`charges`←`charges`、`is_permanent`←`permanent`。
-//!
-//! 升级表（主键列 `upgradeID`）：`id`←`upgradeID`、`name`←`Name`、
-//! `max_level`←`maxLevel`、`gold_cost_base`←`goldBase`、`time_base`←`timeBase`。
+//! 主键：单位表四张各自使用 `unitID` / `unitBalanceID` / `unitWeapID` /
+//! `unitAbilID`，四个别名都映射到 `UnitDef::id`；技能表 `abilityID` / `alias`；
+//! 物品表 `itemID`；升级表 `upgradeID` / `upgradeid`。
 //!
 //! ## 默认值口径（明确、可复现）
 //!
-//! 内容层是**纯读取器**，刻意不臆造任何游戏平衡默认值（「升级至少 1 级」
-//! 「单位至少 1 点生命」这类语义补全属于 `w3-core` 的规则，不在本层决定）。
-//! 因此对所有非主键字段采用唯一、零例外的机械规则：
-//!
 //! - **键缺失或值为 `null`**：数值字段取 `0`，字符串字段取 `""`，
-//!   布尔字段取 `false`。缺失与 `null` 走同一默认值，口径完全一致、可复现。
-//! - **数值列**：接受 JSON 整数，或可解析为 `i64` 的十进制字符串（上游导出常把
-//!   数字写成字符串）；浮点、非数字字符串、以及 `null` 之外的其它类型按边界
-//!   错误拒绝，其中 `null` 归为「取默认值」。布尔列额外接受 `0` / `1` 整数与
-//!   `"0"` / `"1"` / `"true"` / `"false"` / 空串。
-//! - **主键列**：必须为非空字符串；缺失、空串或 `null` 返回
-//!   [`DefinitionError::MissingId`]。ID 是唯一有「必填」语义的字段。
-//! - 数值不做取值范围裁剪、不解释游戏语义，全部是原始整数，交由 app / `w3-core`
-//!   层在冻结时决定约束。
-//! - 本模块唯一的常量是哈希编码版本 [`CONTENT_HASH_SCHEMA`]，它不是字段默认值，
-//!   只用于哈希域分隔；没有任何需要维护的「文档化常量默认值」。
+//!   布尔字段取 `false`。缺失与 `null` 走同一默认值。
+//! - 数值列接受 JSON 整数、可解析的十进制字符串、有限小数（浮点字符串 / JSON
+//!   浮点）；整数列按「四舍五入、.5 远离零」取整数部分、定点列按
+//!   `round(value × 2^16)` 取 raw；越界 / 非数字 / 非有限值按边界错误拒绝。
+//! - 主键列必须为非空字符串；缺失、空串或 `null` 返回
+//!   [`DefinitionError::MissingId`]。
+//! - 数值不做取值范围裁剪、不解释游戏语义，全部是原始整数，交由 app /
+//!   `w3-core` 层在冻结时决定约束。
+//!
+//! ## 机制数值（`MechanismValues`）
+//!
+//! 克制倍率 / 经验阈值 / 买活 / leash / 回购等机制常量在经典客户端里由
+//! 专用平衡表提供，不在四类实体表列集合中；本层用一个**可选** `misc` 表作
+//! 注入扩展点（列名是内容层自定义键，不是导出真值字段名）。缺表 / 缺列一律
+//! 取 [`MechanismValues::default()`] 的显式合成整数（`[待核]` 占位），不臆造
+//! 语义；app 层把它注入 `w3-core` 的冻结定义，令机制结算以注入值优先、
+//! 未注入时回落到内核 `SYNTHETIC_*` 默认（见 `inject.rs` / `gameplay.rs`）。
 //!
 //! ## 重复 ID 口径
 //!
 //! 同一类别内的 ID 必须唯一，重复返回 [`DefinitionError::DuplicateId`]；
-//! 每类定义输出时按 `id` 升序排列（用 `BTreeMap` 收集）。不同类别是独立的 ID
-//! 命名空间（内容层不解释 FourCC 语义），跨类别是否全局唯一由 `w3-core` 在
-//! 冻结配置时决定。
+//! 每类定义输出时按 `id` 升序排列（用 `BTreeMap` 收集）。
 //!
 //! ## `content_hash` 编码约定
 //!
 //! 与 `w3-core::StateHasher` 同精神但本 crate 内独立实现：FNV-1a 64 位，
 //! offset basis `0xcbf2_9ce4_8422_2325`、prime `0x0000_0100_0000_01b3`，
 //! 逐字节 `hash = (hash ^ byte).wrapping_mul(prime)`，与平台字节序无关。
-//!
-//! 字节流按以下固定顺序拼接，任何一处都无歧义：
-//!
-//! 1. 写 [`CONTENT_HASH_SCHEMA`]（`u64` 小端）作版本域分隔；字段集或编码变化时
-//!    递增该版本，避免新旧定义哈希空间混淆。
-//! 2. 按固定类别顺序 单位 → 技能 → 物品 → 升级 逐段编码；每段先写类别标签
-//!    （`u8`：1 / 2 / 3 / 4）与该段定义条数（`u64` 小端），标签与条数避免不同
-//!    类别 / 数量的拼接产生相同字节流。
-//! 3. 每段内按 `id` 升序排序后逐条编码；因此哈希与输入行顺序、以及
-//!    [`FrozenDefinitions`] 各 `Vec` 的存储顺序都无关。
-//! 4. 每条记录按字段固定顺序编码：`id`、`name`、各 `i64`、各 `bool`。
-//!    `i64` / `u64` 用 `to_le_bytes()`（显式小端），`bool` 写单字节 `0` / `1`，
-//!    `String` 写「`u64` 小端字节长度 + UTF-8 字节」，长度前缀消除字段边界歧义
-//!    （例如 `"ab"+"c"` 与 `"a"+"bc"` 编码不同）。
-//!
-//! 相同内容必得相同哈希；任一字段值、ID、定义条数或类别归属变化都会改变字节流，
-//! 从而改变哈希。
+//! 字段集或编码变化时递增 [`CONTENT_HASH_SCHEMA`] 作版本域分隔；
+//! `i64` / `u64` 用 `to_le_bytes()`（显式小端），`bool` 写单字节 `0` / `1`，
+//! `String` 写「`u64` 小端字节长度 + UTF-8 字节」。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::de::DeserializeOwned;
@@ -114,8 +89,11 @@ const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 /// FNV-1a 64 位 prime，与 `w3-core::StateHasher` 一致。
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
+/// Q47.16 定点缩放（与 `w3-core::SCALE` 同值，本层只作整数换算用）。
+const FIXED_SCALE: i128 = 1 << 16;
+
 /// 内容哈希编码版本；字段集或编码顺序变化时递增。
-pub const CONTENT_HASH_SCHEMA: u64 = 1;
+pub const CONTENT_HASH_SCHEMA: u64 = 3;
 
 /// 冻结定义的类别，用于错误定位与哈希的类别域分隔。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -128,16 +106,22 @@ pub enum DefinitionKind {
     Item,
     /// 升级定义。
     Upgrade,
+    /// 机制数值段（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    Mechanism,
+    /// 单位角色映射行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    UnitRole,
 }
 
 impl DefinitionKind {
-    /// 哈希编码用的固定类别标签，与枚举声明顺序解耦，避免重排影响哈希。
+    /// 哈希编码用的固定类别标签，与枚举声明顺序解耦。
     fn tag(&self) -> u8 {
         match self {
             Self::Unit => 1,
             Self::Ability => 2,
             Self::Item => 3,
             Self::Upgrade => 4,
+            Self::Mechanism => 5,
+            Self::UnitRole => 6,
         }
     }
 
@@ -148,113 +132,545 @@ impl DefinitionKind {
             Self::Ability => "ability",
             Self::Item => "item",
             Self::Upgrade => "upgrade",
+            Self::Mechanism => "mechanism",
+            Self::UnitRole => "unit_role",
         }
     }
 }
 
 /// 单位冻结定义（中立结构，字段只用 `String` / `i64` / `bool`）。
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+///
+/// 前六个字段保留第一版规范化合成列名；其余字段接真实导出列。定点列
+/// （`speed` / `range` / `acquire` / `regen_hp` …）存 Q47.16 raw，整数列
+/// 存原始整数，口径见模块文档。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct UnitDef {
-    /// 主键（列 `unitID`）；缺失或空值在转换期被拒绝。
-    #[serde(default, rename = "unitID", deserialize_with = "de_string")]
+    /// 主键；四个真实表主键列都是它的别名。
+    #[serde(
+        default,
+        rename = "unitID",
+        alias = "unitBalanceID",
+        alias = "unitWeapID",
+        alias = "unitAbilID",
+        deserialize_with = "de_string"
+    )]
     pub id: String,
-    /// 名称（列 `Name`），缺失取空串。
-    #[serde(default, rename = "Name", deserialize_with = "de_string")]
+    /// 名称。
+    #[serde(
+        default,
+        rename = "Name",
+        alias = "comment",
+        deserialize_with = "de_string"
+    )]
     pub name: String,
-    /// 生命上限（列 `hitPoints`），缺失取 `0`。
-    #[serde(default, rename = "hitPoints", deserialize_with = "de_i64")]
+    /// 生命上限（旧列 `hitPoints`；真实列 `HP`）。
+    #[serde(
+        default,
+        rename = "hitPoints",
+        alias = "HP",
+        deserialize_with = "de_i64"
+    )]
     pub max_hp: i64,
-    /// 法力上限（列 `manaPoints`），缺失取 `0`。
-    #[serde(default, rename = "manaPoints", deserialize_with = "de_i64")]
+    /// 法力上限（旧列 `manaPoints`；真实列 `realM`）。
+    #[serde(
+        default,
+        rename = "manaPoints",
+        alias = "realM",
+        deserialize_with = "de_i64"
+    )]
     pub max_mana: i64,
-    /// 护甲（列 `armor`），缺失取 `0`。
-    #[serde(default, rename = "armor", deserialize_with = "de_i64")]
+    /// 护甲（旧列 `armor`；真实列 `def`）。
+    #[serde(default, rename = "armor", alias = "def", deserialize_with = "de_i64")]
     pub armor: i64,
-    /// 是否英雄（列 `isHero`），缺失取 `false`。
+    /// 是否英雄（旧列 `isHero`）。
     #[serde(default, rename = "isHero", deserialize_with = "de_bool")]
     pub is_hero: bool,
+
+    // ---- UnitBalance / UnitData 整数列 ----
+    #[serde(default, rename = "realHP", deserialize_with = "de_i64")]
+    pub real_hp: i64,
+    #[serde(default, rename = "manaN", deserialize_with = "de_i64")]
+    pub mana_max: i64,
+    #[serde(default, rename = "realdef", deserialize_with = "de_i64")]
+    pub real_def: i64,
+    #[serde(default, rename = "defType", deserialize_with = "de_string")]
+    pub def_type: String,
+    /// 建造 / 训练时间（原始整数，交由 app 层换算成帧）。
+    #[serde(default, rename = "bldtm", deserialize_with = "de_i64")]
+    pub build_time: i64,
+    #[serde(
+        default,
+        rename = "goldcost",
+        alias = "goldCost",
+        deserialize_with = "de_i64"
+    )]
+    pub gold_cost: i64,
+    #[serde(
+        default,
+        rename = "lumbercost",
+        alias = "lumberCost",
+        deserialize_with = "de_i64"
+    )]
+    pub lumber_cost: i64,
+    #[serde(default, rename = "level", deserialize_with = "de_i64")]
+    pub level: i64,
+    /// `type` 是 Rust 关键字，字段名用 `unit_type`。
+    #[serde(default, rename = "type", deserialize_with = "de_string")]
+    pub unit_type: String,
+    #[serde(default, rename = "race", deserialize_with = "de_string")]
+    pub race: String,
+    /// 食物 / 人口：制造 / 占用（R3）。
+    #[serde(default, rename = "fmade", deserialize_with = "de_i64")]
+    pub food_made: i64,
+    #[serde(default, rename = "fused", deserialize_with = "de_i64")]
+    pub food_used: i64,
+    #[serde(default, rename = "stockMax", deserialize_with = "de_i64")]
+    pub stock_max: i64,
+    #[serde(default, rename = "stockRegen", deserialize_with = "de_i64")]
+    pub stock_regen: i64,
+    #[serde(default, rename = "stockStart", deserialize_with = "de_i64")]
+    pub stock_start: i64,
+    #[serde(default, rename = "bountyplus", deserialize_with = "de_i64")]
+    pub bounty_plus: i64,
+    #[serde(default, rename = "bountydice", deserialize_with = "de_i64")]
+    pub bounty_dice: i64,
+    #[serde(default, rename = "bountysides", deserialize_with = "de_i64")]
+    pub bounty_sides: i64,
+
+    // ---- 定点列（Q47.16 raw，纯整数换算）----
+    #[serde(default, rename = "spd", deserialize_with = "de_fixed_raw")]
+    pub speed: i64,
+    #[serde(default, rename = "minSpd", deserialize_with = "de_fixed_raw")]
+    pub min_speed: i64,
+    #[serde(default, rename = "maxSpd", deserialize_with = "de_fixed_raw")]
+    pub max_speed: i64,
+    #[serde(default, rename = "regenHP", deserialize_with = "de_fixed_raw")]
+    pub regen_hp: i64,
+    #[serde(default, rename = "regenMana", deserialize_with = "de_fixed_raw")]
+    pub regen_mana: i64,
+    #[serde(default, rename = "turnRate", deserialize_with = "de_fixed_raw")]
+    pub turn_rate: i64,
+    #[serde(default, rename = "cool1", deserialize_with = "de_fixed_raw")]
+    pub cooldown: i64,
+    #[serde(default, rename = "mincool1", deserialize_with = "de_fixed_raw")]
+    pub min_cooldown: i64,
+    #[serde(default, rename = "avgdmg1", deserialize_with = "de_fixed_raw")]
+    pub avg_damage: i64,
+    #[serde(default, rename = "rangeN1", deserialize_with = "de_fixed_raw")]
+    pub range: i64,
+    #[serde(default, rename = "minRange", deserialize_with = "de_fixed_raw")]
+    pub min_range: i64,
+    #[serde(default, rename = "acquire", deserialize_with = "de_fixed_raw")]
+    pub acquire: i64,
+
+    // ---- UnitWeapons 整数 / 字符串列 ----
+    #[serde(default, rename = "dice1", deserialize_with = "de_i64")]
+    pub dice: i64,
+    #[serde(default, rename = "sides1", deserialize_with = "de_i64")]
+    pub sides: i64,
+    #[serde(default, rename = "dmgplus1", deserialize_with = "de_i64")]
+    pub damage_plus: i64,
+    #[serde(default, rename = "atkType1", deserialize_with = "de_string")]
+    pub attack_type: String,
+    #[serde(default, rename = "weapType1", deserialize_with = "de_string")]
+    pub weapon_type: String,
+    #[serde(default, rename = "targs1", deserialize_with = "de_string")]
+    pub target_type: String,
+
+    // ---- UnitAbilities 列 ----
+    #[serde(default, rename = "abilList", deserialize_with = "de_string")]
+    pub abil_list: String,
+    #[serde(default, rename = "heroAbilList", deserialize_with = "de_string")]
+    pub hero_abil_list: String,
+    #[serde(default, rename = "auto", deserialize_with = "de_string")]
+    pub auto_abilities: String,
 }
 
-/// 技能冻结定义。
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+/// 技能冻结定义。主键 `abilityID`（合成）/ `alias`（真实导出 4 字符 rawcode）。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct AbilityDef {
-    /// 主键（列 `abilityID`）；缺失或空值在转换期被拒绝。
-    #[serde(default, rename = "abilityID", deserialize_with = "de_string")]
+    #[serde(
+        default,
+        rename = "abilityID",
+        alias = "alias",
+        deserialize_with = "de_string"
+    )]
     pub id: String,
-    /// 名称（列 `Name`），缺失取空串。
     #[serde(default, rename = "Name", deserialize_with = "de_string")]
     pub name: String,
-    /// 法力消耗（列 `manaCost`），缺失取 `0`。
-    #[serde(default, rename = "manaCost", deserialize_with = "de_i64")]
+    /// 法力消耗（旧列 `manaCost`；真实列 `Cost1`）。
+    #[serde(
+        default,
+        rename = "manaCost",
+        alias = "Cost1",
+        deserialize_with = "de_i64"
+    )]
     pub mana_cost: i64,
-    /// 冷却（列 `cooldown`），缺失取 `0`。
-    #[serde(default, rename = "cooldown", deserialize_with = "de_i64")]
+    /// 冷却（旧列 `cooldown`；真实列 `Cool1`，定点 raw）。
+    #[serde(
+        default,
+        rename = "cooldown",
+        alias = "Cool1",
+        deserialize_with = "de_fixed_raw"
+    )]
     pub cooldown: i64,
-    /// 是否英雄技能（列 `hero`），缺失取 `false`。
-    #[serde(default, rename = "hero", deserialize_with = "de_bool")]
+    /// 是否英雄技能（真实列 `hero`）。
+    #[serde(
+        default,
+        rename = "hero",
+        alias = "isHeroAbility",
+        deserialize_with = "de_bool"
+    )]
     pub is_hero_ability: bool,
+
+    // ---- AbilityData 列（多等级列选 level 1，其余列由 serde 忽略）----
+    #[serde(default, rename = "code", deserialize_with = "de_string")]
+    pub base_code: String,
+    #[serde(
+        default,
+        rename = "item",
+        alias = "useItem",
+        deserialize_with = "de_bool"
+    )]
+    pub is_item_ability: bool,
+    #[serde(default, rename = "race", deserialize_with = "de_string")]
+    pub race: String,
+    #[serde(default, rename = "levels", deserialize_with = "de_i64")]
+    pub levels: i64,
+    #[serde(default, rename = "levelSkip", deserialize_with = "de_i64")]
+    pub level_skip: i64,
+    #[serde(default, rename = "reqLevel", deserialize_with = "de_i64")]
+    pub req_level: i64,
+    #[serde(default, rename = "priority", deserialize_with = "de_i64")]
+    pub priority: i64,
+    #[serde(default, rename = "Dur1", deserialize_with = "de_fixed_raw")]
+    pub duration: i64,
+    #[serde(default, rename = "HeroDur1", deserialize_with = "de_fixed_raw")]
+    pub hero_duration: i64,
+    #[serde(default, rename = "Rng1", deserialize_with = "de_fixed_raw")]
+    pub range: i64,
+    #[serde(default, rename = "Area1", deserialize_with = "de_fixed_raw")]
+    pub area: i64,
+    #[serde(default, rename = "Cast1", deserialize_with = "de_fixed_raw")]
+    pub cast: i64,
+    #[serde(default, rename = "targs1", deserialize_with = "de_string")]
+    pub targs: String,
+    #[serde(default, rename = "DataA1", deserialize_with = "de_i64")]
+    pub data_a: i64,
+    #[serde(default, rename = "DataB1", deserialize_with = "de_i64")]
+    pub data_b: i64,
+    #[serde(default, rename = "DataC1", deserialize_with = "de_i64")]
+    pub data_c: i64,
+    #[serde(default, rename = "DataD1", deserialize_with = "de_i64")]
+    pub data_d: i64,
+    #[serde(default, rename = "DataE1", deserialize_with = "de_i64")]
+    pub data_e: i64,
+    #[serde(default, rename = "DataF1", deserialize_with = "de_i64")]
+    pub data_f: i64,
+    #[serde(default, rename = "DataG1", deserialize_with = "de_i64")]
+    pub data_g: i64,
+    #[serde(default, rename = "DataH1", deserialize_with = "de_i64")]
+    pub data_h: i64,
+    #[serde(default, rename = "DataI1", deserialize_with = "de_i64")]
+    pub data_i: i64,
+    #[serde(default, rename = "UnitID1", deserialize_with = "de_string")]
+    pub unit_id: String,
+    #[serde(default, rename = "BuffID1", deserialize_with = "de_string")]
+    pub buff_id: String,
+    #[serde(default, rename = "EfctID1", deserialize_with = "de_string")]
+    pub effect_id: String,
 }
 
-/// 物品冻结定义。
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+/// 物品冻结定义。主键 `itemID`。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct ItemDef {
-    /// 主键（列 `itemID`）；缺失或空值在转换期被拒绝。
     #[serde(default, rename = "itemID", deserialize_with = "de_string")]
     pub id: String,
-    /// 名称（列 `Name`），缺失取空串。
     #[serde(default, rename = "Name", deserialize_with = "de_string")]
     pub name: String,
-    /// 金币价格（列 `goldCost`），缺失取 `0`。
-    #[serde(default, rename = "goldCost", deserialize_with = "de_i64")]
+    /// 金币价格（旧列 `goldCost`；真实列 `goldcost`）。
+    #[serde(
+        default,
+        rename = "goldCost",
+        alias = "goldcost",
+        deserialize_with = "de_i64"
+    )]
     pub gold_cost: i64,
-    /// 使用次数（列 `charges`），缺失取 `0`。
-    #[serde(default, rename = "charges", deserialize_with = "de_i64")]
+    /// 使用次数（旧列 `charges`；真实列 `uses`）。
+    #[serde(
+        default,
+        rename = "charges",
+        alias = "uses",
+        deserialize_with = "de_i64"
+    )]
     pub charges: i64,
-    /// 是否永久物品（列 `permanent`），缺失取 `false`。
+    /// 是否永久物品（旧列 `permanent`）；真实列用 `perishable` 取反由 app 层判定。
     #[serde(default, rename = "permanent", deserialize_with = "de_bool")]
     pub is_permanent: bool,
+
+    // ---- ItemData 列 ----
+    #[serde(default, rename = "class", deserialize_with = "de_string")]
+    pub class: String,
+    #[serde(default, rename = "Level", deserialize_with = "de_i64")]
+    pub level: i64,
+    #[serde(default, rename = "oldLevel", deserialize_with = "de_i64")]
+    pub old_level: i64,
+    #[serde(default, rename = "abilList", deserialize_with = "de_string")]
+    pub abil_list: String,
+    #[serde(default, rename = "cooldownID", deserialize_with = "de_string")]
+    pub cooldown_group: String,
+    #[serde(default, rename = "ignoreCD", deserialize_with = "de_bool")]
+    pub ignore_cooldown: bool,
+    #[serde(default, rename = "usable", deserialize_with = "de_bool")]
+    pub usable: bool,
+    #[serde(default, rename = "perishable", deserialize_with = "de_bool")]
+    pub perishable: bool,
+    #[serde(default, rename = "droppable", deserialize_with = "de_bool")]
+    pub droppable: bool,
+    #[serde(default, rename = "pawnable", deserialize_with = "de_bool")]
+    pub pawnable: bool,
+    #[serde(default, rename = "sellable", deserialize_with = "de_bool")]
+    pub sellable: bool,
+    #[serde(
+        default,
+        rename = "lumbercost",
+        alias = "lumberCost",
+        deserialize_with = "de_i64"
+    )]
+    pub lumber_cost: i64,
+    #[serde(default, rename = "HP", deserialize_with = "de_i64")]
+    pub hp: i64,
+    #[serde(default, rename = "stockMax", deserialize_with = "de_i64")]
+    pub stock_max: i64,
+    #[serde(default, rename = "stockRegen", deserialize_with = "de_i64")]
+    pub stock_regen: i64,
+    #[serde(default, rename = "stockStart", deserialize_with = "de_i64")]
+    pub stock_start: i64,
 }
 
-/// 升级冻结定义。
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+/// 升级 / 科技冻结定义。主键 `upgradeID`（合成）/ `upgradeid`（真实）。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct UpgradeDef {
-    /// 主键（列 `upgradeID`）；缺失或空值在转换期被拒绝。
-    #[serde(default, rename = "upgradeID", deserialize_with = "de_string")]
+    #[serde(
+        default,
+        rename = "upgradeID",
+        alias = "upgradeid",
+        deserialize_with = "de_string"
+    )]
     pub id: String,
-    /// 名称（列 `Name`），缺失取空串。
     #[serde(default, rename = "Name", deserialize_with = "de_string")]
     pub name: String,
-    /// 最高等级（列 `maxLevel`），缺失取 `0`。
-    #[serde(default, rename = "maxLevel", deserialize_with = "de_i64")]
+    #[serde(
+        default,
+        rename = "maxLevel",
+        alias = "maxlevel",
+        deserialize_with = "de_i64"
+    )]
     pub max_level: i64,
-    /// 基础金币消耗（列 `goldBase`），缺失取 `0`。
-    #[serde(default, rename = "goldBase", deserialize_with = "de_i64")]
+    /// 基础金币消耗（旧列 `goldBase`；真实列 `goldbase`）。
+    #[serde(
+        default,
+        rename = "goldBase",
+        alias = "goldbase",
+        deserialize_with = "de_i64"
+    )]
     pub gold_cost_base: i64,
-    /// 基础研究时间（列 `timeBase`），缺失取 `0`。
-    #[serde(default, rename = "timeBase", deserialize_with = "de_i64")]
+    /// 基础研究时间（旧列 `timeBase`；真实列 `timebase`）。
+    #[serde(
+        default,
+        rename = "timeBase",
+        alias = "timebase",
+        deserialize_with = "de_i64"
+    )]
     pub time_base: i64,
+
+    // ---- UpgradeData 列 ----
+    #[serde(default, rename = "race", deserialize_with = "de_string")]
+    pub race: String,
+    #[serde(default, rename = "class", deserialize_with = "de_string")]
+    pub class: String,
+    #[serde(default, rename = "global", deserialize_with = "de_bool")]
+    pub global: bool,
+    #[serde(default, rename = "used", deserialize_with = "de_bool")]
+    pub used: bool,
+    #[serde(default, rename = "inherit", deserialize_with = "de_bool")]
+    pub inherit: bool,
+    #[serde(default, rename = "goldmod", deserialize_with = "de_i64")]
+    pub gold_mod: i64,
+    #[serde(
+        default,
+        rename = "lumberbase",
+        alias = "lumberBase",
+        deserialize_with = "de_i64"
+    )]
+    pub lumber_base: i64,
+    #[serde(default, rename = "lumbermod", deserialize_with = "de_i64")]
+    pub lumber_mod: i64,
+    #[serde(default, rename = "timemod", deserialize_with = "de_i64")]
+    pub time_mod: i64,
+    #[serde(default, rename = "effect1", deserialize_with = "de_string")]
+    pub effect1: String,
+    #[serde(default, rename = "base1", deserialize_with = "de_i64")]
+    pub base1: i64,
+    #[serde(default, rename = "mod1", deserialize_with = "de_i64")]
+    pub mod1: i64,
+    #[serde(default, rename = "code1", deserialize_with = "de_string")]
+    pub code1: String,
+    #[serde(default, rename = "effect2", deserialize_with = "de_string")]
+    pub effect2: String,
+    #[serde(default, rename = "base2", deserialize_with = "de_i64")]
+    pub base2: i64,
+    #[serde(default, rename = "mod2", deserialize_with = "de_i64")]
+    pub mod2: i64,
+    #[serde(default, rename = "code2", deserialize_with = "de_string")]
+    pub code2: String,
 }
 
-/// 四类 SLK 表到冻结定义的输入集合；每类可缺省（`None` 视为空定义集）。
+/// 机制数值注入扩展点（合成配置，不是导出真值字段名）。
 ///
-/// 用法：用具名字段显式给出每类对应的表，例如只转换单位表时写
-/// `DefinitionTables { units: Some(&table), ..Default::default() }`。
+/// 字段全部为纯整数；矩阵 / 阈值 / 分档表用 JSON 数组列承载，避免为 16 个
+/// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
+/// 整数（`[待核]` 占位口径），不臆造语义、不冒充原版真值（ADR 0001 / 0004）。
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct MechanismValues {
+    /// 「攻击类型 × 护甲类型」克制倍率表（百分比整数，4×4）。
+    pub damage_matrix: Vec<Vec<i64>>,
+    /// 英雄经验阈值分档（累计经验门槛）。
+    pub hero_xp_thresholds: Vec<i64>,
+    /// 按英雄等级分档递减的经验因子（百分比整数）。
+    pub xp_tier_factors: Vec<i64>,
+    /// 全局经验池因子（百分比整数）。
+    pub hero_level_xp_factor: i64,
+    /// 买活黄金基数 / 每级系数 / 绝对上限。
+    pub buyback_gold_base: i64,
+    pub buyback_gold_per_level: i64,
+    pub buyback_gold_cap: i64,
+    /// 买活时间基数 / 每级系数 / 绝对上限（整数帧）。
+    pub buyback_frames_base: i64,
+    pub buyback_frames_per_level: i64,
+    pub buyback_frames_cap: i64,
+    /// 买活入场生命 / 法力百分比。
+    pub buyback_hp_percent: i64,
+    pub buyback_mana_percent: i64,
+    /// 回购比例（百分比整数）与交互距离（Q47.16 raw）。
+    pub repurchase_ratio_percent: i64,
+    pub repurchase_interact_radius: i64,
+    /// leash 半径 / 归巢阈值 / 经验分摊半径（Q47.16 raw）。
+    pub leash_radius: i64,
+    pub return_threshold: i64,
+    pub xp_share_radius: i64,
+}
+
+impl Default for MechanismValues {
+    fn default() -> Self {
+        Self {
+            // 无 misc 表即无机制真值：克制倍率取中性 100%，不把 `[待核]`
+            // 合成占位倍率当真值注入（避免占位数值改变真实伤害结算）。
+            damage_matrix: vec![vec![100; 4]; 4],
+            hero_xp_thresholds: vec![0, 8, 24, 48],
+            xp_tier_factors: vec![100, 80, 60, 40],
+            hero_level_xp_factor: 100,
+            buyback_gold_base: 200,
+            buyback_gold_per_level: 40,
+            buyback_gold_cap: 900,
+            buyback_frames_base: 1,
+            buyback_frames_per_level: 1,
+            buyback_frames_cap: 60,
+            buyback_hp_percent: 50,
+            buyback_mana_percent: 0,
+            repurchase_ratio_percent: 40,
+            repurchase_interact_radius: 8 * FIXED_SCALE as i64,
+            leash_radius: 12 * FIXED_SCALE as i64,
+            return_threshold: 2 * FIXED_SCALE as i64,
+            xp_share_radius: 10 * FIXED_SCALE as i64,
+        }
+    }
+}
+
+/// 单位角色映射行（可选本机导出表的一行）。
+///
+/// 列名是内容层自定义键（不是导出真值字段名）；`category` 是合成枚举码
+/// （0 = 非中立建筑，1..8 对应内核 `NeutralBuildingKind` 的 8 类），
+/// 不含任何四字符 rawcode / 具体技能名 / 单位名 / 数值。缺列一律走显式
+/// 默认（0 / false），不臆造语义、不冒充原版真值（ADR 0001 / 0004）。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct UnitRoleRow {
+    #[serde(default, rename = "unitID", deserialize_with = "de_string")]
+    pub unit_id: String,
+    /// 中立建筑类别码（0 表示非中立建筑；1..8 为 8 类类别）。
+    #[serde(default, rename = "category", deserialize_with = "de_i64")]
+    pub category: i64,
+    /// R4.6：建造是否 MUST 落在腐地格。
+    #[serde(default, rename = "requiresBlight", deserialize_with = "de_bool")]
+    pub requires_blight: bool,
+    /// R1.2：是否可拔根移动的古树。
+    #[serde(default, rename = "uprootable", deserialize_with = "de_bool")]
+    pub uprootable: bool,
+    /// 是否工人（采集 / 建造主体）。
+    #[serde(default, rename = "isWorker", deserialize_with = "de_bool")]
+    pub is_worker: bool,
+    /// 中立建筑实例索引（0 时由 app 层按行序派生稳定序号）。
+    #[serde(default, rename = "instance", deserialize_with = "de_i64")]
+    pub instance: i64,
+    /// 冻结位置（Q47.16 raw，仅交互距离判据用；缺列取 0 合成 fallback）。
+    #[serde(default, rename = "x", deserialize_with = "de_i64")]
+    pub x: i64,
+    #[serde(default, rename = "y", deserialize_with = "de_i64")]
+    pub y: i64,
+    /// 招募类服务产出的单位 ID（内容层自定义键，经 FNV-1a 转 DefId）。
+    #[serde(default, rename = "providedUnitID", deserialize_with = "de_string")]
+    pub provided_unit_id: String,
+    /// 兑换 / 恢复 / 服务量（合成整数 `[待核]`，由本机导出表注入）。
+    #[serde(default, rename = "serviceAmount", deserialize_with = "de_i64")]
+    pub service_amount: i64,
+}
+
+/// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
-    /// 单位表（主键列 `unitID`）。
+    /// 规范化合成单位表（主键 `unitID`）。
     pub units: Option<&'a SlkTable>,
-    /// 技能表（主键列 `abilityID`）。
+    /// 规范化合成技能表（主键 `abilityID`）。
     pub abilities: Option<&'a SlkTable>,
-    /// 物品表（主键列 `itemID`）。
+    /// 规范化合成物品表（主键 `itemID`）。
     pub items: Option<&'a SlkTable>,
-    /// 升级表（主键列 `upgradeID`）。
+    /// 规范化合成升级表（主键 `upgradeID`）。
     pub upgrades: Option<&'a SlkTable>,
+    /// 真实导出 `UnitData`（主键 `unitID`）。
+    pub unit_data: Option<&'a SlkTable>,
+    /// 真实导出 `UnitBalance`（主键 `unitBalanceID`）。
+    pub unit_balance: Option<&'a SlkTable>,
+    /// 真实导出 `UnitWeapons`（主键 `unitWeapID`）。
+    pub unit_weapons: Option<&'a SlkTable>,
+    /// 真实导出 `UnitAbilities`（主键 `unitAbilID`）。
+    pub unit_abilities: Option<&'a SlkTable>,
+    /// 真实导出 `AbilityData`（主键 `alias`）。
+    pub ability_data: Option<&'a SlkTable>,
+    /// 真实导出 `ItemData`（主键 `itemID`）。
+    pub item_data: Option<&'a SlkTable>,
+    /// 真实导出 `UpgradeData`（主键 `upgradeid`）。
+    pub upgrade_data: Option<&'a SlkTable>,
+    /// 真实导出 `AbilityBuffData`（列定义元数据，本层只接收、不解析）。
+    pub ability_buff: Option<&'a SlkTable>,
+    /// 机制数值注入表（可选；缺表取 `MechanismValues::default()`）。
+    pub misc: Option<&'a SlkTable>,
+    /// 单位角色映射表（可选；列名为内容层自定义键，非导出真值字段名）。
+    /// 缺表时四族仍按 SLK `race` 列稳定映射、中立建筑类别为空。
+    pub unit_roles: Option<&'a SlkTable>,
 }
 
-/// 冻结定义的集合：四类定义各自按 `id` 升序排列。
-///
-/// 字段为 `pub`，供 app 层读取后冻结进 `w3-core` 类型；[`content_hash`] 每次
-/// 现算且内部按 `id` 规范化排序，因此哈希始终反映当前内容，不依赖存储顺序。
+impl DefinitionTables<'_> {
+    /// 是否提供了任一张真实单位表。
+    fn has_real_units(&self) -> bool {
+        self.unit_data.is_some()
+            || self.unit_balance.is_some()
+            || self.unit_weapons.is_some()
+            || self.unit_abilities.is_some()
+    }
+}
+
+/// 冻结定义的集合：四类定义各自按 `id` 升序排列，外加机制数值段。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrozenDefinitions {
     /// 单位定义，按 `id` 升序。
@@ -265,6 +681,10 @@ pub struct FrozenDefinitions {
     pub items: Vec<ItemDef>,
     /// 升级定义，按 `id` 升序。
     pub upgrades: Vec<UpgradeDef>,
+    /// 机制数值注入段（缺表时为显式合成默认值）。
+    pub mechanisms: MechanismValues,
+    /// 单位角色映射行（按 `unit_id` 升序），来自可选本机导出表。
+    pub unit_roles: Vec<UnitRoleRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -274,7 +694,7 @@ pub enum DefinitionError {
     DuplicateId { kind: DefinitionKind, id: String },
     /// 某行主键列缺失、为空或为 `null`。
     MissingId { kind: DefinitionKind, row: usize },
-    /// 某行字段类型或取值非法（含浮点数值列）。
+    /// 某行字段类型或取值非法（含越界 / 非有限数值）。
     InvalidRow {
         kind: DefinitionKind,
         row: usize,
@@ -307,22 +727,6 @@ impl fmt::Display for DefinitionError {
 
 impl std::error::Error for DefinitionError {}
 
-/// 把若干 SLK 表转换成冻结定义。
-///
-/// 逐表校验 `recordCount` 一致性，逐行按字段映射表转换；未知列被 serde 忽略，
-/// 因此上游 schema 增长不会破坏读取。缺表视作空定义集，重复 ID、缺失 ID 与
-/// 非法取值都会返回明确的 [`DefinitionError`]。输出的每类定义按 `id` 升序。
-pub fn from_slk_tables(
-    tables: &DefinitionTables<'_>,
-) -> Result<FrozenDefinitions, DefinitionError> {
-    Ok(FrozenDefinitions {
-        units: parse_rows(DefinitionKind::Unit, tables.units)?,
-        abilities: parse_rows(DefinitionKind::Ability, tables.abilities)?,
-        items: parse_rows(DefinitionKind::Item, tables.items)?,
-        upgrades: parse_rows(DefinitionKind::Upgrade, tables.upgrades)?,
-    })
-}
-
 /// 让泛型转换 / 哈希函数能读取任意类别定义的主键。
 trait DefinitionId {
     fn id(&self) -> &str;
@@ -352,6 +756,209 @@ impl DefinitionId for UpgradeDef {
     }
 }
 
+/// 把若干 SLK 表转换成冻结定义。
+///
+/// 单位：有真实表时按 `unitID` / `unitBalanceID` / `unitWeapID` /
+/// `unitAbilID` 四主键 join；否则用规范化合成表。其余三类「真实表优先于
+/// 合成表」。重复 ID、缺失 ID、非法取值都会返回明确的 [`DefinitionError`]。
+pub fn from_slk_tables(
+    tables: &DefinitionTables<'_>,
+) -> Result<FrozenDefinitions, DefinitionError> {
+    let units = if tables.has_real_units() {
+        join_units(tables)?
+    } else {
+        parse_rows(DefinitionKind::Unit, tables.units)?
+    };
+    let abilities = real_or_legacy(
+        DefinitionKind::Ability,
+        tables.ability_data,
+        "alias",
+        tables.abilities,
+    )?;
+    let items = real_or_legacy(
+        DefinitionKind::Item,
+        tables.item_data,
+        "itemID",
+        tables.items,
+    )?;
+    let upgrades = real_or_legacy(
+        DefinitionKind::Upgrade,
+        tables.upgrade_data,
+        "upgradeid",
+        tables.upgrades,
+    )?;
+    let mechanisms = parse_mechanisms(tables.misc)?;
+    let unit_roles = parse_unit_roles(tables.unit_roles)?;
+    Ok(FrozenDefinitions {
+        units,
+        abilities,
+        items,
+        upgrades,
+        mechanisms,
+        unit_roles,
+    })
+}
+
+/// 真实导出表优先于规范化合成表。
+///
+/// 真实表常含「空主键的元数据行」与重复别名（例：技能表少量空 `alias` 行）。
+/// 这些行不承载定义，按稳定顺序跳过 / keep-first 去重后交给严格解析器；
+/// 规范化合成表的重复 / 缺失 ID 仍按 [`DefinitionError`] 明确拒绝（既有口径）。
+fn real_or_legacy<T>(
+    kind: DefinitionKind,
+    real: Option<&SlkTable>,
+    primary_key: &str,
+    legacy: Option<&SlkTable>,
+) -> Result<Vec<T>, DefinitionError>
+where
+    T: DeserializeOwned + DefinitionId,
+{
+    if let Some(real) = real {
+        let sanitized = sanitize_real_table(real, primary_key);
+        return parse_rows(kind, Some(&sanitized));
+    }
+    parse_rows(kind, legacy)
+}
+
+/// 真实导出表规范化：跳过空 / 非字符串主键行、按主键 keep-first 去重，
+/// 并重算 `recordCount` 使 `validate()` 通过。
+fn sanitize_real_table(table: &SlkTable, primary_key: &str) -> SlkTable {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut records = Vec::new();
+    for row in &table.records {
+        let Some(id) = row
+            .get(primary_key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+        else {
+            continue;
+        };
+        if !seen.insert(id.to_owned()) {
+            continue;
+        }
+        records.push(row.clone());
+    }
+    let record_count = records.len();
+    SlkTable {
+        source: table.source.clone(),
+        columns: table.columns,
+        rows: table.rows,
+        headers: table.headers.clone(),
+        record_count,
+        records,
+    }
+}
+
+/// 四张真实单位表按主键 join：把同一 rawcode 的所有列合并成一行，再交给
+/// serde 反序列化。四个主键列名都归一化成单个 `unitID` 键，避免别名冲突。
+fn join_units(tables: &DefinitionTables<'_>) -> Result<Vec<UnitDef>, DefinitionError> {
+    const PRIMARY_KEYS: [&str; 4] = ["unitID", "unitBalanceID", "unitWeapID", "unitAbilID"];
+    let sources: [(&str, Option<&SlkTable>); 4] = [
+        ("unitID", tables.unit_data),
+        ("unitBalanceID", tables.unit_balance),
+        ("unitWeapID", tables.unit_weapons),
+        ("unitAbilID", tables.unit_abilities),
+    ];
+
+    let mut merged: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    for (primary_key, table) in sources {
+        let Some(table) = table else {
+            continue;
+        };
+        table.validate().map_err(DefinitionError::InvalidTable)?;
+        for row in &table.records {
+            // 真实表偶有空主键的元数据行：不承载单位定义，稳定跳过。
+            let Some(id) = row
+                .get(primary_key)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+            else {
+                continue;
+            };
+            let id = id.to_owned();
+            let entry = merged.entry(id.clone()).or_default();
+            for (key, value) in row {
+                // 四个主键列都跳过，稍后统一写回单个规范化主键。
+                if PRIMARY_KEYS.contains(&key.as_str()) {
+                    continue;
+                }
+                entry.insert(key.clone(), value.clone());
+            }
+            entry.insert("unitID".to_owned(), Value::String(id));
+        }
+    }
+
+    let mut by_id: BTreeMap<String, UnitDef> = BTreeMap::new();
+    for (row_index, (id, object)) in merged.into_iter().enumerate() {
+        let def: UnitDef = serde_json::from_value(Value::Object(object)).map_err(|error| {
+            DefinitionError::InvalidRow {
+                kind: DefinitionKind::Unit,
+                row: row_index,
+                message: error.to_string(),
+            }
+        })?;
+        if by_id.insert(id.clone(), def).is_some() {
+            return Err(DefinitionError::DuplicateId {
+                kind: DefinitionKind::Unit,
+                id,
+            });
+        }
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 解析可选机制数值表：把所有行合并成一个对象（后行覆盖前列），缺表 /
+/// 缺列走 [`MechanismValues::default()`]。
+fn parse_mechanisms(table: Option<&SlkTable>) -> Result<MechanismValues, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(MechanismValues::default());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut object: Map<String, Value> = Map::new();
+    for row in &table.records {
+        for (key, value) in row {
+            object.insert(key.clone(), value.clone());
+        }
+    }
+    serde_json::from_value(Value::Object(object)).map_err(|error| DefinitionError::InvalidRow {
+        kind: DefinitionKind::Mechanism,
+        row: 0,
+        message: error.to_string(),
+    })
+}
+
+/// 解析可选单位角色表：按 `unitID` keep-first、按 id 升序；空主键行跳过。
+///
+/// 该表是本机导出的合成映射（列名为内容层自定义键、类别码是合成枚举码），
+/// 非导出真值字段名；缺表返回空集（app 层仍按 SLK `race` 列稳定映射四族、
+/// 中立建筑类别为空，fallback 注释明写非真值，ADR 0001 / 0004）。
+fn parse_unit_roles(table: Option<&SlkTable>) -> Result<Vec<UnitRoleRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<String, UnitRoleRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: UnitRoleRow = serde_json::from_value(Value::Object(object)).map_err(|error| {
+            DefinitionError::InvalidRow {
+                kind: DefinitionKind::UnitRole,
+                row: row_index,
+                message: error.to_string(),
+            }
+        })?;
+        if def.unit_id.is_empty() {
+            continue;
+        }
+        // 导出表偶有重复行：按 keep-first 合并，不令整表加载失败。
+        by_id.entry(def.unit_id.clone()).or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
 /// 把单张表转换成一类定义：校验、反序列化、主键校验、重复检测、按 ID 排序。
 fn parse_rows<T>(kind: DefinitionKind, table: Option<&SlkTable>) -> Result<Vec<T>, DefinitionError>
 where
@@ -362,12 +969,8 @@ where
     };
     table.validate().map_err(DefinitionError::InvalidTable)?;
 
-    // BTreeMap 既做类别内重复检测，又天然给出按 id 升序的稳定顺序。
     let mut by_id: BTreeMap<String, T> = BTreeMap::new();
     for (row_index, row) in table.records.iter().enumerate() {
-        // 中立行是 BTreeMap<String, Value>；转成 Value::Object 交给 serde，
-        // 未列出的列由派生的 Deserialize 自动忽略。这里逐项显式 clone，
-        // 避免对 &BTreeMap 直接调用 clone() 时返回引用集合的类型歧义。
         let object: Map<String, Value> = row
             .iter()
             .map(|(key, value)| ((*key).clone(), (*value).clone()))
@@ -395,28 +998,92 @@ where
     Ok(by_id.into_values().collect())
 }
 
-/// 宽松整数反序列化：JSON 整数或可解析的十进制字符串；`null` 取默认 `0`；
-/// 浮点与其它类型在边界拒绝，避免 `f64` 混入冻结定义。
+/// 把十进制文本按「四舍五入、.5 远离零」取整数部分；纯整数运算，不碰 `f64`。
+fn decimal_to_i64(text: &str, scale: i128) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(0);
+    }
+    let (negative, body) = match text.as_bytes()[0] {
+        b'-' => (true, &text[1..]),
+        b'+' => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if body.is_empty() {
+        return None;
+    }
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((int_part, frac_part)) => (int_part, frac_part),
+        None => (body, ""),
+    };
+    if !int_part.bytes().all(|byte| byte.is_ascii_digit())
+        || !frac_part.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let int_value: i128 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse::<i128>().ok()?
+    };
+    let base = int_value.checked_mul(scale)?;
+    let rounded_frac: i128 = if frac_part.is_empty() {
+        0
+    } else {
+        let denominator = 10i128.checked_pow(frac_part.len() as u32)?;
+        let numerator = frac_part.parse::<i128>().ok()?.checked_mul(scale)?;
+        (numerator + denominator / 2) / denominator
+    };
+    let magnitude = base.checked_add(rounded_frac)?;
+    if magnitude > i64::MAX as i128 {
+        return None;
+    }
+    let signed = if negative { -magnitude } else { magnitude };
+    i64::try_from(signed).ok()
+}
+
+/// 宽松整数（含浮点数值列）：JSON 整数、十进制字符串、JSON 浮点都接受，
+/// 按四舍五入取整数部分；`null` 取 `0`。
+///
+/// 真实 SLK 用 `"-"` 作空值哨兵，且部分「数值」列实际承载 rawcode 字符串
+/// （如技能 `DataA1` 为 `Edem`）。这类非数字字符串统一取显式默认 `0`，
+/// 不臆造语义、不让整张表加载失败；JSON 数字越界仍按边界错误拒绝。
 fn de_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
 where
     D: Deserializer<'de>,
 {
     let value = Value::deserialize(deserializer)?;
-    match value {
-        Value::Number(number) => number
-            .as_i64()
-            .ok_or_else(|| <D::Error as serde::de::Error>::custom("integer value out of range")),
-        Value::String(text) => text
-            .parse::<i64>()
-            .map_err(|_| <D::Error as serde::de::Error>::custom("invalid integer string")),
+    match &value {
         Value::Null => Ok(0),
+        Value::Number(number) => decimal_to_i64(&number.to_string(), 1)
+            .ok_or_else(|| <D::Error as serde::de::Error>::custom("integer value out of range")),
+        Value::String(text) => Ok(decimal_to_i64(text, 1).unwrap_or(0)),
         _ => Err(<D::Error as serde::de::Error>::custom(
             "expected an integer value",
         )),
     }
 }
 
-/// 宽松字符串反序列化：字符串原样；`null` 取默认空串；其它类型拒绝。
+/// 定点数值列：按 Q47.16 意图显式转成 `round(value × 2^16)` 的定宽整数，
+/// 全程 `i128` 整数运算、不碰 `f64`；`null` / 非数字字符串取 `0`，
+/// 数字越界按边界错误拒绝。
+fn de_fixed_raw<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    match &value {
+        Value::Null => Ok(0),
+        Value::Number(number) => decimal_to_i64(&number.to_string(), FIXED_SCALE)
+            .ok_or_else(|| <D::Error as serde::de::Error>::custom("fixed value out of range")),
+        Value::String(text) => Ok(decimal_to_i64(text, FIXED_SCALE).unwrap_or(0)),
+        _ => Err(<D::Error as serde::de::Error>::custom(
+            "expected a numeric value",
+        )),
+    }
+}
+
+/// 宽松字符串反序列化：字符串原样；数字转十进制文本；`null` 取默认空串。
 fn de_string<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
@@ -424,6 +1091,7 @@ where
     let value = Value::deserialize(deserializer)?;
     match value {
         Value::String(text) => Ok(text),
+        Value::Number(number) => Ok(number.to_string()),
         Value::Null => Ok(String::new()),
         _ => Err(<D::Error as serde::de::Error>::custom(
             "expected a string value",
@@ -446,12 +1114,10 @@ where
                 "expected an integer flag",
             )),
         },
+        // 真实 SLK 的 `"-"` 空值哨兵 / 未知字符串统一取显式默认 `false`。
         Value::String(text) => match text.as_str() {
             "1" | "true" | "TRUE" => Ok(true),
-            "0" | "false" | "FALSE" | "" => Ok(false),
-            _ => Err(<D::Error as serde::de::Error>::custom(
-                "invalid boolean string",
-            )),
+            _ => Ok(false),
         },
         Value::Null => Ok(false),
         _ => Err(<D::Error as serde::de::Error>::custom(
@@ -517,12 +1183,63 @@ where
     }
 }
 
+/// 把机制数值段显式小端编码进内容哈希（注入值变化即改变 content_hash）。
+fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
+    hasher.write_u64(m.damage_matrix.len() as u64);
+    for row in &m.damage_matrix {
+        hasher.write_u64(row.len() as u64);
+        for &value in row {
+            hasher.write_i64(value);
+        }
+    }
+    hasher.write_u64(m.hero_xp_thresholds.len() as u64);
+    for &value in &m.hero_xp_thresholds {
+        hasher.write_i64(value);
+    }
+    hasher.write_u64(m.xp_tier_factors.len() as u64);
+    for &value in &m.xp_tier_factors {
+        hasher.write_i64(value);
+    }
+    hasher.write_i64(m.hero_level_xp_factor);
+    hasher.write_i64(m.buyback_gold_base);
+    hasher.write_i64(m.buyback_gold_per_level);
+    hasher.write_i64(m.buyback_gold_cap);
+    hasher.write_i64(m.buyback_frames_base);
+    hasher.write_i64(m.buyback_frames_per_level);
+    hasher.write_i64(m.buyback_frames_cap);
+    hasher.write_i64(m.buyback_hp_percent);
+    hasher.write_i64(m.buyback_mana_percent);
+    hasher.write_i64(m.repurchase_ratio_percent);
+    hasher.write_i64(m.repurchase_interact_radius);
+    hasher.write_i64(m.leash_radius);
+    hasher.write_i64(m.return_threshold);
+    hasher.write_i64(m.xp_share_radius);
+}
+
+/// 单位角色映射段显式小端编码进内容哈希（注入变化即改变 content_hash）。
+/// 与四类定义 / 机制段的编码同精神，按 `unit_id` 升序、逐字段定长编码。
+fn hash_unit_roles(hasher: &mut ContentHasher, rows: &[UnitRoleRow]) {
+    hasher.write_u64(rows.len() as u64);
+    for row in rows {
+        hasher.write_str(&row.unit_id);
+        hasher.write_i64(row.category);
+        hasher.write_bool(row.requires_blight);
+        hasher.write_bool(row.uprootable);
+        hasher.write_bool(row.is_worker);
+        hasher.write_i64(row.instance);
+        hasher.write_i64(row.x);
+        hasher.write_i64(row.y);
+        hasher.write_str(&row.provided_unit_id);
+        hasher.write_i64(row.service_amount);
+    }
+}
+
 impl FrozenDefinitions {
     /// 计算全部冻结定义的内容哈希（FNV-1a 64，显式小端编码）。
     ///
-    /// 编码约定见模块文档：版本域分隔 → 四类按固定顺序 → 每类按 `id` 升序 →
-    /// 逐字段定长 / 带长度前缀编码。相同内容必得相同哈希；内容变化则哈希变化；
-    /// 结果与输入行顺序及各 `Vec` 存储顺序无关。
+    /// 版本域分隔 → 四类按固定顺序 → 机制段 → 每类按 `id` 升序 →
+    /// 逐字段定长 / 带长度前缀编码。内容变化则哈希变化；结果与输入行顺序
+    /// 及各 `Vec` 存储顺序无关。
     pub fn content_hash(&self) -> u64 {
         let mut hasher = ContentHasher::new();
         hasher.write_u64(CONTENT_HASH_SCHEMA);
@@ -538,6 +1255,45 @@ impl FrozenDefinitions {
                 hasher.write_i64(def.max_mana);
                 hasher.write_i64(def.armor);
                 hasher.write_bool(def.is_hero);
+                hasher.write_i64(def.real_hp);
+                hasher.write_i64(def.mana_max);
+                hasher.write_i64(def.real_def);
+                hasher.write_str(&def.def_type);
+                hasher.write_i64(def.build_time);
+                hasher.write_i64(def.gold_cost);
+                hasher.write_i64(def.lumber_cost);
+                hasher.write_i64(def.level);
+                hasher.write_str(&def.unit_type);
+                hasher.write_str(&def.race);
+                hasher.write_i64(def.food_made);
+                hasher.write_i64(def.food_used);
+                hasher.write_i64(def.stock_max);
+                hasher.write_i64(def.stock_regen);
+                hasher.write_i64(def.stock_start);
+                hasher.write_i64(def.bounty_plus);
+                hasher.write_i64(def.bounty_dice);
+                hasher.write_i64(def.bounty_sides);
+                hasher.write_i64(def.speed);
+                hasher.write_i64(def.min_speed);
+                hasher.write_i64(def.max_speed);
+                hasher.write_i64(def.regen_hp);
+                hasher.write_i64(def.regen_mana);
+                hasher.write_i64(def.turn_rate);
+                hasher.write_i64(def.cooldown);
+                hasher.write_i64(def.min_cooldown);
+                hasher.write_i64(def.avg_damage);
+                hasher.write_i64(def.range);
+                hasher.write_i64(def.min_range);
+                hasher.write_i64(def.acquire);
+                hasher.write_i64(def.dice);
+                hasher.write_i64(def.sides);
+                hasher.write_i64(def.damage_plus);
+                hasher.write_str(&def.attack_type);
+                hasher.write_str(&def.weapon_type);
+                hasher.write_str(&def.target_type);
+                hasher.write_str(&def.abil_list);
+                hasher.write_str(&def.hero_abil_list);
+                hasher.write_str(&def.auto_abilities);
             },
         );
         hash_defs(
@@ -550,6 +1306,31 @@ impl FrozenDefinitions {
                 hasher.write_i64(def.mana_cost);
                 hasher.write_i64(def.cooldown);
                 hasher.write_bool(def.is_hero_ability);
+                hasher.write_str(&def.base_code);
+                hasher.write_bool(def.is_item_ability);
+                hasher.write_str(&def.race);
+                hasher.write_i64(def.levels);
+                hasher.write_i64(def.level_skip);
+                hasher.write_i64(def.req_level);
+                hasher.write_i64(def.priority);
+                hasher.write_i64(def.duration);
+                hasher.write_i64(def.hero_duration);
+                hasher.write_i64(def.range);
+                hasher.write_i64(def.area);
+                hasher.write_i64(def.cast);
+                hasher.write_str(&def.targs);
+                hasher.write_i64(def.data_a);
+                hasher.write_i64(def.data_b);
+                hasher.write_i64(def.data_c);
+                hasher.write_i64(def.data_d);
+                hasher.write_i64(def.data_e);
+                hasher.write_i64(def.data_f);
+                hasher.write_i64(def.data_g);
+                hasher.write_i64(def.data_h);
+                hasher.write_i64(def.data_i);
+                hasher.write_str(&def.unit_id);
+                hasher.write_str(&def.buff_id);
+                hasher.write_str(&def.effect_id);
             },
         );
         hash_defs(
@@ -562,6 +1343,22 @@ impl FrozenDefinitions {
                 hasher.write_i64(def.gold_cost);
                 hasher.write_i64(def.charges);
                 hasher.write_bool(def.is_permanent);
+                hasher.write_str(&def.class);
+                hasher.write_i64(def.level);
+                hasher.write_i64(def.old_level);
+                hasher.write_str(&def.abil_list);
+                hasher.write_str(&def.cooldown_group);
+                hasher.write_bool(def.ignore_cooldown);
+                hasher.write_bool(def.usable);
+                hasher.write_bool(def.perishable);
+                hasher.write_bool(def.droppable);
+                hasher.write_bool(def.pawnable);
+                hasher.write_bool(def.sellable);
+                hasher.write_i64(def.lumber_cost);
+                hasher.write_i64(def.hp);
+                hasher.write_i64(def.stock_max);
+                hasher.write_i64(def.stock_regen);
+                hasher.write_i64(def.stock_start);
             },
         );
         hash_defs(
@@ -574,9 +1371,28 @@ impl FrozenDefinitions {
                 hasher.write_i64(def.max_level);
                 hasher.write_i64(def.gold_cost_base);
                 hasher.write_i64(def.time_base);
+                hasher.write_str(&def.race);
+                hasher.write_str(&def.class);
+                hasher.write_bool(def.global);
+                hasher.write_bool(def.used);
+                hasher.write_bool(def.inherit);
+                hasher.write_i64(def.gold_mod);
+                hasher.write_i64(def.lumber_base);
+                hasher.write_i64(def.lumber_mod);
+                hasher.write_i64(def.time_mod);
+                hasher.write_str(&def.effect1);
+                hasher.write_i64(def.base1);
+                hasher.write_i64(def.mod1);
+                hasher.write_str(&def.code1);
+                hasher.write_str(&def.effect2);
+                hasher.write_i64(def.base2);
+                hasher.write_i64(def.mod2);
+                hasher.write_str(&def.code2);
             },
         );
 
+        hash_mechanisms(&mut hasher, &self.mechanisms);
+        hash_unit_roles(&mut hasher, &self.unit_roles);
         hasher.finish()
     }
 }
@@ -615,6 +1431,7 @@ mod tests {
             abilities: Some(&tables.1),
             items: Some(&tables.2),
             upgrades: Some(&tables.3),
+            ..Default::default()
         })
     }
 
@@ -622,12 +1439,10 @@ mod tests {
     fn converts_rows_with_documented_defaults_and_ignores_unknown_fields() {
         let defs = definitions(&full_tables()).expect("conversion must succeed");
 
-        // 输出的每类定义都按 id 升序。
         assert_eq!(defs.units.len(), 2);
         assert_eq!(defs.units[0].id, "AAAA");
         assert_eq!(defs.units[1].id, "BBBB");
 
-        // 字符串数值被接受；缺失字段按 0 / 空 / false 取默认；未知列被忽略。
         let a = &defs.units[0];
         assert_eq!(a.name, "Synthetic A");
         assert_eq!(a.max_hp, 100);
@@ -641,15 +1456,13 @@ mod tests {
         assert_eq!(b.armor, 3);
         assert!(b.is_hero);
 
-        // 技能 / 物品 / 升级的映射与宽松取值。
         assert_eq!(defs.abilities[0].mana_cost, 10);
-        assert_eq!(defs.abilities[0].cooldown, 5);
+        assert_eq!(defs.abilities[0].cooldown, 5 * FIXED_SCALE as i64);
         assert!(defs.abilities[0].is_hero_ability);
         assert_eq!(defs.items[0].name, "");
         assert_eq!(defs.items[0].gold_cost, 250);
         assert_eq!(defs.items[0].charges, 2);
         assert!(defs.items[0].is_permanent);
-        // maxLevel 缺失时按统一口径取 0，与显式 null / 其它数值字段一致。
         assert_eq!(defs.upgrades[0].max_level, 0);
         assert_eq!(defs.upgrades[0].gold_cost_base, 100);
         assert_eq!(defs.upgrades[0].time_base, 60);
@@ -657,7 +1470,6 @@ mod tests {
 
     #[test]
     fn explicit_null_matches_missing_field_defaults() {
-        // 缺失与 null 必须走同一默认值，保证口径零例外、可复现。
         let missing = slk(r#"{"records":[{"unitID":"AAAA"}]}"#);
         let nulls =
             slk(r#"{"records":[{"unitID":"AAAA","Name":null,"hitPoints":null,"isHero":null}]}"#);
@@ -683,7 +1495,6 @@ mod tests {
         let b = definitions(&full_tables()).unwrap();
         assert_eq!(a.content_hash(), b.content_hash());
 
-        // 输入行顺序颠倒、额外未知列，都不影响内容哈希（按 id 规范化）。
         let reordered = slk(r#"{"records":[
                 {"unitID":"AAAA","Name":"Synthetic A","hitPoints":"100","isHero":false,"extra":1},
                 {"unitID":"BBBB","Name":"Synthetic B","hitPoints":200,"manaPoints":50,"armor":3,"isHero":1}
@@ -694,6 +1505,7 @@ mod tests {
             abilities: Some(&abilities),
             items: Some(&items),
             upgrades: Some(&upgrades),
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(a.content_hash(), c.content_hash());
@@ -717,6 +1529,10 @@ mod tests {
         changed_value.units[0].max_hp += 1;
         assert_ne!(changed_value.content_hash(), original);
 
+        let mut changed_real_column = defs.clone();
+        changed_real_column.units[0].speed += 1;
+        assert_ne!(changed_real_column.content_hash(), original);
+
         let mut changed_name = defs.clone();
         changed_name.abilities[0].name.push('!');
         assert_ne!(changed_name.content_hash(), original);
@@ -724,14 +1540,14 @@ mod tests {
         let mut added = defs.clone();
         added.items.push(ItemDef {
             id: "FFFF".to_owned(),
-            name: String::new(),
-            gold_cost: 0,
-            charges: 0,
-            is_permanent: false,
+            ..Default::default()
         });
         assert_ne!(added.content_hash(), original);
 
-        // 类别归属不同也应改变哈希（域分隔标签生效）。
+        let mut changed_mechanism = defs.clone();
+        changed_mechanism.mechanisms.buyback_gold_base += 1;
+        assert_ne!(changed_mechanism.content_hash(), original);
+
         let mut moved = defs.clone();
         moved.units.clear();
         assert_ne!(moved.content_hash(), original);
@@ -774,7 +1590,6 @@ mod tests {
                 id: "AAAA".to_owned(),
             }
         );
-        // 错误文本为英文且带定位信息。
         assert!(
             error
                 .to_string()
@@ -784,7 +1599,6 @@ mod tests {
 
     #[test]
     fn same_id_in_different_kinds_is_allowed() {
-        // 内容层按类别独立命名空间去重；跨类别全局唯一性由 w3-core 决定。
         let units = slk(r#"{"records":[{"unitID":"SAME"}]}"#);
         let items = slk(r#"{"records":[{"itemID":"SAME"}]}"#);
         let defs = from_slk_tables(&DefinitionTables {
@@ -815,22 +1629,216 @@ mod tests {
     }
 
     #[test]
-    fn floating_point_value_is_rejected_at_the_boundary() {
-        // 浮点数值列在边界被拒绝，绝不把 f64 带进冻结定义。
+    fn floating_point_integer_column_is_rounded_not_rejected() {
+        // 旧语义列 `hitPoints` 现在也接受浮点字符串并整数化（不再拒绝 f64 入权威态）。
         let units = slk(r#"{"records":[{"unitID":"AAAA","hitPoints":1.5}]}"#);
-        let error = from_slk_tables(&DefinitionTables {
+        let defs = from_slk_tables(&DefinitionTables {
             units: Some(&units),
             ..Default::default()
         })
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            DefinitionError::InvalidRow {
-                kind: DefinitionKind::Unit,
-                row: 0,
-                ..
-            }
-        ));
+        .unwrap();
+        assert_eq!(defs.units[0].max_hp, 2);
+    }
+
+    #[test]
+    fn fixed_point_conversion_boundaries_are_integer_only() {
+        // 定点列：1.5 → 1.5 × 2^16；0.5 → 0.5 × 2^16；纯整数 3 → 3 × 2^16。
+        let units = slk(r#"{"records":[
+                {"unitBalanceID":"AAAA","spd":1.5,"rangeN1":0.5,"cool1":3,"avgdmg1":"12.25"}
+            ]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            unit_balance: Some(&units),
+            ..Default::default()
+        })
+        .unwrap();
+        let unit = &defs.units[0];
+        assert_eq!(unit.speed, 3 * FIXED_SCALE as i64 / 2);
+        assert_eq!(unit.range, FIXED_SCALE as i64 / 2);
+        assert_eq!(unit.cooldown, 3 * FIXED_SCALE as i64);
+        assert_eq!(unit.avg_damage, 49 * FIXED_SCALE as i64 / 4);
+
+        // 四舍五入、.5 远离零；负值与空串取 0。
+        assert_eq!(decimal_to_i64("2.5", 1), Some(3));
+        assert_eq!(decimal_to_i64("-2.5", 1), Some(-3));
+        assert_eq!(decimal_to_i64("2.49", 1), Some(2));
+        assert_eq!(decimal_to_i64("", 1), Some(0));
+        assert_eq!(decimal_to_i64("1e3", FIXED_SCALE), None);
+        assert_eq!(decimal_to_i64("99999999999999999999", 1), None);
+    }
+
+    #[test]
+    fn real_unit_tables_join_by_primary_key() {
+        // 四张真实表各用不同主键列名、同一批合成 rawcode；join 后列合并。
+        let data = slk(r#"{"records":[{"unitID":"U001","race":"synthetic","movetp":"foot"}]}"#);
+        let balance = slk(r#"{"records":[
+                {"unitBalanceID":"U001","HP":420,"realM":150,"spd":2.5,"goldcost":135,"bldtm":20,"fused":3}
+            ]}"#);
+        let weapons = slk(r#"{"records":[
+                {"unitWeapID":"U001","avgdmg1":18.5,"rangeN1":4,"dice1":2,"sides1":6,"atkType1":"normal"}
+            ]}"#);
+        let abilities = slk(r#"{"records":[
+                {"unitAbilID":"U001","abilList":"S001 S002","heroAbilList":"S003"}
+            ]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            unit_data: Some(&data),
+            unit_balance: Some(&balance),
+            unit_weapons: Some(&weapons),
+            unit_abilities: Some(&abilities),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(defs.units.len(), 1);
+        let unit = &defs.units[0];
+        assert_eq!(unit.id, "U001");
+        assert_eq!(unit.max_hp, 420);
+        assert_eq!(unit.max_mana, 150);
+        assert_eq!(unit.speed, 5 * FIXED_SCALE as i64 / 2);
+        assert_eq!(unit.gold_cost, 135);
+        assert_eq!(unit.build_time, 20);
+        assert_eq!(unit.food_used, 3);
+        assert_eq!(unit.avg_damage, 37 * FIXED_SCALE as i64 / 2);
+        assert_eq!(unit.range, 4 * FIXED_SCALE as i64);
+        assert_eq!(unit.dice, 2);
+        assert_eq!(unit.sides, 6);
+        assert_eq!(unit.attack_type, "normal");
+        assert_eq!(unit.race, "synthetic");
+        assert_eq!(unit.abil_list, "S001 S002");
+        assert_eq!(unit.hero_abil_list, "S003");
+    }
+
+    #[test]
+    fn missing_columns_take_explicit_defaults() {
+        let balance = slk(r#"{"records":[{"unitBalanceID":"U001","HP":100}]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            unit_balance: Some(&balance),
+            ..Default::default()
+        })
+        .unwrap();
+        let unit = &defs.units[0];
+        assert_eq!(unit.max_hp, 100);
+        assert_eq!(unit.speed, 0);
+        assert_eq!(unit.avg_damage, 0);
+        assert_eq!(unit.abil_list, "");
+        assert!(!unit.is_hero);
+    }
+
+    #[test]
+    fn real_tables_win_over_synthetic_canonical_tables() {
+        let canonical = slk(r#"{"records":[{"unitID":"U001","hitPoints":999}]}"#);
+        let balance = slk(r#"{"records":[{"unitBalanceID":"U001","HP":100,"spd":1}]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            units: Some(&canonical),
+            unit_balance: Some(&balance),
+            ..Default::default()
+        })
+        .unwrap();
+        // 真实表优先，规范化表的 999 不进入定义。
+        assert_eq!(defs.units[0].max_hp, 100);
+        assert_eq!(defs.units[0].speed, FIXED_SCALE as i64);
+    }
+
+    #[test]
+    fn ability_and_item_real_columns_are_mapped() {
+        let ability_data = slk(r#"{"records":[
+                {"alias":"A001","code":"X000","hero":1,"levels":3,"Cost1":25,"Cool1":1.5,"Cast1":0.5,"DataA1":40}
+            ]}"#);
+        let item_data = slk(r#"{"records":[
+                {"itemID":"I001","class":"permanent","Level":2,"uses":3,"goldcost":175,"sellable":1,"perishable":0}
+            ]}"#);
+        let upgrade_data = slk(r#"{"records":[
+                {"upgradeid":"G001","maxlevel":3,"goldbase":100,"timebase":30,"base1":5,"mod1":2,"effect1":"synthetic"}
+            ]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            ability_data: Some(&ability_data),
+            item_data: Some(&item_data),
+            upgrade_data: Some(&upgrade_data),
+            ..Default::default()
+        })
+        .unwrap();
+        let ability = &defs.abilities[0];
+        assert_eq!(ability.id, "A001");
+        assert_eq!(ability.base_code, "X000");
+        assert_eq!(ability.mana_cost, 25);
+        assert_eq!(ability.cooldown, 3 * FIXED_SCALE as i64 / 2);
+        assert_eq!(ability.cast, FIXED_SCALE as i64 / 2);
+        assert_eq!(ability.data_a, 40);
+        assert_eq!(ability.levels, 3);
+        assert!(ability.is_hero_ability);
+
+        let item = &defs.items[0];
+        assert_eq!(item.gold_cost, 175);
+        assert_eq!(item.charges, 3);
+        assert_eq!(item.level, 2);
+        assert_eq!(item.class, "permanent");
+        assert!(item.sellable);
+        assert!(!item.perishable);
+
+        let upgrade = &defs.upgrades[0];
+        assert_eq!(upgrade.id, "G001");
+        assert_eq!(upgrade.max_level, 3);
+        assert_eq!(upgrade.gold_cost_base, 100);
+        assert_eq!(upgrade.time_base, 30);
+        assert_eq!(upgrade.base1, 5);
+        assert_eq!(upgrade.mod1, 2);
+        assert_eq!(upgrade.effect1, "synthetic");
+    }
+
+    #[test]
+    fn mechanisms_default_and_override() {
+        let empty = from_slk_tables(&DefinitionTables::default()).unwrap();
+        assert_eq!(empty.mechanisms, MechanismValues::default());
+
+        let misc = slk(r#"{"records":[
+                {"damage_matrix":[[200,200,200,200],[200,200,200,200],[200,200,200,200],[200,200,200,200]],
+                 "buyback_gold_base":777,"repurchase_ratio_percent":55}
+            ]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            misc: Some(&misc),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(defs.mechanisms.damage_matrix[0][0], 200);
+        assert_eq!(defs.mechanisms.buyback_gold_base, 777);
+        assert_eq!(defs.mechanisms.repurchase_ratio_percent, 55);
+        // 未提供的列走显式默认，不臆造。
+        assert_eq!(
+            defs.mechanisms.hero_xp_thresholds,
+            MechanismValues::default().hero_xp_thresholds
+        );
+        assert_ne!(defs.content_hash(), empty.content_hash());
+    }
+
+    #[test]
+    fn unit_roles_table_is_parsed_and_changes_content_hash() {
+        let roles = slk(r#"{"records":[
+                {"unitID":"U001","category":5,"requiresBlight":1,"uprootable":0,"isWorker":1},
+                {"unitID":"U002","category":8},
+                {"unitID":"U001","category":1}
+            ]}"#);
+        let defs = from_slk_tables(&DefinitionTables {
+            unit_roles: Some(&roles),
+            ..Default::default()
+        })
+        .unwrap();
+        // 按 unit_id 升序、keep-first 去重。
+        assert_eq!(defs.unit_roles.len(), 2);
+        assert_eq!(defs.unit_roles[0].unit_id, "U001");
+        assert_eq!(defs.unit_roles[0].category, 5);
+        assert!(defs.unit_roles[0].requires_blight);
+        assert!(defs.unit_roles[0].is_worker);
+        assert!(!defs.unit_roles[0].uprootable);
+        assert_eq!(defs.unit_roles[1].unit_id, "U002");
+        assert_eq!(defs.unit_roles[1].category, 8);
+        assert!(!defs.unit_roles[1].requires_blight);
+
+        // 角色段进 content_hash：改任一映射即变化（ADR 0004）。
+        let mut changed = defs.clone();
+        changed.unit_roles[0].category += 1;
+        assert_ne!(defs.content_hash(), changed.content_hash());
+
+        // 缺表 fallback：空角色行、哈希稳定（非真值、注释见模块文档）。
+        let empty = from_slk_tables(&DefinitionTables::default()).unwrap();
+        assert!(empty.unit_roles.is_empty());
     }
 
     #[test]
@@ -859,7 +1867,6 @@ mod tests {
         assert!(a.items.is_empty());
         assert!(a.upgrades.is_empty());
         assert_eq!(a.content_hash(), b.content_hash());
-        // 空集与含一条定义的集合哈希必须不同。
         assert_ne!(
             a.content_hash(),
             definitions(&full_tables()).unwrap().content_hash()

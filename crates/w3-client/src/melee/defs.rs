@@ -3330,3 +3330,59 @@ mod tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// 表现层只读派生：四族席位 + 8 类中立建筑（R2 / R9 / R10.5）
+// ---------------------------------------------------------------------------
+
+/// 四族 / 中立建筑的表现层只读派生视图。
+///
+/// 由 [`derive_faction_neutral_view`] 从内核注入的冻结定义派生，只登记
+/// 席位 / 类别的**计数**，MUST NOT 含任何导出真值 / 具体单位名 / rawcode；
+/// MUST NOT 反写权威状态、不进状态哈希 / 快照 / `first_difference()`
+/// （R10.5 / ADR 0002）。供两族单位 / 建筑 / 命令卡 / HUD 只读展示用。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct FactionNeutralView {
+    /// 四席位各自的单位 / 建筑登记条数（顺序与 `FactionSlot::ALL` 一致）。
+    pub seats: [u32; w3_core::FactionSlot::ALL.len()],
+    /// 8 类中立建筑类别各自登记条数（顺序与 `NeutralBuildingKind::ALL` 一致）。
+    pub neutral_buildings: [u32; w3_core::NeutralBuildingKind::ALL.len()],
+    /// 四族角色登记总数。
+    pub role_total: u32,
+    /// 中立建筑类别登记总数。
+    pub neutral_total: u32,
+}
+
+// 编译期守卫：client 表现层席位 / 类别数组长度 MUST 与内核枚举对齐，
+// 防止两侧结构悄悄漂移（与 FOUR_RACE_ABILITY_CATALOG 断言同精神）。
+const _: () = assert!(w3_core::FactionSlot::ALL.len() == 4);
+const _: () = assert!(w3_core::NeutralBuildingKind::ALL.len() == 8);
+
+/// 从内核冻结定义只读派生四族 / 中立建筑展示视图（R10.5）。
+///
+/// 只读遍历 `faction_unit_roles()` / `neutral_building_categories()` 两个
+/// 注入登记，按枚举稳定顺序累加计数；不读取任何文件、不含任何真值，
+/// MUST NOT 反写权威状态。缺注入（合成 fixture）时全 0。
+pub fn derive_faction_neutral_view(defs: &FrozenDefinitions) -> FactionNeutralView {
+    let mut view = FactionNeutralView::default();
+    for role in defs.faction_unit_roles().values() {
+        view.role_total = view.role_total.saturating_add(1);
+        let index = match role.slot {
+            w3_core::FactionSlot::First => 0,
+            w3_core::FactionSlot::Second => 1,
+            w3_core::FactionSlot::Third => 2,
+            w3_core::FactionSlot::Fourth => 3,
+            w3_core::FactionSlot::Neutral => continue,
+        };
+        view.seats[index] = view.seats[index].saturating_add(1);
+    }
+    for kind in defs.neutral_building_categories().values() {
+        view.neutral_total = view.neutral_total.saturating_add(1);
+        // 类别码 1..=8 → 数组索引 0..=7（显式映射，不依赖枚举内存布局）。
+        let index = usize::from(kind.code().saturating_sub(1));
+        if index < view.neutral_buildings.len() {
+            view.neutral_buildings[index] = view.neutral_buildings[index].saturating_add(1);
+        }
+    }
+    view
+}

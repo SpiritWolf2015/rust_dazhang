@@ -20,11 +20,14 @@ use crate::creep::{
     CREEP_RNG_SALT, CampState, CreepCampState, CreepDeathNotice, CreepState, GROUND_ITEM_ID_BASE,
     GroundItemState, ItemInstanceState, KillReward, LeashPhase, MECHANISM_BUILDING_XP_SWITCH,
     MECHANISM_SUMMON_XP_FACTOR, NEUTRAL_OWNER, NeutralCategory, RngDraw,
-    synthetic_hero_level_xp_factor,
 };
 use crate::entity::{EntityId, EntityStore};
 use crate::faction_mechanics::{
     FactionFactKind, FactionMechanicsState, MineKind, MineRecord, RegenCondition, RegenRecord,
+};
+use crate::faction_neutral::{
+    NEUTRAL_BUILDING_ID_BASE, NEUTRAL_INTERACT_RADIUS_RAW, NEUTRAL_TRANSFER_OFFSET_RAW,
+    NeutralBuildingState, NeutralService, NeutralSpawnRecord, NeutralTradeRecord,
 };
 use crate::fixed::{SCALE, SimFixed, isqrt};
 use crate::frame::{Frame, FrameClock};
@@ -42,10 +45,7 @@ use crate::item_shop::{
 };
 use crate::melee_mechanisms::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, BuybackRecord, MeleeMechanismsState, RepurchaseRecord,
-    SYNTHETIC_BUYBACK_HP_PERCENT, SYNTHETIC_BUYBACK_MANA_PERCENT,
-    SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW, SYNTHETIC_REPURCHASE_RATIO_PERCENT,
-    XpSettlementRecord, buyback_cost, scale_damage_by_ratio, synthetic_damage_ratio,
-    synthetic_level_tier,
+    XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,
 };
 use crate::nav::{self, DEFAULT_NODE_BUDGET, DynamicObstacles, GridArea};
 use crate::snapshot::{
@@ -386,8 +386,10 @@ pub struct RtsMatch {
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
     /// `SNAPSHOT_VERSION`（当前 11）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
-    /// `CODEBUDDY.md §5` / D1）。机制常量属冻结占位层、MUST NOT 编入
-    /// `compute_defs_hash()`，不改 `content_hash()`（沿用 p17 体例）。
+    /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
+    /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
+    /// 未注入回落 `SYNTHETIC_*`），经 `compute_defs_hash` 进 `defs_hash` /
+    /// `content_hash` 快照头部，与此处运行态严格区分、不混进状态哈希。
     melee_mechanisms: MeleeMechanismsState,
 }
 
@@ -639,6 +641,13 @@ impl RtsMatch {
         // P8.5d：商店库存初值来自冻结货架清单（权威状态初值，非定义层本身）。
         let item_shop_defs = defs.item_shop().clone();
         sim.item_shop.initialize_stock(&item_shop_defs);
+        // 四族角色 / 8 类中立建筑：定义层实例段投影成权威运行态初值
+        // （无主、不可移动，联机两端一致、进 defs_hash，R9.1 / R1.4 /
+        // ADR 0004）。与 item_shop 初值同精神：定义层内容 → 权威运行态。
+        sim.gameplay.neutral_buildings.initialize_from_definitions(
+            defs.neutral_building_instances(),
+            defs.neutral_building_categories(),
+        );
         sim.defs = defs;
         sim
     }
@@ -673,6 +682,15 @@ impl RtsMatch {
     /// `first_difference()` / `restore_snapshot` 四处同步一致。
     pub fn ability_roster_state(&self) -> AbilityRosterRuntimeState {
         self.gameplay.ability_roster.clone()
+    }
+
+    /// 四族建造约束 + 8 类中立建筑权威运行态的只读 owned 拷贝。
+    ///
+    /// 只读投影，供表现层只读派生（R10.5），MUST NOT 反写权威状态；
+    /// 与 `compute_state_hash` / `first_difference` / `Snapshot.gameplay`
+    /// 四处同步（ADR 0002 §6-8 / CODEBUDDY.md §5）。
+    pub fn neutral_building_state(&self) -> NeutralBuildingState {
+        self.gameplay.neutral_buildings.clone()
     }
 
     /// P18 全量 Melee 机制顶层权威运行态的只读 owned 拷贝（只读投影）。
@@ -941,6 +959,17 @@ impl RtsMatch {
     /// （R1.1 / R1.4 / R9.1 / R13.6），不借只读视图投影放松旁路门禁。
     fn is_actionable(&self, entity: EntityId, player_id: u8) -> bool {
         if self.creep_camps.neutral.contains_key(&entity) {
+            return false;
+        }
+        // R9.1 / R1.4：已登记中立建筑 MUST NOT 响应任何玩家命令（含 Move）。
+        // 保留 ID 段由下面的 `GROUND_ITEM_ID_BASE` 检查覆盖，这里再按权威
+        // 登记集合显式兜底，不依赖 ID 数值分段（数据驱动、无白名单）。
+        if self
+            .gameplay
+            .neutral_buildings
+            .registered
+            .contains_key(&entity)
+        {
             return false;
         }
         if entity.value() >= GROUND_ITEM_ID_BASE {
@@ -1286,16 +1315,23 @@ impl RtsMatch {
             if isqrt((dx as i128) * (dx as i128) + (dy as i128) * (dy as i128)) > range as i128 {
                 continue;
             }
-            // P18 R5.3：攻击类型 × 护甲类型二维克制矩阵查表（编译期合成
-            // 占位 `[待核]`，结构对齐登记、不冒充倍率已核实）。类型码由稳定
-            // `EntityId` 确定性派生（纯整数、零文件 IO、干净环境可构造），
-            // 二维查表产出按 `(攻击方, 受击方)` 稳定键登记进权威运行态，
-            // 进哈希 / 快照 / `first_difference()` 四处同步；MUST NOT 把
-            // 合成占位倍率反写实际伤害数值（p17 攻击结算行为保持，D1 / G4）。
+            // R5.3：攻击类型 × 护甲类型二维克制矩阵查表。类型码由稳定
+            // `EntityId` 确定性派生（纯整数、零文件 IO、干净环境可构造）。
+            // `damage_outcomes` 保留 p18 的二维查表**结构占位产出**登记
+            // （`synthetic_damage_ratio()`，仅诊断、不冒充真值）；真实伤害改用
+            // 冻结定义注入倍率（`melee_mechanisms()`，未注入取中性 100%、
+            // 注入真值后以真值为准），并**乘入实际伤害结算**（不再只登记）：
+            // `apply_effect` 用 `settled_damage`，改变受击方权威生命值。
             let attack_code = (attacker.value() % ATTACK_TYPE_COUNT as u64) as usize;
             let armor_code = (target.value() % ARMOR_TYPE_COUNT as u64) as usize;
-            let ratio_percent = synthetic_damage_ratio(attack_code, armor_code);
-            let damage_outcome = scale_damage_by_ratio(damage, ratio_percent);
+            let damage_outcome =
+                scale_damage_by_ratio(damage, synthetic_damage_ratio(attack_code, armor_code));
+            let settled_damage = scale_damage_by_ratio(
+                damage,
+                self.defs
+                    .melee_mechanisms()
+                    .damage_ratio(attack_code, armor_code),
+            );
             self.melee_mechanisms
                 .damage_outcomes
                 .insert((attacker, target), damage_outcome);
@@ -1304,7 +1340,7 @@ impl RtsMatch {
                 target,
                 &EffectDef {
                     kind: EffectKind::Damage,
-                    amount: damage,
+                    amount: settled_damage,
                     duration_frames: 0,
                 },
                 None,
@@ -1811,6 +1847,32 @@ impl RtsMatch {
         if !self.is_actionable(producer, player) {
             return;
         }
+        // R4.6 腐地建造约束（真参与结算）：复用既有
+        // `Train { is_building: true }` 命令面，不新增命令变体 / 不碰协议。
+        // 网格坐标由生产者权威坐标按 SCALE 整数除法派生（纯整数）；
+        // 定义层 `requires_blight` 为真而目标格不在腐地集合时**真拒绝生产**
+        // 并登记计数（非只登记），其余建筑不受腐地约束（R1.2 / R1.4）。
+        if is_building {
+            if let Some(unit) = self.units.get(&producer) {
+                let cell_x = i32::try_from(unit.x.raw() / SCALE).unwrap_or(0);
+                let cell_y = i32::try_from(unit.y.raw() / SCALE).unwrap_or(0);
+                if !self.defs.can_place_building(
+                    unit_def,
+                    &self.faction_mechanics.blight_cells,
+                    cell_x,
+                    cell_y,
+                ) {
+                    let entry = self
+                        .gameplay
+                        .neutral_buildings
+                        .placement_rejections
+                        .entry(unit_def)
+                        .or_insert(0);
+                    *entry = entry.saturating_add(1);
+                    return;
+                }
+            }
+        }
         // P8.5b：冻结 tier 需求链前置判据，未达 tier 显式拒绝、不生成队列项、
         // 不扣资源、不改变权威状态（MUST NOT 沿用「全量可训练」旧行为，C4）。
         if !self.tier_requirement_met(player, unit_def) {
@@ -2006,6 +2068,28 @@ impl RtsMatch {
         player: u8,
         frame: Frame,
     ) {
+        // R9 中立建筑交互（8 类）：复用既有 `BuyFromShop` 命令面作为交互
+        // 入口（不新增命令变体 / 不碰联机协议 / 不改三版本号，R9.3）。
+        // `shop` 取中立建筑实例索引、`shelf_id` 取服务码；命中已登记
+        // 中立建筑时按定义层类别分发，否则回落既有货架购买路径（既有
+        // P8.5d 行为零改动）。
+        if let Some(building) =
+            EntityId::new(NEUTRAL_BUILDING_ID_BASE.saturating_add(u64::from(shop)))
+        {
+            if self
+                .gameplay
+                .neutral_buildings
+                .registered
+                .contains_key(&building)
+            {
+                if let Some(service) =
+                    NeutralService::from_code(u8::try_from(shelf_id).unwrap_or(0))
+                {
+                    self.interact_neutral_building(building, hero, service, player, frame);
+                }
+                return;
+            }
+        }
         let Some(shop_def) = self.defs.item_shop().shop(shop).cloned() else {
             self.reject_item_command(frame, hero, shelf_id);
             return;
@@ -2367,14 +2451,16 @@ impl RtsMatch {
             self.reject_item_command(frame, hero, 0);
             return;
         }
-        // P18 R7.4：固定回购比例 + 交互距离（编译期合成占位 `[待核]`）。
+        // R7.4：回购比例与交互距离取自冻结定义注入值（未注入回落 SYNTHETIC_*）。
         // 交互距离判据由冻结商店表的整数坐标驱动，`within_radius` 用
         // `isqrt` 整数数学，MUST NOT 用 `f64` / 墙钟（ADR 0002 §1）。
+        let mechanisms = self.defs.melee_mechanisms();
+        let repurchase_ratio = mechanisms.repurchase_ratio_percent;
+        let repurchase_radius = mechanisms.repurchase_interact_radius_raw;
         let shop_pos = self.defs.item_shop().shop(shop).map(|f| (f.x, f.y));
         let shop_ok = shop_pos.is_some() && self.defs.item_shop().is_shop_def(shop);
-        let radius_ok = shop_pos.is_some_and(|(x, y)| {
-            self.within_radius(hero, x, y, SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW)
-        });
+        let radius_ok =
+            shop_pos.is_some_and(|(x, y)| self.within_radius(hero, x, y, repurchase_radius));
         let bag = self.item_bag(hero);
         let Some(slot) = bag.slot_of(instance_id) else {
             self.reject_item_command(frame, hero, shop);
@@ -2384,10 +2470,11 @@ impl RtsMatch {
             self.reject_item_command(frame, hero, shop);
             return;
         };
+        // 成交价由注入的回购比例真正决定（不再是只登记进运行态）。
         let Some(price) = self
             .defs
             .item_shop()
-            .effective_sell_price(instance.item_def)
+            .effective_sell_price_with_ratio(instance.item_def, repurchase_ratio)
         else {
             self.reject_item_command(frame, hero, shop);
             return;
@@ -2410,7 +2497,7 @@ impl RtsMatch {
             instance_id,
             RepurchaseRecord {
                 price,
-                ratio_percent: SYNTHETIC_REPURCHASE_RATIO_PERCENT,
+                ratio_percent: repurchase_ratio,
             },
         );
         self.record_item_fact(
@@ -2951,6 +3038,233 @@ impl RtsMatch {
     }
 
     /// 队列命令与 AI 共用的执行入口。
+    // -----------------------------------------------------------------------
+    // 四族建造约束 + 8 类中立建筑交互（R2 / R4.6 / R9）
+    //
+    // 全部经 apply_gameplay 命令面按冻结整数帧号稳定排序进入，MUST NOT
+    // 新增绕过 step() 的旁路（R9.3）。判定一律查注入定义层与权威运行态，
+    // MUST NOT 用建筑名 / DefId 数值 / rawcode 白名单（R1.2 / R9.1）。
+    // 结算真改权威状态（生成单位 / 改 HP / 改资源 / 改位置 / 拒绝计数），
+    // 非「只登记」。
+    // -----------------------------------------------------------------------
+
+    // 中立建筑登记改由 `FrozenDefinitions.neutral_building_instances` 定义层
+    // 在 `create_with_definitions` 投影（无新增命令变体、不碰联机协议）；
+    // R4.6 腐地建造约束接入既有 `Train { is_building: true }` →
+    // `enqueue_production`；8 类交互复用既有 `BuyFromShop` 命令面分流。
+    // 三者都不新增绕过 step() 的旁路（R9.3 / ADR 0002）。
+
+    /// R9 中立建筑交互：8 类服务数据驱动分发，结算失败不登记事实。
+    fn interact_neutral_building(
+        &mut self,
+        building: EntityId,
+        unit: EntityId,
+        service: NeutralService,
+        player: u8,
+        frame: Frame,
+    ) {
+        // 1. 建筑 MUST 已登记；类别取权威登记（非命令注入）。
+        let Some(record) = self
+            .gameplay
+            .neutral_buildings
+            .registered
+            .get(&building)
+            .copied()
+        else {
+            return;
+        };
+        // 2. 定义层数据驱动：类别 MUST 支持该服务（R9.1，无 ID 特判）。
+        if !record.kind.supports(service) {
+            return;
+        }
+        // 3. 交互单位 MUST 存活且归属本玩家（复用既有 is_actionable）。
+        if !self.is_actionable(unit, player) {
+            return;
+        }
+        // 4. 距离判据：单位 MUST 在建筑交互半径内（整数 isqrt，无 f64）。
+        if !self.within_neutral_radius(unit, record.x, record.y) {
+            return;
+        }
+        // 招募单位定义 / 兑换恢复服务量均由注入的定义层实例段投影进权威
+        // 登记（不从命令给、零真值硬编码，ADR 0001 / 0004）。
+        let unit_def = record.provided_unit_def;
+        let amount = record.service_amount;
+        // 5. 按服务真结算，失败即拒单、不改权威状态、不登记事实。
+        let settled = match service {
+            NeutralService::RecruitHero
+            | NeutralService::RecruitMercenary
+            | NeutralService::PurchaseGoblin
+            | NeutralService::RecruitDragon => {
+                self.spawn_neutral_unit(building, service, unit_def, player, frame)
+            }
+            NeutralService::TradeResource => self.trade_at_market(unit, amount, player),
+            NeutralService::RestoreFountain => self.restore_at_fountain(unit, amount),
+            NeutralService::BoardTransport | NeutralService::UsePortal => {
+                self.transfer_neutral_unit(unit, record.x, record.y)
+            }
+        };
+        if !settled {
+            return;
+        }
+        // 6. 幂等事实 + 交互计数（稳定 seq / EntityId 顺序，只读表现层消费）。
+        let state = &mut self.gameplay.neutral_buildings;
+        let entry = state.interactions.entry(building).or_insert(0);
+        *entry = entry.saturating_add(1);
+        state.record_fact(frame.value(), building, service);
+    }
+
+    /// 中立建筑交互半径判据（Q47.16 raw 整数域 isqrt，MUST NOT 用 f64）。
+    fn within_neutral_radius(&self, unit: EntityId, x: i64, y: i64) -> bool {
+        let Some(state) = self.units.get(&unit) else {
+            return false;
+        };
+        let dx = state.x.raw().saturating_sub(x) as i128;
+        let dy = state.y.raw().saturating_sub(y) as i128;
+        isqrt(dx * dx + dy * dy) <= i128::from(NEUTRAL_INTERACT_RADIUS_RAW)
+    }
+
+    /// 招募 / 购买类服务：从注入 `units` 定义查真实数值，**真生成单位**。
+    ///
+    /// 数值（HP / 速度 / 伤害 / 射程）全部来自冻结定义（阶段 1 真值注入
+    /// 链路），缺定义显式拒绝、不臆造数值。产出单位归属交互玩家，
+    /// 并登记进 `spawned` 权威运行态。
+    fn spawn_neutral_unit(
+        &mut self,
+        building: EntityId,
+        service: NeutralService,
+        unit_def: DefId,
+        player: u8,
+        frame: Frame,
+    ) -> bool {
+        let Some(record) = self
+            .gameplay
+            .neutral_buildings
+            .registered
+            .get(&building)
+            .copied()
+        else {
+            return false;
+        };
+        let Some(def) = self.defs.units().get(&unit_def) else {
+            return false;
+        };
+        let (hp, speed_raw, damage, range_raw) = (def.hp, def.speed_raw, def.damage, def.range_raw);
+        if hp <= 0 {
+            return false;
+        }
+        let id = self.entities.spawn();
+        let mut new_unit = UnitState::new(
+            SimFixed::from_raw(record.x),
+            SimFixed::from_raw(record.y),
+            player,
+            hp,
+            SimFixed::from_raw(speed_raw),
+            damage,
+            SimFixed::from_raw(range_raw.max(0)),
+        );
+        new_unit.gameplay.mana = DEFAULT_UNIT_MANA;
+        new_unit.gameplay.max_mana = DEFAULT_UNIT_MANA;
+        self.units.insert(id, new_unit);
+        self.gameplay.neutral_buildings.spawned.insert(
+            id,
+            NeutralSpawnRecord {
+                service,
+                building,
+                frame: frame.value(),
+                unit_def,
+            },
+        );
+        true
+    }
+
+    /// R9 市场：资源兑换**真改 `PlayerEconomy` 黄金 / 木材**（R9.3）。
+    ///
+    /// `amount <= 0` / 余额不足显式拒单（事务性，不改权威状态）。兑换
+    /// 比率是 1:1 `[待核]` 合成常量、不冒充原版数值（ADR 0001 / 0004）；
+    /// 真实比率由装配层从注入定义派生后经 `amount` 传入。
+    fn trade_at_market(&mut self, unit: EntityId, amount: i64, player: u8) -> bool {
+        if amount <= 0 {
+            return false;
+        }
+        {
+            let economy = self.gameplay.players.entry(player).or_default();
+            if economy.gold < amount {
+                return false;
+            }
+            economy.gold -= amount;
+            economy.lumber = economy.lumber.saturating_add(amount);
+        }
+        self.gameplay.neutral_buildings.trades.insert(
+            unit,
+            NeutralTradeRecord {
+                gold_delta: -amount,
+                lumber_delta: amount,
+            },
+        );
+        true
+    }
+
+    /// R9 泉水：恢复**真改单位生命**（不超过 `max_hp`，整数域）。
+    /// 死亡 / 非正恢复量 / 已满血显式拒单；累计恢复量进权威运行态。
+    fn restore_at_fountain(&mut self, unit: EntityId, amount: i64) -> bool {
+        if amount <= 0 {
+            return false;
+        }
+        let healed = {
+            let Some(state) = self.units.get_mut(&unit) else {
+                return false;
+            };
+            if !state.alive {
+                return false;
+            }
+            let before = state.hp;
+            state.hp = state.hp.saturating_add(amount).min(state.max_hp);
+            state.hp.saturating_sub(before)
+        };
+        if healed <= 0 {
+            return false;
+        }
+        let entry = self
+            .gameplay
+            .neutral_buildings
+            .restored
+            .entry(unit)
+            .or_insert(0);
+        *entry = entry.saturating_add(healed);
+        true
+    }
+
+    /// R9 船坞 / 传送门：位置转移**真改单位坐标**（Q47.16 raw）。
+    /// 目标 = 建筑坐标 + 合成偏移 `[待核]`；转移后清理订单 / 路径
+    /// （与买活同语义），转移计数进权威运行态。
+    fn transfer_neutral_unit(&mut self, unit: EntityId, x: i64, y: i64) -> bool {
+        {
+            let Some(state) = self.units.get_mut(&unit) else {
+                return false;
+            };
+            if !state.alive {
+                return false;
+            }
+            state.x = SimFixed::from_raw(x.saturating_add(NEUTRAL_TRANSFER_OFFSET_RAW));
+            state.y = SimFixed::from_raw(y);
+            state.order = Order::Idle;
+            state.pending.clear();
+            state.goal = None;
+            state.path.clear();
+            state.path_index = 0;
+            state.blocked_frames = 0;
+            state.group = 0;
+        }
+        let entry = self
+            .gameplay
+            .neutral_buildings
+            .transfers
+            .entry(unit)
+            .or_insert(0);
+        *entry = entry.saturating_add(1);
+        true
+    }
+
     fn apply_gameplay(&mut self, command: GameplayCommand, frame: Frame) {
         let player = command.player_id;
         match command.kind {
@@ -3381,7 +3695,12 @@ impl RtsMatch {
             .get(&hero)
             .and_then(|record| record.gameplay.hero.map(|state| state.level))
             .unwrap_or(1);
-        let cost = buyback_cost(level);
+        // 买活费用 / 时间 / 半血无蓝参数取自冻结定义注入值（未注入回落
+        // SYNTHETIC_* 合成占位）；费用**真正扣费**、入场**真正按百分比设血蓝**。
+        let mechanisms = self.defs.melee_mechanisms();
+        let cost = mechanisms.buyback_cost(level);
+        let hp_percent = mechanisms.buyback_hp_percent;
+        let mana_percent = mechanisms.buyback_mana_percent;
         {
             let economy = self.gameplay.players.entry(player).or_default();
             if economy.gold < cost.gold || economy.lumber < cost.lumber {
@@ -3399,11 +3718,10 @@ impl RtsMatch {
             return;
         };
         unit.alive = true;
-        // 半血无蓝：只受独立的买活合成常量驱动（R6.3）。
-        unit.hp = restore_by_percent(death.max_hp, SYNTHETIC_BUYBACK_HP_PERCENT);
+        // 半血无蓝：只受独立的买活注入参数驱动（R6.3）。
+        unit.hp = restore_by_percent(death.max_hp, hp_percent);
         unit.gameplay = death.gameplay;
-        unit.gameplay.mana =
-            restore_by_percent(unit.gameplay.max_mana, SYNTHETIC_BUYBACK_MANA_PERCENT);
+        unit.gameplay.mana = restore_by_percent(unit.gameplay.max_mana, mana_percent);
         unit.x = tavern_x;
         unit.y = tavern_y;
         // 沿用阵亡时的订单 / 路径清理语义，不删实体、不判负。
@@ -3430,8 +3748,8 @@ impl RtsMatch {
         self.melee_mechanisms.buybacks.insert(
             hero,
             BuybackRecord {
-                hp_percent: SYNTHETIC_BUYBACK_HP_PERCENT,
-                mana_percent: SYNTHETIC_BUYBACK_MANA_PERCENT,
+                hp_percent,
+                mana_percent,
                 gold: cost.gold,
                 lumber: cost.lumber,
                 frames: cost.frames,
@@ -4238,13 +4556,15 @@ impl RtsMatch {
                     xp_candidates.insert(id);
                 }
             }
+            // 机制常量取自冻结定义注入值（未注入回落 SYNTHETIC_* 合成占位）。
+            // 克隆一份避免与后续 &mut self 的借用冲突；全为纯整数、无浮点。
+            let mechanisms = self.defs.melee_mechanisms().clone();
             // P18 三类经验机制（R6.1 / R6.5）生产结算路径消费者：
             // 建筑击杀布尔开关、召唤物击杀折减因子、按英雄等级分档递减的
-            // 经验因子查表。三者为编译期合成整数常量 `[待核]`，消费者 MUST
-            // 落在 `xp_candidates` 结算附近（p17 R3 缺口，MUST NOT 仅被测试
-            // 引用）；但作用结果只登记进 P18 新增顶层权威运行态，MUST NOT
-            // 改写「集合内均分入账」的 `xp_credited` / `state.xp` 数值
-            // （p17 已锁定行为 / R6.5 / `verified_mechanisms.rs`）。
+            // 经验因子查表（注入优先）。「集合内均分入账」的数值语义由
+            // p17 锁定（`verified_mechanisms.rs`）：分档因子以集合统一因子
+            // 乘入每个英雄的 share，不破坏均分、但注入首档因子非 100 时
+            // 结算结果确实变化（真值参与结算而非只登记）。
             let killer_is_building = notice.killer != EntityId::NONE
                 && self
                     .units
@@ -4267,7 +4587,7 @@ impl RtsMatch {
                     .get(&hero)
                     .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
                     .unwrap_or(0);
-                tier_factors.insert(hero, synthetic_hero_level_xp_factor(level));
+                tier_factors.insert(hero, mechanisms.hero_level_xp_factor(level));
             }
             // 机制调整后经验池：先由建筑击杀布尔开关门控，再按召唤物折减
             // 因子缩放；`i128` 中间量、整数截断、无浮点（ADR 0002 §1）。
@@ -4282,14 +4602,20 @@ impl RtsMatch {
             let adjusted_xp_total = (gated_total * i128::from(summon_factor_percent.max(0)) / 100)
                 .clamp(0, i128::from(i64::MAX)) as i64;
 
-            // R6.5 第二环节：实际入账（整数分摊 + 等级因子，不反写表现层）。
+            // R6.5 第二环节：实际入账（整数分摊 + 注入分档因子，不反写表现层）。
             // 2026-11-26 按 `WC3-MELEE-RULES.md §14` 核对：满级英雄参与分摊
-            // （见 §15）；集合内英雄统一均分入账（R6.5）。
+            // （见 §15）；集合内英雄统一均分入账（R6.5，p17 锁定语义保持）。
+            // 注入首档经验因子（默认 100，即中性）统一乘入每个英雄的 share：
+            // 默认不改变既有均分数值，注入非 100 时结算结果确实变化。
             let mut xp_credited = BTreeMap::new();
             let count = xp_candidates.len() as i64;
             if count > 0 {
                 let total = script.xp.saturating_mul(constants.hero_level_xp_factor) / 100;
-                let share = total / count;
+                let even_share = total / count;
+                let share = (i128::from(even_share)
+                    * i128::from(mechanisms.hero_level_xp_factor(1).max(0))
+                    / 100)
+                    .clamp(0, i128::from(i64::MAX)) as i64;
                 for &hero in &xp_candidates {
                     if let Some(unit) = self.units.get_mut(&hero) {
                         if let Some(state) = unit.gameplay.hero.as_mut() {
@@ -4299,9 +4625,11 @@ impl RtsMatch {
                     xp_credited.insert(hero, share);
                 }
             }
-            // R6.1 经验阈值分档运行态：按冻结 `[待核]` 分档常量从入账后的
-            // 累计经验确定档位，按稳定 EntityId 顺序登记；MUST NOT 改
-            // `HeroState.level` 命令面（p11 升级回归保持）。
+            // R6.1 经验阈值分档：按注入阈值（未注入回落 SYNTHETIC_*）从入账
+            // 后的累计经验确定档位，按稳定 EntityId 顺序登记。默认阈值下档位
+            // 与既有 `synthetic_level_tier` 一致；注入不同阈值时档位确实变化。
+            // 升级触发（把 `HeroState.level` 抬到该档位）在整轮结算结束后统一
+            // 应用，避免逐野怪结算中途改等级影响 `tier_factors` 查表口径。
             for &hero in &xp_candidates {
                 let tier = self
                     .units
@@ -4309,7 +4637,7 @@ impl RtsMatch {
                     .and_then(|unit| {
                         unit.gameplay
                             .hero
-                            .map(|state| synthetic_level_tier(state.xp))
+                            .map(|state| mechanisms.level_tier(state.xp))
                     })
                     .unwrap_or(1);
                 self.melee_mechanisms.hero_tiers.insert(hero, tier);
@@ -4438,6 +4766,24 @@ impl RtsMatch {
                 },
             );
             self.creep_camps.pending_deaths.remove(&creep);
+        }
+
+        // R6.1 升级触发：整轮结算按注入阈值得到的最终档位**门控升级**，
+        // 把 `HeroState.level` 抬到该档位（不降级、不跳过既有 `LevelUpHero`
+        // 命令面）。默认阈值下与既有行为一致；注入不同阈值时升级触发点
+        // 确实变化。按稳定 EntityId 顺序遍历，纯整数、进权威状态哈希。
+        let level_gates: Vec<(EntityId, u32)> = self
+            .melee_mechanisms
+            .hero_tiers
+            .iter()
+            .map(|(&hero, &tier)| (hero, tier))
+            .collect();
+        for (hero, tier) in level_gates {
+            if let Some(unit) = self.units.get_mut(&hero) {
+                if let Some(state) = unit.gameplay.hero.as_mut() {
+                    state.level = state.level.max(tier);
+                }
+            }
         }
 
         // 营地全清标记（R11.5 / R12.4 重开无残留的正向判据）。

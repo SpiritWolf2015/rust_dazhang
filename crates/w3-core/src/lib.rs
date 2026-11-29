@@ -24,6 +24,7 @@ pub mod command;
 pub mod creep;
 pub mod entity;
 pub mod faction_mechanics;
+pub mod faction_neutral;
 pub mod fixed;
 pub mod frame;
 pub mod gameplay;
@@ -54,6 +55,13 @@ pub use faction_mechanics::{
     FactionMechanicsConstants, FactionMechanicsState, MineKind, MineRecord, RegenCondition,
     RegenRecord, SYNTHETIC_FACTION_MECHANICS, StealthRecord,
 };
+pub use faction_neutral::{
+    FactionUnitRole, NEUTRAL_BUILDING_ID_BASE, NEUTRAL_HASHED_FIELDS, NEUTRAL_INTERACT_RADIUS_RAW,
+    NEUTRAL_TRANSFER_OFFSET_RAW, NeutralBuildingInstance, NeutralBuildingKind,
+    NeutralBuildingRecord, NeutralBuildingState, NeutralFact, NeutralService, NeutralSpawnRecord,
+    NeutralTradeRecord, hash_faction_unit_roles, hash_neutral_building_categories,
+    hash_neutral_building_instances,
+};
 pub use fixed::{FRACTIONAL_BITS, FixedError, SCALE, SimFixed, isqrt};
 pub use frame::{Frame, FrameClock};
 pub use gameplay::{
@@ -75,7 +83,7 @@ pub use item_shop::{
 };
 pub use melee_mechanisms::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, BuybackConstants, BuybackCost, BuybackRecord,
-    MeleeMechanismsState, RepurchaseRecord, SYNTHETIC_BUYBACK_CONSTANTS,
+    MeleeMechanismsConstants, MeleeMechanismsState, RepurchaseRecord, SYNTHETIC_BUYBACK_CONSTANTS,
     SYNTHETIC_BUYBACK_HP_PERCENT, SYNTHETIC_BUYBACK_MANA_PERCENT, SYNTHETIC_DAMAGE_MATRIX,
     SYNTHETIC_HERO_XP_THRESHOLDS, SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW,
     SYNTHETIC_REPURCHASE_RATIO_PERCENT, XpSettlementRecord, buyback_cost, scale_damage_by_ratio,

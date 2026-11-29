@@ -72,17 +72,21 @@ pub const FOG_OVERLAY_OPACITY_FOGGED: u8 = 128;
 /// VISIBLE 格雾遮罩不透明度 `[待核]`；完全透明、不遮挡地形底图。
 pub const FOG_OVERLAY_OPACITY_VISIBLE: u8 = 0;
 
-/// 视野阻挡半径 `[待核]`（Q2 / Q3 范围外承接：本期不接线到任何玩法行为）。
+/// 视野阻挡半径 `[待核]`：至今未接线到任何玩法行为。
 ///
-/// 仅登记为表现层合成原创编译期整数常量，MUST NOT 进 `FrozenDefinitions`；
-/// R5.6 视野阻挡作为玩法行为、R10.4 隐身反隐、S3 暗夜夜间隐身、R8.4 野怪睡眠
-/// 均不在本期最小闭环内（design「## 范围边界」/ Q2），不实现、不静默窄化。
+/// 仍只登记为表现层合成原创编译期整数常量，MUST NOT 进 `FrozenDefinitions`；
+/// R5.6 视野阻挡作为玩法行为不在本期闭环内（design「## 范围边界」/ Q2），
+/// 不实现、不静默窄化。R10.4 隐身反隐 / S3 暗夜夜间隐身 / R8.4 野怪睡眠的
+/// **核心结算**由 `FactionMechanicsState` 承担，**表现层可见性消费**已于
+/// 2026-11-29 接线进 `FogGrid::observe()`（只读 `detected`），但本半径不参与
+/// 该派生：隐身是否生效 / 是否被反隐揭示一律以核心权威判定为准，表现层
+/// MUST NOT 自算半径形成第二套口径（R10.5 / §0.3 T3）。
 pub const FOG_VISION_BLOCK_RADIUS_RAW: i64 = 5 * SCALE;
 
-/// 隐身触发半径 `[待核]`（R10.4 范围外承接，本期不实现）。
+/// 隐身触发半径 `[待核]`：表现层不接线，触发由核心结算进 `cloaked`。
 pub const FOG_STEALTH_TRIGGER_RADIUS_RAW: i64 = 3 * SCALE;
 
-/// 反隐半径 `[待核]`（R10.4 范围外承接，本期不实现）。
+/// 反隐半径 `[待核]`：表现层不接线，揭示由核心结算进 `detected`。
 pub const FOG_DETECT_RADIUS_RAW: i64 = 9 * SCALE;
 
 /// 合成飞行类别 `DefId` 集合 `[待核]`（表现层专用，非经典 rawcode / 权威定义）。
@@ -243,6 +247,14 @@ pub struct FogGrid {
     event_count: usize,
     snapshot_tick: u64,
     visible_markers: Vec<FogNeutralMarker>,
+    /// R10.4 / S3 表现层只读派生：本帧「隐身且未被反隐揭示」的实体编号集合。
+    ///
+    /// 由 `observe()` 从只读 `Snapshot.faction_mechanics` 的 `stealth` /
+    /// `detected` 派生，供可见性过滤消费；MUST NOT 反写权威状态、不进
+    /// FNV-1a 状态哈希 / 快照 / `first_difference()`（R10.5 / §0.3 T3）。
+    /// 昼夜相位 / 夜间隐身 / 反隐半径是否生效由核心 `FactionMechanicsState`
+    /// 结算进 `cloaked` / `detected`，表现层只消费结果、不重算判定。
+    stealth_hidden: BTreeSet<u64>,
 }
 
 impl FogGrid {
@@ -256,6 +268,7 @@ impl FogGrid {
             event_count: 0,
             snapshot_tick: 0,
             visible_markers: Vec::new(),
+            stealth_hidden: BTreeSet::new(),
         }
     }
 
@@ -345,10 +358,16 @@ impl FogGrid {
     ///
     /// 己方单位按本地视角恒呈现；敌方 / 中立实体只在 VISIBLE 格内呈现。
     /// 在场性（`alive`）由调用方与可见性分两层处理；本方法只读视图。
+    /// R10.4 / S3：隐身且本帧未被反隐揭示的敌方实体额外从集合剔除；过滤集合
+    /// 来自 `stealth_hidden`（纯表现层只读派生、不反写权威状态）。
     pub fn visible_entity_ids(&self, view: &WorldView) -> BTreeSet<u64> {
         let mut ids = BTreeSet::new();
         for entity in &view.entities {
             if !entity.alive {
+                continue;
+            }
+            // 己方隐身单位恒可见（自己看得见自己），只对非己方套用隐身过滤。
+            if entity.owner != self.local_player && self.stealth_hidden.contains(&entity.id) {
                 continue;
             }
             if entity.owner == self.local_player || self.is_visible(entity.x, entity.y) {
@@ -363,10 +382,15 @@ impl FogGrid {
     /// 己方单位恒不属于冻结集合；MASKED 格实体不呈现，VISIBLE 格实体按本帧
     /// 只读 `WorldView` 重建最新状态，故只在 FOGGED 格保留上一已知态。
     /// 本方法只读，`BTreeSet` 稳定顺序、无墙钟 / 渲染帧率 / 随机源。
+    /// R10.4 / S3：隐身且未被反隐揭示的实体不保留上一已知态，与
+    /// `visible_entity_ids` 用同一只读过滤集合。
     pub fn remembered_entity_ids(&self, view: &WorldView) -> BTreeSet<u64> {
         let mut ids = BTreeSet::new();
         for entity in &view.entities {
             if !entity.alive || entity.owner == self.local_player {
+                continue;
+            }
+            if self.stealth_hidden.contains(&entity.id) {
                 continue;
             }
             if self.cell_at(entity.x, entity.y).is_fogged() {
@@ -461,6 +485,27 @@ impl FogGrid {
         self.snapshot_tick = snapshot.tick;
         self.local_player = local_player;
         self.last_tick = Some(view.tick);
+        // 6) R10.4 / S3 隐身 / 反隐表现层只读消费：核心
+        //    `FactionMechanicsState` 已按昼夜相位 / 夜间隐身 / 反隐半径
+        //    把结果写进 `stealth[].cloaked` 与 `detected`（本帧被揭示）。
+        //    表现层只登记「隐身且本帧未被反隐揭示」的实体编号，不重算
+        //    判定、不反写权威状态、不进哈希 / 快照 / `first_difference()`
+        //    （R10.5 / §0.3 T3）。`BTreeMap` 稳定键序、纯整数、无随机源。
+        let mut hidden = BTreeSet::new();
+        for (entity, record) in &snapshot.faction_mechanics.stealth {
+            if record.cloaked && !snapshot.faction_mechanics.detected.contains(entity) {
+                hidden.insert(entity.value());
+            }
+        }
+        self.stealth_hidden = hidden;
+    }
+
+    /// 当前因隐身且未被反隐揭示而对本地视角隐藏的实体编号（只读）。
+    ///
+    /// 纯表现层派生结果，MUST NOT 进权威状态 / 状态哈希 / 快照
+    /// （R10.5 / §0.3 T3）；供可见性回归与 HUD 只读消费。
+    pub fn stealth_hidden(&self) -> &BTreeSet<u64> {
+        &self.stealth_hidden
     }
 }
 
@@ -552,7 +597,9 @@ pub const fn overlay_opacity(cell: FogCell) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use w3_core::EntityView;
+    use w3_core::{
+        EntityId, EntityView, MatchConfig, RtsMatch, SimFixed, StaticWorld, StealthRecord,
+    };
 
     /// 合成一个己方存活单位视图；整数坐标、无浮点、无墙钟。
     fn own_entity(id: u64, x: i64, y: i64) -> EntityView {
@@ -701,6 +748,164 @@ mod tests {
         assert!(
             !grid.visible_entity_ids(&view).contains(&3),
             "reason=masked_enemy_is_hidden"
+        );
+    }
+
+    /// 由真实 `RtsMatch` 取得 owned 只读快照，避免手写伪造 `Snapshot`。
+    fn owned_snapshot() -> Snapshot {
+        let world = StaticWorld::open_world(
+            16,
+            16,
+            SimFixed::from_int(8).expect("fog: reason=world_fixed_failed"),
+        );
+        RtsMatch::create_with_world(
+            MatchConfig {
+                seed: 0xF06,
+                logic_fps: 30,
+                content_hash: 0xC0_FF_EE,
+            },
+            world,
+        )
+        .capture_snapshot()
+    }
+
+    /// 三实体视图：1 己方 / 2、3 敌方，同处 (0, 0) 的 VISIBLE 格。
+    fn stealth_view() -> WorldView {
+        WorldView {
+            tick: 3,
+            rng: 0,
+            entities: vec![
+                own_entity(1, 0, 0),
+                enemy_entity(2, 0, 0),
+                enemy_entity(3, 0, 0),
+            ],
+        }
+    }
+
+    /// R10.4 / S3 隐身 / 反隐表现层只读派生正向 + 形态①反向验证：
+    /// 隐身且本帧未被反隐揭示的敌方实体 MUST NOT 进入可见集合；己方恒可见；
+    /// `detected` 揭示 / `stealth` 清空两个退化态都必须恢复可见，元断言防止
+    /// 谓词退化成恒真（CODEBUDDY.md §5）。
+    #[test]
+    fn stealth_visibility_is_derived_and_reverse_validated() {
+        let base = owned_snapshot();
+        let view = stealth_view();
+
+        // 正确态：2 号敌方隐身、未被反隐；3 号不隐身；己方 1 恒可见。
+        let mut cloaked = base.clone();
+        cloaked.faction_mechanics.stealth.insert(
+            EntityId::new(2).expect("fog: reason=entity_id_2"),
+            StealthRecord {
+                cloaked: true,
+                night_only: false,
+            },
+        );
+        let mut grid = FogGrid::new(1);
+        grid.observe(&view, &cloaked, &[], &BTreeMap::new(), 1);
+        let formal = grid.visible_entity_ids(&view);
+        assert!(formal.contains(&1), "reason=own_unit_always_visible");
+        assert!(formal.contains(&3), "reason=non_cloaked_enemy_visible");
+        assert!(!formal.contains(&2), "reason=cloaked_enemy_is_hidden");
+        assert!(
+            grid.stealth_hidden().contains(&2),
+            "reason=derived_hidden_set"
+        );
+
+        // 退化态 A：2 号被反隐揭示（detected 登记），可见性恢复。
+        let mut revealed = cloaked.clone();
+        revealed
+            .faction_mechanics
+            .detected
+            .insert(EntityId::new(2).expect("fog: reason=entity_id_2"));
+        let mut grid_a = FogGrid::new(1);
+        grid_a.observe(&view, &revealed, &[], &BTreeMap::new(), 1);
+        assert!(
+            grid_a.visible_entity_ids(&view).contains(&2),
+            "reason=detected_restores_visibility"
+        );
+        assert!(
+            grid_a.stealth_hidden().is_empty(),
+            "reason=detected_clears_hidden_set"
+        );
+
+        // 退化态 B：清空 stealth（无隐身登记），可见性恢复。
+        let mut no_stealth = base.clone();
+        no_stealth.faction_mechanics.stealth.clear();
+        let mut grid_b = FogGrid::new(1);
+        grid_b.observe(&view, &no_stealth, &[], &BTreeMap::new(), 1);
+        assert!(
+            grid_b.visible_entity_ids(&view).contains(&2),
+            "reason=no_stealth_restores_visibility"
+        );
+
+        // 元断言：两退化态都与正确态相反，证明接线有判别力、不是恒真。
+        let formal_hides_2 = !formal.contains(&2);
+        let degenerate_reveals_2 = grid_a.visible_entity_ids(&view).contains(&2)
+            && grid_b.visible_entity_ids(&view).contains(&2);
+        assert!(formal_hides_2, "reason=formal_must_hide_cloaked");
+        assert!(degenerate_reveals_2, "reason=degenerate_must_reveal");
+        assert!(
+            formal_hides_2 && degenerate_reveals_2,
+            "reason=meta_assertion_detects_regression"
+        );
+    }
+
+    /// 己方隐身单位恒可见（不因 stealth 登记被隐藏），且 observe 不反写权威
+    /// 状态：调用前后只读 Snapshot 相等；派生结果不属于核心哈希字段集合
+    /// （R10.5 / §0.3 T3）。
+    #[test]
+    fn own_cloaked_unit_stays_visible_and_snapshot_is_untouched() {
+        let mut snapshot = owned_snapshot();
+        snapshot.faction_mechanics.stealth.insert(
+            EntityId::new(1).expect("fog: reason=entity_id_1"),
+            StealthRecord {
+                cloaked: true,
+                night_only: false,
+            },
+        );
+        let before = snapshot.clone();
+        let view = WorldView {
+            tick: 2,
+            rng: 0,
+            entities: vec![own_entity(1, 0, 0)],
+        };
+        let mut grid = FogGrid::new(1);
+        grid.observe(&view, &snapshot, &[], &BTreeMap::new(), 1);
+        assert_eq!(snapshot, before, "reason=observe_does_not_mutate_snapshot");
+        assert!(
+            grid.visible_entity_ids(&view).contains(&1),
+            "reason=own_cloaked_unit_always_visible"
+        );
+        assert!(
+            !w3_core::faction_mechanics::FACTION_HASHED_FIELDS
+                .iter()
+                .any(|field| field.contains("fog") || field.contains("visible")),
+            "reason=fog_visibility_not_in_authoritative_hash_fields"
+        );
+    }
+
+    /// night_only=true 但 cloaked=false MUST NOT 隐藏：昼夜隐身是否生效由核心
+    /// settle 写进 cloaked，表现层只消费 cloaked、不重算昼夜相位（避免两套口径）。
+    #[test]
+    fn night_only_without_cloaked_does_not_hide() {
+        let mut snapshot = owned_snapshot();
+        snapshot.faction_mechanics.stealth.insert(
+            EntityId::new(2).expect("fog: reason=entity_id_2"),
+            StealthRecord {
+                cloaked: false,
+                night_only: true,
+            },
+        );
+        let view = stealth_view();
+        let mut grid = FogGrid::new(1);
+        grid.observe(&view, &snapshot, &[], &BTreeMap::new(), 1);
+        assert!(
+            grid.stealth_hidden().is_empty(),
+            "reason=cloaked_flag_is_the_only_visibility_gate"
+        );
+        assert!(
+            grid.visible_entity_ids(&view).contains(&2),
+            "reason=night_only_without_cloaked_is_visible"
         );
     }
 }

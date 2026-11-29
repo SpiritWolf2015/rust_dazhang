@@ -14,5 +14,5 @@ pub mod inject;
 pub use freeze::{FrozenError, freeze_f64};
 pub use inject::{
     InjectError, Injection, combine_content_hash, create_match, definition_id, freeze_definitions,
-    inject_map, inject_map_with_definitions,
+    inject_map, inject_map_with_definitions, load_export_definitions,
 };

@@ -60,9 +60,13 @@
 //! `melee_mechanisms`（三类经验机制结算 / 经验阈值分档 / 克制矩阵查表
 //! 产出 / 买活 / 回购 / leash 归巢计数，全落 `BTreeMap` 稳定序），
 //! 四处同步进 FNV-1a 状态哈希 / 本快照顶层字段 / `first_difference()` /
-//! `restore_snapshot`；`BuybackHero` 为唯一新增玩法命令变体。机制常量
-//! 属编译期合成占位层、MUST NOT 编入 `compute_defs_hash()`，不改
-//! `content_hash()`。同步 `SNAPSHOT_VERSION` 与 `SIM_VERSION` 到 10，
+//! `restore_snapshot`；`BuybackHero` 为唯一新增玩法命令变体。p18 当时机制
+//! 常量属编译期合成占位层、不编入 `compute_defs_hash()`；后续「真值注入」
+//! 改动把它们变成 `FrozenDefinitions.melee_mechanisms` 可注入定义层内容
+//! （注入优先、`SYNTHETIC_*` 仅作 fallback），经 `compute_defs_hash` 进
+//! `defs_hash` / `content_hash` 快照头部，但**不新增权威运行态字段**、
+//! 不改快照结构、不 bump `SNAPSHOT_VERSION`。同步 `SNAPSHOT_VERSION` 与
+//! `SIM_VERSION` 到 10（p18 历史记录，沿用不改），
 //! 旧 v9 及更早快照 / 回放按 `UnsupportedVersion` /
 //! `SimVersionMismatch` 明确拒绝、不提供跨版本迁移（ADR 0002 §7 / D3）。
 //!

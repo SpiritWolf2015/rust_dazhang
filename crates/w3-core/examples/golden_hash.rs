@@ -142,6 +142,28 @@
 //! 执行**，不得据本记录扩大为跨平台确定性结论或声称本 change 有新验证
 //! 结论；不声称 Debian 12 侧 v4–v11 逐字节比对已完成，也不声称全平台 /
 //! 全 CPU 确定性已达成。
+//!
+//! 2026-11-29 连续执行阶段 1–3 基线重取（仍 v11，未 bump）：阶段 1 把
+//! `FrozenDefinitions.melee_mechanisms` 经 `compute_defs_hash()` 纳入
+//! `defs_hash` / `content_hash`；阶段 2+3 再新增三段冻结定义、`content_hash`
+//! 纳入单位角色 / 中立建筑段，并把 `NeutralBuildingState` 九字段经
+//! `WorldGameplayState::hash` 进入 `compute_state_hash()`。定义层与权威运行态
+//! 的哈希参与字段集合变化，故基线必变；`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 仍 11（本轮复用既有命令面、未触发协议版本 bump），
+//! 版本号字面量本身不进哈希（ADR 0002 §6）。上文 P13 的旧 v11 值
+//! `final_hash=0xbeb63c62b651caff`、整份文本 sha256
+//! `9235c724ccad7937a61a4fe3c4efe55c8694b29f147816af4f76111677e455e5` 已失效、
+//! 不沿用、不声称逐字节不变。输出格式未变，`GOLDEN_SCHEMA` 仍
+//! `golden-hash/1`；记录值仅作人工比对留档，不作自动断言。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取（连跑两次
+//! 一致）：
+//! - 41 行 / 1371 字节，`final_hash=0x93ee017f91eea9e9`；
+//! - 整份输出文本 sha256
+//!   `55290f2200b13b1471f22fd5f049eea93f9646f496443d619ed060cfa37b3e3d`。
+//! **Debian 12 x86_64 侧 v4–v11、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

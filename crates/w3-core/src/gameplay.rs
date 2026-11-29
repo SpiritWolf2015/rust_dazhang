@@ -23,8 +23,13 @@ use crate::entity::EntityId;
 use crate::faction_mechanics::{
     FactionMechanicsConstants, RegenCondition, SYNTHETIC_FACTION_MECHANICS, hash_regen_conditions,
 };
+use crate::faction_neutral::{
+    FactionUnitRole, NeutralBuildingInstance, NeutralBuildingKind, NeutralBuildingState,
+    hash_faction_unit_roles, hash_neutral_building_categories, hash_neutral_building_instances,
+};
 use crate::frame::Frame;
 use crate::item_shop::ItemShopDefinitions;
+use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
 
 /// 冻结定义内容哈希的版本域分隔；编码变化时递增。
@@ -412,6 +417,27 @@ pub struct FrozenDefinitions {
     faction_mechanics: FactionMechanicsConstants,
     regen_conditions: BTreeMap<DefId, RegenCondition>,
     ability_system: AbilitySystemDefinitions,
+    /// 可注入的 Melee 机制冻结常量（R5.3 / R6.1 / R6.3 / R6.5 / R7.4）。
+    ///
+    /// 定义层内容，注入优先、未注入回落 `SYNTHETIC_*` 默认；经
+    /// `compute_defs_hash` 进 `defs_hash` / `content_hash` 快照头部（ADR 0004），
+    /// 联机两端不一致按既有内容身份校验显式拒绝。与每帧权威运行态
+    /// `MeleeMechanismsState` 严格区分，MUST NOT 混进状态哈希。
+    melee_mechanisms: MeleeMechanismsConstants,
+    /// 四族单位 / 建筑角色登记（R2 / R4.6 / R1.2）。app 层从本机导出
+    /// SLK 列注入；定义层内容，经 `compute_defs_hash` 进 `defs_hash` /
+    /// `content_hash` 快照头（ADR 0004），联机两端不一致显式拒绝。
+    faction_unit_roles: BTreeMap<DefId, FactionUnitRole>,
+    /// 8 类中立建筑类别登记（R9）。app 层从本机导出的可选角色表注入；
+    /// 定义层内容，经 `compute_defs_hash` 进 `defs_hash` / `content_hash`
+    /// 快照头（ADR 0004）。判定只查本类别表、MUST NOT 用建筑名 / rawcode
+    /// 白名单（R1.2 / R9.1）。
+    neutral_building_categories: BTreeMap<DefId, NeutralBuildingKind>,
+    /// 中立建筑实例定义段（按实例索引登记，R9）。app 层从本机导出的
+    /// 可选角色表注入；定义层内容，经 `compute_defs_hash` 进 `defs_hash` /
+    /// `content_hash` 快照头（ADR 0004）。创建对局时投影成
+    /// `NeutralBuildingState.registered` 权威运行态初值（无主、不可移动）。
+    neutral_building_instances: BTreeMap<u32, NeutralBuildingInstance>,
     hash: u64,
 }
 
@@ -581,6 +607,16 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     // P11：技能清单 / 行为目录 / buff 分类 / 冻结常量进入定义哈希。
     // 改任一段都会改变 content_hash() 与快照头部；这不携带运行态。
     defs.ability_system.hash(&mut hasher);
+    // 可注入 Melee 机制常量段：注入值变化即改变 content_hash() / defs_hash，
+    // 联机两端定义不一致由既有内容身份校验显式拒绝（ADR 0004）。
+    defs.melee_mechanisms.hash(&mut hasher);
+    // 四族角色 / 8 类中立建筑类别登记：注入变化即改变 defs_hash /
+    // content_hash，联机两端定义不一致由既有内容身份校验显式拒绝（ADR 0004）。
+    // 只追加编码段、不递增 CONTENT_HASH_SCHEMA（沿用既有追加口径），
+    // 不改动 SNAPSHOT_VERSION / SIM_VERSION / PROTOCOL_VERSION。
+    hash_faction_unit_roles(&mut hasher, &defs.faction_unit_roles);
+    hash_neutral_building_categories(&mut hasher, &defs.neutral_building_categories);
+    hash_neutral_building_instances(&mut hasher, &defs.neutral_building_instances);
     hasher.finish()
 }
 
@@ -616,6 +652,13 @@ impl FrozenDefinitions {
             regen_conditions: BTreeMap::new(),
             // P11：默认注入编译期合成原创技能定义，既有四参数签名不变。
             ability_system: AbilitySystemDefinitions::default(),
+            // 机制常量未显式注入时回落 SYNTHETIC_* 合成占位默认（非真值）。
+            melee_mechanisms: MeleeMechanismsConstants::default(),
+            // 四族角色 / 中立建筑类别默认空表，由可选 builder 注入；
+            // client `synthetic_definitions()` 现有四参数调用点零改动编译。
+            faction_unit_roles: BTreeMap::new(),
+            neutral_building_categories: BTreeMap::new(),
+            neutral_building_instances: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -738,6 +781,117 @@ impl FrozenDefinitions {
         self.ability_system = definitions;
         self.hash = compute_defs_hash(&self);
         self
+    }
+
+    /// 纯新增构造路径：注入可注入的 Melee 机制冻结常量并重算内容哈希。
+    ///
+    /// 既有四参数 [`FrozenDefinitions::new`] 签名不变；未显式注入的装配层
+    /// 使用 `SYNTHETIC_*` 合成占位默认（`MeleeMechanismsConstants::default()`）。
+    /// 注入值经 `compute_defs_hash` 进 `content_hash()` / `defs_hash` 快照头部。
+    pub fn with_melee_mechanisms(mut self, constants: MeleeMechanismsConstants) -> Self {
+        self.melee_mechanisms = constants;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 纯新增构造路径：注入「`DefId` → 四族单位 / 建筑角色」登记，重算内容哈希。
+    ///
+    /// 既有四参数 [`FrozenDefinitions::new`] 签名不变；未显式注入的装配层
+    /// 使用空表（无本机角色表时的 fallback，注释明写非真值、不改变既有行为）。
+    /// 改任一角色即改变 `content_hash()` 并进入快照头部（ADR 0004）。
+    pub fn with_faction_unit_roles(mut self, roles: BTreeMap<DefId, FactionUnitRole>) -> Self {
+        self.faction_unit_roles = roles;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 纯新增构造路径：注入「`DefId` → 8 类中立建筑类别」登记，重算内容哈希。
+    pub fn with_neutral_buildings(
+        mut self,
+        categories: BTreeMap<DefId, NeutralBuildingKind>,
+    ) -> Self {
+        self.neutral_building_categories = categories;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 纯新增构造路径：注入「实例索引 → 中立建筑实例定义」段，重算内容哈希。
+    ///
+    /// 创建对局时由 `RtsMatch::create_with_definitions` 投影成
+    /// `NeutralBuildingState.registered` 权威运行态初值（联机两端一致、
+    /// 进 `defs_hash` / `content_hash`，ADR 0004）。缺表为空集 fallback、
+    /// 不改变既有行为。
+    pub fn with_neutral_building_instances(
+        mut self,
+        instances: BTreeMap<u32, NeutralBuildingInstance>,
+    ) -> Self {
+        self.neutral_building_instances = instances;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 中立建筑实例定义段（只读，稳定实例索引顺序，R9）。
+    pub fn neutral_building_instances(&self) -> &BTreeMap<u32, NeutralBuildingInstance> {
+        &self.neutral_building_instances
+    }
+
+    /// 四族单位 / 建筑角色登记（只读，稳定 `DefId` 顺序，R2 / R4.6）。
+    pub fn faction_unit_roles(&self) -> &BTreeMap<DefId, FactionUnitRole> {
+        &self.faction_unit_roles
+    }
+
+    /// 8 类中立建筑类别登记（只读，稳定 `DefId` 顺序，R9）。
+    pub fn neutral_building_categories(&self) -> &BTreeMap<DefId, NeutralBuildingKind> {
+        &self.neutral_building_categories
+    }
+
+    /// 按 `DefId` 查四族角色；未登记返回 `None`（不臆造族别）。
+    pub fn faction_role(&self, def_id: DefId) -> Option<FactionUnitRole> {
+        self.faction_unit_roles.get(&def_id).copied()
+    }
+
+    /// R4.6 定义层驱动：该建筑是否 MUST 落在腐地格。
+    pub fn requires_blight(&self, def_id: DefId) -> bool {
+        self.faction_unit_roles
+            .get(&def_id)
+            .is_some_and(|role| role.requires_blight)
+    }
+
+    /// R1.2 定义层驱动：该 `DefId` 是否为可拔根移动的古树。
+    pub fn is_uprootable(&self, def_id: DefId) -> bool {
+        self.faction_unit_roles
+            .get(&def_id)
+            .is_some_and(|role| role.uprootable)
+    }
+
+    /// R9.1 定义层驱动：该 `DefId` 的中立建筑类别；`None` 表示非中立建筑。
+    /// 判定只查类别表、MUST NOT 用建筑名 / rawcode 白名单。
+    pub fn neutral_building_kind(&self, def_id: DefId) -> Option<NeutralBuildingKind> {
+        self.neutral_building_categories.get(&def_id).copied()
+    }
+
+    /// R4.6 建造约束判定（真参与结算）：`requires_blight` 为真时目标格
+    /// MUST 已在腐地集合内，否则拒绝放置；其余建筑不受腐地约束。
+    ///
+    /// 判据只查定义层角色登记 + 传入的腐地权威格集合，MUST NOT 用族名 /
+    /// 建筑名 / `DefId` 数值白名单（R1.2 / R1.4 / R4.6）。
+    pub fn can_place_building(
+        &self,
+        def_id: DefId,
+        blight_cells: &BTreeSet<(i32, i32)>,
+        cell_x: i32,
+        cell_y: i32,
+    ) -> bool {
+        if self.requires_blight(def_id) {
+            blight_cells.contains(&(cell_x, cell_y))
+        } else {
+            true
+        }
+    }
+
+    /// 可注入 Melee 机制冻结常量（只读，注入优先 / 合成默认 fallback）。
+    pub fn melee_mechanisms(&self) -> &MeleeMechanismsConstants {
+        &self.melee_mechanisms
     }
 
     /// 技能系统冻结定义（只读，P11 / D1 / D3）。
@@ -2219,6 +2373,11 @@ pub struct WorldGameplayState {
     pub abilities: AbilitySystemState,
     /// P13 顺延项全量技能系统权威运行态（只读表现层消费 owned 投影）。
     pub ability_roster: AbilityRosterRuntimeState,
+    /// 四族建造约束 + 8 类中立建筑交互的权威运行态（R2 / R4.6 / R9）。
+    /// 全落 `BTreeMap` 稳定序，经本容器 `hash` / `first_difference` 与
+    /// `Snapshot.gameplay` 克隆恢复四处同步进 FNV-1a 状态哈希与快照；
+    /// 挂在本容器内（非 `Snapshot` 新顶层字段）使三版本号零改动。
+    pub neutral_buildings: NeutralBuildingState,
     pub commands: GameplayCommandQueue,
 }
 
@@ -2293,6 +2452,10 @@ impl WorldGameplayState {
         // P13：顺延项全量技能系统权威运行态进入同一条 FNV-1a 链，
         // 字段顺序与 AbilityRosterRuntimeState::first_difference() 一致。
         self.ability_roster.hash(hasher);
+        // 四族建造约束 + 8 类中立建筑权威运行态进入同一条 FNV-1a 链，
+        // 字段顺序与 NeutralBuildingState::first_difference() 一致；
+        // 漏接任一字段 MUST 在反向验证中验红（CODEBUDDY.md §5）。
+        self.neutral_buildings.hash(hasher);
         self.commands.hash(hasher);
     }
 
@@ -2320,6 +2483,14 @@ impl WorldGameplayState {
         }
         // P13：新增权威运行态按同一稳定顺序返回首个差异字段。
         if let Some(field) = self.ability_roster.first_difference(&other.ability_roster) {
+            return Some(field);
+        }
+        // 四族建造约束 + 8 类中立建筑：新增权威运行态按同一稳定顺序
+        // 返回首个差异字段（ADR 0002 §6 / CODEBUDDY.md §5）。
+        if let Some(field) = self
+            .neutral_buildings
+            .first_difference(&other.neutral_buildings)
+        {
             return Some(field);
         }
         if self.commands != other.commands {

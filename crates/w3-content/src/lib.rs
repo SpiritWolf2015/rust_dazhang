@@ -33,7 +33,7 @@ pub mod textures;
 
 pub use definitions::{
     AbilityDef, CONTENT_HASH_SCHEMA, DefinitionError, DefinitionKind, DefinitionTables,
-    FrozenDefinitions, ItemDef, UnitDef, UpgradeDef, from_slk_tables,
+    FrozenDefinitions, ItemDef, MechanismValues, UnitDef, UnitRoleRow, UpgradeDef, from_slk_tables,
 };
 pub use gltf::{
     GeosetFilter, GltfError, ModelMesh, SubMesh, load_gltf, load_gltf_seasonal, parse_gltf,

@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::creep::MECHANISM_HERO_LEVEL_XP_TIERS;
 use crate::entity::EntityId;
 use crate::fixed::SCALE;
 use crate::state_hash::StateHasher;
@@ -72,30 +73,13 @@ pub const SYNTHETIC_HERO_XP_THRESHOLDS: [i64; 4] = [0, 8, 24, 48];
 /// 表内档直接查表；超出表长按末两档的递推步长整数线性外延，越界与负增长
 /// 均由饱和运算兜底，全整数、无浮点、无分支不确定性。
 pub fn synthetic_xp_threshold(level: u32) -> i64 {
-    let n = SYNTHETIC_HERO_XP_THRESHOLDS.len();
-    let index = level.saturating_sub(1) as usize;
-    if index < n {
-        return SYNTHETIC_HERO_XP_THRESHOLDS[index];
-    }
-    let last = SYNTHETIC_HERO_XP_THRESHOLDS[n - 1];
-    let step = last
-        .saturating_sub(SYNTHETIC_HERO_XP_THRESHOLDS[n - 2])
-        .max(1);
-    last.saturating_add(step.saturating_mul((index - n + 1) as i64))
+    threshold_from(&SYNTHETIC_HERO_XP_THRESHOLDS, level)
 }
 
 /// 按累计经验查分档表确定档位（表驱动；升级按冻结 `[待核]` 分档常量确定
 /// 发生）。档位封顶到表长，纯整数、无浮点，越界经验不会病态循环。
 pub fn synthetic_level_tier(xp: i64) -> u32 {
-    let mut tier = 1u32;
-    for level in 2..=SYNTHETIC_HERO_XP_THRESHOLDS.len() as u32 {
-        if xp >= synthetic_xp_threshold(level) {
-            tier = level;
-        } else {
-            break;
-        }
-    }
-    tier
+    level_tier_from(&SYNTHETIC_HERO_XP_THRESHOLDS, xp)
 }
 
 /// 酒馆买活的冻结常量集合（全为合成原创编译期整数常量 `[待核]`）。
@@ -153,7 +137,179 @@ pub struct BuybackCost {
 /// 绝不引入浮点（R6.3 / R9.3 / ADR 0002 §1）。与祭坛
 /// [`crate::gameplay::ReviveConstants::cost`] 参数完全分离。
 pub fn buyback_cost(level: u32) -> BuybackCost {
-    let c = SYNTHETIC_BUYBACK_CONSTANTS;
+    buyback_cost_from(&SYNTHETIC_BUYBACK_CONSTANTS, level)
+}
+
+/// 酒馆买活入场生命百分比（半血 `[待核]`；祭坛复活 MUST NOT 受此影响）。
+pub const SYNTHETIC_BUYBACK_HP_PERCENT: i64 = 50;
+/// 酒馆买活入场法力百分比（无蓝 `[待核]`；祭坛复活 MUST NOT 受此影响）。
+pub const SYNTHETIC_BUYBACK_MANA_PERCENT: i64 = 0;
+
+/// 固定回购比例百分比（编译期合成整数 `[待核]`；显著低于购入价）。
+pub const SYNTHETIC_REPURCHASE_RATIO_PERCENT: i64 = 40;
+/// 回购交互距离（Q47.16 raw，编译期合成整数 `[待核]`）。
+pub const SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW: i64 = 8 * SCALE;
+
+// ---------------------------------------------------------------------------
+// 可注入机制冻结常量层：注入优先、未注入回落 SYNTHETIC_*
+// ---------------------------------------------------------------------------
+
+/// 可由 `FrozenDefinitions` 注入的 Melee 机制冻结常量集合。
+///
+/// 与 [`MeleeMechanismsState`]（每帧权威运行态）严格区分：本结构是**定义层
+/// 内容**，对局创建时冻结、经 `compute_defs_hash` 进 `defs_hash` /
+/// `content_hash` 快照头部（ADR 0004），联机两端不一致按既有机制显式拒绝。
+///
+/// 取值来源优先以本机导出注入为准；未注入时 [`Default`] 取上面各
+/// `SYNTHETIC_*` 编译期合成占位常量（经验 / 买活 / 回购 / 分档因子）。这些
+/// SYNTHETIC 值**非真值、非原版事实**（`[待核]`），只作无本机数据时的默认
+/// fallback，MUST NOT 冒充真值或在有注入时覆盖真值（§14 / ADR 0001 / 0004）。
+///
+/// 唯一例外是克制倍率矩阵：未注入时取**中性 100%**，而不是
+/// `SYNTHETIC_DAMAGE_MATRIX`。理由：`SYNTHETIC_DAMAGE_MATRIX` 只是二维查表
+/// 结构占位（`[待核]`），若把它乘进真实伤害，等于用占位数值冒充真值改变
+/// 既有攻击结算；p18 的 `damage_outcomes` 结构登记仍由
+/// `synthetic_damage_ratio()` 表达。只有注入真值后，倍率才乘入实际伤害。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MeleeMechanismsConstants {
+    /// 「攻击类型 × 护甲类型」克制倍率表（百分比整数）。
+    pub damage_matrix: [[i64; ARMOR_TYPE_COUNT]; ATTACK_TYPE_COUNT],
+    /// 英雄经验阈值分档（累计经验门槛，递增）。
+    pub hero_xp_thresholds: Vec<i64>,
+    /// 按英雄等级分档递减的经验因子（百分比整数）。
+    pub xp_tier_factors: Vec<i64>,
+    /// 酒馆买活费用 / 时间公式族常量。
+    pub buyback: BuybackConstants,
+    /// 买活入场生命百分比。
+    pub buyback_hp_percent: i64,
+    /// 买活入场法力百分比。
+    pub buyback_mana_percent: i64,
+    /// 回购比例百分比。
+    pub repurchase_ratio_percent: i64,
+    /// 回购交互距离（Q47.16 raw）。
+    pub repurchase_interact_radius_raw: i64,
+}
+
+impl Default for MeleeMechanismsConstants {
+    /// 未注入定义时的默认 fallback：经验 / 买活 / 回购 / 分档因子取
+    /// `SYNTHETIC_*` 编译期合成占位常量 `[待核]`；克制倍率取中性 100%，
+    /// 让 `[待核]` 占位倍率不冒充真值改变真实伤害结算。
+    fn default() -> Self {
+        Self {
+            damage_matrix: [[100; ARMOR_TYPE_COUNT]; ATTACK_TYPE_COUNT],
+            hero_xp_thresholds: SYNTHETIC_HERO_XP_THRESHOLDS.to_vec(),
+            xp_tier_factors: MECHANISM_HERO_LEVEL_XP_TIERS.to_vec(),
+            buyback: SYNTHETIC_BUYBACK_CONSTANTS,
+            buyback_hp_percent: SYNTHETIC_BUYBACK_HP_PERCENT,
+            buyback_mana_percent: SYNTHETIC_BUYBACK_MANA_PERCENT,
+            repurchase_ratio_percent: SYNTHETIC_REPURCHASE_RATIO_PERCENT,
+            repurchase_interact_radius_raw: SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW,
+        }
+    }
+}
+
+/// 按二维坐标查克制倍率（纯整数、越界钳到末行 / 末列）。
+impl MeleeMechanismsConstants {
+    pub fn damage_ratio(&self, attack_code: usize, armor_code: usize) -> i64 {
+        let row = attack_code.min(ATTACK_TYPE_COUNT - 1);
+        let col = armor_code.min(ARMOR_TYPE_COUNT - 1);
+        self.damage_matrix[row][col]
+    }
+
+    /// 按等级推该档累计经验阈值（表内直接查，超出按末两档递推步长整数外延）。
+    pub fn xp_threshold(&self, level: u32) -> i64 {
+        if self.hero_xp_thresholds.len() >= 2 {
+            threshold_from(&self.hero_xp_thresholds, level)
+        } else {
+            threshold_from(&SYNTHETIC_HERO_XP_THRESHOLDS, level)
+        }
+    }
+
+    /// 按累计经验查分档表确定档位（表驱动、纯整数、档位封顶到表长）。
+    pub fn level_tier(&self, xp: i64) -> u32 {
+        if self.hero_xp_thresholds.len() >= 2 {
+            level_tier_from(&self.hero_xp_thresholds, xp)
+        } else {
+            level_tier_from(&SYNTHETIC_HERO_XP_THRESHOLDS, xp)
+        }
+    }
+
+    /// 按英雄等级查分档递减经验因子（越界钳到末档）。
+    pub fn hero_level_xp_factor(&self, level: u32) -> i64 {
+        let table: &[i64] = if self.xp_tier_factors.is_empty() {
+            &MECHANISM_HERO_LEVEL_XP_TIERS
+        } else {
+            &self.xp_tier_factors
+        };
+        let last = (table.len() - 1) as u32;
+        let index = level.saturating_sub(1).min(last) as usize;
+        table[index]
+    }
+
+    /// 一次买活按英雄等级确定性结算出的费用与时间（全整数）。
+    pub fn buyback_cost(&self, level: u32) -> BuybackCost {
+        buyback_cost_from(&self.buyback, level)
+    }
+
+    /// 显式小端编码进 `compute_defs_hash`；任一常量变化都改变内容哈希。
+    pub fn hash(&self, hasher: &mut StateHasher) {
+        for row in &self.damage_matrix {
+            for &value in row {
+                hasher.write_i64(value);
+            }
+        }
+        hasher.write_u64(self.hero_xp_thresholds.len() as u64);
+        for &value in &self.hero_xp_thresholds {
+            hasher.write_i64(value);
+        }
+        hasher.write_u64(self.xp_tier_factors.len() as u64);
+        for &value in &self.xp_tier_factors {
+            hasher.write_i64(value);
+        }
+        let c = self.buyback;
+        hasher.write_i64(c.gold_base);
+        hasher.write_i64(c.gold_per_level);
+        hasher.write_i64(c.gold_cap);
+        hasher.write_i64(c.lumber_base);
+        hasher.write_i64(c.lumber_per_level);
+        hasher.write_i64(c.lumber_cap);
+        hasher.write_u32(c.frames_base);
+        hasher.write_u32(c.frames_per_level);
+        hasher.write_u32(c.frames_cap);
+        hasher.write_i64(self.buyback_hp_percent);
+        hasher.write_i64(self.buyback_mana_percent);
+        hasher.write_i64(self.repurchase_ratio_percent);
+        hasher.write_i64(self.repurchase_interact_radius_raw);
+    }
+}
+
+/// 按阈值表推等级档位累计经验门槛（纯整数递推外延）。
+fn threshold_from(table: &[i64], level: u32) -> i64 {
+    let n = table.len();
+    let index = level.saturating_sub(1) as usize;
+    if index < n {
+        return table[index];
+    }
+    let last = table[n - 1];
+    let step = last.saturating_sub(table[n - 2]).max(1);
+    last.saturating_add(step.saturating_mul((index - n + 1) as i64))
+}
+
+/// 按累计经验查阈值表确定档位（表驱动、纯整数）。
+fn level_tier_from(table: &[i64], xp: i64) -> u32 {
+    let mut tier = 1u32;
+    for level in 2..=table.len() as u32 {
+        if xp >= threshold_from(table, level) {
+            tier = level;
+        } else {
+            break;
+        }
+    }
+    tier
+}
+
+/// 「基数 + 等级系数 → 绝对上限」表驱动计算买活费用 / 时间。
+fn buyback_cost_from(c: &BuybackConstants, level: u32) -> BuybackCost {
     let step = i128::from(level.saturating_sub(1));
     let clamp_resource = |base: i64, per: i64, cap: i64| -> i64 {
         let raw = i128::from(base) + i128::from(per) * step;
@@ -166,16 +322,6 @@ pub fn buyback_cost(level: u32) -> BuybackCost {
         frames: frames_raw.min(i128::from(c.frames_cap)).max(1) as u32,
     }
 }
-
-/// 酒馆买活入场生命百分比（半血 `[待核]`；祭坛复活 MUST NOT 受此影响）。
-pub const SYNTHETIC_BUYBACK_HP_PERCENT: i64 = 50;
-/// 酒馆买活入场法力百分比（无蓝 `[待核]`；祭坛复活 MUST NOT 受此影响）。
-pub const SYNTHETIC_BUYBACK_MANA_PERCENT: i64 = 0;
-
-/// 固定回购比例百分比（编译期合成整数 `[待核]`；显著低于购入价）。
-pub const SYNTHETIC_REPURCHASE_RATIO_PERCENT: i64 = 40;
-/// 回购交互距离（Q47.16 raw，编译期合成整数 `[待核]`）。
-pub const SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW: i64 = 8 * SCALE;
 
 // ---------------------------------------------------------------------------
 // 权威运行态层：p18 机制全量的顶层权威状态容器

@@ -371,12 +371,31 @@ impl ItemShopDefinitions {
     /// 按稳定货架 id 顺序查找关联货架，全整数、确定性；未登记返回 `None`
     /// 表示不可售卖。改任一冻结常量 / 货架 / 回购价即改变结算结果。
     pub fn effective_sell_price(&self, def_id: DefId) -> Option<i64> {
+        self.effective_sell_price_with_ratio(def_id, self.constants.sell_ratio_percent)
+    }
+
+    /// 用外部注入的回购比例推导精确回购价（R7.4）。
+    ///
+    /// 与 [`Self::effective_sell_price`] 同口径，但比例来自调用方注入的
+    /// `MeleeMechanismsConstants.repurchase_ratio_percent`，让注入值**真正
+    /// 决定成交价**；`i128` 中间量、整数除法向零截断、无浮点（ADR 0002 §1）。
+    /// 未注入时该比例取 `SYNTHETIC_REPURCHASE_RATIO_PERCENT`（与
+    /// `ItemShopConstants.sell_ratio_percent` 默认同值），行为与既有路径一致。
+    pub fn effective_sell_price_with_ratio(
+        &self,
+        def_id: DefId,
+        ratio_percent: i64,
+    ) -> Option<i64> {
         let registered = self.item_sell_prices.get(&def_id).copied()?;
         let ratio_cap = self
             .shelves
             .iter()
             .find(|(_, shelf)| shelf.item_def == def_id)
-            .and_then(|(&shelf_id, _)| self.shelf_sell_price(shelf_id))
+            .map(|(_, shelf)| {
+                let ratio = i128::from(ratio_percent.max(0));
+                let scaled = i128::from(shelf.price.max(0)) * ratio / 100;
+                scaled.min(i128::from(i64::MAX)) as i64
+            })
             .unwrap_or(i64::MAX);
         Some(registered.min(ratio_cap.max(0)))
     }

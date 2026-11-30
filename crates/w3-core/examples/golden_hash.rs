@@ -757,6 +757,19 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十四 / 块二十五
 //! / 块二十六逐字节同值——这是「默认路径逐字节不变」的实跑证据，不冒充「哈希
 //! 布局未变」或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十八基线重取（被动 proc 订阅 / Buff 分类登记集合结算，2026-11-30）：
+//! 本块在 `CombatConstants` 新增四个默认 0 中性可注入字段，经
+//! `CombatConstants::hash` 编入 `compute_defs_hash()` → `defs_hash` →
+//! `compute_state_hash()` 的 `self.defs.content_hash()`，定义层哈希参与取值
+//! 变化、基线必变、不沿用块二十七值；三版本号仍 13、未 bump。默认全 0 时
+//! `advance_faction_mechanics` 两段新结算门控不进，既有行为逐字节不变。
+//! 按新实现连跑两次实跑重取（非沿用旧记录）：
+//! `final_hash=0x3151f07898351abd`、整份输出文本 sha256
+//! 为 `0633060a72b86995c438edd182c007c17e4510b5907476425053533fb794a5f4`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块二十七段旧值
+//! `0x28bfccfcf864674b` 作历史沿革保留、不称失效、不冒充可免跑；
+//! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

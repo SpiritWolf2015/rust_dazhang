@@ -661,6 +661,22 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_transform_regen_hp_per_state_code,
             neutral.transform_regen_hp_per_state_code,
         ),
+        passive_proc_damage_per_tick: i64_or(
+            p.combat_passive_proc_damage_per_tick,
+            neutral.passive_proc_damage_per_tick,
+        ),
+        passive_proc_random_regen_hp_per_tick: i64_or(
+            p.combat_passive_proc_random_regen_hp_per_tick,
+            neutral.passive_proc_random_regen_hp_per_tick,
+        ),
+        buff_category_damage_per_tick: i64_or(
+            p.combat_buff_category_damage_per_tick,
+            neutral.buff_category_damage_per_tick,
+        ),
+        buff_category_regen_hp_per_tick: i64_or(
+            p.combat_buff_category_regen_hp_per_tick,
+            neutral.buff_category_regen_hp_per_tick,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

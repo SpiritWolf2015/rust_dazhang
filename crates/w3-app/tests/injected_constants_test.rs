@@ -240,7 +240,11 @@ const COMBAT_JSON: &str = r#"{
     "combat_point_target_damage_per_tick": 11,
     "combat_point_target_radius_raw": 13,
     "combat_transform_damage_per_state_code": 17,
-    "combat_transform_regen_hp_per_state_code": 19
+    "combat_transform_regen_hp_per_state_code": 19,
+    "combat_passive_proc_damage_per_tick": 21,
+    "combat_passive_proc_random_regen_hp_per_tick": 23,
+    "combat_buff_category_damage_per_tick": 27,
+    "combat_buff_category_regen_hp_per_tick": 29
   }]
 }"#;
 
@@ -338,6 +342,11 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     // 块二十四：R6 变身状态按 state_code 分档补丁（合成原创整数）。
     assert_eq!(combat.transform_damage_per_state_code, 17);
     assert_eq!(combat.transform_regen_hp_per_state_code, 19);
+    // 块二十八：R6 被动 proc / Buff 分类结算补丁（合成原创整数）。
+    assert_eq!(combat.passive_proc_damage_per_tick, 21);
+    assert_eq!(combat.passive_proc_random_regen_hp_per_tick, 23);
+    assert_eq!(combat.buff_category_damage_per_tick, 27);
+    assert_eq!(combat.buff_category_regen_hp_per_tick, 29);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

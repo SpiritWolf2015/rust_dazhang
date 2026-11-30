@@ -725,6 +725,11 @@ pub struct ConstantsPatch {
     /// 块二十四 R6 变身状态按 `state_code` 分档结算（默认 None 中性、不启用）。
     pub combat_transform_damage_per_state_code: Option<i64>,
     pub combat_transform_regen_hp_per_state_code: Option<i64>,
+    /// 块二十八 R6 被动 proc / Buff 分类登记集合结算（默认 None 中性、不启用）。
+    pub combat_passive_proc_damage_per_tick: Option<i64>,
+    pub combat_passive_proc_random_regen_hp_per_tick: Option<i64>,
+    pub combat_buff_category_damage_per_tick: Option<i64>,
+    pub combat_buff_category_regen_hp_per_tick: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1733,7 +1738,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 136] = [
+    let fields: [Option<i64>; 140] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1870,6 +1875,10 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_point_target_radius_raw,
         p.combat_transform_damage_per_state_code,
         p.combat_transform_regen_hp_per_state_code,
+        p.combat_passive_proc_damage_per_tick,
+        p.combat_passive_proc_random_regen_hp_per_tick,
+        p.combat_buff_category_damage_per_tick,
+        p.combat_buff_category_regen_hp_per_tick,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

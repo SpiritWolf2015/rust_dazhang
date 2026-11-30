@@ -418,6 +418,20 @@ pub struct CombatConstants {
     /// 块二十四 R6：变身状态 `transformations` 每帧形态恢复的比例系数
     /// （恢复 = `state_code × 本字段`，默认 0 中性、不启用）。
     pub transform_regen_hp_per_state_code: i64,
+    /// 块二十八 R6：确定性被动 proc 订阅 `passive_procs` 每帧对订阅
+    /// 单位的伤害量（默认 0 中性、不启用）；按 `random` 布尔分档属
+    /// 结构近似 `[取舍]`、非原版被动 proc 触发语义。数值 `[待核]`、
+    /// 运行时读本机合法导出数据、不入库（ADR 0001 / 0004）。
+    pub passive_proc_damage_per_tick: i64,
+    /// 块二十八 R6：随机被动 proc 订阅（`random == true`）每帧对订阅
+    /// 单位的恢复量（默认 0 中性、不启用）。
+    pub passive_proc_random_regen_hp_per_tick: i64,
+    /// 块二十八 R6：Buff 分类登记 `buff_categories` 按有效分类数缩放
+    /// 的每帧伤害量（伤害 = `有效分类数 × 本字段`，默认 0 中性）。
+    pub buff_category_damage_per_tick: i64,
+    /// 块二十八 R6：Buff 分类登记按有效分类数缩放的每帧恢复量
+    /// （恢复 = `有效分类数 × 本字段`，默认 0 中性）。
+    pub buff_category_regen_hp_per_tick: i64,
 }
 
 impl Default for CombatConstants {
@@ -487,6 +501,10 @@ impl Default for CombatConstants {
             point_target_radius_raw: 0,
             transform_damage_per_state_code: 0,
             transform_regen_hp_per_state_code: 0,
+            passive_proc_damage_per_tick: 0,
+            passive_proc_random_regen_hp_per_tick: 0,
+            buff_category_damage_per_tick: 0,
+            buff_category_regen_hp_per_tick: 0,
         }
     }
 }
@@ -704,6 +722,10 @@ impl CombatConstants {
         hasher.write_i64(self.point_target_radius_raw);
         hasher.write_i64(self.transform_damage_per_state_code);
         hasher.write_i64(self.transform_regen_hp_per_state_code);
+        hasher.write_i64(self.passive_proc_damage_per_tick);
+        hasher.write_i64(self.passive_proc_random_regen_hp_per_tick);
+        hasher.write_i64(self.buff_category_damage_per_tick);
+        hasher.write_i64(self.buff_category_regen_hp_per_tick);
     }
 }
 

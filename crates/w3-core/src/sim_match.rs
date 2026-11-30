@@ -3874,6 +3874,89 @@ impl RtsMatch {
                 }
             }
         }
+        // 块二十八 R6：被动 proc 订阅 `passive_procs` 此前只由施法登记进
+        // 权威状态 / 哈希 / 快照、逐帧仅做过期移除与随机流登记，从未对单位
+        // 产生持续效果。注入开启后按稳定 `(EntityId, DefId)` 序收集
+        // `(订阅单位, random)` 二元组并去重（同一单位多订阅只算一次；
+        // 确定性订阅与随机订阅各算一次），写既有 `UnitState.hp`：确定性
+        // 订阅伤害（封底 1）、随机订阅恢复（封顶 `max_hp`）。默认全 0
+        // 中性门控不进、既有行为逐字节不变；按 `random` 布尔分档属持续
+        // 效果的结构近似 `[取舍]`、非原版被动 proc 触发语义。伤害只落
+        // HP、MUST NOT 绕过既有 `notify_creep_death` 单一死亡登记，故不
+        // 触发击杀收益 / 掉落 / 经验结算；数值 `[待核]`、运行时读本机
+        // 合法导出数据、不入库（ADR 0001 / 0004）、不新增权威字段 / 帧阶段。
+        if combat.passive_proc_damage_per_tick > 0
+            || combat.passive_proc_random_regen_hp_per_tick > 0
+        {
+            let subscriptions: BTreeSet<(EntityId, bool)> = self
+                .gameplay
+                .abilities
+                .passive_procs
+                .iter()
+                .map(|(&(unit, _), state)| (unit, state.random))
+                .collect();
+            for (id, random) in subscriptions {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        if random && combat.passive_proc_random_regen_hp_per_tick > 0 {
+                            let cap = unit.max_hp;
+                            unit.hp = unit
+                                .hp
+                                .saturating_add(combat.passive_proc_random_regen_hp_per_tick)
+                                .min(cap);
+                        } else if !random && combat.passive_proc_damage_per_tick > 0 {
+                            unit.hp = unit
+                                .hp
+                                .saturating_sub(combat.passive_proc_damage_per_tick)
+                                .max(1);
+                        }
+                    }
+                }
+            }
+        }
+        // 块二十八 R6：Buff 分类登记 `buff_categories` 此前只由 BuffStat /
+        // Stun 结算登记进权威状态 / 哈希 / 快照、由 RemoveBuffCategory 移除，
+        // 从未对单位产生持续效果。注入开启后按稳定 `EntityId` 序，以
+        // 「有效分类数」（排除 `BuffCategory::None`）为缩放系数写既有
+        // `UnitState.hp`：伤害 = `有效分类数 × buff_category_damage_per_tick`
+        // （封底 1）、恢复 = `有效分类数 × buff_category_regen_hp_per_tick`
+        // （封顶 `max_hp`），两类效果各算一次；空集合 / 仅 `None` 分类不计入。
+        // 默认全 0 中性门控不进、既有行为逐字节不变；按分类数缩放属持续
+        // 效果的结构近似 `[取舍]`、非原版 Buff 语义。伤害只落 HP、MUST NOT
+        // 绕过既有 `notify_creep_death` 单一死亡登记；数值 `[待核]`、运行时
+        // 读本机合法导出数据、不入库（ADR 0001 / 0004）、不新增权威字段 /
+        // 帧阶段。
+        if combat.buff_category_damage_per_tick > 0 || combat.buff_category_regen_hp_per_tick > 0 {
+            let entries: Vec<(EntityId, i64)> = self
+                .gameplay
+                .abilities
+                .buff_categories
+                .iter()
+                .map(|(&id, categories)| {
+                    let count = categories
+                        .iter()
+                        .filter(|category| **category != BuffCategory::None)
+                        .count() as i64;
+                    (id, count)
+                })
+                .filter(|(_, count)| *count > 0)
+                .collect();
+            for (id, count) in entries {
+                let damage = count.saturating_mul(combat.buff_category_damage_per_tick.max(0));
+                let regen = count.saturating_mul(combat.buff_category_regen_hp_per_tick.max(0));
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        if damage > 0 {
+                            unit.hp = unit.hp.saturating_sub(damage).max(1);
+                        }
+                        if regen > 0 {
+                            let cap = unit.max_hp;
+                            unit.hp = unit.hp.saturating_add(regen).min(cap);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// 腐地扩张源登记（R4.6）：登记初始腐地格与扩张进度基准。

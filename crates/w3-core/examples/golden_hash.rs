@@ -725,6 +725,22 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十四
 //! 逐字节同值——这是「默认路径逐字节不变」的实跑证据，不冒充「哈希
 //! 布局未变」或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十六基线复核（只读观看会话：变速 / 多视角 / 观战席位，2026-11-30）：
+//! 本块承接用户 2026-11-30 范围拍板，只在 `w3-client` 表现层新增
+//! `viewing.rs`（纯整数 `PlaybackSpeed` / `ViewSeat` / `SpectatorRegistry`
+//! / `ViewingSession`、复用既有 `FrameAccumulator`），`w3-core` 命令面 /
+//! proto / 权威状态 / 快照 / 状态哈希参与字段 / 三版本号（仍 13）一字
+//! 未改；观看会话不持有 / 不写入 `RtsMatch`，MUST NOT 进状态哈希 / 快照
+//!（ADR 0002 §2、§5）。本 example 用 `RtsMatch::create_with_world` 固定
+//! 脚本、不经 client / app 层观看会话，`compute_defs_hash()` /
+//! `compute_state_hash()` 的哈希参与字段与编码一字未变，故按新实现连跑
+//! 两次实跑重取（非沿用旧记录）仍为 `final_hash=0x28bfccfcf864674b`、
+//! 整份输出文本 sha256
+//! 为 `6b6f7ee161db466553e062fdb786dd2cdcc4c7d4eb52687c7128dda4e53c2940`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十四 /
+//! 块二十五逐字节同值——这是「默认路径逐字节不变」的实跑证据，不冒充
+//! 「哈希布局未变」或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

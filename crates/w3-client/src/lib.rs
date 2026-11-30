@@ -55,6 +55,7 @@ pub mod net_driver;
 pub mod presentation;
 pub mod real_map;
 pub mod runtime_models;
+pub mod viewing;
 
 pub use accumulator::{
     FrameAccumulator, FrameAdvance, LOGIC_FPS, MAX_CATCHUP_STEPS, TICKS_PER_LOGIC_FRAME,
@@ -90,3 +91,4 @@ pub use melee::command_card::{
 };
 pub use net_driver::NetSessionDriver;
 pub use presentation::present;
+pub use viewing::{PlaybackSpeed, SpectatorRegistry, ViewSeat, ViewingSession};

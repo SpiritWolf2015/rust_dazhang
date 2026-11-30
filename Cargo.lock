@@ -2277,6 +2277,7 @@ dependencies = [
  "serde_json",
  "w3-content",
  "w3-core",
+ "w3-net",
 ]
 
 [[package]]

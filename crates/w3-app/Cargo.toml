@@ -8,6 +8,7 @@ description = "App-layer injection of frozen WC3 map data into the deterministic
 [dependencies]
 w3-core = { path = "../w3-core" }
 w3-content = { path = "../w3-content" }
+w3-net = { path = "../w3-net" }
 
 [dev-dependencies]
 serde_json = "1"

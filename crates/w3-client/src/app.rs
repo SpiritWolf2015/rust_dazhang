@@ -98,6 +98,8 @@ pub enum ClientError {
     Input(InputError),
     /// 网络提交 / 轮询失败（详情以英文结构化 `key=value` 日志输出）。
     Network,
+    /// 只读会话（待补发 / 追帧 / 降级观战席位）拒绝提交命令，避免破坏 lockstep。
+    ReadOnly,
 }
 
 impl std::fmt::Display for ClientError {
@@ -107,6 +109,7 @@ impl std::fmt::Display for ClientError {
             Self::Gameplay(error) => write!(f, "gameplay command rejected: {error}"),
             Self::Input(error) => write!(f, "input rejected: {error}"),
             Self::Network => f.write_str("network input failed"),
+            Self::ReadOnly => f.write_str("input rejected: read-only session"),
         }
     }
 }
@@ -463,9 +466,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// Q7 已知限制：变速 / 多视角 / 观战 / 断线重连已经用户 2026-11-30
     /// 拍板纳入 1.0（R12.3 后半句 / R12.5，见 `WC3-MELEE-RULES.md` §15
     /// 拍板决策行）；`viewing::ViewingSession` 已承接变速 / 多视角 / 观战
-    /// 三个只读表现层状态，断线重连客户端会话接线属后续块。当前迷雾实现
-    /// 只按「从当前实例首次观察到的整数帧号起算」累积已探索层；回放从帧
-    /// 0 重放可重建完整已探索层，中途加入降级契约 MUST NOT 臆造为「已核」
+    /// 三个只读表现层状态，块二十七 `rejoin::RejoinController` 已承接客户端
+    /// 断线重连会话接线与中途加入降级契约（只读门 / 追帧 / 降级观战席位）。
+    /// 当前迷雾实现只按「从当前实例首次观察到的整数帧号起算」累积已探索层；
+    /// 回放从帧 0 重放可重建完整已探索层，中途加入降级契约只约束命令提交
+    /// 行为、MUST NOT 臆造迷雾已探索层 / 权威状态为「已核」
     /// （R12.3 / R12.5 / design D5）。
     pub fn fog_grid(&self) -> FogGrid {
         self.fog_grid.borrow().clone()

@@ -741,6 +741,22 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十四 /
 //! 块二十五逐字节同值——这是「默认路径逐字节不变」的实跑证据，不冒充
 //! 「哈希布局未变」或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十七基线复核（R12.5 客户端重连会话接线 / 中途加入降级契约，2026-11-30）：
+//! 本块承接用户 2026-11-30 范围拍板与块二十六如实标注的「客户端会话接线 /
+//! 中途加入降级契约属后续块」边界，只在 `w3-client` 表现层新增 `rejoin.rs`
+//! （`RejoinController` 生命周期相位 + 降级决策）与 `NetSessionDriver` 的只读
+//! 门 / 追帧接线（非 `Active` 相位显式拒绝命令、不本地代跑）。`w3-core` 命令面
+//! / proto / 权威状态 / 快照 / 状态哈希参与字段 / 三版本号（仍 13）一字未改；
+//! 控制器结构上不持有 / 不写入 `RtsMatch`，MUST NOT 进状态哈希 / 快照
+//! （ADR 0002 §2、§5）。本 example 用 `RtsMatch::create_with_world` 固定脚本、
+//! 不经 client 层会话接线，`compute_defs_hash()` / `compute_state_hash()` 的
+//! 哈希参与字段与编码一字未变，故按新实现连跑两次实跑重取（非沿用旧记录）
+//! 仍为 `final_hash=0x28bfccfcf864674b`、整份输出文本 sha256
+//! 为 `6b6f7ee161db466553e062fdb786dd2cdcc4c7d4eb52687c7128dda4e53c2940`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十四 / 块二十五
+//! / 块二十六逐字节同值——这是「默认路径逐字节不变」的实跑证据，不冒充「哈希
+//! 布局未变」或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

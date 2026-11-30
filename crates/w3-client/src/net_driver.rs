@@ -29,6 +29,15 @@
 //! 队列各自的 `arrival` 在每个客户端一致。联机键鼠的普通命令与玩法命令
 //! 都只经 `ClientSession::submit_input` 走上行广播，MUST NOT 本地静默
 //! `submit_command` / `submit_gameplay_command`（否则两端命令流不一致 desync）。
+//!
+//! R12.5 客户端会话接线（块二十七）：本驱动另持有一个表现层只读
+//! [`RejoinController`]，维护「正常对局 / 待补发 / 追帧 / 降级观战」生命周期。
+//! 只有 `Active` 相位允许 `enqueue` 提交命令；断线 `request_resync()` 转入
+//! 待补发、补发帧计划经 `plan_catch_up` 决策（无补发或落后过大显式降级为
+//! 只读观战席位）、`apply_frame` 成功的帧经 `on_frame_applied` 推进游标并在
+//! 追帧完成时恢复。降级 / 待补发 / 追帧期间的命令 MUST 显式以
+//! `ClientError::ReadOnly` 拒绝，MUST NOT 静默本地代跑（ADR 0002 / 0005）。
+//! 该控制器不持有 / 不写入 `RtsMatch`、不进状态哈希 / 快照。
 
 use w3_core::{Event, MatchConfig, RtsMatch, Snapshot, StaticWorld, WorldView};
 use w3_net::{ClientSession, NetError, Transport, apply_frame};
@@ -37,6 +46,7 @@ use w3_render::FrameProducer;
 use crate::accumulator::{FrameAccumulator, FrameAdvance, LOGIC_FPS};
 use crate::app::{ClientError, StepDriver};
 use crate::input::ClientCommand;
+use crate::rejoin::{CatchUpDecision, RejoinController};
 
 /// 本地与联机共用的呈现管线驱动（联机实现）。
 ///
@@ -49,6 +59,8 @@ pub struct NetSessionDriver<T: Transport> {
     accumulator: FrameAccumulator,
     applied_trace: Vec<(u64, u64)>,
     timeout_reported: bool,
+    /// R12.5 客户端重连 / 降级生命周期（表现层只读，默认正常对局）。
+    rejoin: RejoinController,
 }
 
 impl<T: Transport> NetSessionDriver<T> {
@@ -64,12 +76,15 @@ impl<T: Transport> NetSessionDriver<T> {
             logic_fps: LOGIC_FPS,
             content_hash,
         };
+        // 默认正常对局：本地玩家编号与起始帧取自会话游标（与 w3-net 同源）。
+        let rejoin = RejoinController::new(session.player_id(), session.scheduler().next_frame());
         Self {
             sim: RtsMatch::create_with_world(config, world),
             session,
             accumulator: FrameAccumulator::new(),
             applied_trace: Vec::new(),
             timeout_reported: false,
+            rejoin,
         }
     }
 
@@ -88,6 +103,22 @@ impl<T: Transport> NetSessionDriver<T> {
         &mut self.session
     }
 
+    /// 只读重连 / 降级生命周期句柄（验收用，表现层只读）。
+    pub fn rejoin(&self) -> &RejoinController {
+        &self.rejoin
+    }
+
+    /// 可写重连 / 降级生命周期句柄（供宿主配置阈值 / 复位 / 推进追帧）。
+    pub fn rejoin_mut(&mut self) -> &mut RejoinController {
+        &mut self.rejoin
+    }
+
+    /// 由补发帧号序列制定追帧计划（宿主收到 `ResyncReplay` 后调用）。
+    /// 无补发或落后过大时显式降级为只读观战席位、后续命令被拒绝。
+    pub fn plan_catch_up(&mut self, frame_numbers: &[u64]) -> CatchUpDecision {
+        self.rejoin.plan_catch_up(frame_numbers)
+    }
+
     /// 已应用的冻结帧 `(frame, compute_state_hash())` 序列（表现层诊断）。
     pub fn applied_trace(&self) -> &[(u64, u64)] {
         &self.applied_trace
@@ -102,6 +133,11 @@ impl<T: Transport> NetSessionDriver<T> {
     /// 只发重连包，MUST NOT 驱动累加器或改变 `step()` 次数。
     pub fn request_resync(&mut self) -> Result<(), NetError> {
         let result = self.session.request_resync();
+        if result.is_ok() {
+            // 发包成功后才把客户端生命周期转入待补发，避免失败态误锁命令。
+            self.rejoin
+                .note_timeout(self.session.scheduler().next_frame());
+        }
         if let Err(error) = &result {
             log::warn!(target: "w3_client", "resync request failed: error={}", error);
         }
@@ -140,6 +176,8 @@ impl<T: Transport> NetSessionDriver<T> {
                         );
                     }
                     self.applied_trace.push((frame.frame, hash));
+                    // 追帧生命周期：成功应用的帧推进只读游标，达到目标时恢复 Active。
+                    self.rejoin.on_frame_applied(frame.frame);
                 }
                 Err(error) => {
                     // 显式失败：以英文结构化日志报告两类命令数，MUST NOT 静默跳过该帧。
@@ -214,6 +252,17 @@ impl<T: Transport> StepDriver for NetSessionDriver<T> {
     /// 导致 desync，ADR 0002）。上行失败以英文结构化日志明确报告并显式
     /// 返回 `ClientError`，不静默降级、不本地代跑。
     fn enqueue(&mut self, command: ClientCommand) -> Result<(), ClientError> {
+        // R12.5 只读门：待补发 / 追帧 / 降级观战席位 MUST 显式拒绝命令，
+        // 绝不静默本地代跑（否则两端命令流不一致导致 desync）。
+        if !self.rejoin.allows_input() {
+            log::warn!(
+                target: "w3_client",
+                "input rejected in read-only session: phase={:?} player={}",
+                self.rejoin.phase(),
+                self.rejoin.player_id(),
+            );
+            return Err(ClientError::ReadOnly);
+        }
         match command {
             ClientCommand::Simulation(command) => {
                 let frame = command.execute_frame.value();

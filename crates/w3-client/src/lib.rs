@@ -54,6 +54,7 @@ pub mod model_assembly;
 pub mod net_driver;
 pub mod presentation;
 pub mod real_map;
+pub mod rejoin;
 pub mod runtime_models;
 pub mod viewing;
 
@@ -91,4 +92,5 @@ pub use melee::command_card::{
 };
 pub use net_driver::NetSessionDriver;
 pub use presentation::present;
+pub use rejoin::{CatchUpDecision, DegradeReason, RejoinController, RejoinPhase};
 pub use viewing::{PlaybackSpeed, SpectatorRegistry, ViewSeat, ViewingSession};

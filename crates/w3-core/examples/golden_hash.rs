@@ -632,6 +632,20 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块十八同值：
 //! 这是「默认路径逐字节不变」的实跑证据，不冒充「哈希布局未变」或
 //! 「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十基线复核（野怪营地整表注入，2026-11-29）：本块只在内容层 / app
+//! 层补「本机导出 `Misc/CampScripts.json` / `DropTables.json` /
+//! `NeutralCategories.json` → `FrozenDefinitions` 三段 → `with_creep_camps`」
+//! 的注入通道，缺表时三 build 结果为空 `BTreeMap`、与既有传参完全等价、
+//! 默认 `FrozenDefinitions` 逐字节不变；本 example 用
+//! `RtsMatch::create_with_world` 固定脚本、不经 app 层 / 内容层注入，故
+//! `compute_defs_hash()` / `compute_state_hash()` 的哈希参与字段与编码一字
+//! 未变。按新实现连跑两次实跑重取（非沿用旧记录），仍为
+//! `final_hash=0xd6ac922a6fe947cf`、整份输出文本 sha256
+//! 为 `5c579222a2bc73b974807defa684ac7200df6071309299a09c77cc72475fab24`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块十八 / 块十九
+//! 同值：这是「默认路径逐字节不变」的实跑证据，不冒充「哈希布局未变」或
+//! 「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

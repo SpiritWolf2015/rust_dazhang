@@ -17,21 +17,23 @@ use std::fmt;
 use std::path::Path;
 
 use w3_content::{
-    ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions, HeightfieldError,
-    MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitRoleRow, from_slk_tables, load_table,
+    CampScriptRow, ConstantsPatch, DefinitionTables, DropTableRow,
+    FrozenDefinitions as ContentDefinitions, HeightfieldError, MechanismValues, NeutralCategoryRow,
+    ParsedMap, ShopShelfRow, SlkTable, UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, AbilitySystemConstants,
-    AttackMode, BuybackConstants, CombatConstants, Command, CommandKind, CreepConstants, DefId,
-    DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
-    FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions, ItemCategory,
-    ItemDef as CoreItemDef, ItemShopConstants, ItemShopDefinitions, MatchConfig,
-    MeleeMechanismsConstants, NeutralBuildingInstance, NeutralBuildingKind, ReviveConstants,
-    RtsMatch, SCALE, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS,
-    SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS,
-    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed,
-    StaticWorld, TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
-    decode_effect_kind, synthetic_item_shop_definitions,
+    AttackMode, BuybackConstants, CampScript, CombatConstants, Command, CommandKind,
+    CreepConstants, DefId, DefinitionError as CoreDefinitionError, DropTable, EffectDef,
+    EffectKind, FactionMechanicsConstants, FactionSlot, FactionUnitRole, Frame,
+    FrozenDefinitions as CoreDefinitions, ItemCategory, ItemDef as CoreItemDef, ItemShopConstants,
+    ItemShopDefinitions, MatchConfig, MeleeMechanismsConstants, NeutralBuildingInstance,
+    NeutralBuildingKind, NeutralCategory, ReviveConstants, RtsMatch, SCALE,
+    SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
+    SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS,
+    SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed, StaticWorld,
+    TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef, decode_effect_kind,
+    synthetic_item_shop_definitions,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
@@ -267,7 +269,12 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             let (roles, categories, instances) = freeze_faction_roles(defs);
             let core = core
                 .with_melee_mechanisms(mechanisms)
-                .with_creep_camps(creep, BTreeMap::new(), BTreeMap::new(), BTreeMap::new())
+                .with_creep_camps(
+                    creep,
+                    build_camp_scripts(&defs.camp_scripts),
+                    build_drop_tables(&defs.drop_tables),
+                    build_neutral_categories(&defs.neutral_categories),
+                )
                 .with_injected_constants(
                     revive,
                     town_hall,
@@ -379,6 +386,87 @@ fn build_item_shop_definitions(
     defs.shops = shops;
     defs.shop_defs = shop_defs;
     defs
+}
+
+/// 把内容层营地脚本行转换成内核冻结营地脚本表（R8.2 / R8.5 整表注入）。
+///
+/// `creep_defs` 用逗号分隔的十进制整数字符串表达稳定 DefId 列表；非法 /
+/// 非正 token 稳定跳过、不臆造。全部取值为合成原创整数 `[待核]`，不冒充
+/// 原版字段名 / rawcode / 数值（ADR 0001 / 0004）。
+fn build_camp_scripts(rows: &[CampScriptRow]) -> BTreeMap<u32, CampScript> {
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let mut creep_defs = Vec::new();
+        for token in row.creep_defs.split(',') {
+            let token = token.trim();
+            if token.is_empty() {
+                continue;
+            }
+            if let Ok(value) = token.parse::<i64>() {
+                if value > 0 {
+                    creep_defs.push(value.clamp(0, u32::MAX as i64) as u32);
+                }
+            }
+        }
+        let camp_id = row.camp_id.clamp(0, u32::MAX as i64) as u32;
+        out.insert(
+            camp_id,
+            CampScript {
+                tier: row.tier.clamp(0, u8::MAX as i64) as u8,
+                xp: row.xp,
+                gold: row.gold,
+                home_x: row.home_x,
+                home_y: row.home_y,
+                drop_table: row.drop_table.clamp(0, u32::MAX as i64) as u32,
+                creep_defs,
+            },
+        );
+    }
+    out
+}
+
+/// 把内容层掉落表条目行按 `(table_id, set_id)` 稳定分组转换成内核冻结
+/// 掉落表（R7.2 / R8.6 整表注入）。每行同时登记该道具的 `EffectDef`
+/// （效果种类码经既有 `decode_effect_kind` 还原、非法回落治疗）。
+fn build_drop_tables(rows: &[DropTableRow]) -> BTreeMap<u32, DropTable> {
+    let mut out: BTreeMap<u32, DropTable> = BTreeMap::new();
+    for row in rows {
+        let table_id = row.table_id.clamp(0, u32::MAX as i64) as u32;
+        let set_id = row.set_id.clamp(0, u32::MAX as i64) as u32;
+        let item_def = row.item_def.clamp(0, u32::MAX as i64) as u32;
+        let effect = EffectDef {
+            kind: decode_effect_kind(row.effect_kind.clamp(0, u8::MAX as i64) as u8)
+                .unwrap_or(EffectKind::Heal),
+            amount: row.effect_amount,
+            duration_frames: row.effect_duration.clamp(0, u32::MAX as i64) as u32,
+        };
+        let table = out.entry(table_id).or_default();
+        table
+            .sets
+            .entry(set_id)
+            .or_default()
+            .entries
+            .insert(item_def, row.weight.clamp(0, u32::MAX as i64) as u32);
+        table.effects.insert(item_def, effect);
+    }
+    out
+}
+
+/// 把内容层中立类别登记行转换成内核冻结类别表（R8.1 / R1.1 整表注入）。
+///
+/// `category` 经既有 `NeutralCategory::from_code` 还原；非法编码稳定跳过、
+/// 不臆造类别（数据驱动，MUST NOT 用名字白名单 / 硬编码 DefId）。
+fn build_neutral_categories(rows: &[NeutralCategoryRow]) -> BTreeMap<u32, NeutralCategory> {
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let def_id = row.def_id.clamp(0, u32::MAX as i64) as u32;
+        if let Some(category) =
+            NeutralCategory::from_code(row.category.clamp(0, u8::MAX as i64) as u8)
+        {
+            out.insert(def_id, category);
+        }
+    }
+    out
 }
 
 /// 补丁数值 → 有界整数转换辅助（显式 clamp，不静默溢出；缺列回落 fallback）。
@@ -862,6 +950,12 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     // 可选商店货架清单表（列名为内容层自定义键、非导出真值字段名，R7.3；
     // 缺表时货架清单为空、app 层不注入 `with_item_shop`、既有行为逐字节不变）。
     let shop_shelves = optional(dir, "Misc/ShopShelves.json")?;
+    // 可选野怪营地整表（列名为内容层自定义键、非导出真值字段名，R8.x）；
+    // 缺表时三张表为空、app 层向 `with_creep_camps` 传空 BTreeMap、
+    // 既有行为逐字节不变。
+    let camp_scripts = optional(dir, "Misc/CampScripts.json")?;
+    let drop_tables = optional(dir, "Misc/DropTables.json")?;
+    let neutral_categories = optional(dir, "Misc/NeutralCategories.json")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.json")?;
     let abilities = optional(dir, "abilities.json")?;
@@ -884,6 +978,9 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         misc: misc.as_ref(),
         unit_roles: unit_roles.as_ref(),
         shop_shelves: shop_shelves.as_ref(),
+        camp_scripts: camp_scripts.as_ref(),
+        drop_tables: drop_tables.as_ref(),
+        neutral_categories: neutral_categories.as_ref(),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }

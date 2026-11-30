@@ -112,6 +112,12 @@ pub enum DefinitionKind {
     UnitRole,
     /// 商店货架清单行（仅用于错误定位，不参与四类定义的哈希域分隔）。
     ShopShelf,
+    /// 野怪营地脚本行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    CampScript,
+    /// 掉落表条目行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    DropTable,
+    /// 中立类别登记行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    NeutralCategory,
 }
 
 impl DefinitionKind {
@@ -125,6 +131,9 @@ impl DefinitionKind {
             Self::Mechanism => 5,
             Self::UnitRole => 6,
             Self::ShopShelf => 7,
+            Self::CampScript => 8,
+            Self::DropTable => 9,
+            Self::NeutralCategory => 10,
         }
     }
 
@@ -138,6 +147,9 @@ impl DefinitionKind {
             Self::Mechanism => "mechanism",
             Self::UnitRole => "unit_role",
             Self::ShopShelf => "shop_shelf",
+            Self::CampScript => "camp_script",
+            Self::DropTable => "drop_table",
+            Self::NeutralCategory => "neutral_category",
         }
     }
 }
@@ -874,6 +886,85 @@ pub struct ShopShelfRow {
     pub saleable: bool,
 }
 
+/// 野怪营地脚本行（内容层自定义键，非导出真值字段名）。
+///
+/// 列名为内容层自定义键，由玩家本机导出的营地脚本表注入；全部取值为
+/// 合成原创整数 `[待核]`，不冒充原版字段名 / 四字符 rawcode / 技能名 / 数值
+/// （ADR 0001 / 0004）。`creep_defs` 用逗号分隔的十进制整数字符串表达稳定
+/// DefId 列表，由 app 层解析，缺列回落空清单。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct CampScriptRow {
+    /// 营地脚本稳定 id（主键，`> 0` 有效）。
+    #[serde(default, rename = "campID", deserialize_with = "de_i64")]
+    pub camp_id: i64,
+    /// 营地分级编码（绿 / 黄 / 红，`[待核]`）。
+    #[serde(default, rename = "tier", deserialize_with = "de_i64")]
+    pub tier: i64,
+    /// 击杀经验（`[待核]`）。
+    #[serde(default, rename = "xp", deserialize_with = "de_i64")]
+    pub xp: i64,
+    /// 击杀方金币收益（`[待核]`）。
+    #[serde(default, rename = "gold", deserialize_with = "de_i64")]
+    pub gold: i64,
+    /// home 锚点 x（Q47.16 raw，`[待核]`）。
+    #[serde(default, rename = "homeX", deserialize_with = "de_i64")]
+    pub home_x: i64,
+    /// home 锚点 y（Q47.16 raw，`[待核]`）。
+    #[serde(default, rename = "homeY", deserialize_with = "de_i64")]
+    pub home_y: i64,
+    /// 关联掉落表 id（`[待核]`）。
+    #[serde(default, rename = "dropTable", deserialize_with = "de_i64")]
+    pub drop_table: i64,
+    /// 营地野怪 DefId 列表（逗号分隔十进制整数字符串，稳定顺序）。
+    #[serde(default, rename = "creepDefs", deserialize_with = "de_string")]
+    pub creep_defs: String,
+}
+
+/// 掉落表条目行（内容层自定义键，非导出真值字段名）。
+///
+/// 一行表达「某掉落表的某互斥组里的一个道具条目 + 该道具的效果定义」；
+/// app 层按 `(table_id, set_id)` 稳定分组派生 `DropTable.sets` 与
+/// `DropTable.effects`。全部取值为合成原创整数 `[待核]`（ADR 0001 / 0004）。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct DropTableRow {
+    /// 掉落表 id（`> 0` 有效）。
+    #[serde(default, rename = "tableID", deserialize_with = "de_i64")]
+    pub table_id: i64,
+    /// 互斥组 id（`[待核]`）。
+    #[serde(default, rename = "setID", deserialize_with = "de_i64")]
+    pub set_id: i64,
+    /// 道具 DefId（`> 0` 有效）。
+    #[serde(default, rename = "itemDef", deserialize_with = "de_i64")]
+    pub item_def: i64,
+    /// 概率权重（`[待核]`）。
+    #[serde(default, rename = "weight", deserialize_with = "de_i64")]
+    pub weight: i64,
+    /// 道具效果种类码（经 `decode_effect_kind` 还原，非法回落治疗）。
+    #[serde(default, rename = "effectKind", deserialize_with = "de_i64")]
+    pub effect_kind: i64,
+    /// 道具效果量（`[待核]`）。
+    #[serde(default, rename = "effectAmount", deserialize_with = "de_i64")]
+    pub effect_amount: i64,
+    /// 道具效果持续帧（`[待核]`）。
+    #[serde(default, rename = "effectDuration", deserialize_with = "de_i64")]
+    pub effect_duration: i64,
+}
+
+/// 中立类别登记行（内容层自定义键，非导出真值字段名）。
+///
+/// `category` 用既有 `NeutralCategory::from_code` 的单字节编码（1 中立敌对
+/// 野怪 / 2 无主地面物品），非法码由 app 层稳定跳过；不写原版类别名或
+/// rawcode（ADR 0001 / 0004）。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct NeutralCategoryRow {
+    /// 单位 / 道具 DefId（主键，`> 0` 有效）。
+    #[serde(default, rename = "defID", deserialize_with = "de_i64")]
+    pub def_id: i64,
+    /// 中立类别单字节编码（1 / 2，其它为非法码）。
+    #[serde(default, rename = "category", deserialize_with = "de_i64")]
+    pub category: i64,
+}
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -909,6 +1000,15 @@ pub struct DefinitionTables<'a> {
     /// 商店货架清单表（可选；列名为内容层自定义键，非导出真值字段名）。
     /// 缺表时货架清单为空、app 层不注入 `with_item_shop`，既有行为逐字节不变。
     pub shop_shelves: Option<&'a SlkTable>,
+    /// 野怪营地脚本表（可选；列名为内容层自定义键，非导出真值字段名）。
+    /// 缺表时营地脚本为空、app 层向 `with_creep_camps` 传空表，既有行为不变。
+    pub camp_scripts: Option<&'a SlkTable>,
+    /// 掉落表条目表（可选；列名为内容层自定义键，非导出真值字段名）。
+    /// 缺表时掉落表为空、app 层向 `with_creep_camps` 传空表，既有行为不变。
+    pub drop_tables: Option<&'a SlkTable>,
+    /// 中立类别登记表（可选；列名为内容层自定义键，非导出真值字段名）。
+    /// 缺表时类别登记为空、app 层向 `with_creep_camps` 传空表，既有行为不变。
+    pub neutral_categories: Option<&'a SlkTable>,
 }
 
 impl DefinitionTables<'_> {
@@ -942,6 +1042,16 @@ pub struct FrozenDefinitions {
     /// `w3-core::compute_defs_hash` 经 `with_item_shop` 消费货架清单保证，
     /// 缺表时为空向量，内容层默认哈希基线逐字节不变。
     pub shop_shelves: Vec<ShopShelfRow>,
+    /// 野怪营地脚本行（按 `camp_id` 升序），来自可选本机导出表。
+    pub camp_scripts: Vec<CampScriptRow>,
+    /// 掉落表条目行（按 `(table_id, set_id, item_def)` 升序），来自可选本机导出表。
+    pub drop_tables: Vec<DropTableRow>,
+    /// 中立类别登记行（按 `def_id` 升序），来自可选本机导出表。
+    ///
+    /// 以上三段与 `shop_shelves` 同口径：均不纳入内容层 `content_hash`，
+    /// 注入态身份由 `w3-core::compute_defs_hash` 经 `with_creep_camps`
+    /// 消费营地脚本 / 掉落表 / 中立类别保证，缺表时为空向量、默认基线不变。
+    pub neutral_categories: Vec<NeutralCategoryRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1047,6 +1157,9 @@ pub fn from_slk_tables(
     let mechanisms = parse_mechanisms(tables.misc)?;
     let unit_roles = parse_unit_roles(tables.unit_roles)?;
     let shop_shelves = parse_shop_shelves(tables.shop_shelves)?;
+    let camp_scripts = parse_camp_scripts(tables.camp_scripts)?;
+    let drop_tables = parse_drop_tables(tables.drop_tables)?;
+    let neutral_categories = parse_neutral_categories(tables.neutral_categories)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1055,6 +1168,9 @@ pub fn from_slk_tables(
         mechanisms,
         unit_roles,
         shop_shelves,
+        camp_scripts,
+        drop_tables,
+        neutral_categories,
     })
 }
 
@@ -1244,6 +1360,100 @@ fn parse_shop_shelves(table: Option<&SlkTable>) -> Result<Vec<ShopShelfRow>, Def
             continue;
         }
         by_id.entry(def.shelf_id).or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 把可选的营地脚本表转换成按 `camp_id` 升序排列的行；缺表返回空清单。
+///
+/// 重复 `camp_id` 按 keep-first 合并、非正 id 的行稳定跳过，不令整表加载失败。
+fn parse_camp_scripts(table: Option<&SlkTable>) -> Result<Vec<CampScriptRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<i64, CampScriptRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: CampScriptRow =
+            serde_json::from_value(Value::Object(object)).map_err(|error| {
+                DefinitionError::InvalidRow {
+                    kind: DefinitionKind::CampScript,
+                    row: row_index,
+                    message: error.to_string(),
+                }
+            })?;
+        if def.camp_id <= 0 {
+            continue;
+        }
+        by_id.entry(def.camp_id).or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 把可选的掉落表条目表转换成按 `(table_id, set_id, item_def)` 升序排列的行；
+/// 缺表返回空清单。重复复合键按 keep-first 合并、非正 `table_id` / `item_def`
+/// 的行稳定跳过，不令整表加载失败。
+fn parse_drop_tables(table: Option<&SlkTable>) -> Result<Vec<DropTableRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<(i64, i64, i64), DropTableRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: DropTableRow = serde_json::from_value(Value::Object(object)).map_err(|error| {
+            DefinitionError::InvalidRow {
+                kind: DefinitionKind::DropTable,
+                row: row_index,
+                message: error.to_string(),
+            }
+        })?;
+        if def.table_id <= 0 || def.item_def <= 0 {
+            continue;
+        }
+        by_id
+            .entry((def.table_id, def.set_id, def.item_def))
+            .or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 把可选的中立类别登记表转换成按 `def_id` 升序排列的行；缺表返回空清单。
+///
+/// 重复 `def_id` 按 keep-first 合并、非正 id 的行稳定跳过；`category` 编码
+/// 的合法性由 app 层经 `NeutralCategory::from_code` 判定，本层只解析不臆造。
+fn parse_neutral_categories(
+    table: Option<&SlkTable>,
+) -> Result<Vec<NeutralCategoryRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<i64, NeutralCategoryRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: NeutralCategoryRow =
+            serde_json::from_value(Value::Object(object)).map_err(|error| {
+                DefinitionError::InvalidRow {
+                    kind: DefinitionKind::NeutralCategory,
+                    row: row_index,
+                    message: error.to_string(),
+                }
+            })?;
+        if def.def_id <= 0 {
+            continue;
+        }
+        by_id.entry(def.def_id).or_insert(def);
     }
     Ok(by_id.into_values().collect())
 }
@@ -2345,5 +2555,49 @@ mod tests {
         })
         .unwrap();
         assert_ne!(base, injected, "reason=shop_shelves_enter_struct_equality");
+    }
+
+    #[test]
+    fn creep_camp_tables_are_parsed_without_changing_content_layer_hash() {
+        // 营地脚本 / 掉落表 / 中立类别三段与 shop_shelves 同口径：均不纳入
+        // 内容层 `content_hash`，注入态身份由 w3-core `compute_defs_hash` 经
+        // `with_creep_camps` 消费三段保证，缺表 / 有表的默认哈希基线逐字节
+        // 不变（块二十）。
+        let empty = from_slk_tables(&DefinitionTables::default()).unwrap();
+        let camps = slk(r#"{"records":[{"campID":71,"tier":2,"xp":17,"creepDefs":"11,12"}]}"#);
+        let drops = slk(r#"{"records":[{"tableID":81,"setID":1,"itemDef":9501,"weight":4}]}"#);
+        let cats = slk(r#"{"records":[{"defID":11,"category":1}]}"#);
+        let injected = from_slk_tables(&DefinitionTables {
+            camp_scripts: Some(&camps),
+            drop_tables: Some(&drops),
+            neutral_categories: Some(&cats),
+            ..DefinitionTables::default()
+        })
+        .unwrap();
+        assert!(empty.camp_scripts.is_empty());
+        assert_eq!(injected.camp_scripts.len(), 1);
+        assert_eq!(injected.camp_scripts[0].creep_defs, "11,12");
+        assert_eq!(injected.drop_tables.len(), 1);
+        assert_eq!(injected.neutral_categories.len(), 1);
+        assert_eq!(
+            empty.content_hash(),
+            injected.content_hash(),
+            "reason=creep_camp_tables_excluded_from_content_layer_hash"
+        );
+    }
+
+    #[test]
+    fn frozen_definitions_equality_distinguishes_creep_camp_tables() {
+        let base = from_slk_tables(&DefinitionTables::default()).unwrap();
+        let camps = slk(r#"{"records":[{"campID":72,"xp":9}]}"#);
+        let injected = from_slk_tables(&DefinitionTables {
+            camp_scripts: Some(&camps),
+            ..DefinitionTables::default()
+        })
+        .unwrap();
+        assert_ne!(
+            base, injected,
+            "reason=creep_camp_tables_enter_struct_equality"
+        );
     }
 }

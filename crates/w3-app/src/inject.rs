@@ -653,6 +653,14 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_point_target_radius_raw,
             neutral.point_target_radius_raw,
         ),
+        transform_damage_per_state_code: i64_or(
+            p.combat_transform_damage_per_state_code,
+            neutral.transform_damage_per_state_code,
+        ),
+        transform_regen_hp_per_state_code: i64_or(
+            p.combat_transform_regen_hp_per_state_code,
+            neutral.transform_regen_hp_per_state_code,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

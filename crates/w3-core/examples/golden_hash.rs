@@ -695,6 +695,23 @@
 //! 冒充可免跑。**Debian 12 x86_64 侧 v4–v13、macOS、其它 CPU 架构
 //! （ARM64 等）与其它 rustc 版本的逐字节离线比对仍待 VM / 人工执行**，
 //! 不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十四基线重取（变身状态按 state_code 分档结算，2026-11-30）：
+//! `CombatConstants` 新增两个默认 0 中性可注入字段
+//! （`transform_damage_per_state_code` /
+//! `transform_regen_hp_per_state_code`）经 `CombatConstants::hash` 编入
+//! `compute_defs_hash()` → `defs_hash` → `compute_state_hash()`，定义层
+//! 哈希参与取值变化、基线必变，不沿用块二十三值；三版本号仍 13
+//! （不改命令面 / proto / 快照形状 / 权威字段）。Windows 侧
+//! （Windows 11 / x86_64 / rustc 1.99.1）按新实现连跑两次实跑重取
+//! （非沿用旧记录）：`final_hash=0x28bfccfcf864674b`、整份输出文本
+//! sha256
+//! 为 `6b6f7ee161db466553e062fdb786dd2cdcc4c7d4eb52687c7128dda4e53c2940`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）。上文块二十三
+//! 段旧值 `final_hash=0x319bf34487198667` 作历史沿革保留、不称失效、
+//! 不冒充可免跑。**Debian 12 x86_64 侧 v4–v13、macOS、其它 CPU 架构
+//! （ARM64 等）与其它 rustc 版本的逐字节离线比对仍待 VM / 人工执行**，
+//! 不据本记录扩大为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

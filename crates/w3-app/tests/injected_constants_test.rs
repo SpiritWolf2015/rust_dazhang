@@ -238,7 +238,9 @@ const COMBAT_JSON: &str = r#"{
     "combat_gold_mine_per_tick": 10,
     "combat_chain_bounce_damage_per_tick": 7,
     "combat_point_target_damage_per_tick": 11,
-    "combat_point_target_radius_raw": 13
+    "combat_point_target_radius_raw": 13,
+    "combat_transform_damage_per_state_code": 17,
+    "combat_transform_regen_hp_per_state_code": 19
   }]
 }"#;
 
@@ -333,6 +335,9 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert_eq!(combat.chain_bounce_damage_per_tick, 7);
     assert_eq!(combat.point_target_damage_per_tick, 11);
     assert_eq!(combat.point_target_radius_raw, 13);
+    // 块二十四：R6 变身状态按 state_code 分档补丁（合成原创整数）。
+    assert_eq!(combat.transform_damage_per_state_code, 17);
+    assert_eq!(combat.transform_regen_hp_per_state_code, 19);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

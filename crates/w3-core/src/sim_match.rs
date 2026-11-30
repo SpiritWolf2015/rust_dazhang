@@ -3832,6 +3832,48 @@ impl RtsMatch {
                 }
             }
         }
+        // 块二十四 R6：变身状态 `transformations` 此前只由施法登记进权威
+        // 状态 / 哈希 / 快照、逐帧仅做过期移除，从未对单位产生效果。注入
+        // 开启后按稳定 `EntityId` 序给变身单位写既有 `UnitState.hp`：
+        // 伤害 = `state_code × transform_damage_per_state_code`（封底 1）、
+        // 恢复 = `state_code × transform_regen_hp_per_state_code`（封顶
+        // `max_hp`），两类效果各算一次、`state_code == 0` 的登记跳过，
+        // 默认全 0 中性门控不进、既有行为逐字节不变。按 `state_code`
+        // 分档属变身形态持续效果的结构近似 `[取舍]`、非原版变身属性
+        // 切换语义；伤害只落 HP、MUST NOT 绕过既有 `notify_creep_death`
+        // 单一死亡登记，故不触发击杀收益 / 掉落 / 经验结算；数值
+        // `[待核]`、运行时读本机合法导出数据、不入库（ADR 0001 / 0004）、
+        // 不新增权威字段 / 帧阶段。
+        if combat.transform_damage_per_state_code > 0
+            || combat.transform_regen_hp_per_state_code > 0
+        {
+            let states: Vec<(EntityId, u8)> = self
+                .gameplay
+                .abilities
+                .transformations
+                .iter()
+                .map(|(&entity, state)| (entity, state.state_code))
+                .collect();
+            for (entity, state_code) in states {
+                let code = i64::from(state_code);
+                if code <= 0 {
+                    continue;
+                }
+                let damage = code.saturating_mul(combat.transform_damage_per_state_code.max(0));
+                let regen = code.saturating_mul(combat.transform_regen_hp_per_state_code.max(0));
+                if let Some(unit) = self.units.get_mut(&entity) {
+                    if unit.alive {
+                        if damage > 0 {
+                            unit.hp = unit.hp.saturating_sub(damage).max(1);
+                        }
+                        if regen > 0 {
+                            let cap = unit.max_hp;
+                            unit.hp = unit.hp.saturating_add(regen).min(cap);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// 腐地扩张源登记（R4.6）：登记初始腐地格与扩张进度基准。

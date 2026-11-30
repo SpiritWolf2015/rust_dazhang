@@ -410,6 +410,14 @@ pub struct CombatConstants {
     /// 块二十三 R5 / R6：点 / 方向目标结算的默认半径（Q47.16 原始值，
     /// 默认 0 中性）；`Area` 目标自带的 `radius_raw` 优先于此回落值。
     pub point_target_radius_raw: i64,
+    /// 块二十四 R6：变身状态 `transformations` 每帧形态伤害的比例系数
+    /// （伤害 = `state_code × 本字段`，默认 0 中性、不启用）；按形态码
+    /// 分档属结构近似 `[取舍]`。数值 `[待核]`、运行时读本机合法导出
+    /// 数据、不入库（ADR 0001 / 0004）。
+    pub transform_damage_per_state_code: i64,
+    /// 块二十四 R6：变身状态 `transformations` 每帧形态恢复的比例系数
+    /// （恢复 = `state_code × 本字段`，默认 0 中性、不启用）。
+    pub transform_regen_hp_per_state_code: i64,
 }
 
 impl Default for CombatConstants {
@@ -477,6 +485,8 @@ impl Default for CombatConstants {
             chain_bounce_damage_per_tick: 0,
             point_target_damage_per_tick: 0,
             point_target_radius_raw: 0,
+            transform_damage_per_state_code: 0,
+            transform_regen_hp_per_state_code: 0,
         }
     }
 }
@@ -692,6 +702,8 @@ impl CombatConstants {
         hasher.write_i64(self.chain_bounce_damage_per_tick);
         hasher.write_i64(self.point_target_damage_per_tick);
         hasher.write_i64(self.point_target_radius_raw);
+        hasher.write_i64(self.transform_damage_per_state_code);
+        hasher.write_i64(self.transform_regen_hp_per_state_code);
     }
 }
 

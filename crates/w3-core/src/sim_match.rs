@@ -112,7 +112,7 @@ impl Default for MatchConfig {
 /// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
 /// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
 /// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
-/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 12）
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 13）
 /// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
 /// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -432,7 +432,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 12）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 13）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -447,7 +447,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 12）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 13）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -3941,12 +3941,68 @@ impl RtsMatch {
         self.push_event(frame, unit, EventKind::RegenConditionChanged);
     }
 
-    fn gather(&mut self, unit: EntityId, player: u8) {
+    fn gather(&mut self, unit: EntityId, player: u8, mine: EntityId) {
         if !self.is_actionable(unit, player) {
             return;
         }
         if let Some(state) = self.units.get_mut(&unit) {
             state.gameplay.gathered = state.gameplay.gathered.saturating_add(1);
+        }
+        // 块二十一 R1.5 / R3.3：先把定义层标量拷出，避免后续可变借用
+        // `melee_mechanisms` 权威状态与 `defs` 不可变借用冲突
+        // （`CombatConstants` 非 `Copy`）。默认 `gold_mine_max_workers = 0`
+        // 或 `mine == EntityId::NONE` 时回落既有全局近似、逐字节不变。
+        let (mine_enabled, initial, max_workers, per_tick, gold_base) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.gold_mine_max_workers > 0,
+                combat.gold_mine_initial.max(0),
+                combat.gold_mine_max_workers,
+                combat.gold_mine_per_tick,
+                combat.gather_gold_base,
+            )
+        };
+        if mine_enabled && mine != EntityId::NONE {
+            // 幂等绑定：同一采集单位重复投递命令不重复占用名额。
+            self.melee_mechanisms
+                .gold_mine_workers
+                .entry(unit)
+                .or_insert(mine);
+            // 首次见到该金矿时按注入初值初始化剩余储量。
+            self.melee_mechanisms
+                .gold_mine_remaining
+                .entry(mine)
+                .or_insert(initial);
+            // 按单个金矿分组统计活跃采集者（`BTreeMap` 迭代即稳定
+            // `EntityId` 序），只有前 `max_workers` 个获收益、其余为 0。
+            let eligible = self
+                .units
+                .iter()
+                .filter(|(_, u)| u.alive && u.owner == player && u.gameplay.gathered > 0)
+                .filter(|(id, _)| self.melee_mechanisms.gold_mine_workers.get(*id) == Some(&mine))
+                .map(|(id, _)| *id)
+                .position(|id| id == unit)
+                .is_some_and(|rank| (rank as i64) < max_workers);
+            let remaining = self
+                .melee_mechanisms
+                .gold_mine_remaining
+                .get(&mine)
+                .copied()
+                .unwrap_or(0);
+            if !eligible || remaining <= 0 {
+                // 超上限 / 已耗尽：不产金；绑定与计数已登记、经济条目与
+                // 既有路径一致总是存在，保证确定性与下游读取假设。
+                let _ = self.gameplay.players.entry(player).or_default();
+                return;
+            }
+            let tick = if per_tick > 0 { per_tick } else { gold_base };
+            let gain = remaining.min(tick.max(0));
+            self.melee_mechanisms
+                .gold_mine_remaining
+                .insert(mine, remaining - gain);
+            let economy = self.gameplay.players.entry(player).or_default();
+            economy.gold = economy.gold.saturating_add(gain);
+            return;
         }
         // R3.2 维护费：按当前人口查档折减采金收益（注入优先、默认中性）。
         // R3.1 木材：`gather_lumber_base` 默认 0 中性，注入后采金同时产
@@ -4284,7 +4340,7 @@ impl RtsMatch {
             GameplayCommandKind::Research { upgrade } => self.research(player, upgrade),
             // P8.5d：旧 `BuyItem` 占位保留码 5，但显式拒单、不写权威购买状态。
             GameplayCommandKind::BuyItem { unit, item } => self.buy_item(unit, item, frame),
-            GameplayCommandKind::Gather { unit } => self.gather(unit, player),
+            GameplayCommandKind::Gather { unit, mine } => self.gather(unit, player, mine),
             GameplayCommandKind::RegisterBehavior { id, effect } => {
                 self.register_behavior(id, effect)
             }
@@ -5236,8 +5292,15 @@ impl RtsMatch {
             })
             .collect();
         for (id, owner) in idle {
-            let command =
-                GameplayCommand::new(frame, owner, 0, GameplayCommandKind::Gather { unit: id });
+            let command = GameplayCommand::new(
+                frame,
+                owner,
+                0,
+                GameplayCommandKind::Gather {
+                    unit: id,
+                    mine: EntityId::NONE,
+                },
+            );
             // 与 `submit_gameplay_command` 共用同一校验入口，只是不入队、不注入重放。
             if self.validate_gameplay_command(&command).is_ok() {
                 self.apply_gameplay(command, frame);
@@ -6839,8 +6902,8 @@ mod tests {
     /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 12, "snapshot version must be 12");
-        assert_eq!(SIM_VERSION, 12, "sim version must be 12");
+        assert_eq!(SNAPSHOT_VERSION, 13, "snapshot version must be 13");
+        assert_eq!(SIM_VERSION, 13, "sim version must be 13");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {

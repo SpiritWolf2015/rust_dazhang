@@ -448,6 +448,7 @@ impl MeleeSetup {
                 1,
                 GameplayCommandKind::Gather {
                     unit: local_peasants[0],
+                    mine: EntityId::NONE,
                 },
             ),
             GameplayCommand::new(
@@ -456,6 +457,7 @@ impl MeleeSetup {
                 1,
                 GameplayCommandKind::Gather {
                     unit: ai_peasants[0],
+                    mine: EntityId::NONE,
                 },
             ),
         ];

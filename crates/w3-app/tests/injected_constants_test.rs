@@ -232,7 +232,10 @@ const COMBAT_JSON: &str = r#"{
     "combat_upkeep_row_1_low": 56,
     "combat_upkeep_row_1_high": 78,
     "combat_upkeep_row_2_low": 91,
-    "combat_upkeep_row_2_high": 123
+    "combat_upkeep_row_2_high": 123,
+    "combat_gold_mine_initial": 250,
+    "combat_gold_mine_max_workers": 5,
+    "combat_gold_mine_per_tick": 10
   }]
 }"#;
 
@@ -319,6 +322,10 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert_eq!(combat.upkeep_row_index, 1);
     assert_eq!(combat.upkeep_row_low, [12, 56, 91]);
     assert_eq!(combat.upkeep_row_high, [34, 78, 123]);
+    // 块二十一：R1.5 / R3.3 单矿采集补丁（合成原创整数）。
+    assert_eq!(combat.gold_mine_initial, 250);
+    assert_eq!(combat.gold_mine_max_workers, 5);
+    assert_eq!(combat.gold_mine_per_tick, 10);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

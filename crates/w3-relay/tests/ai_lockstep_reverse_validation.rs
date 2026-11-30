@@ -139,7 +139,10 @@ fn opening() -> Opening {
             Frame::new(0),
             LOCAL_PLAYER,
             11,
-            GameplayCommandKind::Gather { unit: local_worker },
+            GameplayCommandKind::Gather {
+                unit: local_worker,
+                mine: EntityId::NONE,
+            },
         ),
     ];
 
@@ -167,6 +170,7 @@ fn gameplay_with_set_ai(opening: &Opening, enabled: bool) -> Vec<GameplayCommand
             11,
             GameplayCommandKind::Gather {
                 unit: opening.local_worker,
+                mine: EntityId::NONE,
             },
         ),
     ]
@@ -228,7 +232,7 @@ fn no_ai_decision_commands(frame: &FrameCommands, opening: &Opening) -> bool {
         command.player_id == LOCAL_PLAYER
             && !matches!(
                 command.kind,
-                GameplayCommandKind::Gather { unit } if opening.ai_buildings.contains(&unit)
+                GameplayCommandKind::Gather { unit, .. } if opening.ai_buildings.contains(&unit)
             )
     })
 }
@@ -252,6 +256,7 @@ fn ai_silent_gather(opening: &Opening, frame: u64) -> GameplayCommand {
         900,
         GameplayCommandKind::Gather {
             unit: opening.ai_buildings[0],
+            mine: EntityId::NONE,
         },
     )
 }
@@ -610,6 +615,7 @@ fn reverse_validation_run_ai_command_writeback_is_detected() {
         901,
         GameplayCommandKind::Gather {
             unit: opening.local_worker,
+            mine: EntityId::NONE,
         },
     );
     let clean_last = frame_commands(11, Vec::new(), Vec::new());

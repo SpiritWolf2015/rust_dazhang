@@ -108,7 +108,10 @@ fn gameplay_for(frame: u64, player: u8) -> Vec<GameplayCommand> {
             unit: entity,
             item: 13,
         },
-        5 => GameplayCommandKind::Gather { unit: entity },
+        5 => GameplayCommandKind::Gather {
+            unit: entity,
+            mine: EntityId::NONE,
+        },
         6 => GameplayCommandKind::RegisterBehavior {
             id: 14,
             effect: EffectDef {
@@ -268,12 +271,12 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(
         w3_net::PROTOCOL_VERSION,
-        12,
-        "reason=protocol_version_expected_12"
+        13,
+        "reason=protocol_version_expected_13"
     );
     assert_eq!(
         w3_core::SNAPSHOT_VERSION,
-        12,
+        13,
         "reason=snapshot_version_expected_12"
     );
     let bus = LoopbackBus::shared();

@@ -355,8 +355,11 @@ pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::
                 item,
             })
         }
-        GameplayCommandKind::Gather { unit } => {
-            pb::gameplay_command::Kind::Gather(pb::GameplayGather { unit: unit.value() })
+        GameplayCommandKind::Gather { unit, mine } => {
+            pb::gameplay_command::Kind::Gather(pb::GameplayGather {
+                unit: unit.value(),
+                mine: mine.value(),
+            })
         }
         GameplayCommandKind::RegisterBehavior { id, effect } => {
             pb::gameplay_command::Kind::RegisterBehavior(pb::GameplayRegisterBehavior {
@@ -648,6 +651,7 @@ pub fn from_pb_gameplay_kind(
         },
         pb::gameplay_command::Kind::Gather(m) => GameplayCommandKind::Gather {
             unit: entity_from_raw(m.unit),
+            mine: entity_from_raw(m.mine),
         },
         pb::gameplay_command::Kind::RegisterBehavior(m) => {
             let effect = m.effect.ok_or_else(|| {
@@ -1142,7 +1146,10 @@ mod tests {
                 Frame::new(4),
                 2,
                 3,
-                GameplayCommandKind::Gather { unit: producer },
+                GameplayCommandKind::Gather {
+                    unit: producer,
+                    mine: EntityId::NONE,
+                },
             ),
             GameplayCommand::new(
                 Frame::new(5),
@@ -1317,6 +1324,58 @@ mod tests {
     }
 
     #[test]
+    fn gather_mine_target_roundtrip_canonically() {
+        // 块二十一 R3.3：Gather 的 mine 目标 MUST 经 proto 编解码无损往返，
+        // 且解码后重新编码字节一致（canonical，ADR 0005）。
+        let gameplay = GameplayCommand::new(
+            Frame::new(5),
+            1,
+            1,
+            GameplayCommandKind::Gather {
+                unit: entity_from_raw(17),
+                mine: entity_from_raw(900),
+            },
+        );
+        let bytes = encode_commands(&[], &[gameplay.clone()]).unwrap();
+        let (_, decoded) = decode_commands(&bytes).unwrap();
+        assert_eq!(decoded.len(), 1, "reason=one_gameplay_command");
+        assert_eq!(
+            decoded[0].kind,
+            GameplayCommandKind::Gather {
+                unit: entity_from_raw(17),
+                mine: entity_from_raw(900),
+            },
+            "reason=mine_target_survives_roundtrip"
+        );
+        assert_eq!(
+            encode_commands(&[], &decoded).unwrap(),
+            bytes,
+            "reason=decode_encode_is_canonical"
+        );
+        // 未指定 mine 的旧包形态（字段缺省 0）解码为 EntityId::NONE，
+        // 回落既有全局近似、线格式向后兼容。
+        let legacy = GameplayCommand::new(
+            Frame::new(5),
+            1,
+            2,
+            GameplayCommandKind::Gather {
+                unit: entity_from_raw(17),
+                mine: EntityId::NONE,
+            },
+        );
+        let legacy_bytes = encode_commands(&[], &[legacy]).unwrap();
+        let (_, legacy_decoded) = decode_commands(&legacy_bytes).unwrap();
+        assert_eq!(
+            legacy_decoded[0].kind,
+            GameplayCommandKind::Gather {
+                unit: entity_from_raw(17),
+                mine: EntityId::NONE,
+            },
+            "reason=absent_mine_defaults_to_none"
+        );
+    }
+
+    #[test]
     fn encoding_is_canonical_and_roundtrips() {
         let commands = sample();
         let first = encode_commands(&commands, &[]).unwrap();
@@ -1422,7 +1481,7 @@ mod tests {
         // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
         // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
         // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
-        assert_eq!(crate::packet::PROTOCOL_VERSION, 12);
+        assert_eq!(crate::packet::PROTOCOL_VERSION, 13);
         let schema = include_str!("proto/w3net.proto");
         // v11 修订记录恰好一条（沿革只追加、不改写）。
         assert_eq!(
@@ -4224,8 +4283,8 @@ mod tests {
 
         // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
         let baseline = p9_test_match().capture_snapshot();
-        assert_eq!(baseline.version, 12, "SNAPSHOT_VERSION must be 12");
-        assert_eq!(baseline.sim_version, 12, "SIM_VERSION must be 12");
+        assert_eq!(baseline.version, 13, "SNAPSHOT_VERSION must be 13");
+        assert_eq!(baseline.sim_version, 13, "SIM_VERSION must be 13");
         let mut replay = p9_test_match();
         for (index, (commands, gameplay)) in decoded.iter().enumerate() {
             let hash = apply_frame(&mut replay, commands, gameplay).unwrap();

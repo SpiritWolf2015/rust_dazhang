@@ -299,10 +299,11 @@ message GameplayBuyItem {
   uint32 item = 2;
   reserved 3 to 8;
 }
-// 采集。
+// 采集。R3.3：mine 为单个金矿目标，0 表示未指定（回落既有全局近似）。
 message GameplayGather {
   uint64 unit = 1;
-  reserved 2 to 8;
+  uint64 mine = 2;
+  reserved 3 to 8;
 }
 // 注册行为：EffectDef 作为独立消息承载（稳定码 / int64 / uint32）。
 message GameplayRegisterBehavior {

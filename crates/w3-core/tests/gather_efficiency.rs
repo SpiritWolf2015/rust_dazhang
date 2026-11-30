@@ -60,6 +60,7 @@ fn gather_all(sim: &mut RtsMatch, count: u64) {
             id as u32,
             GameplayCommandKind::Gather {
                 unit: EntityId::new(id).unwrap(),
+                mine: EntityId::NONE,
             },
         ))
         .expect("reason=valid_gather");

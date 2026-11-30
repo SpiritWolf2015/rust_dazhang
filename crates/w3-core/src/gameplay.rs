@@ -1625,6 +1625,8 @@ pub enum GameplayCommandKind {
     },
     Gather {
         unit: EntityId,
+        /// R3.3 单个金矿目标；`EntityId::NONE` 表示未指定、回落既有全局近似。
+        mine: EntityId,
     },
     RegisterBehavior {
         id: DefId,
@@ -1974,9 +1976,10 @@ fn hash_gameplay_command(hasher: &mut StateHasher, command: &GameplayCommand) {
             hasher.write_u64(unit.value());
             hasher.write_u32(item);
         }
-        GameplayCommandKind::Gather { unit } => {
+        GameplayCommandKind::Gather { unit, mine } => {
             hasher.write_u8(6);
             hasher.write_u64(unit.value());
+            hasher.write_u64(mine.value());
         }
         GameplayCommandKind::RegisterBehavior { id, effect } => {
             hasher.write_u8(7);
@@ -2239,7 +2242,7 @@ pub(crate) fn validate_gameplay_entities(
         GameplayCommandKind::Train { producer, .. }
         | GameplayCommandKind::CancelTrain { producer, .. }
         | GameplayCommandKind::BuyItem { unit: producer, .. }
-        | GameplayCommandKind::Gather { unit: producer } => producer == EntityId::NONE,
+        | GameplayCommandKind::Gather { unit: producer, .. } => producer == EntityId::NONE,
         GameplayCommandKind::ReviveHero {
             hero,
             altar,

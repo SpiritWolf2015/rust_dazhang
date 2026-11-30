@@ -635,6 +635,12 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             i64_or(p.combat_upkeep_row_1_high, neutral.upkeep_row_high[1]),
             i64_or(p.combat_upkeep_row_2_high, neutral.upkeep_row_high[2]),
         ],
+        gold_mine_initial: i64_or(p.combat_gold_mine_initial, neutral.gold_mine_initial),
+        gold_mine_max_workers: i64_or(
+            p.combat_gold_mine_max_workers,
+            neutral.gold_mine_max_workers,
+        ),
+        gold_mine_per_tick: i64_or(p.combat_gold_mine_per_tick, neutral.gold_mine_per_tick),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

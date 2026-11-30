@@ -476,7 +476,7 @@ fn creep_camp_events_do_not_change_state_hash() {
 /// 快照版本仍为 v11（ADR 0002 §5 / tasks 6.2 / R10.5）。
 #[test]
 fn item_shop_events_do_not_change_state_hash() {
-    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
+    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
     let mut rendered = build_match();
     let mut plain = build_match();
     submit_move(&mut rendered);
@@ -600,7 +600,7 @@ fn item_shop_events_do_not_change_state_hash() {
         assert_eq!(
             rendered.capture_snapshot().version,
             SNAPSHOT_VERSION,
-            "reason=item_shop_snapshot_stays_v12"
+            "reason=item_shop_snapshot_stays_v13"
         );
         assert_eq!(
             view,
@@ -712,8 +712,8 @@ fn fog_of_war_events_do_not_change_state_hash() {
         assert_eq!(
             rendered.capture_snapshot().version,
             SNAPSHOT_VERSION,
-            "reason=fog_snapshot_stays_v12"
+            "reason=fog_snapshot_stays_v13"
         );
-        assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
+        assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
     }
 }

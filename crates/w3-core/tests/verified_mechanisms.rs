@@ -188,8 +188,8 @@ fn maxed_hero_still_enters_share_set_and_is_credited() {
         baseline_before,
         "reason=state_hash_advances_after_settlement"
     );
-    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
-    assert_eq!(SIM_VERSION, 12, "reason=sim_version_12");
+    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
+    assert_eq!(SIM_VERSION, 13, "reason=sim_version_13");
 }
 
 // ---------------------------------------------------------------------------
@@ -406,10 +406,10 @@ fn per_frame_hash_matches_same_script_baseline() {
         );
     }
 
-    // 快照往返：`SNAPSHOT_VERSION`（当前 12）头部完整、恢复后逐帧一致。
+    // 快照往返：`SNAPSHOT_VERSION`（当前 13）头部完整、恢复后逐帧一致。
     let snapshot = baseline.capture_snapshot();
-    assert_eq!(snapshot.version, 12, "reason=snapshot_version_12");
-    assert_eq!(snapshot.sim_version, 12, "reason=sim_version_12");
+    assert_eq!(snapshot.version, 13, "reason=snapshot_version_13");
+    assert_eq!(snapshot.sim_version, 13, "reason=sim_version_13");
     assert_eq!(
         snapshot.defs_hash,
         snapshot.defs.content_hash(),
@@ -685,6 +685,6 @@ fn synthetic_mechanism_structures_are_compile_time_integers() {
     // `assert_ne!`（改常量 → content_hash 变化）与 `golden_hash` example
     // 的 v11 基线承担；本节只保留「干净环境构造成功」的独立判据
     // （`frozen.creep_constants().hero_level_xp_factor > 0`）。
-    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_12");
-    assert_eq!(SIM_VERSION, 12, "reason=sim_version_12");
+    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
+    assert_eq!(SIM_VERSION, 13, "reason=sim_version_13");
 }

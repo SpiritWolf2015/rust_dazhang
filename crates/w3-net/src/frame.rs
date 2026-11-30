@@ -562,6 +562,7 @@ mod tests {
             1,
             GameplayCommandKind::Gather {
                 unit: EntityId::NONE,
+                mine: EntityId::NONE,
             },
         );
         assert!(matches!(

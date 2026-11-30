@@ -177,7 +177,10 @@ fn opening() -> Opening {
             Frame::new(0),
             LOCAL_PLAYER,
             11,
-            GameplayCommandKind::Gather { unit: local_worker },
+            GameplayCommandKind::Gather {
+                unit: local_worker,
+                mine: EntityId::NONE,
+            },
         ),
     ];
 
@@ -206,6 +209,7 @@ fn human_script(
             100 + frame as u32,
             GameplayCommandKind::Gather {
                 unit: opening.local_worker,
+                mine: EntityId::NONE,
             },
         );
         return (Vec::new(), vec![gather]);
@@ -291,8 +295,8 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(MAGIC, *b"W3N1", "reason=magic_mismatch");
     assert_eq!(HEADER_LEN, 25, "reason=header_len_unchanged");
-    assert_eq!(PROTOCOL_VERSION, 12, "reason=protocol_version_expected_12");
-    assert_eq!(SNAPSHOT_VERSION, 12, "reason=snapshot_version_unchanged");
+    assert_eq!(PROTOCOL_VERSION, 13, "reason=protocol_version_expected_13");
+    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_unchanged");
 
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
@@ -410,7 +414,7 @@ fn assert_no_ai_decision_commands(frame: &FrameCommands, opening: &Opening) {
                 "reason=run_ai_must_stay_enabled frame={}",
                 frame.frame
             ),
-            GameplayCommandKind::Gather { unit } => assert_eq!(
+            GameplayCommandKind::Gather { unit, .. } => assert_eq!(
                 unit, opening.local_worker,
                 "reason=unexpected_external_gather frame={}",
                 frame.frame

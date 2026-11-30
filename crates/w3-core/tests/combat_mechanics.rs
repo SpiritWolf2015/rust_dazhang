@@ -205,6 +205,7 @@ fn gather_script(sim: &mut RtsMatch) {
         1,
         GameplayCommandKind::Gather {
             unit: EntityId::new(1).unwrap(),
+            mine: EntityId::NONE,
         },
     ))
     .expect("reason=valid_gather");

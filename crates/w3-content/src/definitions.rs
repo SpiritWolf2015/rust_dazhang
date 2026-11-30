@@ -714,6 +714,10 @@ pub struct ConstantsPatch {
     pub combat_upkeep_row_1_high: Option<i64>,
     pub combat_upkeep_row_2_low: Option<i64>,
     pub combat_upkeep_row_2_high: Option<i64>,
+    /// 块二十一 R1.5 / R3.3 单矿采集（默认 None 中性、回落既有全局近似）。
+    pub combat_gold_mine_initial: Option<i64>,
+    pub combat_gold_mine_max_workers: Option<i64>,
+    pub combat_gold_mine_per_tick: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1722,7 +1726,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 128] = [
+    let fields: [Option<i64>; 131] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1851,6 +1855,9 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_upkeep_row_1_high,
         p.combat_upkeep_row_2_low,
         p.combat_upkeep_row_2_high,
+        p.combat_gold_mine_initial,
+        p.combat_gold_mine_max_workers,
+        p.combat_gold_mine_per_tick,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

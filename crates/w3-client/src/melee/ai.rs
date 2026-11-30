@@ -38,7 +38,7 @@
 //! `Cast` 目标 ID 的方式，`SetAi { enabled: false }` 仍关闭内核
 //! `run_ai`；本模块仍只提交既有命令面（design 结论 4 / D7）。
 
-use w3_core::{Frame, GameplayCommand, GameplayCommandKind};
+use w3_core::{EntityId, Frame, GameplayCommand, GameplayCommandKind};
 
 use crate::melee::defs::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, SOLDIER};
 use crate::melee::setup::{AI_PLAYER, MeleeSetup};
@@ -99,7 +99,10 @@ impl AiScript {
                     Frame::new(frame),
                     AI_PLAYER,
                     sequence,
-                    GameplayCommandKind::Gather { unit },
+                    GameplayCommandKind::Gather {
+                        unit,
+                        mine: EntityId::NONE,
+                    },
                 ));
                 sequence += 1;
             }

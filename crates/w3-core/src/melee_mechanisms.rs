@@ -390,6 +390,16 @@ pub struct CombatConstants {
     /// 块十八 R3.2：三行候选阈值的高人口档（行 0..2）。仅在
     /// `upkeep_row_index` 为 0..=2 时由选行读取，默认全 0 中性。
     pub upkeep_row_high: [i64; 3],
+    /// 块二十一 R1.5 / R3.3：单个金矿初始储量（默认 0 中性、不启用）。
+    /// 仅当 `gold_mine_max_workers > 0` 且 `Gather` 带 `mine` 目标时生效；
+    /// 数值 `[待核]` 运行时读本机合法导出数据、不入库（ADR 0001 / 0004）。
+    pub gold_mine_initial: i64,
+    /// 块二十一 R3.3：单个金矿并行工人上限（默认 0 = 不启用、回落既有
+    /// 全局近似）。超过上限的采集者 0 收益，按稳定 `EntityId` 序分组判定。
+    pub gold_mine_max_workers: i64,
+    /// 块二十一 R1.5：每次带 `mine` 目标的采集扣减储量（默认 0 表示用
+    /// `gather_gold_base`）；储量耗尽后该矿不再产金。
+    pub gold_mine_per_tick: i64,
 }
 
 impl Default for CombatConstants {
@@ -451,6 +461,9 @@ impl Default for CombatConstants {
             upkeep_row_index: -1,
             upkeep_row_low: [0; 3],
             upkeep_row_high: [0; 3],
+            gold_mine_initial: 0,
+            gold_mine_max_workers: 0,
+            gold_mine_per_tick: 0,
         }
     }
 }
@@ -660,6 +673,9 @@ impl CombatConstants {
         for &value in &self.upkeep_row_high {
             hasher.write_i64(value);
         }
+        hasher.write_i64(self.gold_mine_initial);
+        hasher.write_i64(self.gold_mine_max_workers);
+        hasher.write_i64(self.gold_mine_per_tick);
     }
 }
 
@@ -880,6 +896,12 @@ pub struct MeleeMechanismsState {
     pub repurchases: BTreeMap<EntityId, RepurchaseRecord>,
     /// R8.5 leash 归巢完成累计（键 = 野怪 `EntityId`）：确定性计数。
     pub leash_returns: BTreeMap<EntityId, u32>,
+    /// 块二十一 R1.5 金矿剩余储量（键 = 金矿实体 `EntityId`）：按注入初值
+    /// 初始化，每次带 `mine` 目标的采集按注入每帧量扣减，耗尽后不再产金。
+    pub gold_mine_remaining: BTreeMap<EntityId, i64>,
+    /// 块二十一 R3.3 采集单位 → 单个金矿目标的稳定绑定（幂等，重复投递
+    /// 命令不重复占用名额）：按此分组统计每个金矿的活跃采集者。
+    pub gold_mine_workers: BTreeMap<EntityId, EntityId>,
 }
 
 impl MeleeMechanismsState {
@@ -935,6 +957,17 @@ impl MeleeMechanismsState {
             hasher.write_u64(creep.value());
             hasher.write_u32(count);
         }
+
+        hasher.write_u64(self.gold_mine_remaining.len() as u64);
+        for (&mine, &remaining) in &self.gold_mine_remaining {
+            hasher.write_u64(mine.value());
+            hasher.write_i64(remaining);
+        }
+        hasher.write_u64(self.gold_mine_workers.len() as u64);
+        for (&unit, &mine) in &self.gold_mine_workers {
+            hasher.write_u64(unit.value());
+            hasher.write_u64(mine.value());
+        }
     }
 
     /// 按同一稳定顺序返回首个差异字段名，便于 desync 诊断（ADR 0002 §6）。
@@ -956,6 +989,12 @@ impl MeleeMechanismsState {
         }
         if self.leash_returns != other.leash_returns {
             return Some("melee_leash_returns");
+        }
+        if self.gold_mine_remaining != other.gold_mine_remaining {
+            return Some("melee_gold_mine_remaining");
+        }
+        if self.gold_mine_workers != other.gold_mine_workers {
+            return Some("melee_gold_mine_workers");
         }
         None
     }

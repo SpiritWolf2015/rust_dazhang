@@ -236,6 +236,7 @@ fn victory_match(combat: CombatConstants) -> RtsMatch {
             1,
             GameplayCommandKind::Gather {
                 unit: EntityId::new(unit).unwrap(),
+                mine: EntityId::NONE,
             },
         ))
         .expect("reason=valid_gather");

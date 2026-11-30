@@ -496,7 +496,7 @@ fn version_gate_rejects_v11(sim: &RtsMatch, gate_enabled: bool) -> bool {
             expected: SIM_VERSION,
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 12 && SIM_VERSION == 12
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 13 && SIM_VERSION == 13
 }
 
 #[test]

@@ -646,6 +646,24 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块十八 / 块十九
 //! 同值：这是「默认路径逐字节不变」的实跑证据，不冒充「哈希布局未变」或
 //! 「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十一基线重取（金矿玩法大块 / v13，2026-11-29）：路径 A (b) 的
+//! R3.3 单矿上限 + R1.5 储量耗尽落地。`Gather` 命令面新增 `mine` 目标、
+//! proto `GameplayGather` 启用 `reserved 2` 为 `uint64 mine = 2`，权威状态
+//! `MeleeMechanismsState` 新增 `gold_mine_remaining` / `gold_mine_workers`
+//! 两容器进入 `compute_state_hash()`，定义层 `CombatConstants` 三新字段
+//! 经 `compute_defs_hash()` → `defs_hash` → `content_hash` 进入同一条链；
+//! 逐帧哈希布局与内容身份均实质变化，故 `SNAPSHOT_VERSION` / `SIM_VERSION`
+//! / `PROTOCOL_VERSION` 12→13 同步 bump、基线必变、不沿用块二十 v12 值。
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按 v13 新实现连跑两次
+//! 实跑重取（非沿用旧记录）：`final_hash=0xfd4b167009e36f66`、整份输出
+//! 文本 sha256
+//! 为 `96b10af91f18502bc80dc33e3df9625cd4411fdb20742715e48b3a7281df86b6`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）。上文块二十段旧值
+//! `final_hash=0xd6ac922a6fe947cf` 作历史沿革保留、不称失效、不冒充可
+//! 免跑。**Debian 12 x86_64 侧 v4–v13、macOS、其它 CPU 架构（ARM64 等）
+//! 与其它 rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大
+//! 为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

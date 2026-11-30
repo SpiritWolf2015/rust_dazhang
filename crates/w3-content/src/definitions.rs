@@ -718,6 +718,10 @@ pub struct ConstantsPatch {
     pub combat_gold_mine_initial: Option<i64>,
     pub combat_gold_mine_max_workers: Option<i64>,
     pub combat_gold_mine_per_tick: Option<i64>,
+    /// 块二十三 R5 / R6 链式弹跳 / 点目标结算（默认 None 中性、不启用）。
+    pub combat_chain_bounce_damage_per_tick: Option<i64>,
+    pub combat_point_target_damage_per_tick: Option<i64>,
+    pub combat_point_target_radius_raw: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1726,7 +1730,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 131] = [
+    let fields: [Option<i64>; 134] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1858,6 +1862,9 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_gold_mine_initial,
         p.combat_gold_mine_max_workers,
         p.combat_gold_mine_per_tick,
+        p.combat_chain_bounce_damage_per_tick,
+        p.combat_point_target_damage_per_tick,
+        p.combat_point_target_radius_raw,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

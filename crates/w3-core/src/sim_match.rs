@@ -3761,6 +3761,77 @@ impl RtsMatch {
                 }
             }
         }
+        // 块二十三 R5 / R6：链式弹跳 `chains` 与点 / 范围 / 方向目标
+        // `point_targets` 此前只由施法登记进权威状态 / 哈希 / 快照、逐帧
+        // 仅做过期移除，从未对单位产生效果。注入开启后分别解析成稳定
+        // `EntityId` 命中集合（去重），给存活单位每帧写既有 `UnitState.hp`
+        // （伤害封底 1、默认全 0 中性、既有行为逐字节不变），两类伤害源
+        // 各扣一次、同一单位可同时被两者命中。`chains` 直接命中
+        // `chain.target`；`point_targets` 按目标形态分流：`Entity` 直命中、
+        // `Point` / `Area` 用既有整数 `within_radius` 几何、`Direction`
+        // 以施法者坐标为起点 + 注入半径近似（无点坐标，属 `[取舍]`）；
+        // `Area` 自带 `radius_raw` 优先于注入回落值。伤害只落 HP、MUST NOT
+        // 绕过既有 `notify_creep_death` 单一死亡登记，故不触发击杀收益 /
+        // 掉落 / 经验结算；数值 `[待核]`、运行时读本机合法导出数据、
+        // 不入库（ADR 0001 / 0004）、不新增权威字段 / 帧阶段。
+        if combat.chain_bounce_damage_per_tick > 0 {
+            let targets: BTreeSet<EntityId> = self
+                .gameplay
+                .abilities
+                .chains
+                .values()
+                .map(|chain| chain.target)
+                .collect();
+            for id in targets {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        unit.hp = unit
+                            .hp
+                            .saturating_sub(combat.chain_bounce_damage_per_tick)
+                            .max(1);
+                    }
+                }
+            }
+        }
+        if combat.point_target_damage_per_tick > 0 {
+            let radius = combat.point_target_radius_raw.max(0);
+            let mut targets: BTreeSet<EntityId> = BTreeSet::new();
+            for point in self.gameplay.abilities.point_targets.values() {
+                match point.target {
+                    AbilityTargetKind::Entity(id) => {
+                        targets.insert(id);
+                    }
+                    AbilityTargetKind::Point { x, y } | AbilityTargetKind::Area { x, y, .. } => {
+                        let r = point.target.radius_raw(radius);
+                        for &id in self.units.keys() {
+                            if self.within_radius(id, x, y, r) {
+                                targets.insert(id);
+                            }
+                        }
+                    }
+                    AbilityTargetKind::Direction { .. } => {
+                        if let Some(caster) = self.units.get(&point.caster) {
+                            let (cx, cy) = (caster.x.raw(), caster.y.raw());
+                            for &id in self.units.keys() {
+                                if self.within_radius(id, cx, cy, radius) {
+                                    targets.insert(id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for id in targets {
+                if let Some(unit) = self.units.get_mut(&id) {
+                    if unit.alive {
+                        unit.hp = unit
+                            .hp
+                            .saturating_sub(combat.point_target_damage_per_tick)
+                            .max(1);
+                    }
+                }
+            }
+        }
     }
 
     /// 腐地扩张源登记（R4.6）：登记初始腐地格与扩张进度基准。

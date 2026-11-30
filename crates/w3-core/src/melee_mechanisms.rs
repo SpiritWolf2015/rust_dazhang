@@ -400,6 +400,16 @@ pub struct CombatConstants {
     /// 块二十一 R1.5：每次带 `mine` 目标的采集扣减储量（默认 0 表示用
     /// `gather_gold_base`）；储量耗尽后该矿不再产金。
     pub gold_mine_per_tick: i64,
+    /// 块二十三 R5 / R6：链式弹跳 `chains` 登记集合每帧对 `chain.target`
+    /// 的伤害量（默认 0 中性、不启用）。数值 `[待核]`、运行时读本机合法
+    /// 导出数据、不入库（ADR 0001 / 0004）。
+    pub chain_bounce_damage_per_tick: i64,
+    /// 块二十三 R5 / R6：点 / 范围 / 方向目标 `point_targets` 登记集合每帧
+    /// 对命中单位的伤害量（默认 0 中性、不启用）。
+    pub point_target_damage_per_tick: i64,
+    /// 块二十三 R5 / R6：点 / 方向目标结算的默认半径（Q47.16 原始值，
+    /// 默认 0 中性）；`Area` 目标自带的 `radius_raw` 优先于此回落值。
+    pub point_target_radius_raw: i64,
 }
 
 impl Default for CombatConstants {
@@ -464,6 +474,9 @@ impl Default for CombatConstants {
             gold_mine_initial: 0,
             gold_mine_max_workers: 0,
             gold_mine_per_tick: 0,
+            chain_bounce_damage_per_tick: 0,
+            point_target_damage_per_tick: 0,
+            point_target_radius_raw: 0,
         }
     }
 }
@@ -676,6 +689,9 @@ impl CombatConstants {
         hasher.write_i64(self.gold_mine_initial);
         hasher.write_i64(self.gold_mine_max_workers);
         hasher.write_i64(self.gold_mine_per_tick);
+        hasher.write_i64(self.chain_bounce_damage_per_tick);
+        hasher.write_i64(self.point_target_damage_per_tick);
+        hasher.write_i64(self.point_target_radius_raw);
     }
 }
 

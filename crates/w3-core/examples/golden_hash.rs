@@ -678,6 +678,23 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十一 v13
 //! 同值——这是「默认路径逐字节不变」的实跑证据，不冒充「哈希布局未变」
 //! 或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
+//!
+//! 块二十三基线重取（链式弹跳与点目标登记集合结算，2026-11-30）：
+//! `CombatConstants` 新增三个默认 0 中性可注入字段
+//! （`chain_bounce_damage_per_tick` / `point_target_damage_per_tick` /
+//! `point_target_radius_raw`）经 `CombatConstants::hash` 编入
+//! `compute_defs_hash()` → `defs_hash` → `compute_state_hash()`，定义层
+//! 哈希参与取值变化、基线必变，不沿用块二十二 v13 值；三版本号仍 13
+//! （不改命令面 / proto / 快照形状 / 权威字段）。Windows 侧
+//! （Windows 11 / x86_64 / rustc 1.99.1）按新实现连跑两次实跑重取
+//! （非沿用旧记录）：`final_hash=0x319bf34487198667`、整份输出文本
+//! sha256
+//! 为 `239f6809b89375d76fd2d3bf81d98177e73b31848d7ed5eb2dae207db461c202`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）。上文块二十二段
+//! 旧值 `final_hash=0xfd4b167009e36f66` 作历史沿革保留、不称失效、不
+//! 冒充可免跑。**Debian 12 x86_64 侧 v4–v13、macOS、其它 CPU 架构
+//! （ARM64 等）与其它 rustc 版本的逐字节离线比对仍待 VM / 人工执行**，
+//! 不据本记录扩大为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

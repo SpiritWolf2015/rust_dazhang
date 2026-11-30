@@ -18,19 +18,20 @@ use std::path::Path;
 
 use w3_content::{
     ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions, HeightfieldError,
-    MechanismValues, ParsedMap, SlkTable, UnitRoleRow, from_slk_tables, load_table,
+    MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, AbilitySystemConstants,
     AttackMode, BuybackConstants, CombatConstants, Command, CommandKind, CreepConstants, DefId,
     DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
-    FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions,
-    ItemDef as CoreItemDef, ItemShopConstants, MatchConfig, MeleeMechanismsConstants,
-    NeutralBuildingInstance, NeutralBuildingKind, ReviveConstants, RtsMatch, SCALE,
-    SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
-    SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS,
-    SYNTHETIC_TOWN_HALL_CONSTANTS, SimFixed, StaticWorld, TownHallConstants,
-    UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
+    FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions, ItemCategory,
+    ItemDef as CoreItemDef, ItemShopConstants, ItemShopDefinitions, MatchConfig,
+    MeleeMechanismsConstants, NeutralBuildingInstance, NeutralBuildingKind, ReviveConstants,
+    RtsMatch, SCALE, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS,
+    SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS,
+    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed,
+    StaticWorld, TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
+    decode_effect_kind, synthetic_item_shop_definitions,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
@@ -264,7 +265,8 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             // 仍按 race 稳定映射、角色标志取显式 false、类别为空（fallback
             // 非真值、注释见 freeze_faction_roles）。
             let (roles, categories, instances) = freeze_faction_roles(defs);
-            core.with_melee_mechanisms(mechanisms)
+            let core = core
+                .with_melee_mechanisms(mechanisms)
                 .with_creep_camps(creep, BTreeMap::new(), BTreeMap::new(), BTreeMap::new())
                 .with_injected_constants(
                     revive,
@@ -275,8 +277,108 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                 )
                 .with_faction_unit_roles(roles)
                 .with_neutral_buildings(categories)
-                .with_neutral_building_instances(instances)
+                .with_neutral_building_instances(instances);
+            // R7.3 货架清单整表注入：仅当本机导出表给出行时经既有
+            // `with_item_shop` 替换商店定义；缺表时保持内核默认（空货架）
+            // 逐字节不变，`defs_hash` / `content_hash` 与既有 fallback 一致。
+            if defs.shop_shelves.is_empty() {
+                core
+            } else {
+                core.with_item_shop(build_item_shop_definitions(&defs.shop_shelves, item_shop))
+            }
         })
+}
+
+/// 把内容层货架清单行转换成内核商店冻结定义（R7.3 整表注入结构）。
+///
+/// 以合成原创定义为基底，只替换 `shelves` 与由货架行派生的道具登记集合；
+/// `constants` 用注入常量段，`shops` / `shop_defs` 按货架行的 `shop_id`
+/// 稳定分组派生（坐标 / 交互半径沿用合成基底单店）。全部取值为合成原创
+/// 整数 `[待核]`，不冒充原版字段名 / rawcode / 技能名 / 数值（ADR 0001 / 0004）。
+fn build_item_shop_definitions(
+    rows: &[ShopShelfRow],
+    constants: ItemShopConstants,
+) -> ItemShopDefinitions {
+    let mut defs = synthetic_item_shop_definitions();
+    defs.constants = constants;
+
+    let mut shelves: BTreeMap<u32, ShopShelf> = BTreeMap::new();
+    let mut item_categories: BTreeMap<u32, ItemCategory> = BTreeMap::new();
+    let mut item_effects: BTreeMap<u32, EffectDef> = BTreeMap::new();
+    let mut item_sell_prices: BTreeMap<u32, i64> = BTreeMap::new();
+    let mut item_cooldown_groups: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut town_portal_items: BTreeSet<u32> = BTreeSet::new();
+    let mut shop_shelf_ids: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+
+    for row in rows {
+        let shelf_id = row.shelf_id.clamp(0, u32::MAX as i64) as u32;
+        let item_def = row.item_def.clamp(0, u32::MAX as i64) as u32;
+        let shop_id = row.shop_id.clamp(0, u32::MAX as i64) as u32;
+        let category = if row.category == 2 {
+            ItemCategory::Permanent
+        } else {
+            ItemCategory::Consumable
+        };
+        let effect = EffectDef {
+            kind: decode_effect_kind(row.effect_kind.clamp(0, u8::MAX as i64) as u8)
+                .unwrap_or(EffectKind::Heal),
+            amount: row.effect_amount,
+            duration_frames: row.effect_duration.clamp(0, u32::MAX as i64) as u32,
+        };
+        shelves.insert(
+            shelf_id,
+            ShopShelf {
+                item_def,
+                category,
+                price: row.price,
+                sell_price: row.sell_price,
+                stock_max: row.stock_max.clamp(0, u32::MAX as i64) as u32,
+                replenish_interval_frames: row.replenish_frames.clamp(0, u32::MAX as i64) as u32,
+                unlock_frame: row.unlock_frame.max(0) as u64,
+                charges: row.charges.clamp(0, u32::MAX as i64) as u32,
+                cooldown_frames: row.cooldown_frames.clamp(0, u32::MAX as i64) as u32,
+                cooldown_group: row.cooldown_group.clamp(0, u32::MAX as i64) as u32,
+                effect,
+                town_portal: row.town_portal,
+                usable: row.usable,
+                saleable: row.saleable,
+            },
+        );
+        item_categories.insert(item_def, category);
+        item_effects.insert(item_def, effect);
+        item_sell_prices.insert(item_def, row.sell_price);
+        item_cooldown_groups.insert(
+            item_def,
+            row.cooldown_group.clamp(0, u32::MAX as i64) as u32,
+        );
+        if row.town_portal {
+            town_portal_items.insert(item_def);
+        }
+        shop_shelf_ids.entry(shop_id).or_default().insert(shelf_id);
+    }
+
+    let base_shop = defs.shops.values().next().cloned();
+    let mut shops: BTreeMap<u32, ShopFixture> = BTreeMap::new();
+    let mut shop_defs: BTreeSet<u32> = BTreeSet::new();
+    for (&shop_id, shelf_ids) in &shop_shelf_ids {
+        if let Some(base) = &base_shop {
+            let mut fixture = base.clone();
+            fixture.shop = shop_id;
+            fixture.shelf_ids = shelf_ids.clone();
+            shops.insert(shop_id, fixture);
+        }
+        shop_defs.insert(shop_id);
+    }
+
+    defs.shelves = shelves;
+    defs.item_categories = item_categories;
+    defs.item_effects = item_effects;
+    defs.item_sell_prices = item_sell_prices;
+    defs.item_cooldown_groups = item_cooldown_groups;
+    defs.town_portal_items = town_portal_items;
+    defs.shops = shops;
+    defs.shop_defs = shop_defs;
+    defs
 }
 
 /// 补丁数值 → 有界整数转换辅助（显式 clamp，不静默溢出；缺列回落 fallback）。
@@ -757,6 +859,9 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     // 可选单位角色映射表（列名为内容层自定义键、类别码是合成枚举码，
     // 非导出真值字段；缺表时四族仍按 race 稳定映射、中立类别为空）。
     let unit_roles = optional(dir, "Misc/UnitRoles.json")?;
+    // 可选商店货架清单表（列名为内容层自定义键、非导出真值字段名，R7.3；
+    // 缺表时货架清单为空、app 层不注入 `with_item_shop`、既有行为逐字节不变）。
+    let shop_shelves = optional(dir, "Misc/ShopShelves.json")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.json")?;
     let abilities = optional(dir, "abilities.json")?;
@@ -778,6 +883,7 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         ability_buff: ability_buff.as_ref(),
         misc: misc.as_ref(),
         unit_roles: unit_roles.as_ref(),
+        shop_shelves: shop_shelves.as_ref(),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }

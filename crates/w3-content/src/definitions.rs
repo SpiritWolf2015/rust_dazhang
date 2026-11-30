@@ -110,6 +110,8 @@ pub enum DefinitionKind {
     Mechanism,
     /// 单位角色映射行（仅用于错误定位，不参与四类定义的哈希域分隔）。
     UnitRole,
+    /// 商店货架清单行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    ShopShelf,
 }
 
 impl DefinitionKind {
@@ -122,6 +124,7 @@ impl DefinitionKind {
             Self::Upgrade => 4,
             Self::Mechanism => 5,
             Self::UnitRole => 6,
+            Self::ShopShelf => 7,
         }
     }
 
@@ -134,6 +137,7 @@ impl DefinitionKind {
             Self::Upgrade => "upgrade",
             Self::Mechanism => "mechanism",
             Self::UnitRole => "unit_role",
+            Self::ShopShelf => "shop_shelf",
         }
     }
 }
@@ -807,6 +811,69 @@ pub struct UnitRoleRow {
     pub service_amount: i64,
 }
 
+/// 商店货架清单行（内容层自定义键，非导出真值字段名）。
+///
+/// 列名为内容层自定义键，由玩家本机导出的货架清单表注入；全部取值为
+/// 合成原创整数 `[待核]`，不冒充原版字段名 / 四字符 rawcode / 技能名 / 数值
+/// （ADR 0001 / 0004）。缺表时回落空清单、既有行为逐字节不变。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct ShopShelfRow {
+    /// 货架稳定 id（主键，`> 0` 有效）。
+    #[serde(default, rename = "shelfID", deserialize_with = "de_i64")]
+    pub shelf_id: i64,
+    /// 所属商店稳定 id（用于分组派生商店表）。
+    #[serde(default, rename = "shopID", deserialize_with = "de_i64")]
+    pub shop_id: i64,
+    /// 货架售卖的道具定义 id（数据驱动，非硬编码 rawcode）。
+    #[serde(default, rename = "itemDef", deserialize_with = "de_i64")]
+    pub item_def: i64,
+    /// 道具类别码（1 消耗品 / 2 永久宝物，其它回落消耗品）。
+    #[serde(default, rename = "category", deserialize_with = "de_i64")]
+    pub category: i64,
+    /// 购入价（精确整数黄金，`[待核]`）。
+    #[serde(default, rename = "price", deserialize_with = "de_i64")]
+    pub price: i64,
+    /// 回购价（`[待核]`）。
+    #[serde(default, rename = "sellPrice", deserialize_with = "de_i64")]
+    pub sell_price: i64,
+    /// 库存上限（`[待核]`）。
+    #[serde(default, rename = "stockMax", deserialize_with = "de_i64")]
+    pub stock_max: i64,
+    /// 刷新间隔（30 Hz 整数帧，`[待核]`）。
+    #[serde(default, rename = "replenishFrames", deserialize_with = "de_i64")]
+    pub replenish_frames: i64,
+    /// 解锁时间（整数帧，`[待核]`）。
+    #[serde(default, rename = "unlockFrame", deserialize_with = "de_i64")]
+    pub unlock_frame: i64,
+    /// 新建实例初始充能（`[待核]`）。
+    #[serde(default, rename = "charges", deserialize_with = "de_i64")]
+    pub charges: i64,
+    /// 新建实例初始共享冷却组帧数（`[待核]`）。
+    #[serde(default, rename = "cooldownFrames", deserialize_with = "de_i64")]
+    pub cooldown_frames: i64,
+    /// 共享冷却组整数 id（`[待核]`）。
+    #[serde(default, rename = "cooldownGroup", deserialize_with = "de_i64")]
+    pub cooldown_group: i64,
+    /// 使用效果种类码（经 `decode_effect_kind` 还原，非法回落治疗）。
+    #[serde(default, rename = "effectKind", deserialize_with = "de_i64")]
+    pub effect_kind: i64,
+    /// 使用效果量（`[待核]`）。
+    #[serde(default, rename = "effectAmount", deserialize_with = "de_i64")]
+    pub effect_amount: i64,
+    /// 使用效果持续帧（`[待核]`）。
+    #[serde(default, rename = "effectDuration", deserialize_with = "de_i64")]
+    pub effect_duration: i64,
+    /// 回城卷轴类别标记。
+    #[serde(default, rename = "townPortal", deserialize_with = "de_bool")]
+    pub town_portal: bool,
+    /// 是否可主动使用。
+    #[serde(default, rename = "usable", deserialize_with = "de_bool")]
+    pub usable: bool,
+    /// 是否可售卖。
+    #[serde(default, rename = "saleable", deserialize_with = "de_bool")]
+    pub saleable: bool,
+}
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -839,6 +906,9 @@ pub struct DefinitionTables<'a> {
     /// 单位角色映射表（可选；列名为内容层自定义键，非导出真值字段名）。
     /// 缺表时四族仍按 SLK `race` 列稳定映射、中立建筑类别为空。
     pub unit_roles: Option<&'a SlkTable>,
+    /// 商店货架清单表（可选；列名为内容层自定义键，非导出真值字段名）。
+    /// 缺表时货架清单为空、app 层不注入 `with_item_shop`，既有行为逐字节不变。
+    pub shop_shelves: Option<&'a SlkTable>,
 }
 
 impl DefinitionTables<'_> {
@@ -866,6 +936,12 @@ pub struct FrozenDefinitions {
     pub mechanisms: MechanismValues,
     /// 单位角色映射行（按 `unit_id` 升序），来自可选本机导出表。
     pub unit_roles: Vec<UnitRoleRow>,
+    /// 商店货架清单行（按 `shelf_id` 升序），来自可选本机导出表。
+    ///
+    /// 本清单不纳入内容层 [`FrozenDefinitions::content_hash`]：注入态身份由
+    /// `w3-core::compute_defs_hash` 经 `with_item_shop` 消费货架清单保证，
+    /// 缺表时为空向量，内容层默认哈希基线逐字节不变。
+    pub shop_shelves: Vec<ShopShelfRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -970,6 +1046,7 @@ pub fn from_slk_tables(
     )?;
     let mechanisms = parse_mechanisms(tables.misc)?;
     let unit_roles = parse_unit_roles(tables.unit_roles)?;
+    let shop_shelves = parse_shop_shelves(tables.shop_shelves)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -977,6 +1054,7 @@ pub fn from_slk_tables(
         upgrades,
         mechanisms,
         unit_roles,
+        shop_shelves,
     })
 }
 
@@ -1136,6 +1214,36 @@ fn parse_unit_roles(table: Option<&SlkTable>) -> Result<Vec<UnitRoleRow>, Defini
         }
         // 导出表偶有重复行：按 keep-first 合并，不令整表加载失败。
         by_id.entry(def.unit_id.clone()).or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 把可选的货架清单表转换成按 `shelf_id` 升序排列的行；缺表返回空清单。
+///
+/// 列名为内容层自定义键，不引用本机导出真值字段名；重复 `shelf_id` 按
+/// keep-first 合并、非正 id 的行稳定跳过，不令整表加载失败。
+fn parse_shop_shelves(table: Option<&SlkTable>) -> Result<Vec<ShopShelfRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<i64, ShopShelfRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: ShopShelfRow = serde_json::from_value(Value::Object(object)).map_err(|error| {
+            DefinitionError::InvalidRow {
+                kind: DefinitionKind::ShopShelf,
+                row: row_index,
+                message: error.to_string(),
+            }
+        })?;
+        if def.shelf_id <= 0 {
+            continue;
+        }
+        by_id.entry(def.shelf_id).or_insert(def);
     }
     Ok(by_id.into_values().collect())
 }
@@ -2201,5 +2309,41 @@ mod tests {
             a.content_hash(),
             definitions(&full_tables()).unwrap().content_hash()
         );
+    }
+
+    #[test]
+    fn shop_shelves_are_parsed_without_changing_content_layer_hash() {
+        // 货架清单注入不纳入内容层 `content_hash`：注入态身份由 w3-core
+        // `compute_defs_hash` 经 `with_item_shop` 消费货架清单保证，缺表 /
+        // 有表的内容层默认哈希基线逐字节不变（块十九）。
+        let empty = from_slk_tables(&DefinitionTables::default()).unwrap();
+        let shelves = slk(r#"{"records":[
+            {"shelfID": 41, "shopID": 2, "itemDef": 9501, "price": 13, "stockMax": 2}
+        ]}"#);
+        let injected = from_slk_tables(&DefinitionTables {
+            shop_shelves: Some(&shelves),
+            ..DefinitionTables::default()
+        })
+        .unwrap();
+        assert!(empty.shop_shelves.is_empty());
+        assert_eq!(injected.shop_shelves.len(), 1);
+        assert_eq!(injected.shop_shelves[0].shelf_id, 41);
+        assert_eq!(
+            empty.content_hash(),
+            injected.content_hash(),
+            "reason=shop_shelves_excluded_from_content_layer_hash"
+        );
+    }
+
+    #[test]
+    fn frozen_definitions_equality_distinguishes_shop_shelves() {
+        let base = from_slk_tables(&DefinitionTables::default()).unwrap();
+        let shelves = slk(r#"{"records":[{"shelfID": 42, "price": 7}]}"#);
+        let injected = from_slk_tables(&DefinitionTables {
+            shop_shelves: Some(&shelves),
+            ..DefinitionTables::default()
+        })
+        .unwrap();
+        assert_ne!(base, injected, "reason=shop_shelves_enter_struct_equality");
     }
 }

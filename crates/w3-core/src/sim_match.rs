@@ -6181,7 +6181,14 @@ impl RtsMatch {
     /// P11 技能系统逐帧结算：按稳定 ID 顺序递减运行态，并从本帧唯一主 LCG
     /// 后继状态派生随机消费记录。此函数不推进 `self.rng`，不新增独立随机流。
     fn advance_ability_system(&mut self, frame: Frame, rng_before: u64, rng_after: u64) {
-        let Self { defs, gameplay, .. } = self;
+        // `runtime` 借 `gameplay.abilities`、`expired_units` 借 `self.units`
+        // 是不同字段，解构分离借用；`RtsMatch` 仍是唯一权威写入者。
+        let Self {
+            defs,
+            gameplay,
+            units,
+            ..
+        } = self;
         let constants = defs.ability_system().constants;
         let runtime = &mut gameplay.abilities;
 
@@ -6196,7 +6203,20 @@ impl RtsMatch {
             }
         }
 
+        // 块二十九 R6：召唤物寿命结束的生命周期闭环。此前 summon 到期仅
+        // 从 `runtime.summons` 移除登记，召唤实体本身仍以 `alive == true`
+        // 留在 `units` / `entities` 里继续移动、被索敌、被计入存活（幽灵
+        // 单位缺陷）。到期时按稳定 `EntityId` 序把该实体标记为不可操作：
+        // 写既有权威字段 `alive = false` 并清订单 / 路径（复用
+        // `Settlement::damage` 致死与 `settle_attack_death` 清理的形状），
+        // `EntityStore` 不删实体、不判负、不触发击杀收益 / 掉落 / 经验 /
+        // 英雄复活 / 野怪死亡通知（自然到期不是被击杀、MUST NOT 走结算
+        // 服务）。`alive` 是既有权威字段（已进状态哈希与快照），本块不
+        // 新增权威字段 / 帧阶段 / proto / 快照形状 / 状态哈希参与字段，
+        // 四处同步无需改动、三版本号仍 13；默认行为即闭环，既有「到期
+        // 仍存活」缺陷被修正，数值 `[待核]` 无关、不入库（ADR 0001 / 0004）。
         let summon_ids: Vec<EntityId> = runtime.summons.keys().copied().collect();
+        let mut expired_summon_ids: Vec<EntityId> = Vec::new();
         for id in summon_ids {
             let expired = runtime.summons.get_mut(&id).is_some_and(|summon| {
                 summon.remaining = summon.remaining.saturating_sub(1);
@@ -6204,6 +6224,21 @@ impl RtsMatch {
             });
             if expired {
                 runtime.summons.remove(&id);
+                expired_summon_ids.push(id);
+            }
+        }
+        for id in expired_summon_ids {
+            if let Some(unit) = units.get_mut(&id) {
+                if unit.alive {
+                    unit.alive = false;
+                    unit.order = Order::Idle;
+                    unit.pending.clear();
+                    unit.goal = None;
+                    unit.path.clear();
+                    unit.path_index = 0;
+                    unit.blocked_frames = 0;
+                    unit.group = 0;
+                }
             }
         }
 

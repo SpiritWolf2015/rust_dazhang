@@ -690,6 +690,14 @@ pub struct ConstantsPatch {
     pub combat_damage_per_str: Option<i64>,
     // 块十七：R8.2 营地等级 → 掉落梯度解锁步长（默认中性）。
     pub combat_tier_drop_unlock_step: Option<i64>,
+    // 块十八：R3.2 维护费阈值 fallback 三行 + 选行索引（默认中性）。
+    pub combat_upkeep_row_index: Option<i64>,
+    pub combat_upkeep_row_0_low: Option<i64>,
+    pub combat_upkeep_row_0_high: Option<i64>,
+    pub combat_upkeep_row_1_low: Option<i64>,
+    pub combat_upkeep_row_1_high: Option<i64>,
+    pub combat_upkeep_row_2_low: Option<i64>,
+    pub combat_upkeep_row_2_high: Option<i64>,
 }
 
 /// 单元格各造一个列名。缺列时取 [`MechanismValues::default()`] 的显式合成
@@ -1396,7 +1404,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 121] = [
+    let fields: [Option<i64>; 128] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1518,6 +1526,13 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_summon_kill_xp_factor,
         p.combat_damage_per_str,
         p.combat_tier_drop_unlock_step,
+        p.combat_upkeep_row_index,
+        p.combat_upkeep_row_0_low,
+        p.combat_upkeep_row_0_high,
+        p.combat_upkeep_row_1_low,
+        p.combat_upkeep_row_1_high,
+        p.combat_upkeep_row_2_low,
+        p.combat_upkeep_row_2_high,
     ];
     hasher.write_u64(fields.len() as u64);
     for value in fields {

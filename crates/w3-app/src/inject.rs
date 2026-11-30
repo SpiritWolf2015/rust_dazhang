@@ -434,6 +434,17 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_tier_drop_unlock_step,
             neutral.tier_drop_unlock_step,
         ),
+        upkeep_row_index: i64_or(p.combat_upkeep_row_index, neutral.upkeep_row_index),
+        upkeep_row_low: [
+            i64_or(p.combat_upkeep_row_0_low, neutral.upkeep_row_low[0]),
+            i64_or(p.combat_upkeep_row_1_low, neutral.upkeep_row_low[1]),
+            i64_or(p.combat_upkeep_row_2_low, neutral.upkeep_row_low[2]),
+        ],
+        upkeep_row_high: [
+            i64_or(p.combat_upkeep_row_0_high, neutral.upkeep_row_high[0]),
+            i64_or(p.combat_upkeep_row_1_high, neutral.upkeep_row_high[1]),
+            i64_or(p.combat_upkeep_row_2_high, neutral.upkeep_row_high[2]),
+        ],
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

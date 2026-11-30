@@ -225,7 +225,14 @@ const COMBAT_JSON: &str = r#"{
     "combat_building_kill_xp_switch": 0,
     "combat_summon_kill_xp_factor": 25,
     "combat_damage_per_str": 3,
-    "combat_tier_drop_unlock_step": 1
+    "combat_tier_drop_unlock_step": 1,
+    "combat_upkeep_row_index": 1,
+    "combat_upkeep_row_0_low": 12,
+    "combat_upkeep_row_0_high": 34,
+    "combat_upkeep_row_1_low": 56,
+    "combat_upkeep_row_1_high": 78,
+    "combat_upkeep_row_2_low": 91,
+    "combat_upkeep_row_2_high": 123
   }]
 }"#;
 
@@ -308,6 +315,10 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     assert_eq!(combat.damage_per_str, 3);
     // 块十七：R8.2 营地等级 → 掉落梯度解锁步长补丁。
     assert_eq!(combat.tier_drop_unlock_step, 1);
+    // 块十八：R3.2 维护费阈值 fallback 三行 + 选行索引补丁（合成原创整数）。
+    assert_eq!(combat.upkeep_row_index, 1);
+    assert_eq!(combat.upkeep_row_low, [12, 56, 91]);
+    assert_eq!(combat.upkeep_row_high, [34, 78, 123]);
     assert_ne!(
         injected.content_hash(),
         fallback.content_hash(),

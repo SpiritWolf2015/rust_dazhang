@@ -591,6 +591,35 @@
 //! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
 //! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
 //! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
+//!
+//! 1.0 迭代块十八基线重取（R3.2 维护费阈值回退选行，仍 v12，未 bump）：
+//! 新增 `CombatConstants` 的 `upkeep_row_index` / `upkeep_row_low` /
+//! `upkeep_row_high` 默认中性可注入字段（三行候选阈值 + 选行索引），经
+//! `MeleeMechanismsConstants::hash` 编入 `compute_defs_hash()` →
+//! `defs_hash` / `content_hash`，而 `compute_state_hash()` 纳入
+//! `self.defs.content_hash()`，故定义层哈希参与取值变化、基线必变。
+//! 纯函数 `effective_upkeep_thresholds()` 按索引 0..=2 选中一行阈值、
+//! 越界（含默认 -1）回退既有两标量阈值；`upkeep_percent` /
+//! `upkeep_lumber_percent` 消费它 → `gather()` 采金 / 采木真正按选中
+//! 行档位折减。默认 -1 时既有两标量路径逐字节不变、完全兼容既有注入。
+//! 不新增 `UnitState` 权威字段 / 帧阶段 / 不改 proto / Spawn 命令面 /
+//! 快照形状 / 状态哈希参与字段，`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 仍 12（ADR 0002 §6）；与 2026-11-29 阶段 1–3 /
+//! 块二～块十七「定义层哈希变化、未 bump」同一先例。数值一律 `[待核]`、
+//! 运行时读本机合法导出数据、不入库（ADR 0001 / 0004）。
+//! 上文块十七段的旧值 `final_hash=0x044e2614781d531d`、整份文本旧
+//! sha256
+//!   为 `6a3bdf732dd6b688b2aab015472fbf472f211aedee2ee5d9eb7f8caca9ca0807`，
+//! 作为历史沿革保留、不称失效、不冒充可免跑；本轮按新实现连跑两次实跑
+//! 重取（非沿用旧记录）。
+//!
+//! Windows 侧（Windows 11 / x86_64 / rustc 1.99.1）按当前实现重取：
+//! - 41 行 / 1371 字节，`final_hash=0xd6ac922a6fe947cf`；
+//! - 整份输出文本 sha256
+//!   为 `5c579222a2bc73b974807defa684ac7200df6071309299a09c77cc72475fab24`。
+//! **Debian 12 x86_64 侧 v4–v12、macOS、其它 CPU 架构（ARM64 等）与其它
+//! rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大为跨平台
+//! 确定性结论；不声称双平台 / 全平台 / 全 CPU 确定性已达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

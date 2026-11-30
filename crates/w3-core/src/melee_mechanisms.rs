@@ -375,6 +375,21 @@ pub struct CombatConstants {
     /// 红阈值数值 `[待核]`）。数值运行时读本机合法导出数据、不入库
     /// （ADR 0001 / 0004）；不新增权威字段 / 帧阶段 / 不改快照形状。
     pub tier_drop_unlock_step: i64,
+    /// 块十八 R3.2：维护费阈值 fallback 三行的选行索引（默认 -1 中性，
+    /// 表示「不启用选行、沿用既有 `upkeep_low_threshold` /
+    /// `upkeep_high_threshold` 两标量阈值」，既有行为逐字节不变）。
+    /// 经典客户端维护三行候选阈值（低 / 高人口档各一对），按全局索引
+    /// 0..2 选一行作为当前生效档位；`0..=2` 时由
+    /// [`CombatConstants::effective_upkeep_thresholds`] 选中对应行，
+    /// 越界（含默认 -1）回退既有两标量、完全兼容既有注入路径。
+    /// 数值 `[待核]` 运行时读本机合法导出数据、不入库（ADR 0001 / 0004）。
+    pub upkeep_row_index: i64,
+    /// 块十八 R3.2：三行候选阈值的低人口档（行 0..2）。仅在
+    /// `upkeep_row_index` 为 0..=2 时由选行读取，默认全 0 中性。
+    pub upkeep_row_low: [i64; 3],
+    /// 块十八 R3.2：三行候选阈值的高人口档（行 0..2）。仅在
+    /// `upkeep_row_index` 为 0..=2 时由选行读取，默认全 0 中性。
+    pub upkeep_row_high: [i64; 3],
 }
 
 impl Default for CombatConstants {
@@ -433,16 +448,38 @@ impl Default for CombatConstants {
             summon_kill_xp_factor: 50,
             damage_per_str: 0,
             tier_drop_unlock_step: 0,
+            upkeep_row_index: -1,
+            upkeep_row_low: [0; 3],
+            upkeep_row_high: [0; 3],
         }
     }
 }
 
 impl CombatConstants {
-    /// R3.2 按当前人口查档返回采金倍率（高维护费优先）。
+    /// 块十八 R3.2：按选行索引返回当前生效的 (低, 高) 维护费人口阈值。
+    ///
+    /// `upkeep_row_index` 在 0..=2 时取三行候选的对应行；其它值（含默认
+    /// -1 与越界）回退既有 `upkeep_low_threshold` / `upkeep_high_threshold`
+    /// 两标量阈值，既有行为逐字节不变、完全兼容既有注入路径。全整数、
+    /// 确定性；三行候选数值 `[待核]` 运行时读本机合法导出数据、不入库
+    /// （ADR 0001 / 0004）。
+    pub fn effective_upkeep_thresholds(&self) -> (i64, i64) {
+        match self.upkeep_row_index {
+            0..=2 => {
+                let row = self.upkeep_row_index as usize;
+                (self.upkeep_row_low[row], self.upkeep_row_high[row])
+            }
+            _ => (self.upkeep_low_threshold, self.upkeep_high_threshold),
+        }
+    }
+
+    /// R3.2 按当前人口查档返回采金倍率（高维护费优先）。档位阈值由
+    /// [`Self::effective_upkeep_thresholds`] 给出（默认中性回退既有两标量）。
     pub fn upkeep_percent(&self, supply_used: i64) -> i64 {
-        if supply_used >= self.upkeep_high_threshold {
+        let (low, high) = self.effective_upkeep_thresholds();
+        if supply_used >= high {
             self.upkeep_high_percent
-        } else if supply_used >= self.upkeep_low_threshold {
+        } else if supply_used >= low {
             self.upkeep_low_percent
         } else {
             100
@@ -453,9 +490,10 @@ impl CombatConstants {
     /// 既有木材不折减行为逐字节不变）；档位阈值沿用黄金维护费人口档，
     /// 木材税率是独立注入列、与黄金税率 MUST NOT 串用。
     pub fn upkeep_lumber_percent(&self, supply_used: i64) -> i64 {
-        if supply_used >= self.upkeep_high_threshold {
+        let (low, high) = self.effective_upkeep_thresholds();
+        if supply_used >= high {
             self.upkeep_lumber_high_percent
-        } else if supply_used >= self.upkeep_low_threshold {
+        } else if supply_used >= low {
             self.upkeep_lumber_low_percent
         } else {
             100
@@ -613,6 +651,15 @@ impl CombatConstants {
         hasher.write_i64(self.summon_kill_xp_factor);
         hasher.write_i64(self.damage_per_str);
         hasher.write_i64(self.tier_drop_unlock_step);
+        hasher.write_i64(self.upkeep_row_index);
+        hasher.write_u64(self.upkeep_row_low.len() as u64);
+        for &value in &self.upkeep_row_low {
+            hasher.write_i64(value);
+        }
+        hasher.write_u64(self.upkeep_row_high.len() as u64);
+        for &value in &self.upkeep_row_high {
+            hasher.write_i64(value);
+        }
     }
 }
 

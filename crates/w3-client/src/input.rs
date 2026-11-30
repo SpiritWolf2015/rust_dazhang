@@ -453,6 +453,11 @@ pub struct InputState {
     /// 注入的装配层 `EntityId → DefId` 只读关联，用于按定义表派生当前卡与
     /// 子组分类（Risks / tasks 1.4）。表现层只读，MUST NOT 进权威状态。
     entity_defs: BTreeMap<u64, u32>,
+    /// 本地席位 frame-0 已 `Spawn` 的真实金矿实体，供交互 `Gather` 填
+    /// `mine` 目标，使块二十一的单矿上限 / 储量耗尽在真人交互路径生效。
+    /// 装配期只读注入（DIP）；未注入为 `EntityId::NONE`，`Gather` 回落既有
+    /// 全局近似、既有入口逐字节不变。MUST NOT 进权威状态 / 哈希 / 快照。
+    local_mine: EntityId,
 }
 
 impl Default for InputState {
@@ -484,7 +489,27 @@ impl InputState {
             queue_append: false,
             catalog,
             entity_defs: BTreeMap::new(),
+            local_mine: EntityId::NONE,
         }
+    }
+
+    /// 注入本地席位金矿实体（装配期只读数据，块二十二 R3.3 / R1.5）。
+    /// 与 `with_entity_defs` 同型 builder：生产装配注入 `MeleeSetup::local_mine`,
+    /// 未调用时保持 `EntityId::NONE`、回落既有全局近似（既有行为逐字节不变）。
+    pub fn with_local_mine(mut self, mine: EntityId) -> Self {
+        self.local_mine = mine;
+        self
+    }
+
+    /// 就地注入本地席位金矿实体（`ClientApp::with_local_mine` 装配接线用）。
+    /// 纯表现层局部状态，MUST NOT 进权威状态 / 状态哈希 / 快照。
+    pub fn set_local_mine(&mut self, mine: EntityId) {
+        self.local_mine = mine;
+    }
+
+    /// 只读当前交互 `Gather` 使用的金矿目标（验收 / 诊断用）。
+    pub fn default_mine(&self) -> EntityId {
+        self.local_mine
     }
 
     /// 注入装配层 `EntityId → DefId` 只读关联（表现层数据，D2 / tasks 1.4）。
@@ -962,6 +987,8 @@ impl InputState {
     }
 
     /// 既有 `Gather` 命令生成（键盘 `G` / 命令卡点击与既有夹具共用）。
+    /// `mine` 取装配期注入的本地席位真实金矿实体；未注入为
+    /// `EntityId::NONE`，回落既有全局近似、既有入口逐字节不变。
     fn gather_commands(&mut self, view: &WorldView) -> Result<Vec<ClientCommand>, InputError> {
         if self.selection.is_empty() {
             return Err(InputError::NoSelection);
@@ -972,17 +999,10 @@ impl InputState {
             .copied()
             .filter_map(EntityId::new)
             .collect();
+        let mine = self.local_mine;
         Ok(selected
             .into_iter()
-            .map(|unit| {
-                self.gameplay(
-                    view,
-                    GameplayCommandKind::Gather {
-                        unit,
-                        mine: EntityId::NONE,
-                    },
-                )
-            })
+            .map(|unit| self.gameplay(view, GameplayCommandKind::Gather { unit, mine }))
             .collect())
     }
 

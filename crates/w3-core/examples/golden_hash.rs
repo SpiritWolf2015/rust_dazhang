@@ -664,6 +664,20 @@
 //! 免跑。**Debian 12 x86_64 侧 v4–v13、macOS、其它 CPU 架构（ARM64 等）
 //! 与其它 rustc 版本的逐字节离线比对仍待 VM / 人工执行**，不据本记录扩大
 //! 为跨平台确定性结论。
+//!
+//! 块二十二基线复核（金矿实体来源并切换装配层，2026-11-30）：本块只在
+//! `w3-client` 装配层把 `MeleeSetup` frame-0 已 `Spawn` 的两座金矿实体
+//! （`local_mine` / `ai_mine`）填进三条采集路径的 `mine`（开局 `Gather` /
+//! AI 外部脚本 / 交互采集只读注入），`w3-core` 命令面 / proto / 权威状态 /
+//! 快照 / 状态哈希参与字段 / 三版本号（仍 13）一字未改；本 example 用
+//! `RtsMatch::create_with_world` 固定脚本、不经 client / app 层注入，
+//! `compute_defs_hash()` / `compute_state_hash()` 的哈希参与字段与编码
+//! 一字未变，故按新实现连跑两次实跑重取（非沿用旧记录）仍为
+//! `final_hash=0xfd4b167009e36f66`、整份输出文本 sha256
+//! 为 `96b10af91f18502bc80dc33e3df9625cd4411fdb20742715e48b3a7281df86b6`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十一 v13
+//! 同值——这是「默认路径逐字节不变」的实跑证据，不冒充「哈希布局未变」
+//! 或「旧值可免跑」，也不据本记录扩大为跨平台确定性结论。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

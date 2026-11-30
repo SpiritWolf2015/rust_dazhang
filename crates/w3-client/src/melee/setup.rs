@@ -439,6 +439,9 @@ impl MeleeSetup {
 
         // 双方各提交一条开局 `Gather`：既让农民开始采集，也确保两个玩家的
         // 经济实体在内核中登记（`resolve_victory` 要求至少两个 active 玩家）。
+        // `mine` 指向本席位 frame-0 已 `Spawn` 的真实金矿实体
+        // （`local_mine` / `ai_mine`），使块二十一的单矿上限 / 储量耗尽在
+        // 真实对局脚本里生效；注入金矿真值前默认中性仍回落既有全局近似。
         // 命令带固定 `ExecuteFrame` / `PlayerId` / `Sequence`，是外部命令，
         // 重放注入同一脚本即可复现。
         let gameplay_commands = vec![
@@ -448,7 +451,7 @@ impl MeleeSetup {
                 1,
                 GameplayCommandKind::Gather {
                     unit: local_peasants[0],
-                    mine: EntityId::NONE,
+                    mine: local_mine,
                 },
             ),
             GameplayCommand::new(
@@ -457,7 +460,7 @@ impl MeleeSetup {
                 1,
                 GameplayCommandKind::Gather {
                     unit: ai_peasants[0],
-                    mine: EntityId::NONE,
+                    mine: ai_mine,
                 },
             ),
         ];

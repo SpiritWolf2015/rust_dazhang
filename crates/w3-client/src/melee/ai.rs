@@ -38,7 +38,7 @@
 //! `Cast` 目标 ID 的方式，`SetAi { enabled: false }` 仍关闭内核
 //! `run_ai`；本模块仍只提交既有命令面（design 结论 4 / D7）。
 
-use w3_core::{EntityId, Frame, GameplayCommand, GameplayCommandKind};
+use w3_core::{Frame, GameplayCommand, GameplayCommandKind};
 
 use crate::melee::defs::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, SOLDIER};
 use crate::melee::setup::{AI_PLAYER, MeleeSetup};
@@ -93,7 +93,9 @@ impl AiScript {
         let armor_upgrade = ai_race.armor_upgrade();
 
         while frame <= horizon_frames {
-            // 既有：AI 农民采集。
+            // 既有：AI 农民采集。`mine` 指向 AI 席位 frame-0 已 `Spawn` 的
+            // 真实金矿实体 `setup.ai_mine`，使块二十一的单矿上限 / 储量耗尽
+            // 在 AI 脚本里生效；注入金矿真值前默认中性仍回落既有全局近似。
             for &unit in &setup.ai_peasants {
                 commands.push(GameplayCommand::new(
                     Frame::new(frame),
@@ -101,7 +103,7 @@ impl AiScript {
                     sequence,
                     GameplayCommandKind::Gather {
                         unit,
-                        mine: EntityId::NONE,
+                        mine: setup.ai_mine,
                     },
                 ));
                 sequence += 1;

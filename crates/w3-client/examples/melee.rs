@@ -148,6 +148,10 @@ fn main() {
         // 装配层 `EntityId → DefId` 只读关联：HUD 命令卡据此按定义表
         // 派生 12 格并随选中类型切换（tasks 1.4 / R13.1）。表现层专属。
         .with_entity_defs(setup.def_ids().clone())
+        // 本地席位 frame-0 已 `Spawn` 的真实金矿实体：注入输入翻译层，
+        // 使真人交互 `Gather` 的 `mine` 指向真实矿、块二十一的单矿上限 /
+        // 储量耗尽在交互路径生效（R3.3 / R1.5）。装配期只读、不进权威状态。
+        .with_local_mine(setup.local_mine)
         // 开局前选族 overlay（Q1）：同一份表现层本地只读状态注入
         // ClientApp，窗口内 egui 可见；按本地族只读查表刷新命令卡（Q2）。
         // 纯表现层派生，MUST NOT 反写模拟状态 / 进哈希 / 快照（ADR 0002）。

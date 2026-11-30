@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use egui_wgpu::ScreenDescriptor;
 use w3_content::RgbaImage;
-use w3_core::{CommandError, DefId, Event, GameplayCommandError, Snapshot, WorldView};
+use w3_core::{CommandError, DefId, EntityId, Event, GameplayCommandError, Snapshot, WorldView};
 use w3_render::{
     BakedModel, Camera, FrameInput, FrameProducer, GpuContext, ModelLibrary, RenderError,
     RenderFogVisibility, Scene, SceneVertex, StaticMarker, TerrainMesh, TerrainTextureLayers,
@@ -317,6 +317,16 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     pub fn with_entity_defs(mut self, defs: BTreeMap<u64, DefId>) -> Self {
         self.input.set_entity_defs(defs.clone());
         self.entity_defs = defs;
+        self
+    }
+
+    /// 注入本地席位金矿实体（装配期只读数据，块二十二 R3.3 / R1.5）。
+    /// 转发到 [`InputState::set_local_mine`]，使交互 `Gather` 的 `mine` 指向
+    /// frame-0 已 `Spawn` 的真实矿、单矿上限 / 储量耗尽在真人交互路径生效；
+    /// 不改动 `new` 签名，未注入时沿用既有回落全局近似行为。表现层专属，
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照。
+    pub fn with_local_mine(mut self, mine: EntityId) -> Self {
+        self.input.set_local_mine(mine);
         self
     }
 

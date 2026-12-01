@@ -421,3 +421,30 @@ fn unit_combat_types_table_is_injected_into_frozen_definitions() {
         "reason=unit_type_codes_injection_changes_defs_hash"
     );
 }
+
+/// 块三十一 R10.3：月亮井存量份数常量注入链路（内容层 misc 表 →
+/// `from_slk_tables` → `freeze_definitions` → `CombatConstants`）。
+#[test]
+fn moon_well_charges_patch_is_injected_into_frozen_definitions() {
+    const JSON: &str = r#"{
+      "records": [{"combat_moon_well_charges": 7}]
+    }"#;
+    let injected = freeze(Some(&table(JSON)));
+    assert_eq!(
+        injected.melee_mechanisms().combat.moon_well_charges,
+        7,
+        "reason=moon_well_charges_injected"
+    );
+    // 缺表 / 缺列回落中性 0，既有行为逐字节不变；注入值改变 defs_hash。
+    let fallback = freeze(None);
+    assert_eq!(
+        fallback.melee_mechanisms().combat.moon_well_charges,
+        0,
+        "reason=missing_column_falls_back_to_neutral"
+    );
+    assert_ne!(
+        injected.content_hash(),
+        fallback.content_hash(),
+        "reason=moon_well_charges_injection_changes_defs_hash"
+    );
+}

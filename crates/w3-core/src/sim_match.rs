@@ -3994,6 +3994,62 @@ impl RtsMatch {
                 }
             }
         }
+
+        // 块三十一 R10.3：月亮井存量消耗生命周期。开关 `moon_well_charges > 0`
+        // 时，既有 `moon_wells` 值语义为「该井剩余存量份数」；按稳定
+        // `EntityId` 序遍历每口井，逐帧消耗一份给井 owner 受伤存活友方恢复
+        // 既有 `moon_well_restore` 量（封顶 `max_hp`），存量归零后不再恢复。
+        // 默认 charges=0 时本段不进、既有行为逐字节不变（ADR 0002）。
+        // 不新增权威字段 / 帧阶段 / 命令面 / proto / 快照形状 / 版本号。
+        let charges = self.defs.melee_mechanisms().combat.moon_well_charges;
+        let restore = self.defs.faction_mechanics().moon_well_restore.max(0);
+        if charges > 0 && restore > 0 {
+            let wells: Vec<EntityId> = self.faction_mechanics.moon_wells.keys().copied().collect();
+            // 本帧已恢复的单位集合（局部、不进权威状态 / 哈希 / 快照）：
+            // 同帧多口井按稳定 `EntityId` 序分散到不同受伤友方，避免同一
+            // 单位被多口井重复恢复；每帧重新为空，确定性由稳定序保证。
+            let mut restored: BTreeSet<EntityId> = BTreeSet::new();
+            for well in wells {
+                let remaining = self
+                    .faction_mechanics
+                    .moon_wells
+                    .get(&well)
+                    .copied()
+                    .unwrap_or(0);
+                if remaining <= 0 {
+                    continue;
+                }
+                let owner = self
+                    .units
+                    .get(&well)
+                    .map(|unit| unit.owner)
+                    .unwrap_or(NEUTRAL_OWNER);
+                // 按稳定 `EntityId` 序找第一个受伤存活友方（井自身不自我恢复、
+                // 本帧已恢复过的单位跳过）。
+                let mut target = None;
+                for (&id, unit) in &self.units {
+                    if id != well
+                        && !restored.contains(&id)
+                        && unit.alive
+                        && unit.owner == owner
+                        && unit.hp < unit.max_hp
+                    {
+                        target = Some(id);
+                        break;
+                    }
+                }
+                if let Some(id) = target {
+                    if let Some(unit) = self.units.get_mut(&id) {
+                        let cap = unit.max_hp;
+                        unit.hp = unit.hp.saturating_add(restore).min(cap);
+                    }
+                    restored.insert(id);
+                    self.faction_mechanics
+                        .moon_wells
+                        .insert(well, remaining - 1);
+                }
+            }
+        }
     }
 
     /// 腐地扩张源登记（R4.6）：登记初始腐地格与扩张进度基准。
@@ -4082,6 +4138,18 @@ impl RtsMatch {
     fn faction_bind_moon_well(&mut self, well: EntityId, restore: i64, frame: Frame) {
         let fallback = self.defs.faction_mechanics().moon_well_restore;
         let amount = if restore == 0 { fallback } else { restore };
+        // 块三十一 R10.3：存量模式开关开启时，既有 `moon_wells` 值语义切换
+        // 为「该井剩余存量份数」，由 `advance_faction_mechanics` 逐帧消耗，
+        // 不再在绑定时一次性恢复（消除「使用 / 存量消耗未承接」边界）。
+        // 默认 charges=0 时走下列既有路径、既有行为逐字节不变（ADR 0002）。
+        let charges = self.defs.melee_mechanisms().combat.moon_well_charges;
+        if charges > 0 {
+            self.faction_mechanics
+                .moon_wells
+                .insert(well, charges.max(0));
+            self.push_event(frame, well, EventKind::MoonWellBound);
+            return;
+        }
         self.faction_mechanics.moon_wells.insert(well, amount);
         // R3.4 / R10.3：月亮井此前只登记恢复量 / 发事件、未落权威生命值；
         // 开关开启后按井 owner 给存活友方单位恢复既有 `UnitState.hp`

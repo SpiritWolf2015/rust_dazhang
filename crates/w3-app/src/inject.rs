@@ -710,6 +710,7 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_buff_category_regen_hp_per_tick,
             neutral.buff_category_regen_hp_per_tick,
         ),
+        moon_well_charges: i64_or(p.combat_moon_well_charges, neutral.moon_well_charges),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

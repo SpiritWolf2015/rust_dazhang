@@ -445,6 +445,16 @@ pub struct CombatConstants {
     /// 块二十八 R6：Buff 分类登记按有效分类数缩放的每帧恢复量
     /// （恢复 = `有效分类数 × 本字段`，默认 0 中性）。
     pub buff_category_regen_hp_per_tick: i64,
+    /// 块三十一 R10.3：月亮井存量份数（默认 0 中性、不启用存量消耗）。
+    /// 开启后 `BindMoonWell` 把既有 `FactionMechanicsState.moon_wells` 值
+    /// 登记为剩余存量份数（不再绑定时一次性恢复），`advance_faction_mechanics`
+    /// 末尾按稳定 `EntityId` 序逐帧消耗一份、给井 owner 受伤存活友方恢复
+    /// 既有 `moon_well_restore` 量（封顶 `max_hp`），存量归零后不再恢复。
+    /// 默认 0 回落既有（含 `moon_well_auto_restore`）行为逐字节不变；消除
+    /// 「使用命令面 / 存量消耗未承接」边界。数值 `[待核]` 运行时读本机
+    /// 合法导出数据、不入库、不冒充原版月亮井存量（ADR 0001 / 0004）；
+    /// 不新增权威字段 / 命令面 / proto / 快照形状 / 版本号。
+    pub moon_well_charges: i64,
 }
 
 impl Default for CombatConstants {
@@ -518,6 +528,7 @@ impl Default for CombatConstants {
             passive_proc_random_regen_hp_per_tick: 0,
             buff_category_damage_per_tick: 0,
             buff_category_regen_hp_per_tick: 0,
+            moon_well_charges: 0,
         }
     }
 }
@@ -739,6 +750,7 @@ impl CombatConstants {
         hasher.write_i64(self.passive_proc_random_regen_hp_per_tick);
         hasher.write_i64(self.buff_category_damage_per_tick);
         hasher.write_i64(self.buff_category_regen_hp_per_tick);
+        hasher.write_i64(self.moon_well_charges);
     }
 }
 

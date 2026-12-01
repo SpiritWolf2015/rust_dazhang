@@ -799,6 +799,21 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块二十九旧值
 //! `0x3151f07898351abd` 作历史沿革保留、不称失效、不冒充可免跑；
 //! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十一基线重取（R10.3 月亮井存量消耗生命周期，2026-12-01）：
+//! 本块在 `CombatConstants` 新增一个默认 0 中性可注入字段
+//! `moon_well_charges`，经 `CombatConstants::hash` 编入
+//! `compute_defs_hash()` → `defs_hash` → `compute_state_hash()` 的
+//! `self.defs.content_hash()`，定义层哈希参与取值变化、基线必变、
+//! 不沿用块三十值；三版本号仍 14、未 bump（零新增权威字段 / 命令面 /
+//! proto / 快照形状，存量消耗复用既有 `FactionMechanicsState.moon_wells`
+//! 权威字段的值语义切换）。默认 `charges = 0` 时存量段门控不进、
+//! `BindMoonWell` 回落既有绑定一次性恢复行为、既有结算逐字节不变，但
+//! 哈希参与字段已变、不冒充「哈希布局未变」。按新实现连跑两次实跑重取
+//! （非沿用旧记录）：`final_hash=0x615db87f94a644ac`、整份输出文本 sha256
+//! 为 `dc295676e88de4ad7b42f7a8496d1eac4e8663d8e741f9623b056017f13df29e`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十旧值
+//! `0xbab4a7b9d2c62d7a` 作历史沿革保留、不称失效、不冒充可免跑；
+//! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

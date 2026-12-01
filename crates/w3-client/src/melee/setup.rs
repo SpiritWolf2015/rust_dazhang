@@ -156,9 +156,10 @@ pub struct MeleeSetup {
     /// 表现层类型映射（实体 ID → 类型），不进权威状态。
     pub kinds: BTreeMap<u64, EntityKind>,
     /// 表现层定义的关联（实体 ID → 分段 `DefId`），只用于从冻结定义派生
-    /// 可移动性判据（design D1 / D2）。`CommandKind::Spawn` 只携带冻结初值、
-    /// 不携带 `DefId`，故种族维度只停在这一层，MUST NOT 进入权威状态 /
-    /// 状态哈希 / 快照；两族装配的开局命令字节完全一致。
+    /// 可移动性判据（design D1 / D2）。块三十后 `CommandKind::Spawn` 虽新增
+    /// `unit_def` 字段，但 client 合成开局恒取 0（未指定、内核回落稳定派生），
+    /// 故种族维度仍只停在这一层，MUST NOT 由本表反写权威 `unit_def`；两族装配
+    /// 的开局命令字节完全一致（见 `Builder::spawn`，R5.3 / ADR 0002）。
     pub def_ids: BTreeMap<u64, DefId>,
     /// **本地席位**的新类别装配绑定（槽位 → 分段 `DefId`）。
     ///
@@ -166,9 +167,10 @@ pub struct MeleeSetup {
     /// 访问器保留为**本地份别名**（兼容既有验收与退化注入点 ≥10 处），
     /// 由 `local_race.category_def_ids()` 派生；AI 席位另见
     /// [`MeleeSetup::ai_category_def_ids`]。本表与 AI 份 MUST NOT 串用。
-    /// `CommandKind::Spawn` 不含 `DefId`，frame-0 静态集合只有
-    /// 主城 / 农民 / 资源点，故新增六类不进 `def_ids`、不改任何 `Spawn`
-    /// 命令字节；本地验收 / `category_movability` 用本份，AI 脚本用 AI 份。
+    /// `CommandKind::Spawn.unit_def` 在 client 合成开局恒取 0（未指定），
+    /// frame-0 静态集合只有主城 / 农民 / 资源点，故新增六类不进 `def_ids`、
+    /// 不改任何 `Spawn` 命令字节；本地验收 / `category_movability` 用本份，
+    /// AI 脚本用 AI 份（R5.3 / ADR 0002）。
     /// 这是表现层专属数据，MUST NOT 进入权威状态 / 哈希 / 快照；
     /// 运行时 `Train` / `Build` 产生的新实体不在此表（P8.0 已知限制 B1，
     /// 本 change 不擅自闭合、不改 `unwrap_or` 语义、不扩展视图）。
@@ -222,8 +224,10 @@ impl Builder {
     }
 
     /// 追加一条 `Spawn`；ID 按构造顺序分配，与内核执行顺序一致。
-    /// `def_id` 是该出生实体在 client 侧冻结定义中的分段编号（表现层关联，
-    /// 不写入 `CommandKind::Spawn` 的权威初值）。
+    /// `def_id` 是该出生实体在 client 侧冻结定义中的分段编号（表现层关联）：
+    /// 块三十后 `unit_def` 恒取 0（未指定、内核回落稳定派生），种族 DefId
+    /// 关联仍只停 `def_ids` 表现层、MUST NOT 反写命令面，保证两族装配字节
+    /// 一致（R5.3 完整按 DefId 的真值注入走 app 层 `freeze_definitions`）。
     fn spawn(
         &mut self,
         player: u8,
@@ -253,6 +257,7 @@ impl Builder {
                 speed: fixed(speed.max(1)),
                 attack_damage: damage,
                 attack_range: fixed(range),
+                unit_def: 0,
             },
         ));
         self.kinds.insert(id, kind);
@@ -1029,7 +1034,7 @@ mod tests {
     /// P9 / Q1' 十六组合装配：本地 / AI 席位段位正确（四族各段）、中立
     /// 资源恒 9xx、同族组合双方段位一致、十六组合 `Spawn` /
     /// `gameplay_commands` / `kinds` 字节一致（design D1 / C2 /
-    /// `CommandKind::Spawn` 不含 DefId，字节逐字节不变）。
+    /// `CommandKind::Spawn.unit_def` 恒取 0，字节逐字节不变）。
     #[test]
     fn with_races_assembles_sixteen_combinations_with_segmented_def_ids() {
         let baseline = MeleeSetup::new();

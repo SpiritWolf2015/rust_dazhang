@@ -19,7 +19,7 @@ use std::path::Path;
 use w3_content::{
     CampScriptRow, ConstantsPatch, DefinitionTables, DropTableRow,
     FrozenDefinitions as ContentDefinitions, HeightfieldError, MechanismValues, NeutralCategoryRow,
-    ParsedMap, ShopShelfRow, SlkTable, UnitRoleRow, from_slk_tables, load_table,
+    ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow, UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, AbilitySystemConstants,
@@ -284,7 +284,10 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                 )
                 .with_faction_unit_roles(roles)
                 .with_neutral_buildings(categories)
-                .with_neutral_building_instances(instances);
+                .with_neutral_building_instances(instances)
+                // R5.3 完整按 DefId：单位战斗类型码表整表注入（缺表为空表，
+                // compute_defs_hash 逐字节不变、攻击结算回落稳定派生）。
+                .with_unit_type_codes(build_unit_type_codes(&defs.unit_combat_types));
             // R7.3 货架清单整表注入：仅当本机导出表给出行时经既有
             // `with_item_shop` 替换商店定义；缺表时保持内核默认（空货架）
             // 逐字节不变，`defs_hash` / `content_hash` 与既有 fallback 一致。
@@ -294,6 +297,30 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                 core.with_item_shop(build_item_shop_definitions(&defs.shop_shelves, item_shop))
             }
         })
+}
+
+/// 把内容层单位战斗类型码行转换成内核 `DefId -> (攻击类型码, 护甲类型码)`
+/// 定义表（R5.3 完整按 DefId，块三十）。
+///
+/// 非正 / 超 `u32` 值域的主键稳定跳过；类型码钳到单字节值域后由内核
+/// `damage_ratio` / `is_flying` / `attack_mode` 各自钳到维度内（7×8），
+/// 不在本层臆造维度边界。重复主键按 keep-first 合并（与内容层整表口径
+/// 一致）。全部取值为合成原创整数 `[待核]`，不冒充原版字段名 / rawcode /
+/// 数值（ADR 0001 / 0004）。缺表时返回空表，`compute_defs_hash` 与内核
+/// 默认空表逐字节一致、攻击结算回落稳定 `EntityId` 派生。
+fn build_unit_type_codes(rows: &[UnitCombatTypeRow]) -> BTreeMap<DefId, (u8, u8)> {
+    let mut codes = BTreeMap::new();
+    for row in rows {
+        if row.unit_def <= 0 || row.unit_def > i64::from(u32::MAX) {
+            continue;
+        }
+        let attack = row.attack_type.clamp(0, i64::from(u8::MAX)) as u8;
+        let armor = row.armor_type.clamp(0, i64::from(u8::MAX)) as u8;
+        codes
+            .entry(row.unit_def as DefId)
+            .or_insert((attack, armor));
+    }
+    codes
 }
 
 /// 把内容层货架清单行转换成内核商店冻结定义（R7.3 整表注入结构）。
@@ -527,6 +554,9 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             AttackMode::from_code(i64_or(p.combat_attack_mode_1, 0)),
             AttackMode::from_code(i64_or(p.combat_attack_mode_2, 0)),
             AttackMode::from_code(i64_or(p.combat_attack_mode_3, 0)),
+            AttackMode::from_code(i64_or(p.combat_attack_mode_4, 0)),
+            AttackMode::from_code(i64_or(p.combat_attack_mode_5, 0)),
+            AttackMode::from_code(i64_or(p.combat_attack_mode_6, 0)),
         ],
         splash_radius_raw: i64_or(p.combat_splash_radius_raw, neutral.splash_radius_raw),
         splash_falloff_percent: i64_or(
@@ -543,6 +573,9 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             bool_or(p.combat_flying_1, false),
             bool_or(p.combat_flying_2, false),
             bool_or(p.combat_flying_3, false),
+            bool_or(p.combat_flying_4, false),
+            bool_or(p.combat_flying_5, false),
+            bool_or(p.combat_flying_6, false),
         ],
         defense_auto_engage: bool_or(p.combat_defense_auto_engage, false),
         defense_acquisition_range_raw: i64_or(
@@ -998,6 +1031,10 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     let camp_scripts = optional(dir, "Misc/CampScripts.json")?;
     let drop_tables = optional(dir, "Misc/DropTables.json")?;
     let neutral_categories = optional(dir, "Misc/NeutralCategories.json")?;
+    // 可选单位战斗类型码表（R5.3，列名为内容层自定义键、非导出真值字段名）；
+    // 缺表时类型码表为空、app 层 `with_unit_type_codes` 传空表，攻击结算
+    // 回落稳定 `EntityId` 派生、既有行为逐字节不变。
+    let unit_combat_types = optional(dir, "Misc/UnitCombatTypes.json")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.json")?;
     let abilities = optional(dir, "abilities.json")?;
@@ -1023,6 +1060,7 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         camp_scripts: camp_scripts.as_ref(),
         drop_tables: drop_tables.as_ref(),
         neutral_categories: neutral_categories.as_ref(),
+        unit_combat_types: unit_combat_types.as_ref(),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }
@@ -1099,6 +1137,7 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
                     speed: SimFixed::from_int(3).expect("bounded spawn speed"),
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).expect("bounded spawn range"),
+                    unit_def: 0,
                 },
             ))
         })

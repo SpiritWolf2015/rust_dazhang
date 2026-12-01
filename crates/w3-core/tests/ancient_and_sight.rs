@@ -59,6 +59,7 @@ fn spawn(
             speed: fixed(3),
             attack_damage: damage,
             attack_range: fixed(range),
+            unit_def: 0,
         },
     ))
     .expect("reason=valid_spawn");

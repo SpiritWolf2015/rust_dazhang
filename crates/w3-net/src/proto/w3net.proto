@@ -63,6 +63,14 @@
 // EntityId 用 uint64 的 value()、坐标用 int64 承载 Q47.16 整数原始值、
 // group 用 uint32、append 用 bool；明确拒绝 v11，三新命令字段 MUST NOT
 // 被静默当作 unknown field 丢弃后进入权威命令流（ADR 0005 §3）。
+// PROTOCOL_VERSION 13（块二十一 金矿玩法，R3.3 / R1.5）：`GameplayGather`
+// 启用 reserved 2 追加 `mine`（uint64），三版本号 12→13 全套同步。
+// PROTOCOL_VERSION 14（块三十 R5.3 克制矩阵维度 7×8 + 完整按 DefId）：
+// `Spawn` 命令面启用 reserved 7 追加 `unit_def`（uint32 承载 DefId、保留
+// reserved 8 to 10），`UnitState` 新增权威运行态 `def_id` 四处同步进状态哈希 /
+// 快照 / `first_difference()` / `restore_snapshot`，定义层新增 `unit_type_codes`
+// 表按 DefId 查攻击 / 护甲类型码；三版本号 13→14 全套同步，旧 v13 及更早
+// 网络包按 VersionMismatch 明确拒绝、不提供跨版本迁移（ADR 0002 / ADR 0005 §3）。
 
 syntax = "proto3";
 package w3net;
@@ -103,7 +111,11 @@ message Spawn {
   int64 speed = 4;
   int64 attack_damage = 5;
   int64 attack_range = 6;
-  reserved 7 to 10;
+  // PROTOCOL_VERSION 14 / 块三十：单位定义 ID（R5.3 完整按 DefId），
+  // uint32 定宽承载 w3-core::DefId；0 表示未指定、回落稳定派生。
+  // 旧 v13 包字段缺省 0 解码为未指定；字段编号只追加、不复用、不改名。
+  uint32 unit_def = 7;
+  reserved 8 to 10;
 }
 message MoveCommand {
   uint64 entity = 1;

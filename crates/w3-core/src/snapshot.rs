@@ -98,18 +98,26 @@ use crate::command::Command;
 use crate::creep::CreepCampState;
 use crate::faction_mechanics::FactionMechanicsState;
 use crate::gameplay::{
-    FrozenDefinitions, HeroReviveState, TownHallUpgradeState, UnitGameplayState, WorldGameplayState,
+    DefId, FrozenDefinitions, HeroReviveState, TownHallUpgradeState, UnitGameplayState,
+    WorldGameplayState,
 };
 use crate::item_shop::ItemShopState;
 use crate::melee_mechanisms::MeleeMechanismsState;
 
-pub const SNAPSHOT_VERSION: u32 = 13;
-pub const SIM_VERSION: u32 = 13;
+// v14 由块三十（R5.3 克制矩阵维度 7×8 + 完整按 DefId）引入：`Spawn`
+// 命令面新增 `unit_def`、`UnitState` 新增权威运行态 `def_id`，类型码改由
+// 定义层 `unit_type_codes` 表按 `DefId` 查得、未命中回落稳定派生（码 0..3）。
+// `PositionRecord` 新增 `def_id`，四处同步进状态哈希 / 快照 /
+// `first_difference()` / `restore_snapshot`；三版本号 13→14 全套同步，
+// 旧 v13 及更早快照 / 回放 / 网络包明确拒绝、不提供跨版本迁移
+//（ADR 0002 §6-8 / ADR 0005 §3 / R5.3 / §15 拍板行）。
+pub const SNAPSHOT_VERSION: u32 = 14;
+pub const SIM_VERSION: u32 = 14;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 13）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 14）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -169,6 +177,10 @@ pub struct GroupPlanRecord {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PositionRecord {
     pub entity: u64,
+    /// 单位定义 ID（R5.3 完整按 DefId）：与 `UnitState.def_id` 一一对应，
+    /// 进状态哈希 / 快照 / `first_difference()` / `restore_snapshot` 四处同步。
+    /// 0 表示未指定、回落稳定派生；非 0 供定义层类型码表按 `DefId` 查表。
+    pub def_id: DefId,
     pub x: i64,
     pub y: i64,
     pub facing: i64,

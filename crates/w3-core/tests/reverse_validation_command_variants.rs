@@ -50,6 +50,7 @@ fn idle_match() -> RtsMatch {
             speed: sf(3),
             attack_damage: 0,
             attack_range: sf(0),
+            unit_def: 0,
         },
     ))
     .unwrap();
@@ -376,6 +377,7 @@ fn reverse_validation_patrol_leg_formal_passes_the_assertion() {
             speed: sf(3),
             attack_damage: 0,
             attack_range: sf(0),
+            unit_def: 0,
         },
     ))
     .unwrap();
@@ -440,6 +442,7 @@ fn reverse_validation_enemy_command_filter_formal_and_degenerate_differ() {
                 speed: sf(3),
                 attack_damage: 0,
                 attack_range: sf(0),
+                unit_def: 0,
             },
         ))
         .unwrap();
@@ -496,7 +499,7 @@ fn version_gate_rejects_v11(sim: &RtsMatch, gate_enabled: bool) -> bool {
             expected: SIM_VERSION,
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 13 && SIM_VERSION == 13
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 14 && SIM_VERSION == 14
 }
 
 #[test]

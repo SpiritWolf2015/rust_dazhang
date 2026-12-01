@@ -783,6 +783,22 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块二十八逐字节同值
 //! ——这是「默认路径逐字节不变」的实跑证据，不冒充「哈希布局未变」或「旧值
 //! 可免跑」；不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//!
+//! 块三十基线重取（R5.3 克制矩阵维度 7×8 + 完整按 DefId，2026-12-01）：
+//! 本块把 `ATTACK_TYPE_COUNT` 4→7 / `ARMOR_TYPE_COUNT` 4→8、`SYNTHETIC_DAMAGE_MATRIX`
+//! 与 `CombatConstants` 定长数组扩到 7，`ConstantsPatch` 补 6 列（140→146），
+//! `Spawn` 命令面 / proto / `UnitState.def_id` / `PositionRecord.def_id` 全套新增，
+//! `def_id` 进状态哈希 / 快照 / `first_difference()` / `restore_snapshot` 四处同步，
+//! 定义层新增 `unit_type_codes` 表进 `compute_defs_hash`，三版本号 13→14 全套同步。
+//! `CombatConstants::hash()` 数组长度变化 + `def_id` 新字段进 `hash_unit` +
+//! `compute_defs_hash` 追加编码段，defs_hash 与逐帧布局均实质变化、基线必变、
+//! 不沿用块二十九值；回落派生（码 0..3）与中性矩阵保证无导出表时既有结算
+//! 逐字节不变，但哈希参与字段已变、不冒充「哈希布局未变」。按新实现连跑两次
+//! 实跑重取（非沿用旧记录）：`final_hash=0xbab4a7b9d2c62d7a`、整份输出文本
+//! sha256 为 `b7e174f1b5a956059b8cfce4203ce2858f1a27ff3621d0fec7cbe3f0e8e88dcd`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块二十九旧值
+//! `0x3151f07898351abd` 作历史沿革保留、不称失效、不冒充可免跑；
+//! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,
@@ -816,6 +832,7 @@ fn spawn_kind(x: i64, y: i64) -> CommandKind {
         speed: fixed(3),
         attack_damage: 100,
         attack_range: fixed(100),
+        unit_def: 0,
     }
 }
 

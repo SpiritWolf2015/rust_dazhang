@@ -43,6 +43,7 @@ fn three_unit_match() -> (RtsMatch, u64) {
                 speed: SimFixed::from_int(3).unwrap(),
                 attack_damage: 0,
                 attack_range: SimFixed::from_int(1).unwrap(),
+                unit_def: 0,
             },
         ))
         .unwrap();

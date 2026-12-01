@@ -118,6 +118,8 @@ pub enum DefinitionKind {
     DropTable,
     /// 中立类别登记行（仅用于错误定位，不参与四类定义的哈希域分隔）。
     NeutralCategory,
+    /// 单位战斗类型码行（R5.3，仅用于错误定位，不参与四类定义的哈希域分隔）。
+    UnitCombatType,
 }
 
 impl DefinitionKind {
@@ -134,6 +136,7 @@ impl DefinitionKind {
             Self::CampScript => 8,
             Self::DropTable => 9,
             Self::NeutralCategory => 10,
+            Self::UnitCombatType => 11,
         }
     }
 
@@ -150,6 +153,7 @@ impl DefinitionKind {
             Self::CampScript => "camp_script",
             Self::DropTable => "drop_table",
             Self::NeutralCategory => "neutral_category",
+            Self::UnitCombatType => "unit_combat_type",
         }
     }
 }
@@ -640,16 +644,23 @@ pub struct ConstantsPatch {
     pub combat_splash_falloff_percent: Option<i64>,
     pub combat_bounce_targets: Option<i64>,
     pub combat_bounce_falloff_percent: Option<i64>,
-    // 攻击方式码：0=Normal / 1=Splash / 2=Bounce，按攻击类型码 0..3 定长。
+    // 攻击方式码：0=Normal / 1=Splash / 2=Bounce，按攻击类型码 0..6 定长
+    // （R5.3 维度 7 行，块三十扩展；新增 4..6 默认中性、不冒充真值）。
     pub combat_attack_mode_0: Option<i64>,
     pub combat_attack_mode_1: Option<i64>,
     pub combat_attack_mode_2: Option<i64>,
     pub combat_attack_mode_3: Option<i64>,
-    // 空中单位布尔码：0=地面 / 1=空中，按攻击类型码 0..3 定长。
+    pub combat_attack_mode_4: Option<i64>,
+    pub combat_attack_mode_5: Option<i64>,
+    pub combat_attack_mode_6: Option<i64>,
+    // 空中单位布尔码：0=地面 / 1=空中，按攻击类型码 0..6 定长。
     pub combat_flying_0: Option<i64>,
     pub combat_flying_1: Option<i64>,
     pub combat_flying_2: Option<i64>,
     pub combat_flying_3: Option<i64>,
+    pub combat_flying_4: Option<i64>,
+    pub combat_flying_5: Option<i64>,
+    pub combat_flying_6: Option<i64>,
     pub combat_defense_auto_engage: Option<i64>,
     pub combat_defense_acquisition_range_raw: Option<i64>,
     // 块三：R6.1 经验自动升级 / 等级上限 / R6.4 升级属性成长（默认中性）。
@@ -778,7 +789,7 @@ impl Default for MechanismValues {
         Self {
             // 无 misc 表即无机制真值：克制倍率取中性 100%，不把 `[待核]`
             // 合成占位倍率当真值注入（避免占位数值改变真实伤害结算）。
-            damage_matrix: vec![vec![100; 4]; 4],
+            damage_matrix: vec![vec![100; 8]; 7],
             hero_xp_thresholds: vec![0, 8, 24, 48],
             xp_tier_factors: vec![100, 80, 60, 40],
             hero_level_xp_factor: 100,
@@ -981,6 +992,26 @@ pub struct NeutralCategoryRow {
     pub category: i64,
 }
 
+/// 单位战斗类型码行（R5.3 完整按 DefId，内容层自定义键、非导出真值字段名）。
+///
+/// 列名为内容层自定义键，由玩家本机导出的可选类型码表注入；`unit_def` 为
+/// 稳定 DefId（正整数主键），`attack_type` / `armor_type` 为 R5.3 维度内
+/// 的单字节类型码（合成原创整数 `[待核]`）。缺表时回落空清单、app 层不注入
+/// `with_unit_type_codes`，攻击结算回落稳定 `EntityId` 派生、既有行为逐字节
+/// 不变。不冒充原版字段名 / 四字符 rawcode / 技能名 / 数值（ADR 0001 / 0004）。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct UnitCombatTypeRow {
+    /// 单位 DefId（主键，`> 0` 有效）。
+    #[serde(default, rename = "unitDef", deserialize_with = "de_i64")]
+    pub unit_def: i64,
+    /// 攻击类型码（R5.3 行维度 0..6 的合成整数码，`[待核]`）。
+    #[serde(default, rename = "attackType", deserialize_with = "de_i64")]
+    pub attack_type: i64,
+    /// 护甲类型码（R5.3 列维度 0..7 的合成整数码，`[待核]`）。
+    #[serde(default, rename = "armorType", deserialize_with = "de_i64")]
+    pub armor_type: i64,
+}
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -1025,6 +1056,10 @@ pub struct DefinitionTables<'a> {
     /// 中立类别登记表（可选；列名为内容层自定义键，非导出真值字段名）。
     /// 缺表时类别登记为空、app 层向 `with_creep_camps` 传空表，既有行为不变。
     pub neutral_categories: Option<&'a SlkTable>,
+    /// 单位战斗类型码表（R5.3，可选；列名为内容层自定义键，非导出真值
+    /// 字段名）。缺表时类型码表为空、app 层不注入 `with_unit_type_codes`，
+    /// 攻击结算回落稳定 `EntityId` 派生、既有行为逐字节不变。
+    pub unit_combat_types: Option<&'a SlkTable>,
 }
 
 impl DefinitionTables<'_> {
@@ -1068,6 +1103,12 @@ pub struct FrozenDefinitions {
     /// 注入态身份由 `w3-core::compute_defs_hash` 经 `with_creep_camps`
     /// 消费营地脚本 / 掉落表 / 中立类别保证，缺表时为空向量、默认基线不变。
     pub neutral_categories: Vec<NeutralCategoryRow>,
+    /// 单位战斗类型码行（按 `unit_def` 升序），来自可选本机导出表（R5.3）。
+    ///
+    /// 与 `shop_shelves` / 营地三表同口径：均不纳入内容层 `content_hash`，
+    /// 注入态身份由 `w3-core::compute_defs_hash` 经 `with_unit_type_codes`
+    /// 消费本表保证，缺表时为空向量、内容层默认哈希基线逐字节不变。
+    pub unit_combat_types: Vec<UnitCombatTypeRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1176,6 +1217,7 @@ pub fn from_slk_tables(
     let camp_scripts = parse_camp_scripts(tables.camp_scripts)?;
     let drop_tables = parse_drop_tables(tables.drop_tables)?;
     let neutral_categories = parse_neutral_categories(tables.neutral_categories)?;
+    let unit_combat_types = parse_unit_combat_types(tables.unit_combat_types)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1187,6 +1229,7 @@ pub fn from_slk_tables(
         camp_scripts,
         drop_tables,
         neutral_categories,
+        unit_combat_types,
     })
 }
 
@@ -1376,6 +1419,40 @@ fn parse_shop_shelves(table: Option<&SlkTable>) -> Result<Vec<ShopShelfRow>, Def
             continue;
         }
         by_id.entry(def.shelf_id).or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 把可选的单位战斗类型码表转换成按 `unit_def` 升序排列的行；缺表返回空清单。
+///
+/// 列名为内容层自定义键，不引用本机导出真值字段名；重复 `unit_def` 按
+/// keep-first 合并、非正 id 的行稳定跳过，不令整表加载失败（R5.3 完整按
+/// DefId）。`attack_type` / `armor_type` 的维度内钳制在 app 层冻结边界完成。
+fn parse_unit_combat_types(
+    table: Option<&SlkTable>,
+) -> Result<Vec<UnitCombatTypeRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<i64, UnitCombatTypeRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: UnitCombatTypeRow =
+            serde_json::from_value(Value::Object(object)).map_err(|error| {
+                DefinitionError::InvalidRow {
+                    kind: DefinitionKind::UnitCombatType,
+                    row: row_index,
+                    message: error.to_string(),
+                }
+            })?;
+        if def.unit_def <= 0 {
+            continue;
+        }
+        by_id.entry(def.unit_def).or_insert(def);
     }
     Ok(by_id.into_values().collect())
 }
@@ -1738,7 +1815,7 @@ fn hash_mechanisms(hasher: &mut ContentHasher, m: &MechanismValues) {
 /// 编码与「未注入 / 回落 SYNTHETIC_*」语义一致、不臆造数值。字段顺序是
 /// [`ConstantsPatch`] 定义顺序、稳定不变，联机两端不一致由内容身份校验拒绝。
 fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
-    let fields: [Option<i64>; 140] = [
+    let fields: [Option<i64>; 146] = [
         p.revive_gold_base,
         p.revive_gold_per_level,
         p.revive_gold_cap,
@@ -1815,10 +1892,16 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
         p.combat_attack_mode_1,
         p.combat_attack_mode_2,
         p.combat_attack_mode_3,
+        p.combat_attack_mode_4,
+        p.combat_attack_mode_5,
+        p.combat_attack_mode_6,
         p.combat_flying_0,
         p.combat_flying_1,
         p.combat_flying_2,
         p.combat_flying_3,
+        p.combat_flying_4,
+        p.combat_flying_5,
+        p.combat_flying_6,
         p.combat_defense_auto_engage,
         p.combat_defense_acquisition_range_raw,
         p.combat_hero_auto_level,

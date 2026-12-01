@@ -196,6 +196,7 @@ fn to_pb_kind(kind: &CommandKind) -> pb::command::Kind {
             speed,
             attack_damage,
             attack_range,
+            unit_def,
         } => pb::command::Kind::Spawn(pb::Spawn {
             x: x.raw(),
             y: y.raw(),
@@ -203,6 +204,8 @@ fn to_pb_kind(kind: &CommandKind) -> pb::command::Kind {
             speed: speed.raw(),
             attack_damage,
             attack_range: attack_range.raw(),
+            // 块三十：unit_def 双向携带（PROTOCOL_VERSION 14 / ADR 0005 §3）。
+            unit_def,
         }),
         CommandKind::Move {
             entity,
@@ -272,6 +275,8 @@ fn from_pb_kind(kind: pb::command::Kind) -> CommandKind {
             speed: SimFixed::from_raw(m.speed),
             attack_damage: m.attack_damage,
             attack_range: SimFixed::from_raw(m.attack_range),
+            // 旧 v13 包无此字段时 prost 缺省 0，解码为「未指定」回落派生。
+            unit_def: m.unit_def,
         },
         pb::command::Kind::MoveCmd(m) => CommandKind::Move {
             entity: entity_from_raw(m.entity),
@@ -1076,6 +1081,7 @@ mod tests {
                     speed: SimFixed::from_raw(196608),
                     attack_damage: 10,
                     attack_range: SimFixed::from_raw(655360),
+                    unit_def: 0,
                 },
             ),
             Command::new(
@@ -1481,7 +1487,7 @@ mod tests {
         // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
         // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
         // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
-        assert_eq!(crate::packet::PROTOCOL_VERSION, 13);
+        assert_eq!(crate::packet::PROTOCOL_VERSION, 14);
         let schema = include_str!("proto/w3net.proto");
         // v11 修订记录恰好一条（沿革只追加、不改写）。
         assert_eq!(
@@ -4283,8 +4289,8 @@ mod tests {
 
         // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
         let baseline = p9_test_match().capture_snapshot();
-        assert_eq!(baseline.version, 13, "SNAPSHOT_VERSION must be 13");
-        assert_eq!(baseline.sim_version, 13, "SIM_VERSION must be 13");
+        assert_eq!(baseline.version, 14, "SNAPSHOT_VERSION must be 14");
+        assert_eq!(baseline.sim_version, 14, "SIM_VERSION must be 14");
         let mut replay = p9_test_match();
         for (index, (commands, gameplay)) in decoded.iter().enumerate() {
             let hash = apply_frame(&mut replay, commands, gameplay).unwrap();

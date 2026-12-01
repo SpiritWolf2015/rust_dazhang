@@ -78,6 +78,7 @@ fn spawn(sim: &mut RtsMatch, sequence: u32, x: i64) {
             speed: SimFixed::from_int(3).unwrap(),
             attack_damage: 0,
             attack_range: SimFixed::from_int(1).unwrap(),
+            unit_def: 0,
         },
     ))
     .expect("reason=valid_spawn");

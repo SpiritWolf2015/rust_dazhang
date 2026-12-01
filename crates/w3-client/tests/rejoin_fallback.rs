@@ -11,7 +11,7 @@
 //! - `NetSessionDriver::enqueue` 在非 `Active` 相位 MUST 显式返回
 //!   `ClientError::ReadOnly`，MUST NOT 静默本地代跑（ADR 0002 / 0005）；
 //! - 全部状态表现层只读，不持有 / 不写入 `RtsMatch`，独立对局哈希不变，
-//!   MUST NOT 进 FNV-1a 状态哈希 / `SNAPSHOT_VERSION`（当前 13）快照；
+//!   MUST NOT 进 FNV-1a 状态哈希 / `SNAPSHOT_VERSION`（当前 14）快照；
 //! - 双实例相同事件序列结果一致（ADR 0002 §1-4）。
 //!
 //! 全部为合成原创整数 fixture、内存回环 `LoopbackBus`，不读真实导出数据、
@@ -58,6 +58,7 @@ fn frame_commands(frame: u64) -> Vec<Command> {
                     speed: SimFixed::from_int(3).unwrap(),
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).unwrap(),
+                    unit_def: 0,
                 },
             ),
             Command::new(
@@ -71,6 +72,7 @@ fn frame_commands(frame: u64) -> Vec<Command> {
                     speed: SimFixed::from_int(3).unwrap(),
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).unwrap(),
+                    unit_def: 0,
                 },
             ),
         ];

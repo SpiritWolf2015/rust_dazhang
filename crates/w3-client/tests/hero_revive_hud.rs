@@ -50,6 +50,7 @@ fn spawn(x: i64, y: i64, hp: i64, sequence: u32) -> Command {
             speed: fixed(3),
             attack_damage: 0,
             attack_range: fixed(10),
+            unit_def: 0,
         },
     )
 }
@@ -322,8 +323,8 @@ fn revive_command_is_accepted_in_real_assembly() {
     sim.step();
 
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v13");
-    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v14");
+    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
     let item = snapshot
         .revive
         .queue
@@ -529,7 +530,7 @@ fn hud_redraw_keeps_state_hash_and_snapshot_bytes() {
         assert_eq!(
             rendered.capture_snapshot().version,
             SNAPSHOT_VERSION,
-            "reason=snapshot_version_13 frame={frame}"
+            "reason=snapshot_version_14 frame={frame}"
         );
     }
 }

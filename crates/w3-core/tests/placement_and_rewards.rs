@@ -82,6 +82,7 @@ fn placement_match(combat: CombatConstants, unwalkable: bool) -> RtsMatch {
             speed: SimFixed::from_int(3).unwrap(),
             attack_damage: 0,
             attack_range: SimFixed::from_int(1).unwrap(),
+            unit_def: 0,
         },
     ))
     .expect("reason=valid_spawn");

@@ -77,6 +77,7 @@ fn duel_match(combat: CombatConstants, cloaked: bool) -> RtsMatch {
             speed: fixed(3),
             attack_damage: 40,
             attack_range: fixed(100),
+            unit_def: 0,
         },
     ))
     .expect("reason=valid_attacker_spawn");
@@ -91,6 +92,7 @@ fn duel_match(combat: CombatConstants, cloaked: bool) -> RtsMatch {
             speed: fixed(3),
             attack_damage: 0,
             attack_range: fixed(1),
+            unit_def: 0,
         },
     ))
     .expect("reason=valid_target_spawn");
@@ -223,6 +225,7 @@ fn victory_match(combat: CombatConstants) -> RtsMatch {
                 speed: fixed(3),
                 attack_damage: 0,
                 attack_range: fixed(1),
+                unit_def: 0,
             },
         ))
         .expect("reason=valid_spawn");

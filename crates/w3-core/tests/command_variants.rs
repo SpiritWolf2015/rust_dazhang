@@ -43,6 +43,7 @@ fn spawn(player: u8, seq: u32, x: i64, y: i64, hp: i64, damage: i64, range: i64)
             speed: sf(3),
             attack_damage: damage,
             attack_range: sf(range),
+            unit_def: 0,
         },
     )
 }

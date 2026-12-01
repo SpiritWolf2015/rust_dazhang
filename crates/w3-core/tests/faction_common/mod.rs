@@ -88,6 +88,7 @@ fn spawn(sequence: u32) -> Command {
             speed: SimFixed::from_int(3).unwrap(),
             attack_damage: 0,
             attack_range: SimFixed::from_int(10).unwrap(),
+            unit_def: 0,
         },
     )
 }

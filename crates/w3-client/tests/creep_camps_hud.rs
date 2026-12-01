@@ -44,6 +44,7 @@ fn spawn(x: i64, y: i64) -> Command {
             speed: fixed(3),
             attack_damage: 100,
             attack_range: fixed(100),
+            unit_def: 0,
         },
     )
 }
@@ -190,7 +191,7 @@ fn fact_events() -> Vec<Event> {
 #[test]
 fn real_assembly_seeds_creep_camp_and_camps_are_non_empty() {
     let defs = synthetic_definitions();
-    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
+    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
     assert!(defs.is_creep(CREEP_UNIT), "reason=creep_unit_registered");
     assert!(
         defs.is_ground_item(CREEP_ITEM_ALWAYS) && defs.is_ground_item(CREEP_ITEM_CHOICE),

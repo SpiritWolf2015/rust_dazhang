@@ -100,6 +100,7 @@ fn spawn_command(
             speed: fixed(speed),
             attack_damage: damage,
             attack_range: fixed(range),
+            unit_def: 0,
         },
     )
 }

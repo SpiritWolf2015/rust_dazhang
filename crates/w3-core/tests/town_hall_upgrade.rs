@@ -121,6 +121,7 @@ fn spawn(x: i64, y: i64, hp: i64) -> CommandKind {
         speed: SimFixed::from_int(3).unwrap(),
         attack_damage: 0,
         attack_range: SimFixed::from_int(10).unwrap(),
+        unit_def: 0,
     }
 }
 
@@ -1074,8 +1075,8 @@ fn replay_matches_original() {
 /// `SIM_VERSION` 已 bump 到 11（P13），不提供跨版本迁移。
 #[test]
 fn old_v4_snapshot_is_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
-    assert_eq!(SIM_VERSION, 13, "reason=sim_version_13");
+    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
+    assert_eq!(SIM_VERSION, 14, "reason=sim_version_14");
     let (sim, content) = funded_match(100_000, 100_000);
     let mut old = sim.capture_snapshot();
     old.version = 4;
@@ -1089,7 +1090,7 @@ fn old_v4_snapshot_is_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 4,
-            expected: 13
+            expected: 14
         })
     ));
 }

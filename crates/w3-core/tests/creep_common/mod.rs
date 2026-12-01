@@ -185,6 +185,7 @@ pub fn spawn(x: i64, y: i64, hp: i64, damage: i64) -> w3_core::Command {
             speed: SimFixed::from_int(3).unwrap(),
             attack_damage: damage,
             attack_range: SimFixed::from_int(100).unwrap(),
+            unit_def: 0,
         },
     )
 }

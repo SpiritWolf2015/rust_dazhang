@@ -39,6 +39,7 @@ fn commands_for(frame: u64, player: u8) -> Vec<Command> {
                 speed: SimFixed::from_raw(196608),
                 attack_damage: 10,
                 attack_range: SimFixed::from_raw(655360),
+                unit_def: 0,
             },
         )];
     }

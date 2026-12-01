@@ -65,6 +65,7 @@ fn three_unit_match() -> (RtsMatch, u64) {
                 speed: SimFixed::from_int(3).unwrap(),
                 attack_damage: 0,
                 attack_range: SimFixed::from_int(1).unwrap(),
+                unit_def: 0,
             },
         ))
         .unwrap();
@@ -456,8 +457,8 @@ fn regression_leash_three_phase_return_is_frame_deterministic() {
 /// v11 快照头部完整、恢复后逐帧哈希与销毁前一致、无残留。
 #[test]
 fn regression_v11_snapshot_roundtrip_is_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 13, "reason=snapshot_version_13");
-    assert_eq!(SIM_VERSION, 13, "reason=sim_version_13");
+    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
+    assert_eq!(SIM_VERSION, 14, "reason=sim_version_14");
     let (a, content) = seeded_match();
     let mut a = with_hero(a, content);
     let creeps = a.creep_camps().creeps.keys().copied().collect::<Vec<_>>();
@@ -466,8 +467,8 @@ fn regression_v11_snapshot_roundtrip_is_frame_deterministic() {
     }
     a.step();
     let snapshot = a.capture_snapshot();
-    assert_eq!(snapshot.version, 13, "reason=snapshot_header_v13");
-    assert_eq!(snapshot.sim_version, 13, "reason=sim_header_v13");
+    assert_eq!(snapshot.version, 14, "reason=snapshot_header_v14");
+    assert_eq!(snapshot.sim_version, 14, "reason=sim_header_v14");
     assert!(
         !snapshot.melee_mechanisms.xp_settlements.is_empty(),
         "reason=v12_snapshot_carries_mechanism_state"
@@ -507,7 +508,7 @@ fn regression_old_v9_snapshot_and_replay_are_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 9,
-            expected: 13
+            expected: 14
         })
     ));
     // 拒单 MUST NOT 改写原对局权威状态。
@@ -552,7 +553,7 @@ fn regression_old_v10_snapshot_and_replay_are_explicitly_rejected() {
             RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
             Err(SnapshotError::SimVersionMismatch {
                 found: 10,
-                expected: 13
+                expected: 14
             })
         ),
         "reason=old_v10_sim_version_rejected"

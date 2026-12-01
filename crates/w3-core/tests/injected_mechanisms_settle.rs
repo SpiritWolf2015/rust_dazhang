@@ -29,7 +29,7 @@ const ARMOR_CODE: usize = 2;
 const ATTACK_DAMAGE: i64 = 40;
 
 /// 用注入的克制矩阵构造一次真实攻击，返回受击方结算后的权威生命。
-fn attack_target_hp(matrix: [[i64; 4]; 4]) -> i64 {
+fn attack_target_hp(matrix: [[i64; 8]; 7]) -> i64 {
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix: matrix,
         ..Default::default()
@@ -61,6 +61,7 @@ fn attack_target_hp(matrix: [[i64; 4]; 4]) -> i64 {
                 speed: SimFixed::from_int(3).unwrap(),
                 attack_damage: damage,
                 attack_range: SimFixed::from_int(100).unwrap(),
+                unit_def: 0,
             },
         ))
         .unwrap();
@@ -88,7 +89,7 @@ fn attack_target_hp(matrix: [[i64; 4]; 4]) -> i64 {
 /// 注入倍率真正乘入实际伤害：中性 100% vs 注入 200% 目标血量不同。
 #[test]
 fn injected_damage_ratio_changes_actual_hp() {
-    let neutral = [[100i64; 4]; 4];
+    let neutral = [[100i64; 8]; 7];
     let mut amplified = neutral;
     amplified[ATTACK_CODE][ARMOR_CODE] = 200;
 
@@ -112,12 +113,12 @@ fn injected_damage_ratio_changes_actual_hp() {
 /// 而正式态必通过，从而锁定「真值参与结算」不退化。
 #[test]
 fn changed_to_red_reverse_validation_damage_ratio_wiring() {
-    let neutral = [[100i64; 4]; 4];
+    let neutral = [[100i64; 8]; 7];
     let mut amplified = neutral;
     amplified[ATTACK_CODE][ARMOR_CODE] = 200;
 
     // 正式态：按注入矩阵查倍率并缩放。
-    let formal = |matrix: [[i64; 4]; 4]| {
+    let formal = |matrix: [[i64; 8]; 7]| {
         let ratio = MeleeMechanismsConstants {
             damage_matrix: matrix,
             ..Default::default()
@@ -126,7 +127,7 @@ fn changed_to_red_reverse_validation_damage_ratio_wiring() {
         scale_damage_by_ratio(ATTACK_DAMAGE, ratio)
     };
     // 缺陷态：模拟旧实现「只登记、不乘入结算」，忽略注入一律取中性 100%。
-    let defect = |_matrix: [[i64; 4]; 4]| scale_damage_by_ratio(ATTACK_DAMAGE, 100);
+    let defect = |_matrix: [[i64; 8]; 7]| scale_damage_by_ratio(ATTACK_DAMAGE, 100);
 
     assert_ne!(
         formal(amplified),
@@ -218,6 +219,7 @@ fn injected_buyback_changes_gold_hp_and_mana() {
                     speed: SimFixed::from_int(3).unwrap(),
                     attack_damage: 0,
                     attack_range: SimFixed::from_int(1).unwrap(),
+                    unit_def: 0,
                 },
             ))
             .unwrap();
@@ -462,6 +464,7 @@ fn injected_ability_values_change_cast_mana_and_effect_damage() {
                     speed: SimFixed::from_int(3).unwrap(),
                     attack_damage: 0,
                     attack_range: SimFixed::from_int(100).unwrap(),
+                    unit_def: 0,
                 },
             ))
             .unwrap();

@@ -366,3 +366,58 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
         "reason=degenerate_must_differ_from_formal"
     );
 }
+
+/// 块三十 R5.3 整表注入链路：本机导出 `Misc/UnitCombatTypes.json` →
+/// `from_slk_tables` → `freeze_definitions` → 内核 `with_unit_type_codes`。
+/// 非正主键稳定跳过、重复主键 keep-first；缺表回落空表、defs_hash 不变。
+#[test]
+fn unit_combat_types_table_is_injected_into_frozen_definitions() {
+    const COMBAT_JSON: &str = r#"{
+      "records": [
+        {"unitDef": 9001, "attackType": 5, "armorType": 2},
+        {"unitDef": 9002, "attackType": 1, "armorType": 6},
+        {"unitDef": 0, "attackType": 3, "armorType": 3},
+        {"unitDef": 9001, "attackType": 9, "armorType": 9}
+      ]
+    }"#;
+    let tbl = table(COMBAT_JSON);
+    let content = from_slk_tables(&DefinitionTables {
+        unit_combat_types: Some(&tbl),
+        ..DefinitionTables::default()
+    })
+    .expect("reason=from_slk_tables_with_combat_types_ok");
+    // 内容层解析：2 行有效（0 跳过、重复 9001 keep-first）。
+    assert_eq!(
+        content.unit_combat_types.len(),
+        2,
+        "reason=non_positive_and_duplicate_rows_collapse"
+    );
+    let defs = freeze_definitions(&content).expect("reason=freeze_definitions_ok");
+    assert_eq!(
+        defs.combat_type_codes(9001),
+        Some((5, 2)),
+        "reason=keep_first_wins_for_duplicate_def_id"
+    );
+    assert_eq!(
+        defs.combat_type_codes(9002),
+        Some((1, 6)),
+        "reason=second_row_injected"
+    );
+    assert_eq!(
+        defs.combat_type_codes(9999),
+        None,
+        "reason=unregistered_def_id_returns_none"
+    );
+    // 缺表回落：空表让 combat_type_codes 全 None、defs_hash 与既有 fallback 一致。
+    let fallback = freeze(None);
+    assert_eq!(
+        fallback.combat_type_codes(9001),
+        None,
+        "reason=missing_table_falls_back_to_empty_codes"
+    );
+    assert_ne!(
+        defs.content_hash(),
+        fallback.content_hash(),
+        "reason=unit_type_codes_injection_changes_defs_hash"
+    );
+}

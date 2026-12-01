@@ -440,6 +440,13 @@ pub struct FrozenDefinitions {
     /// `content_hash` 快照头（ADR 0004）。创建对局时投影成
     /// `NeutralBuildingState.registered` 权威运行态初值（无主、不可移动）。
     neutral_building_instances: BTreeMap<u32, NeutralBuildingInstance>,
+    /// 单位 `DefId` → (攻击类型码, 护甲类型码) 定义层表（R5.3 完整按 DefId）。
+    /// app 层从本机导出的可选类型码表注入；定义层内容，经 `compute_defs_hash`
+    /// 进 `defs_hash` / `content_hash` 快照头（ADR 0004），联机两端不一致
+    /// 按既有内容身份校验显式拒绝。攻击结算按 `UnitState.def_id` 查本表，
+    /// 未命中（含 `def_id == 0`）回落 `EntityId % LEGACY_TYPE_DERIVE_BASE`
+    /// 稳定派生，保证无导出表时既有结算逐字节不变。
+    unit_type_codes: BTreeMap<DefId, (u8, u8)>,
     hash: u64,
 }
 
@@ -619,6 +626,17 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     hash_faction_unit_roles(&mut hasher, &defs.faction_unit_roles);
     hash_neutral_building_categories(&mut hasher, &defs.neutral_building_categories);
     hash_neutral_building_instances(&mut hasher, &defs.neutral_building_instances);
+    // 块三十：R5.3 单位 DefId → (攻击类型码, 护甲类型码) 定义层表编入
+    // 定义哈希（追加编码段、不递增 CONTENT_HASH_SCHEMA，沿用既有追加口径）。
+    // 注入变化即改变 defs_hash / content_hash 快照头，联机两端不一致按
+    // 既有内容身份校验显式拒绝（ADR 0004）；该表是定义层内容，MUST NOT
+    // 作为每帧权威运行态重复进入 compute_state_hash。
+    hasher.write_u64(defs.unit_type_codes.len() as u64);
+    for (&def_id, &(attack, armor)) in &defs.unit_type_codes {
+        hasher.write_u32(def_id);
+        hasher.write_u8(attack);
+        hasher.write_u8(armor);
+    }
     hasher.finish()
 }
 
@@ -661,6 +679,9 @@ impl FrozenDefinitions {
             faction_unit_roles: BTreeMap::new(),
             neutral_building_categories: BTreeMap::new(),
             neutral_building_instances: BTreeMap::new(),
+            // 块三十：单位类型码表默认空表，由可选 builder 注入；client
+            // `synthetic_definitions()` 四参数调用点零改动编译，空表回落派生。
+            unit_type_codes: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -857,6 +878,27 @@ impl FrozenDefinitions {
         self.neutral_building_instances = instances;
         self.hash = compute_defs_hash(&self);
         self
+    }
+
+    /// 纯新增构造路径：注入「`DefId` → (攻击类型码, 护甲类型码)」定义层表，
+    /// 重算内容哈希（R5.3 完整按 DefId，块三十）。
+    ///
+    /// 既有四参数 [`FrozenDefinitions::new`] 签名不变；未显式注入的装配层
+    /// 使用空表（无本机类型码表时的 fallback，攻击结算回落稳定 `EntityId`
+    /// 派生、既有行为逐字节不变）。改任一 `DefId` 的类型码即改变
+    /// `defs_hash` / `content_hash` 并进入快照头部（ADR 0004），联机两端
+    /// 定义不一致按既有内容身份校验显式拒绝。类型码是纯整数小表，
+    /// MUST NOT 冒充原版字段名 / rawcode / 数值（ADR 0001）。
+    pub fn with_unit_type_codes(mut self, codes: BTreeMap<DefId, (u8, u8)>) -> Self {
+        self.unit_type_codes = codes;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 按 `DefId` 查单位类型码（只读，R5.3）；未登记返回 `None`，由结算侧
+    /// 回落稳定派生。返回值为 `(攻击类型码, 护甲类型码)` 的单字节整数对。
+    pub fn combat_type_codes(&self, def_id: DefId) -> Option<(u8, u8)> {
+        self.unit_type_codes.get(&def_id).copied()
     }
 
     /// 中立建筑实例定义段（只读，稳定实例索引顺序，R9）。

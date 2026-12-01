@@ -120,6 +120,7 @@ fn spawn(x: i64, y: i64, hp: i64) -> CommandKind {
         speed: SimFixed::from_int(3).unwrap(),
         attack_damage: 0,
         attack_range: SimFixed::from_int(10).unwrap(),
+        unit_def: 0,
     }
 }
 

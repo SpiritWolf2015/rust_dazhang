@@ -44,8 +44,8 @@ use crate::item_shop::{
     ShopRefreshDraw, TownPortalCast, shop_fixture_id,
 };
 use crate::melee_mechanisms::{
-    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AttackMode, BuybackRecord, MeleeMechanismsState,
-    RepurchaseRecord, XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,
+    AttackMode, BuybackRecord, LEGACY_TYPE_DERIVE_BASE, MeleeMechanismsState, RepurchaseRecord,
+    XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,
 };
 use crate::nav::{self, DEFAULT_NODE_BUDGET, DynamicObstacles, GridArea};
 use crate::snapshot::{
@@ -112,7 +112,7 @@ impl Default for MatchConfig {
 /// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
 /// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
 /// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
-/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 13）
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 14）
 /// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
 /// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,6 +188,11 @@ const COMMAND_ENGAGE_RANGE_RAW: i64 = 6 * SCALE;
 /// 单位的全部权威状态，由 `RtsMatch` 独占写入。
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct UnitState {
+    /// 单位定义 ID（R5.3 完整按 DefId）：来自 `Spawn.unit_def` / 生产 /
+    /// 召唤 / 野怪生成路径，进状态哈希 / 快照 / `first_difference()` /
+    /// `restore_snapshot` 四处同步（ADR 0002 §6）。0 表示未指定、攻击结算
+    /// 回落稳定 `EntityId` 派生；非 0 供定义层类型码表按 `DefId` 查表。
+    def_id: DefId,
     x: SimFixed,
     y: SimFixed,
     facing: Angle,
@@ -212,6 +217,7 @@ struct UnitState {
 
 impl UnitState {
     fn new(
+        def_id: DefId,
         x: SimFixed,
         y: SimFixed,
         owner: u8,
@@ -221,6 +227,7 @@ impl UnitState {
         attack_range: SimFixed,
     ) -> Self {
         Self {
+            def_id,
             x,
             y,
             facing: Angle::ZERO,
@@ -432,7 +439,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 13）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 14）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -447,7 +454,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 13）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 14）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -619,6 +626,7 @@ fn hash_command(hasher: &mut StateHasher, command: &Command) {
             speed,
             attack_damage,
             attack_range,
+            unit_def,
         } => {
             hasher.write_u8(1);
             hasher.write_i64(x.raw());
@@ -627,6 +635,9 @@ fn hash_command(hasher: &mut StateHasher, command: &Command) {
             hasher.write_i64(speed.raw());
             hasher.write_i64(attack_damage);
             hasher.write_i64(attack_range.raw());
+            // 块三十：unit_def 是命令面的权威字段，显式小端编码进命令哈希，
+            // 与 proto / payload 双向携带一致（ADR 0002 / ADR 0005）。
+            hasher.write_u32(unit_def);
         }
         CommandKind::Move {
             entity,
@@ -753,6 +764,9 @@ fn hash_order(hasher: &mut StateHasher, order: &Order) {
 }
 
 fn hash_unit(hasher: &mut StateHasher, unit: &UnitState) {
+    // 块三十：def_id 是权威运行态，显式小端编码进状态哈希（ADR 0002 §6），
+    // 与 capture_snapshot / restore_snapshot / first_difference 四处同步。
+    hasher.write_u32(unit.def_id);
     hasher.write_i64(unit.x.raw());
     hasher.write_i64(unit.y.raw());
     hasher.write_i64(unit.facing.raw());
@@ -789,6 +803,22 @@ fn hash_unit(hasher: &mut StateHasher, unit: &UnitState) {
 }
 
 impl RtsMatch {
+    /// R5.3 完整按 DefId：查单位权威运行态 `UnitState.def_id` → 定义层
+    /// `unit_type_codes` 表命中返回真值 `(攻击类型码, 护甲类型码)`；未命中
+    /// （含 `def_id == 0` / 空表）回落 `EntityId % LEGACY_TYPE_DERIVE_BASE`
+    /// 稳定派生（码 0..3，命中 7×8 矩阵前 4×4 原值），保证无本机导出表时
+    /// 既有寻路 / 移动 / 攻击 / 战斗效果四处结算逐字节不变（ADR 0002 / R5.3）。
+    /// 真值码返回后由 `damage_ratio` / `is_flying` / `attack_mode` 各自钳到
+    /// 维度内，纯整数、零文件 IO、干净环境可构造、不引入浮点。
+    fn unit_combat_codes(&self, entity: EntityId) -> (usize, usize) {
+        let def_id = self.units.get(&entity).map(|unit| unit.def_id).unwrap_or(0);
+        if let Some((attack, armor)) = self.defs.combat_type_codes(def_id) {
+            return (attack as usize, armor as usize);
+        }
+        let legacy = (entity.value() % LEGACY_TYPE_DERIVE_BASE as u64) as usize;
+        (legacy, legacy)
+    }
+
     /// 用默认开放世界创建对局（无导航地图的轻量入口）。
     pub fn create(config: MatchConfig) -> Self {
         Self::create_with_world(config, StaticWorld::default())
@@ -1082,9 +1112,11 @@ impl RtsMatch {
                 speed,
                 attack_damage,
                 attack_range,
+                unit_def,
             } => {
                 let id = self.entities.spawn();
                 let mut unit = UnitState::new(
+                    unit_def,
                     x,
                     y,
                     command.player_id,
@@ -1384,9 +1416,10 @@ impl RtsMatch {
         }) else {
             return;
         };
-        // R5.6：按攻击类型码（稳定 EntityId 派生，与 R5.3 克制矩阵同源）
-        // 查冻结定义判空中单位；未注入真值时全地面，行为与既有逐字节一致。
-        let attack_code = (entity.value() % ATTACK_TYPE_COUNT as u64) as usize;
+        // R5.6 / R5.3：攻击类型码按 `UnitState.def_id` 查定义层类型码表，
+        // 未命中回落稳定 EntityId 派生（码 0..3）；查冻结定义判空中单位，
+        // 无导出表时全地面、行为与既有逐字节一致。
+        let (attack_code, _) = self.unit_combat_codes(entity);
         let flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
         let Some(cells) = nav::find_path(
             &self.world,
@@ -1516,10 +1549,10 @@ impl RtsMatch {
                 snapshot;
 
             // 拥堵检测：当前格被动态障碍覆盖或无有效路径 → 停下累计。
-            // R5.6 空中单位忽略动态占地（与 `nav::find_path` 的 flying
-            // 判据同源、按稳定 EntityId 派生），只保留无路径判据；
-            // 未注入真值时全地面，既有拥堵行为逐字节不变（ADR 0002）。
-            let attack_code = (id.value() % ATTACK_TYPE_COUNT as u64) as usize;
+            // R5.6 / R5.3：攻击类型码按 `UnitState.def_id` 查定义层类型码表，
+            // 未命中回落稳定 EntityId 派生；空中单位忽略动态占地、只保留
+            // 无路径判据，无导出表时全地面、既有拥堵行为逐字节不变（ADR 0002）。
+            let (attack_code, _) = self.unit_combat_codes(id);
             let flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
             let current_cell = self.world.world_to_cell(x, y);
             let obstructed = !flying
@@ -1866,8 +1899,12 @@ impl RtsMatch {
             // 冻结定义注入倍率（`melee_mechanisms()`，未注入取中性 100%、
             // 注入真值后以真值为准），并**乘入实际伤害结算**（不再只登记）：
             // `apply_effect` 用 `settled_damage`，改变受击方权威生命值。
-            let attack_code = (attacker.value() % ATTACK_TYPE_COUNT as u64) as usize;
-            let armor_code = (target.value() % ARMOR_TYPE_COUNT as u64) as usize;
+            // 块三十 R5.3 完整按 DefId：攻击方攻击类型码与受击方护甲类型码
+            // 各按自身 `UnitState.def_id` 查定义层类型码表，未命中回落稳定
+            // EntityId 派生（码 0..3，命中矩阵前 4×4 原值），无导出表时
+            // 既有伤害结算逐字节不变（ADR 0002 / R5.3 / §15 拍板行）。
+            let (attack_code, _) = self.unit_combat_codes(attacker);
+            let (_, armor_code) = self.unit_combat_codes(target);
             let damage_outcome =
                 scale_damage_by_ratio(damage, synthetic_damage_ratio(attack_code, armor_code));
             let matrix_damage = scale_damage_by_ratio(
@@ -2006,7 +2043,7 @@ impl RtsMatch {
         }
         let (mode, radius, splash_falloff, bounce_targets, bounce_falloff) = {
             let combat = &self.defs.melee_mechanisms().combat;
-            let attack_code = (attacker.value() % ATTACK_TYPE_COUNT as u64) as usize;
+            let (attack_code, _) = self.unit_combat_codes(attacker);
             (
                 combat.attack_mode(attack_code),
                 combat.splash_radius_raw,
@@ -4400,6 +4437,7 @@ impl RtsMatch {
         }
         let id = self.entities.spawn();
         let mut new_unit = UnitState::new(
+            unit_def,
             SimFixed::from_raw(record.x),
             SimFixed::from_raw(record.y),
             player,
@@ -5352,6 +5390,7 @@ impl RtsMatch {
             .unwrap_or((SimFixed::ZERO, SimFixed::ZERO));
         let id = self.entities.spawn();
         let mut unit = UnitState::new(
+            unit_def,
             x,
             y,
             owner,
@@ -5583,6 +5622,7 @@ impl RtsMatch {
             let y = SimFixed::from_raw(script.home_y.saturating_add(oy.saturating_mul(SCALE)));
             let id = self.entities.spawn();
             let mut unit = UnitState::new(
+                def_id,
                 x,
                 y,
                 NEUTRAL_OWNER,
@@ -6540,6 +6580,8 @@ impl RtsMatch {
                     let unit = units.get(&id).expect("every live entity has state");
                     PositionRecord {
                         entity: id.value(),
+                        // 块三十：def_id 是权威运行态，进快照（ADR 0002 §6）。
+                        def_id: unit.def_id,
                         x: unit.x.raw(),
                         y: unit.y.raw(),
                         facing: unit.facing.raw(),
@@ -6677,6 +6719,8 @@ impl RtsMatch {
             units.insert(
                 id,
                 UnitState {
+                    // 块三十：def_id 从快照恢复，与 capture_snapshot 对称（ADR 0002 §6）。
+                    def_id: record.def_id,
                     x: SimFixed::from_raw(record.x),
                     y: SimFixed::from_raw(record.y),
                     facing: Angle::from_raw(record.facing),
@@ -6810,6 +6854,7 @@ mod tests {
             speed: SimFixed::from_int(3).unwrap(),
             attack_damage: damage,
             attack_range: SimFixed::from_int(100).unwrap(),
+            unit_def: 0,
         }
     }
 
@@ -6993,6 +7038,7 @@ mod tests {
                     speed,
                     attack_damage: 0,
                     attack_range: SimFixed::ZERO,
+                    unit_def: 0,
                 },
             ))
             .unwrap();
@@ -7133,8 +7179,8 @@ mod tests {
     /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 13, "snapshot version must be 13");
-        assert_eq!(SIM_VERSION, 13, "sim version must be 13");
+        assert_eq!(SNAPSHOT_VERSION, 14, "snapshot version must be 14");
+        assert_eq!(SIM_VERSION, 14, "sim version must be 14");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {

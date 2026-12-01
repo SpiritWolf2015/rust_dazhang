@@ -58,6 +58,7 @@ fn spawn(
             speed: fixed(speed),
             attack_damage: damage,
             attack_range: fixed(range),
+            unit_def: 0,
         },
     ))
     .expect("reason=valid_spawn");
@@ -110,6 +111,10 @@ fn splash_combat() -> CombatConstants {
         attack_modes: [
             AttackMode::Normal,
             AttackMode::Splash,
+            AttackMode::Normal,
+            AttackMode::Normal,
+            // 块三十维度 7：新增攻击类型码 4..6 取中性 Normal。
+            AttackMode::Normal,
             AttackMode::Normal,
             AttackMode::Normal,
         ],
@@ -175,6 +180,10 @@ fn bounce_damage_decrements_across_stable_target_order() {
         attack_modes: [
             AttackMode::Normal,
             AttackMode::Bounce,
+            AttackMode::Normal,
+            AttackMode::Normal,
+            // 块三十维度 7：新增攻击类型码 4..6 取中性 Normal。
+            AttackMode::Normal,
             AttackMode::Normal,
             AttackMode::Normal,
         ],
@@ -284,7 +293,8 @@ fn flying_script(sim: &mut RtsMatch) {
 #[test]
 fn flying_unit_crosses_obstacles_while_ground_unit_is_blocked() {
     let combat = CombatConstants {
-        flying_by_attack_type: [false, true, false, false],
+        // 块三十维度 7：新增攻击类型码 4..6 取中性 false（回落派生不命中）。
+        flying_by_attack_type: [false, true, false, false, false, false, false],
         ..CombatConstants::default()
     };
     let mut air = match_with(combat);

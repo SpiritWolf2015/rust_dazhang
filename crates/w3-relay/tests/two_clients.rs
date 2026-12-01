@@ -50,6 +50,7 @@ fn commands_for(frame: u64, player: u8) -> Vec<Command> {
                 speed: SimFixed::from_raw(196608),
                 attack_damage: 10,
                 attack_range: SimFixed::from_raw(655360),
+                unit_def: 0,
             },
         )];
     }
@@ -271,12 +272,12 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(
         w3_net::PROTOCOL_VERSION,
-        13,
-        "reason=protocol_version_expected_13"
+        14,
+        "reason=protocol_version_expected_14"
     );
     assert_eq!(
         w3_core::SNAPSHOT_VERSION,
-        13,
+        14,
         "reason=snapshot_version_expected_12"
     );
     let bus = LoopbackBus::shared();

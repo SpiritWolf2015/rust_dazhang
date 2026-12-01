@@ -6,6 +6,7 @@
 use crate::entity::EntityId;
 use crate::fixed::SimFixed;
 use crate::frame::Frame;
+use crate::gameplay::DefId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CommandKind {
@@ -18,6 +19,11 @@ pub enum CommandKind {
         speed: SimFixed,
         attack_damage: i64,
         attack_range: SimFixed,
+        /// 单位定义 ID（R5.3 完整按 DefId）：0 表示「未指定」，结算时回落
+        /// 稳定 `EntityId` 派生；非 0 时按定义层类型码表查攻击 / 护甲类型码。
+        /// 该字段进入权威运行态 `UnitState.def_id`，MUST 进状态哈希 / 快照 /
+        /// `first_difference()` / `restore_snapshot` 四处同步（ADR 0002 §6）。
+        unit_def: DefId,
     },
     Move {
         entity: EntityId,
@@ -301,6 +307,7 @@ mod tests {
                 speed: SimFixed::ONE,
                 attack_damage: 1,
                 attack_range: SimFixed::ONE,
+                unit_def: 0,
             },
         );
         assert_eq!(queue.submit(bad), Err(CommandError::InvalidSpawn));

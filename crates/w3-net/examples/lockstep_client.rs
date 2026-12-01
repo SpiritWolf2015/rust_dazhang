@@ -46,6 +46,7 @@ fn command_for(sequence: u64, player: u8, execute_frame: u64) -> Command {
                 speed: SimFixed::from_raw(196608),
                 attack_damage: 10,
                 attack_range: SimFixed::from_raw(655360),
+                unit_def: 0,
             },
         );
     }

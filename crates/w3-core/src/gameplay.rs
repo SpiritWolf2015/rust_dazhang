@@ -1255,6 +1255,23 @@ impl Settlement {
         EffectOutcome::Applied
     }
 
+    /// 块三十六：道具失去持有时按账本精确回退属性修正
+    /// （`saturating_sub` 与 `apply_stat_mod` 的 `saturating_add` 对称，
+    /// 同样经结算服务单一所有者、不绕过）。账本为 0 时调用方跳过，
+    /// 不改动任何权威态；死亡英雄 `alive = false` 返回 `NoEffect`。
+    pub(crate) fn revert_stat_mod(
+        vitals: &mut Vitals<'_>,
+        damage_mod: i64,
+        hp_mod: i64,
+    ) -> EffectOutcome {
+        if !*vitals.alive {
+            return EffectOutcome::NoEffect;
+        }
+        vitals.stat_mods.damage = vitals.stat_mods.damage.saturating_sub(damage_mod);
+        vitals.stat_mods.max_hp = vitals.stat_mods.max_hp.saturating_sub(hp_mod);
+        EffectOutcome::Applied
+    }
+
     /// 目标过滤：按稳定顺序保留存活候选。
     pub(crate) fn filter_targets(
         candidates: &[EntityId],

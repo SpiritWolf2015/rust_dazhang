@@ -272,13 +272,13 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(
         w3_net::PROTOCOL_VERSION,
-        16,
-        "reason=protocol_version_expected_16"
+        17,
+        "reason=protocol_version_expected_17"
     );
     assert_eq!(
         w3_core::SNAPSHOT_VERSION,
-        16,
-        "reason=snapshot_version_expected_16"
+        17,
+        "reason=snapshot_version_expected_17"
     );
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);

@@ -161,6 +161,8 @@ fn with_ground(sim: RtsMatch, content: u64, item_def: DefId, instance: u64) -> R
             effect: no_op_effect(),
             holder: None,
             slot: None,
+            applied_damage_mod: 0,
+            applied_hp_mod: 0,
         },
     );
     snapshot
@@ -185,6 +187,8 @@ fn with_bag(sim: RtsMatch, content: u64, item_def: DefId, instance: u64) -> RtsM
             effect: no_op_effect(),
             holder: Some(id(HERO)),
             slot: Some(0),
+            applied_damage_mod: 0,
+            applied_hp_mod: 0,
         },
     );
     RtsMatch::restore_snapshot(snapshot, world(), content).expect("reason=restore_ok")
@@ -427,8 +431,8 @@ fn two_instances_are_deterministic() {
 }
 
 #[test]
-fn version_numbers_stay_v16() {
+fn version_numbers_stay_v17() {
     // 纯结算接线、复用既有 stat_mods：不新增权威态、不升版本号。
-    assert_eq!(SNAPSHOT_VERSION, 16, "reason=snapshot_version_stays_16");
-    assert_eq!(SIM_VERSION, 16, "reason=sim_version_stays_16");
+    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_stays_17");
+    assert_eq!(SIM_VERSION, 17, "reason=sim_version_stays_17");
 }

@@ -76,7 +76,13 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// 字段联动 `SIM_VERSION` 15→16，按 ADR 0002 §7 / ADR 0005 §3 同步
 /// bump `PROTOCOL_VERSION` 15→16，旧 v15 网络包按 `VersionMismatch`
 /// 明确拒绝，客户端与 relay 同步发布。
-pub const PROTOCOL_VERSION: u8 = 16;
+/// 17（块三十六 道具属性修正回退）：本块 proto 线格式一字不动
+/// （`Command` / `GameplayCommand` 无新增 tag、既有 reserved 全保留），
+/// 仅因 `ItemInstanceState` 新增两个权威运行态账本字段联动
+/// `SIM_VERSION` 16→17，按 ADR 0002 §7 / ADR 0005 §3 同步
+/// bump `PROTOCOL_VERSION` 16→17，旧 v16 网络包按 `VersionMismatch`
+/// 明确拒绝，客户端与 relay 同步发布。
+pub const PROTOCOL_VERSION: u8 = 17;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -456,7 +462,7 @@ mod tests {
             bytes[4], PROTOCOL_VERSION,
             "reason=protocol_version_bumped_for_breaking_payload_change expected=12"
         );
-        assert_eq!(PROTOCOL_VERSION, 16);
+        assert_eq!(PROTOCOL_VERSION, 17);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -691,7 +697,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 16);
+                assert_eq!(expected, 17);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -728,7 +734,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 16);
+                assert_eq!(expected, 17);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
@@ -764,7 +770,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 16);
+                assert_eq!(expected, 17);
                 assert_eq!(found, 11);
             }
             other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),

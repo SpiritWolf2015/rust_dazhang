@@ -177,7 +177,7 @@ fn interpolation_alpha_keeps_state_hash_and_snapshot_bytes() {
     let snapshot_before = client.sim().capture_snapshot();
     let bytes_before = snapshot_bytes(&snapshot_before);
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 16);
+    assert_eq!(SNAPSHOT_VERSION, 17);
     assert_eq!(snapshot_before.content_hash, CONTENT_HASH);
 
     let mut scene = Scene::default();
@@ -269,7 +269,7 @@ fn catch_up_frames_are_capped_and_reported() {
 /// （新增权威状态 + 定义层内容变化 + bump 8 后 golden hash 已重取）。
 #[test]
 fn replay_two_instances_match_frame_by_frame_with_v11_snapshot_and_first_difference() {
-    assert_eq!(SNAPSHOT_VERSION, 16, "reason=snapshot_version_v16");
+    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_v17");
     let mut a = seeded_client();
     let mut b = seeded_client();
     for frame in 0..24 {
@@ -288,7 +288,7 @@ fn replay_two_instances_match_frame_by_frame_with_v11_snapshot_and_first_differe
         );
         assert_eq!(
             snapshot_a.version, SNAPSHOT_VERSION,
-            "reason=replay_snapshot_v16 frame={frame}"
+            "reason=replay_snapshot_v17 frame={frame}"
         );
         assert_eq!(
             snapshot_a.defs_hash, snapshot_b.defs_hash,

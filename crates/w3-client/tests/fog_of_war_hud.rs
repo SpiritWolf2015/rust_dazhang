@@ -218,6 +218,8 @@ fn inject_neutral_markers(snapshot: &mut Snapshot) {
                 effect: heal_effect(),
                 holder: None,
                 slot: None,
+                applied_damage_mod: 0,
+                applied_hp_mod: 0,
             },
         );
     }
@@ -547,7 +549,7 @@ fn real_assembly_fog_hud_keeps_authoritative_state_isolated() {
         assert_eq!(
             raw_a.capture_snapshot().version,
             SNAPSHOT_VERSION,
-            "reason=fog_hud_keeps_snapshot_v16"
+            "reason=fog_hud_keeps_snapshot_v17"
         );
     }
     assert!(
@@ -764,7 +766,7 @@ fn two_clients_same_script_and_8_frame_batches_match_authoritative_and_fog() {
             "reason=two_clients_explored_layer_matches"
         );
     });
-    assert_eq!(PROTOCOL_VERSION, 16, "reason=protocol_version_12");
+    assert_eq!(PROTOCOL_VERSION, 17, "reason=protocol_version_12");
 }
 
 #[test]
@@ -846,17 +848,17 @@ fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
 
 #[test]
 fn version_numbers_and_snapshot_header_stay_at_v12() {
-    assert_eq!(SNAPSHOT_VERSION, 16, "reason=snapshot_version_16");
-    assert_eq!(SIM_VERSION, 16, "reason=sim_version_16");
-    assert_eq!(PROTOCOL_VERSION, 16, "reason=protocol_version_12");
+    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_17");
+    assert_eq!(SIM_VERSION, 17, "reason=sim_version_17");
+    assert_eq!(PROTOCOL_VERSION, 17, "reason=protocol_version_12");
     let defs = synthetic_definitions();
     let sim = build_match(0);
     let snapshot = sim.capture_snapshot();
     assert_eq!(
         snapshot.version, SNAPSHOT_VERSION,
-        "reason=snapshot_header_v16"
+        "reason=snapshot_header_v17"
     );
-    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_header_v16");
+    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_header_v17");
     assert_eq!(
         snapshot.content_hash,
         defs.content_hash(),

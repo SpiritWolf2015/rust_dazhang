@@ -868,6 +868,22 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块三十四记录
 //! 逐字节一致、两次运行 `diff` 无差异；不据本记录扩大为跨平台确定性
 //! 结论（ADR 0002 复核记录同步）。
+//! 块三十六基线复核（道具属性修正回退，2026-12-02）：本块在
+//! `ItemInstanceState` 新增 `applied_damage_mod` / `applied_hp_mod`
+//! 两个权威运行态账本字段，并在 `CreepCampState::hash` 的
+//! `item_instances` 循环内逐实例显式 `write_i64` 编码（默认 0
+//! 也写入、不冒充哈希布局未变）；`first_difference` 增
+//! `creep_item_applied_mods` 独立诊断名、`Settlement` 增
+//! `revert_stat_mod` 对称入口，四处同步 + 三版本号 16→17（proto
+//! 线格式一字不动、仅联动 bump）。但本 example 脚本不含任何道具
+//! 实例（`item_instances` 空表），循环内新增编码段不参与取值，
+//! 定义层 `defs_hash` 亦未变，故 golden hash 基线不变。按新实现
+//! 连跑两次实跑复核（非沿用旧记录、不冒充可免跑）：
+//! `final_hash=0xdefcd1bb1abd39b1`、整份输出文本 sha256 为
+//! `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），
+//! 与块三十五记录逐字节一致、两次运行 `diff` 无差异；不据本记录
+//! 扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

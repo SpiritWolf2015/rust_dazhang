@@ -63,6 +63,8 @@ fn inject_bag(snapshot: &mut w3_core::Snapshot, hero: EntityId) {
                 },
                 holder: Some(hero),
                 slot: Some(slot as u8),
+                applied_damage_mod: 0,
+                applied_hp_mod: 0,
             },
         );
     }

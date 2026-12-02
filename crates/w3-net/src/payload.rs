@@ -1487,7 +1487,7 @@ mod tests {
         // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
         // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
         // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
-        assert_eq!(crate::packet::PROTOCOL_VERSION, 16);
+        assert_eq!(crate::packet::PROTOCOL_VERSION, 17);
         let schema = include_str!("proto/w3net.proto");
         // v11 修订记录恰好一条（沿革只追加、不改写）。
         assert_eq!(
@@ -4289,8 +4289,8 @@ mod tests {
 
         // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
         let baseline = p9_test_match().capture_snapshot();
-        assert_eq!(baseline.version, 16, "SNAPSHOT_VERSION must be 16");
-        assert_eq!(baseline.sim_version, 16, "SIM_VERSION must be 16");
+        assert_eq!(baseline.version, 17, "SNAPSHOT_VERSION must be 17");
+        assert_eq!(baseline.sim_version, 17, "SIM_VERSION must be 17");
         let mut replay = p9_test_match();
         for (index, (commands, gameplay)) in decoded.iter().enumerate() {
             let hash = apply_frame(&mut replay, commands, gameplay).unwrap();

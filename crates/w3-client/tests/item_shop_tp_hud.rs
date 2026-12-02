@@ -111,6 +111,8 @@ fn inject_bag_item(
             effect,
             holder: Some(hero),
             slot: Some(slot),
+            applied_damage_mod: 0,
+            applied_hp_mod: 0,
         },
     );
     instance_id
@@ -137,6 +139,8 @@ fn inject_ground_item(snapshot: &mut Snapshot, ground_item: EntityId, item_def: 
             effect: heal_effect(),
             holder: None,
             slot: None,
+            applied_damage_mod: 0,
+            applied_hp_mod: 0,
         },
     );
     snapshot
@@ -380,8 +384,8 @@ fn move_targets(commands: &[ClientCommand]) -> Vec<u64> {
 
 #[test]
 fn real_assembly_registers_item_shop_defs_and_snapshot_header() {
-    assert_eq!(SNAPSHOT_VERSION, 16, "reason=snapshot_version_16");
-    assert_eq!(SIM_VERSION, 16, "reason=sim_version_16");
+    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_17");
+    assert_eq!(SIM_VERSION, 17, "reason=sim_version_17");
     let defs = synthetic_definitions();
     assert!(
         defs.units().contains_key(&SHOP_DEF),
@@ -504,7 +508,7 @@ fn real_assembly_commands_reach_item_shop_snapshot_and_replay_matches() {
     }
 
     let after = a.capture_snapshot();
-    assert_eq!(after.version, SNAPSHOT_VERSION, "reason=snapshot_stays_v16");
+    assert_eq!(after.version, SNAPSHOT_VERSION, "reason=snapshot_stays_v17");
     let price = defs
         .item_shop()
         .shelf(SHELF_CONSUMABLE)
@@ -781,11 +785,11 @@ fn item_shop_hud_derive_is_read_only_and_snapshot_stays_v11() {
         snapshot_before,
         "reason=hud_derive_does_not_change_snapshot"
     );
-    assert_eq!(SNAPSHOT_VERSION, 16, "reason=snapshot_version_16");
-    assert_eq!(SIM_VERSION, 16, "reason=sim_version_16");
+    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_17");
+    assert_eq!(SIM_VERSION, 17, "reason=sim_version_17");
     assert_eq!(
         snapshot_before.version, SNAPSHOT_VERSION,
-        "reason=snapshot_header_v16"
+        "reason=snapshot_header_v17"
     );
 }
 

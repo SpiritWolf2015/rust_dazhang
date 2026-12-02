@@ -112,7 +112,7 @@ impl Default for MatchConfig {
 /// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
 /// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
 /// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
-/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 16）
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 17）
 /// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
 /// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -439,7 +439,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 16）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 17）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -454,7 +454,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 16）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 17）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -2302,26 +2302,69 @@ impl RtsMatch {
         }
     }
 
-    /// 块三十五：把道具定义的属性修正（`ItemDef.hp_mod` / `damage_mod`）
-    /// 沿块三十四对齐的 [`FrozenDefinitions::item_identity`] 查表，经结算
-    /// 服务落到持有英雄的既有权威态 `stat_mods`（与 `apply_upgrade` /
-    /// 属性书同款）。攻击结算读 `stat_mods.damage`、治疗封顶读
-    /// `stat_mods.max_hp`，故真值注入后确实进入结算（ADR 0002）。
-    /// 未对齐 / 未注入定义（`item_identity` 返回 `None`）或修正全 0 时
-    /// 不改动任何权威态，既有行为逐字节不变。不新增权威字段 / 不改
-    /// 哈希布局 / 不升版本号；「获得/使用时一次性永久加成、不回退」
-    /// 属登记 `[取舍]`（丢弃 / 售卖 / 移交源 / 死亡不回退）。
-    fn apply_item_stat_mods(&mut self, hero: EntityId, item_def: DefId) {
+    /// 块三十五 / 三十六：把道具定义的属性修正（`ItemDef.hp_mod` /
+    /// `damage_mod`）沿块三十四对齐的 [`FrozenDefinitions::item_identity`]
+    /// 查表，经结算服务落到持有英雄的既有权威态 `stat_mods`（与
+    /// `apply_upgrade` / 属性书同款）。攻击结算读 `stat_mods.damage`、
+    /// 治疗封顶读 `stat_mods.max_hp`，故真值注入后确实进入结算（ADR 0002）。
+    /// 块三十六追加：按 `instance_id` 把实际生效值记进实例账本，账本非 0
+    /// 时幂等跳过；未对齐 / 未注入定义或修正全 0 时不改动任何权威态、
+    /// 账本保持 0（默认中性逐字节不变）。不再「不回退」——丢弃 / 售卖 /
+    /// 移交源由 `revert_item_stat_mods` 按账本精确回退。
+    fn apply_item_stat_mods(&mut self, hero: EntityId, instance_id: EntityId, item_def: DefId) {
+        // 账本非 0 表示已应用过，幂等跳过（重复拾取 / 移交不重复累加）。
+        if self
+            .creep_camps
+            .item_instances
+            .get(&instance_id)
+            .is_some_and(|instance| {
+                instance.applied_damage_mod != 0 || instance.applied_hp_mod != 0
+            })
+        {
+            return;
+        }
         let Some(def) = self.defs.item_identity(item_def) else {
             return;
         };
         if def.hp_mod == 0 && def.damage_mod == 0 {
             return;
         }
-        let Some(unit) = self.units.get_mut(&hero) else {
+        {
+            let Some(unit) = self.units.get_mut(&hero) else {
+                return;
+            };
+            Settlement::apply_stat_mod(&mut Self::make_vitals(unit), def.damage_mod, def.hp_mod);
+        }
+        // 账本落实际生效值（上面已 return 的路径保持 0）。
+        if let Some(instance) = self.creep_camps.item_instances.get_mut(&instance_id) {
+            instance.applied_damage_mod = def.damage_mod;
+            instance.applied_hp_mod = def.hp_mod;
+        }
+    }
+
+    /// 块三十六：道具失去持有（丢弃 / 售卖 / 移交源）时按实例账本精确
+    /// 回退属性修正并清零账本。账本为 0（未应用 / 中性 / 旧快照恢复）
+    /// 时不改动任何权威态；混合累加账本只减该实例贡献，不动科技 / 属性书。
+    /// 死亡不挂钩（道具移入 `death_bags` 未销毁、复活时 `stat_mods` 与
+    /// 实例一并恢复，语义自洽）；消耗品用完实例销毁、属一次性永久加成。
+    fn revert_item_stat_mods(&mut self, hero: EntityId, instance_id: EntityId) {
+        let Some(instance) = self.creep_camps.item_instances.get(&instance_id) else {
             return;
         };
-        Settlement::apply_stat_mod(&mut Self::make_vitals(unit), def.damage_mod, def.hp_mod);
+        let (damage_mod, hp_mod) = (instance.applied_damage_mod, instance.applied_hp_mod);
+        if damage_mod == 0 && hp_mod == 0 {
+            return;
+        }
+        {
+            let Some(unit) = self.units.get_mut(&hero) else {
+                return;
+            };
+            Settlement::revert_stat_mod(&mut Self::make_vitals(unit), damage_mod, hp_mod);
+        }
+        if let Some(instance) = self.creep_camps.item_instances.get_mut(&instance_id) {
+            instance.applied_damage_mod = 0;
+            instance.applied_hp_mod = 0;
+        }
     }
 
     /// 单个效果经统一结算服务落到目标；目标死亡后后续效果返回 `NoEffect`。
@@ -3014,7 +3057,7 @@ impl RtsMatch {
         // 的既有权威态（消耗品留到 `submit_use_item` 使用时应用，
         // 类别互斥避免同一道具双重累加）。
         if self.defs.item_shop().item_category(ground.item_def) == Some(ItemCategory::Permanent) {
-            self.apply_item_stat_mods(hero, ground.item_def);
+            self.apply_item_stat_mods(hero, ground.instance, ground.item_def);
         }
         self.record_item_fact(
             frame,
@@ -3186,6 +3229,8 @@ impl RtsMatch {
                     effect: shelf.effect,
                     holder: Some(charge.hero),
                     slot: Some(charge.slot),
+                    applied_damage_mod: 0,
+                    applied_hp_mod: 0,
                 },
             );
             let mut bag = bag;
@@ -3194,7 +3239,7 @@ impl RtsMatch {
             // 块三十五：永久宝物购买完成（实例入包）即应用定义层属性修正。
             if self.defs.item_shop().item_category(shelf.item_def) == Some(ItemCategory::Permanent)
             {
-                self.apply_item_stat_mods(charge.hero, shelf.item_def);
+                self.apply_item_stat_mods(charge.hero, charge.instance, shelf.item_def);
             }
             self.item_shop.stock.insert(charge.shelf, stock - 1);
             self.item_shop.charges.remove(&seq);
@@ -3293,7 +3338,7 @@ impl RtsMatch {
         // 持有英雄（与 `tome_bonus` 同位置）；永久宝物在拾取 / 购买
         // 获得时已应用，类别互斥不重复累加。
         if consumable {
-            self.apply_item_stat_mods(hero, instance.item_def);
+            self.apply_item_stat_mods(hero, instance_id, instance.item_def);
         }
         if charges == 0 && consumable {
             self.creep_camps.item_instances.remove(&instance_id);
@@ -3343,6 +3388,8 @@ impl RtsMatch {
             .get(&hero)
             .map(|unit| (unit.x.raw(), unit.y.raw()))
             .unwrap_or((0, 0));
+        // 块三十六：丢弃 → 失去持有，按实例账本精确回退属性修正。
+        self.revert_item_stat_mods(hero, instance_id);
         if let Some(state) = self.creep_camps.item_instances.get_mut(&instance_id) {
             state.holder = None;
             state.slot = None;
@@ -3407,6 +3454,9 @@ impl RtsMatch {
             self.reject_item_command(frame, from_hero, 0);
             return;
         }
+        // 块三十六：移交源失去持有 → 按账本回退；目标获得持有 → 稍后
+        // 成对应用（否则加成凭空消失；消耗品留到使用时、不提前应用）。
+        self.revert_item_stat_mods(from_hero, instance_id);
         let mut source = source;
         let mut target = target;
         source.set(source_slot, None);
@@ -3416,6 +3466,11 @@ impl RtsMatch {
         if let Some(state) = self.creep_camps.item_instances.get_mut(&instance_id) {
             state.holder = Some(to_hero);
             state.slot = Some(target_slot);
+        }
+        // 块三十六：目标获得持有 → 仅永久宝物按类别应用（与拾取 / 购买
+        // 同款）；账本已被源回退清零，幂等不冲突。
+        if self.defs.item_shop().item_category(instance.item_def) == Some(ItemCategory::Permanent) {
+            self.apply_item_stat_mods(to_hero, instance_id, instance.item_def);
         }
         self.record_item_fact(
             frame,
@@ -3477,6 +3532,8 @@ impl RtsMatch {
             return;
         }
         // 实例移出背包并销毁（不残留可再售卖），黄金精确入账。
+        // 块三十六：销毁前按实例账本精确回退属性修正（账本随实例消失）。
+        self.revert_item_stat_mods(hero, instance_id);
         self.creep_camps.item_instances.remove(&instance_id);
         let mut bag = bag;
         bag.set(slot, None);
@@ -6331,6 +6388,8 @@ impl RtsMatch {
                                 // P8.5d：掉落实例初始无主、无槽位（R1.1 / Q7）。
                                 holder: None,
                                 slot: None,
+                                applied_damage_mod: 0,
+                                applied_hp_mod: 0,
                             },
                         );
                         self.creep_camps
@@ -7401,8 +7460,8 @@ mod tests {
     /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 16, "snapshot version must be 16");
-        assert_eq!(SIM_VERSION, 16, "sim version must be 16");
+        assert_eq!(SNAPSHOT_VERSION, 17, "snapshot version must be 17");
+        assert_eq!(SIM_VERSION, 17, "sim version must be 17");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {

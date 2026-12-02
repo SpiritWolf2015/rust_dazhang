@@ -343,6 +343,11 @@ pub struct ItemInstanceState {
     pub holder: Option<EntityId>,
     /// 六格背包槽位 `0..6`；`None` 表示不在背包。
     pub slot: Option<u8>,
+    /// 块三十六：该实例已落到持有英雄 `stat_mods` 的属性修正账本
+    /// （默认 0 = 未应用 / 无贡献）。丢弃 / 售卖 / 移交源时据此精确
+    /// 回退并清零，避免与科技 / 属性书共用的混合累加账本串账。
+    pub applied_damage_mod: i64,
+    pub applied_hp_mod: i64,
 }
 
 /// 击杀收益登记（R6.1 / R6.5 / R8.3，按稳定 `EntityId` 只结算一次）。
@@ -391,7 +396,7 @@ pub struct CreepDeathNotice {
 ///
 /// 全部落 `BTreeMap` / `BTreeSet` 确定性有序容器，按稳定 `EntityId` /
 /// `u32` / `u64` 键顺序遍历；MUST 同时进入 FNV-1a 状态哈希、由
-/// `SNAPSHOT_VERSION`（当前 16）定义的快照与 `first_difference()`
+/// `SNAPSHOT_VERSION`（当前 17）定义的快照与 `first_difference()`
 /// （ADR 0002 §6-8 / `CODEBUDDY.md §5` / D1 / D5）。
 /// P8.5d 起 `item_instances` 追加 `holder` / `slot`，与
 /// `ItemShopState.bags` 同属单一实例身份口径（Q7）。
@@ -510,6 +515,10 @@ impl CreepCampState {
                 }
                 None => hasher.write_u8(0),
             }
+            // 块三十六：账本逐实例显式编码（默认 0 也写入，不冒充
+            // 哈希布局未变；混合账本回退依赖该值）。
+            hasher.write_i64(instance.applied_damage_mod);
+            hasher.write_i64(instance.applied_hp_mod);
         }
 
         hasher.write_u64(self.death_processed.len() as u64);
@@ -598,6 +607,17 @@ impl CreepCampState {
             };
         if holders(self) != holders(other) {
             return Some("creep_item_holders");
+        }
+        // 块三十六：账本独立诊断名，便于定位「回退未清零 / 应用未记账」。
+        let applied_mods = |state: &CreepCampState| -> BTreeMap<EntityId, (i64, i64)> {
+            state
+                .item_instances
+                .iter()
+                .map(|(&id, instance)| (id, (instance.applied_damage_mod, instance.applied_hp_mod)))
+                .collect()
+        };
+        if applied_mods(self) != applied_mods(other) {
+            return Some("creep_item_applied_mods");
         }
         if self.item_instances != other.item_instances {
             return Some("creep_item_instances");

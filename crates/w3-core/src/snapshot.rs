@@ -127,13 +127,21 @@ use crate::melee_mechanisms::MeleeMechanismsState;
 // 回放 / 网络包明确拒绝、不提供跨版本迁移（ADR 0002 §6-8 /
 // ADR 0005 §3 / R6.4）。默认 `base == 0` 时门控短路、既有逐帧
 // 结算逐字节不变。
-pub const SNAPSHOT_VERSION: u32 = 16;
-pub const SIM_VERSION: u32 = 16;
+// v17 由块三十六（道具属性修正回退）引入：`ItemInstanceState` 新增
+// `applied_damage_mod` / `applied_hp_mod` 两个权威运行态账本字段，
+// `CreepCampState::hash` 逐实例显式编码、`first_difference()` 增
+// `creep_item_applied_mods` 独立诊断名，快照按整体 `creep_camps`
+// clone 自动覆盖、`restore_snapshot` 同；`Settlement` 新增
+// `revert_stat_mod` 对称入口。三版本号 16→17 全套同步，旧 v16 及
+// 更早快照 / 回放 / 网络包明确拒绝、不提供跨版本迁移（ADR 0002
+// §6-8 / ADR 0005 §3 / R7）。本块 proto 线格式一字不动、仅联动 bump。
+pub const SNAPSHOT_VERSION: u32 = 17;
+pub const SIM_VERSION: u32 = 17;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 16）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 17）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {

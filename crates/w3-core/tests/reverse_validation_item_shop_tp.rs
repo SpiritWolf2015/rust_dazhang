@@ -474,6 +474,8 @@ fn reverse_validation_transaction_bypass_degenerate_fails_the_same_assertion() {
             effect: test_effect(),
             holder: Some(hero()),
             slot: Some(0),
+            applied_damage_mod: 0,
+            applied_hp_mod: 0,
         },
     );
     let rebuilt_bag =

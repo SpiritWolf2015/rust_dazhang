@@ -814,6 +814,19 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十旧值
 //! `0xbab4a7b9d2c62d7a` 作历史沿革保留、不称失效、不冒充可免跑；
 //! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十二基线重取（R6.4 属性书永久加成，2026-12-02）：本块在
+//! `StatMods` 新增 `bonus_str` / `bonus_agi` / `bonus_int` 三个权威
+//! 运行态字段，`UnitGameplayState::hash` 显式追加三段 `write_i64`
+//! 编码；`ItemShopDefinitions` 新增 `tome_bonuses` 登记并进 `hash`。
+//! 即使默认全 0 中性，`compute_state_hash` 的哈希布局也已改变、
+//! 基线必变、不沿用块三十一值；新增权威运行态字段按 ADR 0002
+//! 联动 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION`
+//! 14→15，旧 v14 及更早快照 / 回放 / 网络包明确拒绝。按新实现连跑
+//! 两次实跑重取（非沿用旧记录）：`final_hash=0x0a7989b915f8af24`、
+//! 整份输出文本 sha256 为 `e3aaae9172e9b8cec3b830eaa77540b87d430f6fcf8e60365d7915e8983d2e96`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十一旧值
+//! `0x615db87f94a644ac` 作历史沿革保留、不称失效、不冒充可免跑；
+//! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

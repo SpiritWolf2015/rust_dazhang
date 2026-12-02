@@ -9,7 +9,7 @@
 //!
 //! 全部状态都是表现层专属，`ViewingSession` 不持有 / 不写入 `RtsMatch`，
 //! 只产出 [`FrameAdvance`] 呈现计划，MUST NOT 进入 FNV-1a 状态哈希或
-//! `SNAPSHOT_VERSION`（当前 14）定义的快照（ADR 0002 §2、§5）。
+//! `SNAPSHOT_VERSION`（当前 15）定义的快照（ADR 0002 §2、§5）。
 //! 变速是**回放观看**的呈现节奏缩放，MUST NOT 作用于联机 lockstep 对局：
 //! 联机各端逐帧帧号与命令 MUST 保持一致，不得因观看侧倍率改变权威推进
 //! （ADR 0002 §3 / ADR 0005）。

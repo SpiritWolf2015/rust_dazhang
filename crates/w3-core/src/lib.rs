@@ -78,8 +78,8 @@ pub use gameplay::{
 pub use item_shop::{
     BAG_SLOTS, ItemBag, ItemCategory, ItemShopConstants, ItemShopDefinitions, ItemShopFact,
     ItemShopFactKind, ItemShopState, PurchaseCharge, SHOP_FIXTURE_ID_BASE,
-    SYNTHETIC_ITEM_SHOP_CONSTANTS, ShopFixture, ShopRefreshDraw, ShopShelf, TownPortalCast,
-    shop_fixture_id, synthetic_item_shop_definitions,
+    SYNTHETIC_ITEM_SHOP_CONSTANTS, ShopFixture, ShopRefreshDraw, ShopShelf, TomeBonus,
+    TownPortalCast, shop_fixture_id, synthetic_item_shop_definitions,
 };
 pub use melee_mechanisms::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AttackMode, BuybackConstants, BuybackCost, BuybackRecord,

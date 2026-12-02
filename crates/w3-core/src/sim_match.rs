@@ -41,7 +41,7 @@ use crate::gameplay::{
 };
 use crate::item_shop::{
     ItemBag, ItemCategory, ItemShopFact, ItemShopFactKind, ItemShopState, PurchaseCharge,
-    ShopRefreshDraw, TownPortalCast, shop_fixture_id,
+    ShopRefreshDraw, TomeBonus, TownPortalCast, shop_fixture_id,
 };
 use crate::melee_mechanisms::{
     AttackMode, BuybackRecord, LEGACY_TYPE_DERIVE_BASE, MeleeMechanismsState, RepurchaseRecord,
@@ -112,7 +112,7 @@ impl Default for MatchConfig {
 /// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
 /// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
 /// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
-/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 14）
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 15）
 /// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
 /// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -439,7 +439,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 14）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 15）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -454,7 +454,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 14）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 15）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -1915,16 +1915,22 @@ impl RtsMatch {
             );
             // R6.4：英雄敏捷派生护甲 → 减伤（纯函数、不落权威状态）。
             // 只有英雄目标按等级派生；非英雄 / 默认中性恒 ratio=100，
-            // 既有伤害结算逐字节不变（ADR 0002）。
+            // 既有伤害结算逐字节不变（ADR 0002）。块三十二：等级派生敏捷
+            // 叠加属性书永久敏捷加成（`stat_mods.bonus_agi` 权威账本），
+            // 默认 bonus=0 与既有逐字节一致。
             let armor_ratio = self
                 .units
                 .get(&target)
-                .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
-                .map(|level| {
+                .and_then(|unit| {
+                    unit.gameplay
+                        .hero
+                        .map(|state| (state.level, unit.gameplay.stat_mods.bonus_agi))
+                })
+                .map(|(level, bonus_agi)| {
                     self.defs
                         .melee_mechanisms()
                         .combat
-                        .armor_damage_ratio(level)
+                        .armor_damage_ratio_with_bonus(level, bonus_agi)
                 })
                 .unwrap_or(100);
             let settled_damage = scale_damage_by_ratio(matrix_damage, armor_ratio);
@@ -2589,6 +2595,39 @@ impl RtsMatch {
         *points = points.saturating_add(1);
     }
 
+    /// R6.4 / 块三十二：属性书永久加成，与 [`Self::apply_hero_level_up`]
+    /// 同构——力量 / 智力的换算增量一次性落进既有权威字段
+    /// （`max_hp` / `hp` / `attack_damage` / `mana` / `max_mana`），
+    /// 敏捷 bonus 只登记在 `stat_mods` 权威账本、由护甲结算派生；
+    /// 三属性原始加成同时记入 `stat_mods`，进状态哈希 / 快照 /
+    /// `first_difference()`（ADR 0002）。默认中性（空登记）不调用本方法。
+    fn apply_tome_bonus(&mut self, hero: EntityId, bonus: TomeBonus) {
+        let (hp_per_str, damage_per_str, mana_per_int) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.hp_per_str,
+                combat.damage_per_str,
+                combat.mana_per_int,
+            )
+        };
+        let hp_gain = bonus.bonus_str.saturating_mul(hp_per_str).max(0);
+        let damage_gain = bonus.bonus_str.saturating_mul(damage_per_str);
+        let mana_gain = bonus.bonus_int.saturating_mul(mana_per_int).max(0);
+        if let Some(unit) = self.units.get_mut(&hero) {
+            {
+                let mods = &mut unit.gameplay.stat_mods;
+                mods.bonus_str = mods.bonus_str.saturating_add(bonus.bonus_str);
+                mods.bonus_agi = mods.bonus_agi.saturating_add(bonus.bonus_agi);
+                mods.bonus_int = mods.bonus_int.saturating_add(bonus.bonus_int);
+            }
+            unit.max_hp = unit.max_hp.saturating_add(hp_gain);
+            unit.hp = unit.hp.saturating_add(hp_gain);
+            unit.attack_damage = unit.attack_damage.saturating_add(damage_gain);
+            unit.gameplay.mana = unit.gameplay.mana.saturating_add(mana_gain);
+            unit.gameplay.max_mana = unit.gameplay.max_mana.saturating_add(mana_gain);
+        }
+    }
+
     /// 施法（玩家命令与 AI 共用入口）：同源校验 → 费用事务 → 运行态 / 效果链。
     /// 点 / 范围 / 方向目标与实体目标共用同一命令面，不新增 AI 决策源。
     fn execute_cast(
@@ -3116,6 +3155,12 @@ impl RtsMatch {
             target
         };
         self.apply_effect(effect_target, &instance.effect, None);
+        // R6.4 / 块三十二：属性书永久加成按道具实例 `item_def` 查冻结登记，
+        // 命中则给持有英雄应用（与英雄升级同构、作用既有权威字段）；
+        // 未登记 / 默认空表时既有道具使用行为逐字节不变（ADR 0002）。
+        if let Some(bonus) = self.defs.item_shop().tome_bonus(instance.item_def) {
+            self.apply_tome_bonus(hero, bonus);
+        }
         // 共享冷却按定义层实例组整数帧推进（同名多实例不共用充能）。
         let group = self.defs.item_shop().item_cooldown_group(instance.item_def);
         let group_frames = self
@@ -7247,8 +7292,8 @@ mod tests {
     /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 14, "snapshot version must be 14");
-        assert_eq!(SIM_VERSION, 14, "sim version must be 14");
+        assert_eq!(SNAPSHOT_VERSION, 15, "snapshot version must be 15");
+        assert_eq!(SIM_VERSION, 15, "sim version must be 15");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {

@@ -606,7 +606,15 @@ impl CombatConstants {
     /// R6.4：敏捷派生护甲值 → 伤害倍率（100 - 减伤百分比）。
     /// 减伤封顶 80% 防止免伤；默认全 0 恒返回 100（中性、行为不变）。
     pub fn armor_damage_ratio(&self, level: u32) -> i64 {
+        self.armor_damage_ratio_with_bonus(level, 0)
+    }
+
+    /// R6.4 / 块三十二：等级派生敏捷叠加属性书永久敏捷加成后换算护甲减伤。
+    /// `bonus_agi` 来自英雄 `UnitGameplayState.stat_mods.bonus_agi` 权威账本；
+    /// 默认 0 时与 [`Self::armor_damage_ratio`] 逐字节一致（中性、行为不变）。
+    pub fn armor_damage_ratio_with_bonus(&self, level: u32, bonus_agi: i64) -> i64 {
         let (_, agility, _) = self.hero_attributes(level);
+        let agility = agility.saturating_add(bonus_agi);
         let armor = agility.saturating_mul(self.armor_per_agi).max(0);
         let reduction = armor
             .saturating_mul(self.armor_reduction_percent_per_point.max(0))

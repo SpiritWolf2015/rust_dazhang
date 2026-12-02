@@ -11,7 +11,7 @@
 //!   建筑 / 金矿 / 主城 / 运行时建筑 MUST NOT 生成 `Move`；
 //! - 反向验证（改坏验红）：退化实现经**真实** `filter_movable` / `apply`
 //!   路径注入，缺陷态失败、修复态通过（反例元断言 / A-B 对照）；
-//! - 状态哈希 / 快照在操作前后逐字节一致、`SNAPSHOT_VERSION=14`；golden hash
+//! - 状态哈希 / 快照在操作前后逐字节一致、`SNAPSHOT_VERSION=15`；golden hash
 //!   已按 v12 重取基线、旧 v11 值失效，双平台逐字节比对待 VM / 人工，不声称
 //!   全平台确定性已达成。
 
@@ -673,7 +673,7 @@ fn submenu_fields_are_presentation_only() {
         snapshot_before,
         "reason=snapshot_unchanged"
     );
-    assert_eq!(SNAPSHOT_VERSION, 14);
+    assert_eq!(SNAPSHOT_VERSION, 15);
 }
 
 // ---------------------------------------------------------------------------
@@ -1033,7 +1033,7 @@ fn runtime_building_does_not_move_under_keyboard_m() {
     assert_eq!(sim.compute_state_hash(), hash_before);
     assert_eq!(sim.capture_snapshot(), snapshot_before);
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 14);
+    assert_eq!(SNAPSHOT_VERSION, 15);
 }
 
 // ---------------------------------------------------------------------------
@@ -1279,7 +1279,7 @@ fn hud_twelve_slot_card_and_labels_never_change_state_hash() {
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
     }
-    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
+    assert_eq!(SNAPSHOT_VERSION, 15, "reason=snapshot_version_15");
 }
 
 #[test]
@@ -1394,7 +1394,7 @@ fn presentation_state_and_classic_commands_replay_frame_by_frame() {
     }
     let snapshot = a.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
+    assert_eq!(SNAPSHOT_VERSION, 15, "reason=snapshot_version_15");
     assert_eq!(
         snapshot.defs_hash,
         defs.content_hash(),

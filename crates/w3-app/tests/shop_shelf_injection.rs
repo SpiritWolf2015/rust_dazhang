@@ -374,3 +374,52 @@ fn reverse_validation_degenerate_fails_with_meta_assertion() {
         "reason=degenerate_must_differ_from_formal"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 块三十二 R6.4：属性书三列整表注入链路
+// ---------------------------------------------------------------------------
+
+/// 属性书三列（`tomeStr` / `tomeAgi` / `tomeInt`）经内容层 `ShopShelfRow`
+/// 解析 → `w3-app::build_item_shop_definitions` → 内核
+/// `ItemShopDefinitions.tome_bonuses`；缺列 / 全 0 不登记、默认中性逐字节不变。
+#[test]
+fn tome_columns_flow_into_core_tome_bonuses() {
+    let with_tome = r#"{"records":[
+      {"shelfID": 21, "shopID": 3, "itemDef": 9601, "category": 1,
+       "tomeStr": 2, "tomeAgi": 4, "tomeInt": 3},
+      {"shelfID": 22, "shopID": 3, "itemDef": 9602, "category": 1}
+    ]}"#;
+    let without_tome = r#"{"records":[
+      {"shelfID": 21, "shopID": 3, "itemDef": 9601, "category": 1},
+      {"shelfID": 22, "shopID": 3, "itemDef": 9602, "category": 1}
+    ]}"#;
+
+    let injected = freeze(Some(&table(with_tome)));
+    let shop = injected.item_shop();
+    let bonus = shop
+        .tome_bonus(9601)
+        .expect("reason=tome_columns_registered");
+    assert_eq!(
+        (bonus.bonus_str, bonus.bonus_agi, bonus.bonus_int),
+        (2, 4, 3),
+        "reason=three_tome_columns_mapped"
+    );
+    assert_eq!(
+        shop.tome_bonus(9602),
+        None,
+        "reason=zero_columns_not_registered"
+    );
+
+    // 缺省三列 → 空登记 → 内容身份不同（进 `compute_defs_hash`）。
+    let neutral = freeze(Some(&table(without_tome)));
+    assert_eq!(
+        neutral.item_shop().tome_bonus(9601),
+        None,
+        "reason=missing_columns_fall_back_to_empty"
+    );
+    assert_ne!(
+        injected.content_hash(),
+        neutral.content_hash(),
+        "reason=tome_bonuses_enter_defs_hash"
+    );
+}

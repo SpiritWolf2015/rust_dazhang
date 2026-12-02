@@ -913,6 +913,16 @@ pub struct ShopShelfRow {
     /// 是否可售卖。
     #[serde(default, rename = "saleable", deserialize_with = "de_bool")]
     pub saleable: bool,
+    /// R6.4 / 块三十二：属性书永久力量加成（`[待核]` 合成原创整数）。
+    /// 三列全 0 表示该道具非属性书、不登记，既有行为逐字节不变。
+    #[serde(default, rename = "tomeStr", deserialize_with = "de_i64")]
+    pub tome_str: i64,
+    /// 属性书永久敏捷加成（`[待核]` 合成原创整数）。
+    #[serde(default, rename = "tomeAgi", deserialize_with = "de_i64")]
+    pub tome_agi: i64,
+    /// 属性书永久智力加成（`[待核]` 合成原创整数）。
+    #[serde(default, rename = "tomeInt", deserialize_with = "de_i64")]
+    pub tome_int: i64,
 }
 
 /// 野怪营地脚本行（内容层自定义键，非导出真值字段名）。

@@ -1282,6 +1282,13 @@ pub struct BuffInstance {
 pub struct StatMods {
     pub damage: i64,
     pub max_hp: i64,
+    /// R6.4 / 块三十二：属性书永久三属性加成（权威账本，进状态哈希 /
+    /// 快照 / `first_difference()`）。力量 / 智力换算增量在应用时一次性
+    /// 落既有权威字段（与英雄升级同构），敏捷 bonus 只在此登记、由护甲
+    /// 结算派生；默认全 0 中性、既有行为逐字节不变（ADR 0002）。
+    pub bonus_str: i64,
+    pub bonus_agi: i64,
+    pub bonus_int: i64,
 }
 
 /// 施法 / 引导运行态。
@@ -1565,6 +1572,9 @@ impl UnitGameplayState {
         }
         hasher.write_i64(self.stat_mods.damage);
         hasher.write_i64(self.stat_mods.max_hp);
+        hasher.write_i64(self.stat_mods.bonus_str);
+        hasher.write_i64(self.stat_mods.bonus_agi);
+        hasher.write_i64(self.stat_mods.bonus_int);
         hasher.write_i64(self.gathered);
     }
 }

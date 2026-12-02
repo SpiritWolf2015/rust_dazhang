@@ -128,7 +128,7 @@ fn hud_lifecycle_keeps_state_hash_and_snapshot_bytes() {
             "HUD drawing changed the snapshot bytes"
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
-        assert_eq!(SNAPSHOT_VERSION, 14);
+        assert_eq!(SNAPSHOT_VERSION, 15);
     }
 }
 

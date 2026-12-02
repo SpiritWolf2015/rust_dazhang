@@ -31,7 +31,7 @@ use w3_core::{
     NeutralBuildingKind, NeutralCategory, ReviveConstants, RtsMatch, SCALE,
     SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
     SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS,
-    SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed, StaticWorld,
+    SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed, StaticWorld, TomeBonus,
     TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef, decode_effect_kind,
     synthetic_item_shop_definitions,
 };
@@ -342,6 +342,7 @@ fn build_item_shop_definitions(
     let mut item_sell_prices: BTreeMap<u32, i64> = BTreeMap::new();
     let mut item_cooldown_groups: BTreeMap<u32, u32> = BTreeMap::new();
     let mut town_portal_items: BTreeSet<u32> = BTreeSet::new();
+    let mut tome_bonuses: BTreeMap<u32, TomeBonus> = BTreeMap::new();
     let mut shop_shelf_ids: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
 
     for row in rows {
@@ -388,6 +389,17 @@ fn build_item_shop_definitions(
         if row.town_portal {
             town_portal_items.insert(item_def);
         }
+        // R6.4 / 块三十二：三列全 0 的货架行不登记属性书，默认中性逐字节不变。
+        if row.tome_str != 0 || row.tome_agi != 0 || row.tome_int != 0 {
+            tome_bonuses.insert(
+                item_def,
+                TomeBonus {
+                    bonus_str: row.tome_str,
+                    bonus_agi: row.tome_agi,
+                    bonus_int: row.tome_int,
+                },
+            );
+        }
         shop_shelf_ids.entry(shop_id).or_default().insert(shelf_id);
     }
 
@@ -410,6 +422,7 @@ fn build_item_shop_definitions(
     defs.item_sell_prices = item_sell_prices;
     defs.item_cooldown_groups = item_cooldown_groups;
     defs.town_portal_items = town_portal_items;
+    defs.tome_bonuses = tome_bonuses;
     defs.shops = shops;
     defs.shop_defs = shop_defs;
     defs

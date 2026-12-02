@@ -256,9 +256,9 @@ fn double_instance_is_deterministic() {
 }
 
 #[test]
-fn version_numbers_report_v14() {
-    assert_eq!(SNAPSHOT_VERSION, 14, "reason=snapshot_version_14");
-    assert_eq!(SIM_VERSION, 14, "reason=sim_version_14");
+fn version_numbers_report_v15() {
+    assert_eq!(SNAPSHOT_VERSION, 15, "reason=snapshot_version_15");
+    assert_eq!(SIM_VERSION, 15, "reason=sim_version_15");
 }
 
 #[test]

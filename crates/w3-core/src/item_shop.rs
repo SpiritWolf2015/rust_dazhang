@@ -237,6 +237,19 @@ impl ShopFixture {
 ///
 /// 全部用 `BTreeMap` / `BTreeSet` 确定性有序容器，按稳定键序编入
 /// `compute_defs_hash`；改任一段即改变 `content_hash()`。
+/// R6.4 / 块三十二：属性书永久三属性加成登记（合成原创整数 `[待核]`）。
+/// 键为货架 / 道具实例的 `item_def`（数据驱动，非 FNV 定义哈希空间），
+/// 缺表时为默认空表、既有道具使用行为逐字节不变（ADR 0001 / 0002）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct TomeBonus {
+    /// 力量永久加成（换算 HP 上限 / 攻击伤害）。
+    pub bonus_str: i64,
+    /// 敏捷永久加成（供护甲派生，不落攻击 / 生命字段）。
+    pub bonus_agi: i64,
+    /// 智力永久加成（换算法力上限）。
+    pub bonus_int: i64,
+}
+
 /// 类别判定只查定义层登记集合，MUST NOT 用名字白名单或硬编码 DefId（R1.2 / R13.3）。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct ItemShopDefinitions {
@@ -261,6 +274,9 @@ pub struct ItemShopDefinitions {
     pub item_sell_prices: BTreeMap<DefId, i64>,
     /// 回城卷轴道具 DefId 集合（定义层类别，非 rawcode）。
     pub town_portal_items: BTreeSet<DefId>,
+    /// R6.4 / 块三十二：属性书永久三属性加成登记（键为货架 `item_def`）。
+    /// 默认空表中性、既有道具使用行为逐字节不变。
+    pub tome_bonuses: BTreeMap<DefId, TomeBonus>,
 }
 
 impl ItemShopDefinitions {
@@ -311,6 +327,13 @@ impl ItemShopDefinitions {
         for &def in &self.town_portal_items {
             hasher.write_u32(def);
         }
+        hasher.write_u64(self.tome_bonuses.len() as u64);
+        for (&def, bonus) in &self.tome_bonuses {
+            hasher.write_u32(def);
+            hasher.write_i64(bonus.bonus_str);
+            hasher.write_i64(bonus.bonus_agi);
+            hasher.write_i64(bonus.bonus_int);
+        }
     }
 
     /// 按货架 id 查冻结货架（数据驱动）。
@@ -356,6 +379,13 @@ impl ItemShopDefinitions {
     /// 该道具的冻结回购价；未登记返回 `None` 表示不可售卖（R7.4 / R9.3）。
     pub fn item_sell_price(&self, def_id: DefId) -> Option<i64> {
         self.item_sell_prices.get(&def_id).copied()
+    }
+
+    /// 该道具的属性书永久三属性加成；未登记返回 `None`（R6.4 / 块三十二）。
+    /// 键为货架 / 道具实例的 `item_def`，与 `defs.items()` 的 FNV 定义
+    /// 哈希空间相互独立，MUST NOT 混用（`[待核]` 合成原创整数）。
+    pub fn tome_bonus(&self, def_id: DefId) -> Option<TomeBonus> {
+        self.tome_bonuses.get(&def_id).copied()
     }
 
     /// 按冻结货架的购入价与售卖比例确定性推导回购价（`i128` 中间量，
@@ -506,6 +536,7 @@ pub fn synthetic_item_shop_definitions() -> ItemShopDefinitions {
         .into_iter()
         .collect(),
         town_portal_items: [9002u32].into_iter().collect(),
+        tome_bonuses: BTreeMap::new(),
     }
 }
 
@@ -791,7 +822,7 @@ impl PurchaseCharge {
 ///
 /// 全部落 `BTreeMap` / `BTreeSet` / 定长数组，按稳定 `EntityId` / `u32` /
 /// `u64` 键序遍历；MUST 同时进入 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`
-/// （当前 14）定义的快照与 `first_difference()`
+/// （当前 15）定义的快照与 `first_difference()`
 /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
 ///
 /// 随机码消费复用 P8.5c `CreepCampState.rng_state` / `rng_draws` /

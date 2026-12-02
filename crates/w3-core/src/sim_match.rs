@@ -3302,7 +3302,16 @@ impl RtsMatch {
         } else {
             target
         };
-        self.apply_effect(effect_target, &instance.effect, None);
+        // 块三十七：优先按对齐后的 `item_def` 查冻结定义表 `item_effects`
+        // （R7.6 已注入 / 已对齐 / 已进哈希的通道），缺键回退实例自带
+        // `effect`；synthetic 默认两者同值、既有行为逐字节不变（ADR 0002）。
+        let canonical = self.defs.item_shop().canonical_item_def(instance.item_def);
+        let effect = self
+            .defs
+            .item_shop()
+            .item_effect(canonical)
+            .unwrap_or(instance.effect);
+        self.apply_effect(effect_target, &effect, None);
         // R6.4 / 块三十二：属性书永久加成按道具实例 `item_def` 查冻结登记，
         // 命中则给持有英雄应用（与英雄升级同构、作用既有权威字段）；
         // 未登记 / 默认空表时既有道具使用行为逐字节不变（ADR 0002）。

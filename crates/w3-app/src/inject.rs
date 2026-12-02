@@ -252,6 +252,9 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             )
         })
         .collect();
+    // 块三十七：在 `abilities` 被 `CoreDefinitions::new` 移动前派生
+    // `ItemData.abilList` 关联的技能效果（R7.6 真值通道）。
+    let abil_effects = build_abil_item_effects(defs, &abilities);
     let (mechanisms, creep) = freeze_mechanisms(&defs.mechanisms);
     let (revive, town_hall, faction_mechanics, ability_system, item_shop) =
         freeze_constants(&defs.mechanisms);
@@ -302,6 +305,7 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                     &defs.shop_shelves,
                     item_shop,
                     &aliases,
+                    &abil_effects,
                 ))
             };
             // 块三十四：别名表无条件落地（空表时 defs_hash 与既有默认一致）。
@@ -374,10 +378,46 @@ fn build_unit_type_codes(
 /// `constants` 用注入常量段，`shops` / `shop_defs` 按货架行的 `shop_id`
 /// 稳定分组派生（坐标 / 交互半径沿用合成基底单店）。全部取值为合成原创
 /// 整数 `[待核]`，不冒充原版字段名 / rawcode / 技能名 / 数值（ADR 0001 / 0004）。
+/// 块三十七：把真实导出 `ItemData.abilList` 关联的技能效果派生为道具
+/// 冻结效果表（R7.6）。`abil_list` 按逗号 / 分号 / 空白拆分技能 String
+/// 主键，经 `definition_id` 查 `CoreAbilityDef.effects`；一物品多技能取
+/// 首条可解析效果（`item_effects` 单值 `[取舍]`）。效果种类沿用既有
+/// `AbilityData` `DataA1..DataI1` 的 `EffectKind::Damage` 映射，WC3 物品
+/// 技能的治疗 / 召唤等语义仍 `[待核]`、不臆造、不入库（ADR 0001 / 0004）。
+fn build_abil_item_effects(
+    content: &ContentDefinitions,
+    abilities: &[(DefId, CoreAbilityDef)],
+) -> BTreeMap<DefId, EffectDef> {
+    let ability_map: BTreeMap<DefId, &CoreAbilityDef> =
+        abilities.iter().map(|(id, def)| (*id, def)).collect();
+    let mut out = BTreeMap::new();
+    for item in &content.items {
+        if item.abil_list.trim().is_empty() {
+            continue;
+        }
+        let item_def = definition_id(&item.id);
+        for skill in item
+            .abil_list
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(def) = ability_map.get(&definition_id(skill)) {
+                if let Some(effect) = def.effects.first().copied() {
+                    out.entry(item_def).or_insert(effect);
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 fn build_item_shop_definitions(
     rows: &[ShopShelfRow],
     constants: ItemShopConstants,
     aliases: &BTreeMap<DefId, DefId>,
+    abil_effects: &BTreeMap<DefId, EffectDef>,
 ) -> ItemShopDefinitions {
     let mut defs = synthetic_item_shop_definitions();
     defs.constants = constants;
@@ -464,6 +504,17 @@ fn build_item_shop_definitions(
         shop_defs.insert(shop_id);
     }
 
+    // 块三十七：Misc 货架表显式非零效果优先；缺键或仅有默认零效果
+    // （effectAmount 全 0）时由 `ItemData.abilList` 派生真值补位。
+    // 无 abilList 时循环不执行、逐字节不变（默认中性）。
+    for (&def, &effect) in abil_effects {
+        let has_explicit = item_effects
+            .get(&def)
+            .is_some_and(|e| e.amount != 0 || e.kind != EffectKind::Damage);
+        if !has_explicit {
+            item_effects.insert(def, effect);
+        }
+    }
     defs.shelves = shelves;
     defs.item_categories = item_categories;
     defs.item_effects = item_effects;

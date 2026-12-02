@@ -884,6 +884,20 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），
 //! 与块三十五记录逐字节一致、两次运行 `diff` 无差异；不据本记录
 //! 扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十七基线复核（道具效果真值注入 A+B，2026-12-02）：A 在
+//! `submit_use_item` 让使用效果优先按 `canonical_item_def` 对齐后的
+//! `item_def` 查 `item_effects`、缺键回退 `instance.effect`；B 在 app
+//! 注入层把 `ItemData.abilList` 关联技能的 `CoreAbilityDef.effects`
+//! 派生进 `item_effects`（Misc 显式非零优先、默认零效果补位）。两处
+//! 均为结算接线 / 注入层改动：零新增权威运行态字段、零 `hash()` /
+//! 快照形状 / 命令面 / proto 变化，三版本号仍 17（不升）；example
+//! 脚本不调 `freeze_definitions`、无道具实例，故 defs_hash / 状态哈希
+//! 布局不变、golden hash 基线不变。按新实现连跑两次实跑复核（非沿用
+//! 旧记录、不冒充可免跑）：`final_hash=0xdefcd1bb1abd39b1`、整份输出文本
+//! sha256 为 `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），
+//! 与块三十六记录逐字节一致、两次运行 `diff` 无差异；不据本记录扩大
+//! 为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

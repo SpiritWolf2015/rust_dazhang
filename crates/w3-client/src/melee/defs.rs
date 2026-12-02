@@ -929,382 +929,10 @@ const _: () = assert!(FOUR_RACE_ABILITY_CATALOG_LEN == w3_core::ABILITY_CATALOG_
 /// 这些段只改变 client 装配层 `content_hash()`；内核 `golden_hash.rs` 示例
 /// 使用独立固定配置，不依赖本函数，MUST NOT 声称其 golden hash 随之改变。
 pub fn synthetic_definitions() -> FrozenDefinitions {
-    let units = vec![
-        // 既有基线定义（1..=6），既有入口行为不变。
-        (PEASANT, unit(60, 3, 4, 4, 1, 20)),
-        (SOLDIER, unit(120, 4, 30, 200, 1, 30)),
-        (TOWN_HALL, unit(120, 0, 0, 0, 0, 60)),
-        (BARRACKS, unit(300, 0, 0, 0, 0, 40)),
-        (GOLD_MINE, unit(500, 0, 0, 0, 0, 0)),
-        (TREE, unit(200, 0, 0, 0, 0, 0)),
-        // 人族段 1xx（P8.0 地基四件）。
-        (HUMAN_PEASANT, unit(60, 3, 4, 4, 1, 20)),
-        (HUMAN_SOLDIER, unit(120, 4, 30, 200, 1, 30)),
-        (HUMAN_TOWN_HALL, unit(120, 0, 0, 0, 0, 60)),
-        (HUMAN_BARRACKS, unit(300, 0, 0, 0, 0, 40)),
-        // P8.1 人族六类新定义（design D1）：全部合成 / 原创编译期整数常量，
-        // 数值 `[待核]`、不冒充原版；远程射程大于近战、英雄 `mana > 0`、
-        // 三类新增建筑 `speed == 0` 使 `speed_raw == 0`（R1.4 / R13.6）。
-        (HUMAN_RANGED, unit(90, 3, 18, 420, 2, 24)),
-        (HUMAN_SIEGE, unit(180, 2, 48, 260, 3, 40)),
-        (HUMAN_FARM, unit(200, 0, 0, 0, 0, 20)),
-        (HUMAN_ALTAR, unit(300, 0, 0, 0, 0, 50)),
-        (HUMAN_SMITHY, unit(300, 0, 0, 0, 0, 35)),
-        (HUMAN_HERO, unit_with_mana(400, 4, 42, 200, 5, 60, 100)),
-        // 兽族段 2xx（P8.0 地基四件）。
-        (ORC_PEASANT, unit(60, 3, 4, 4, 1, 20)),
-        (ORC_SOLDIER, unit(120, 4, 30, 200, 1, 30)),
-        (ORC_TOWN_HALL, unit(120, 0, 0, 0, 0, 60)),
-        (ORC_BARRACKS, unit(300, 0, 0, 0, 0, 40)),
-        // P8.2 兽族六类新定义（design D1）：全部合成 / 原创编译期整数常量，
-        // 数值 `[待核]`、不冒充原版。与人族对应类别的相对差异为 `[取舍]`：
-        // 更肉（hp 更高）、更快（speed 更高）、更低远程稳定度（远程单位射程
-        // 与单发伤害更低但仍大于近战）；三类新增建筑 `speed == 0` 使
-        // `speed_raw == 0`（R1.4 / R13.6），英雄经 `unit_with_mana` 写
-        // `mana > 0`（R6）。MUST NOT 新增 `armor_type` / `attack_type` 字段。
-        (ORC_RANGED, unit(110, 4, 16, 360, 2, 24)),
-        (ORC_SIEGE, unit(210, 3, 52, 280, 3, 40)),
-        (ORC_FARM, unit(240, 0, 0, 0, 0, 20)),
-        (ORC_ALTAR, unit(340, 0, 0, 0, 0, 50)),
-        (ORC_SMITHY, unit(320, 0, 0, 0, 0, 35)),
-        (ORC_HERO, unit_with_mana(460, 5, 44, 220, 5, 60, 90)),
-        // 中立 / 资源段 9xx，四族共用。
-        (NEUTRAL_GOLD_MINE, unit(500, 0, 0, 0, 0, 0)),
-        (NEUTRAL_TREE, unit(200, 0, 0, 0, 0, 0)),
-        // P9 不死段 3xx（Q1' 双族全量）：全部合成原创编译期整数 `[待核]`、
-        // 零资产、不照搬暴雪 rawcode 或参考项目数值。五类新增建筑
-        // `speed == 0` 使 `speed_raw == 0`（R1.4 / R13.6），英雄经
-        // `unit_with_mana` 写 `mana > 0`（R6）。数值差异只以合成常量
-        // 相对大小表达 `[取舍]`，MUST NOT 冒充经典事实（design D2 / §14）。
-        (UNDEAD_PEASANT, unit(58, 3, 4, 4, 1, 20)),
-        (UNDEAD_SOLDIER, unit(125, 4, 32, 200, 1, 30)),
-        (UNDEAD_TOWN_HALL, unit(130, 0, 0, 0, 0, 60)),
-        (UNDEAD_BARRACKS, unit(310, 0, 0, 0, 0, 40)),
-        (UNDEAD_RANGED, unit(88, 3, 19, 430, 2, 24)),
-        (UNDEAD_SIEGE, unit(185, 2, 50, 270, 3, 40)),
-        (UNDEAD_FARM, unit(210, 0, 0, 0, 0, 20)),
-        (UNDEAD_ALTAR, unit(305, 0, 0, 0, 0, 50)),
-        (UNDEAD_SMITHY, unit(300, 0, 0, 0, 0, 35)),
-        (UNDEAD_HERO, unit_with_mana(405, 4, 43, 200, 5, 60, 95)),
-        // P9 暗夜段 4xx（Q1' 双族全量）：扎根态生命之树 / 战争古树 /
-        // 月亮井 / 祭坛 / 猎手大厅一律 `speed_raw == 0`（R1.4），
-        // 拔根态古树 `speed_raw > 0` 判可移动（R1.2：可移动性 MUST
-        // 由定义层 `speed_raw` 数据决定，MUST NOT 用名字 / 段位 / 白名单）；
-        // 英雄 `mana > 0`。全部合成原创编译期整数 `[待核]`、零资产。
-        (NIGHT_ELF_PEASANT, unit(52, 4, 3, 4, 1, 18)),
-        (NIGHT_ELF_SOLDIER, unit(115, 5, 28, 200, 1, 28)),
-        (NIGHT_ELF_TOWN_HALL, unit(140, 0, 0, 0, 0, 60)),
-        (NIGHT_ELF_BARRACKS, unit(295, 0, 0, 0, 0, 40)),
-        (NIGHT_ELF_RANGED, unit(82, 4, 17, 450, 2, 24)),
-        (NIGHT_ELF_SIEGE, unit(175, 3, 46, 290, 3, 40)),
-        (NIGHT_ELF_FARM, unit(195, 0, 0, 0, 0, 20)),
-        (NIGHT_ELF_ALTAR, unit(315, 0, 0, 0, 0, 50)),
-        (NIGHT_ELF_SMITHY, unit(305, 0, 0, 0, 0, 35)),
-        (NIGHT_ELF_HERO, unit_with_mana(395, 5, 41, 210, 5, 60, 105)),
-        (NIGHT_ELF_ANCIENT_UPROOTED, unit(320, 2, 12, 160, 0, 0)),
-        // P8.5b T2 需求链真实定义：`complete_production` 查表后生成二线单位实体。
-        // 数值为合成原创 `[待核]`，不与既有种族 / 中立段重合。
-        (TIER2_UNIT, unit(150, 4, 26, 300, 2, 8)),
-        // P8.5c 合成野怪单位：生命刻意压低，便于真实装配 CPU 回归经既有
-        // `Attack` 命令面稳定清野；数值同样为原创 `[待核]`、零资产。
-        (CREEP_UNIT, unit(50, 6, 5, 2, 0, 1)),
-        // P8.5d 真实商店 / 友方主城定义：两者都 `speed_raw == 0`，供
-        // `derive_movability` 把商店 fixture 与回城目标一律判为不可移动。
-        // 商店按 Q6 是定义层货架表，不生成 R9.1 中立建筑实体。
-        (SHOP_DEF, unit(300, 0, 0, 0, 0, 0)),
-        (TOWN_HALL_PORTAL_DEF, unit(180, 0, 0, 0, 0, 60)),
-    ];
-    let abilities = vec![
-        (
-            ABILITY,
-            AbilityDef {
-                mana_cost: 0,
-                cooldown_frames: 5,
-                cast_frames: 3,
-                behavior: 0,
-                effects: vec![EffectDef {
-                    kind: EffectKind::Damage,
-                    amount: 20,
-                    duration_frames: 0,
-                }],
-            },
-        ),
-        // P8.1 人族英雄主动技能（design D2 / P11）：以基础 `EffectKind`
-        // 的 `EffectDef` 组合表达，走既有 `Cast` 命令面；伤害 + 眩晕 +
-        // 自身增益三段组合，数值 `[待核]`。「不新增 EffectKind / 命令变体」
-        // 是 P8.1 当期约束、已被 P11 授权扩展取代（模块头 / design 结论 4）；
-        // JASS VM（N5）本期仍不引入。
-        (
-            HERO_ABILITY,
-            AbilityDef {
-                mana_cost: 20,
-                cooldown_frames: 30,
-                cast_frames: 3,
-                behavior: 0,
-                effects: vec![
-                    EffectDef {
-                        kind: EffectKind::Damage,
-                        amount: 60,
-                        duration_frames: 0,
-                    },
-                    EffectDef {
-                        kind: EffectKind::Stun,
-                        amount: 0,
-                        duration_frames: 5,
-                    },
-                    EffectDef {
-                        kind: EffectKind::BuffStat,
-                        amount: 4,
-                        duration_frames: 10,
-                    },
-                ],
-            },
-        ),
-        // P8.2 兽族英雄主动技能（design D2 / D10 / P11）：同样以基础
-        // `EffectKind` 的 `EffectDef` 组合、走既有 `Cast`。「不新增
-        // `EffectKind` / 命令变体」是 P8.2 当期约束、已被 P11 授权扩展
-        // 取代（模块头 / design 结论 4），JASS / wtg VM（N5）仍不引入。
-        // 语义只借 Warsmash `AbilityWarStomp.j`
-        // 「无目标 AoE 伤害 + 控制」的**结构**映射到 `Damage + Stun`
-        // （另加一段 `BuffStat` 增益表达组合），MUST NOT 复制其代码 /
-        // rawcode / 数值；不臆造对称兽族单位技能表（参考项目无
-        // `orcUnitActives.json`，design「兽族特有校正」）。数值 `[待核]`。
-        (
-            ORC_HERO_ABILITY,
-            AbilityDef {
-                mana_cost: 24,
-                cooldown_frames: 34,
-                cast_frames: 3,
-                behavior: 0,
-                effects: vec![
-                    EffectDef {
-                        kind: EffectKind::Damage,
-                        amount: 66,
-                        duration_frames: 0,
-                    },
-                    EffectDef {
-                        kind: EffectKind::Stun,
-                        amount: 0,
-                        duration_frames: 6,
-                    },
-                    EffectDef {
-                        kind: EffectKind::BuffStat,
-                        amount: 5,
-                        duration_frames: 12,
-                    },
-                ],
-            },
-        ),
-        // P9 不死英雄主动技能（Q1' / design D2 / N5 / P11）：以基础
-        // `EffectKind` 的 `EffectDef` 组合、走既有 `Cast` 命令面结算。
-        // 「不新增 `EffectKind` / 命令变体」是 P9 当期约束、已被 P11
-        // 授权扩展取代（模块头 / design 结论 4），JASS VM（N5）仍不引入。
-        // 数值合成原创 `[待核]`。
-        (
-            UNDEAD_HERO_ABILITY,
-            AbilityDef {
-                mana_cost: 22,
-                cooldown_frames: 32,
-                cast_frames: 3,
-                behavior: 0,
-                effects: vec![
-                    EffectDef {
-                        kind: EffectKind::Damage,
-                        amount: 62,
-                        duration_frames: 0,
-                    },
-                    EffectDef {
-                        kind: EffectKind::Stun,
-                        amount: 0,
-                        duration_frames: 5,
-                    },
-                    EffectDef {
-                        kind: EffectKind::BuffStat,
-                        amount: 4,
-                        duration_frames: 11,
-                    },
-                ],
-            },
-        ),
-        // P9 暗夜英雄主动技能（Q1' / design D2 / N5 / P11）：同样以基础
-        // `EffectKind` 的 `EffectDef` 组合、走既有 `Cast`，以
-        // `Heal + Damage + BuffStat` 表达「月光 / 自然」语义结构。
-        // 「不新增 `EffectKind` / 命令变体」是 P9 当期约束、已被 P11
-        // 授权扩展取代（模块头 / design 结论 4），JASS VM（N5）仍不引入；
-        // MUST NOT 复制任何参考项目代码 / rawcode / 数值。数值 `[待核]`。
-        (
-            NIGHT_ELF_HERO_ABILITY,
-            AbilityDef {
-                mana_cost: 21,
-                cooldown_frames: 30,
-                cast_frames: 3,
-                behavior: 0,
-                effects: vec![
-                    EffectDef {
-                        kind: EffectKind::Heal,
-                        amount: 24,
-                        duration_frames: 0,
-                    },
-                    EffectDef {
-                        kind: EffectKind::Damage,
-                        amount: 40,
-                        duration_frames: 0,
-                    },
-                    EffectDef {
-                        kind: EffectKind::BuffStat,
-                        amount: 5,
-                        duration_frames: 10,
-                    },
-                ],
-            },
-        ),
-    ];
-    let items = vec![
-        (
-            ITEM,
-            ItemDef {
-                hp_mod: 10,
-                damage_mod: 2,
-            },
-        ),
-        // P8.5d 五个合成道具 DefId 注册为真实 `ItemDef`：内核物品商店命令
-        // 面查的是 `ItemShopDefinitions` 类别 / 效果 / 价格段，本表保证装配层
-        // 不是只登记占位编号；数值原创 `[待核]`、零资产。
-        (
-            ITEM_SHOP_CONSUMABLE,
-            ItemDef {
-                hp_mod: 0,
-                damage_mod: 2,
-            },
-        ),
-        (
-            TOWN_PORTAL_ITEM,
-            ItemDef {
-                hp_mod: 0,
-                damage_mod: 0,
-            },
-        ),
-        (
-            ITEM_SHOP_PERMANENT,
-            ItemDef {
-                hp_mod: 10,
-                damage_mod: 2,
-            },
-        ),
-        (
-            ITEM_SHOP_DROP_CONSUMABLE,
-            ItemDef {
-                hp_mod: 0,
-                damage_mod: 1,
-            },
-        ),
-        (
-            ITEM_SHOP_DROP_PERMANENT,
-            ItemDef {
-                hp_mod: 5,
-                damage_mod: 1,
-            },
-        ),
-    ];
-    let upgrades = vec![
-        (
-            UPGRADE,
-            UpgradeDef {
-                damage_mod: 4,
-                hp_mod: 10,
-                research_frames: 30,
-            },
-        ),
-        // P8.1 攻 / 防两项升级（design D2 / R4.4）：经既有 `Research`
-        // 路径接通，`research_frames` 到期后由内核 `apply_upgrade` 把
-        // `damage_mod` / `hp_mod` 结算到我方存活单位。数值 `[待核]`。
-        (
-            UPGRADE_WEAPONS,
-            UpgradeDef {
-                damage_mod: 8,
-                hp_mod: 0,
-                research_frames: 24,
-            },
-        ),
-        (
-            UPGRADE_ARMOR,
-            UpgradeDef {
-                damage_mod: 0,
-                hp_mod: 20,
-                research_frames: 24,
-            },
-        ),
-        // P8.2 兽族攻 / 防两项升级（design D2 / R4.4）：类别内唯一 ID
-        // （23 / 24，不占种族段），经既有 `Research` 路径接通，
-        // `research_frames` 到期后由内核 `apply_upgrade` 把 `damage_mod` /
-        // `hp_mod` 结算到我方存活单位。数值 `[待核]`，与人族的相对差异
-        // 只以合成常量大小表达 `[取舍]`、不是经典事实。
-        (
-            ORC_UPGRADE_WEAPONS,
-            UpgradeDef {
-                damage_mod: 9,
-                hp_mod: 0,
-                research_frames: 24,
-            },
-        ),
-        (
-            ORC_UPGRADE_ARMOR,
-            UpgradeDef {
-                damage_mod: 0,
-                hp_mod: 22,
-                research_frames: 24,
-            },
-        ),
-        // P8.5b T2 需求链真实定义：`apply_upgrade` 查表后结算攻击 / 生命修正。
-        // 数值为合成原创 `[待核]`，不是仅登记在需求链中的空 DefId。
-        (
-            TIER2_TECH,
-            UpgradeDef {
-                damage_mod: 3,
-                hp_mod: 6,
-                research_frames: 8,
-            },
-        ),
-        // P9 不死 / 暗夜攻防升级（Q1' / design D2 / R4.4）：类别内唯一 ID
-        // （25..=28），经既有 `Research` 路径接通，`research_frames` 到期后
-        // 由内核 `apply_upgrade` 把 `damage_mod` / `hp_mod` 结算到我方存活
-        // 单位。数值合成原创 `[待核]`，MUST NOT 冒充经典事实（§14）。
-        (
-            UNDEAD_UPGRADE_WEAPONS,
-            UpgradeDef {
-                damage_mod: 8,
-                hp_mod: 0,
-                research_frames: 26,
-            },
-        ),
-        (
-            UNDEAD_UPGRADE_ARMOR,
-            UpgradeDef {
-                damage_mod: 0,
-                hp_mod: 21,
-                research_frames: 26,
-            },
-        ),
-        (
-            NIGHT_ELF_UPGRADE_WEAPONS,
-            UpgradeDef {
-                damage_mod: 9,
-                hp_mod: 0,
-                research_frames: 25,
-            },
-        ),
-        (
-            NIGHT_ELF_UPGRADE_ARMOR,
-            UpgradeDef {
-                damage_mod: 0,
-                hp_mod: 19,
-                research_frames: 25,
-            },
-        ),
-    ];
-    // P8.5a：链式登记复活冻结常量与祭坛 / 英雄类别集合。类别由定义层
-    // `BTreeSet<DefId>` 驱动，MUST NOT 用建筑名 / rawcode 白名单（R1.2 / R13.3 / D2）。
-    // `FrozenDefinitions::new` 四参数签名保持不变，纯链式新增。
+    let units = synthetic_units();
+    let abilities = synthetic_abilities();
+    let items = synthetic_items();
+    let upgrades = synthetic_upgrades();
     let altar_defs: BTreeSet<DefId> = [HUMAN_ALTAR, ORC_ALTAR].into_iter().collect();
     let hero_defs: BTreeSet<DefId> = [HUMAN_HERO, ORC_HERO].into_iter().collect();
     // P8.5b：链式登记主城升级冻结常量、两族主城类别集合与 tier 需求链。
@@ -1448,6 +1076,391 @@ pub fn synthetic_definitions() -> FrozenDefinitions {
         // 命令排序键（ADR 0002）。清单逐项按本机导出 SLK 人工核对属
         // 「待人工」，此处不冒充已逐项对齐、不臆造精确条目数。
         .with_ability_system(AbilitySystemDefinitions::synthetic())
+}
+
+fn synthetic_units() -> Vec<(DefId, UnitDef)> {
+    vec![
+        // 既有基线定义（1..=6），既有入口行为不变。
+        (PEASANT, unit(60, 3, 4, 4, 1, 20)),
+        (SOLDIER, unit(120, 4, 30, 200, 1, 30)),
+        (TOWN_HALL, unit(120, 0, 0, 0, 0, 60)),
+        (BARRACKS, unit(300, 0, 0, 0, 0, 40)),
+        (GOLD_MINE, unit(500, 0, 0, 0, 0, 0)),
+        (TREE, unit(200, 0, 0, 0, 0, 0)),
+        // 人族段 1xx（P8.0 地基四件）。
+        (HUMAN_PEASANT, unit(60, 3, 4, 4, 1, 20)),
+        (HUMAN_SOLDIER, unit(120, 4, 30, 200, 1, 30)),
+        (HUMAN_TOWN_HALL, unit(120, 0, 0, 0, 0, 60)),
+        (HUMAN_BARRACKS, unit(300, 0, 0, 0, 0, 40)),
+        // P8.1 人族六类新定义（design D1）：全部合成 / 原创编译期整数常量，
+        // 数值 `[待核]`、不冒充原版；远程射程大于近战、英雄 `mana > 0`、
+        // 三类新增建筑 `speed == 0` 使 `speed_raw == 0`（R1.4 / R13.6）。
+        (HUMAN_RANGED, unit(90, 3, 18, 420, 2, 24)),
+        (HUMAN_SIEGE, unit(180, 2, 48, 260, 3, 40)),
+        (HUMAN_FARM, unit(200, 0, 0, 0, 0, 20)),
+        (HUMAN_ALTAR, unit(300, 0, 0, 0, 0, 50)),
+        (HUMAN_SMITHY, unit(300, 0, 0, 0, 0, 35)),
+        (HUMAN_HERO, unit_with_mana(400, 4, 42, 200, 5, 60, 100)),
+        // 兽族段 2xx（P8.0 地基四件）。
+        (ORC_PEASANT, unit(60, 3, 4, 4, 1, 20)),
+        (ORC_SOLDIER, unit(120, 4, 30, 200, 1, 30)),
+        (ORC_TOWN_HALL, unit(120, 0, 0, 0, 0, 60)),
+        (ORC_BARRACKS, unit(300, 0, 0, 0, 0, 40)),
+        // P8.2 兽族六类新定义（design D1）：全部合成 / 原创编译期整数常量，
+        // 数值 `[待核]`、不冒充原版。与人族对应类别的相对差异为 `[取舍]`：
+        // 更肉（hp 更高）、更快（speed 更高）、更低远程稳定度（远程单位射程
+        // 与单发伤害更低但仍大于近战）；三类新增建筑 `speed == 0` 使
+        // `speed_raw == 0`（R1.4 / R13.6），英雄经 `unit_with_mana` 写
+        // `mana > 0`（R6）。MUST NOT 新增 `armor_type` / `attack_type` 字段。
+        (ORC_RANGED, unit(110, 4, 16, 360, 2, 24)),
+        (ORC_SIEGE, unit(210, 3, 52, 280, 3, 40)),
+        (ORC_FARM, unit(240, 0, 0, 0, 0, 20)),
+        (ORC_ALTAR, unit(340, 0, 0, 0, 0, 50)),
+        (ORC_SMITHY, unit(320, 0, 0, 0, 0, 35)),
+        (ORC_HERO, unit_with_mana(460, 5, 44, 220, 5, 60, 90)),
+        // 中立 / 资源段 9xx，四族共用。
+        (NEUTRAL_GOLD_MINE, unit(500, 0, 0, 0, 0, 0)),
+        (NEUTRAL_TREE, unit(200, 0, 0, 0, 0, 0)),
+        // P9 不死段 3xx（Q1' 双族全量）：全部合成原创编译期整数 `[待核]`、
+        // 零资产、不照搬暴雪 rawcode 或参考项目数值。五类新增建筑
+        // `speed == 0` 使 `speed_raw == 0`（R1.4 / R13.6），英雄经
+        // `unit_with_mana` 写 `mana > 0`（R6）。数值差异只以合成常量
+        // 相对大小表达 `[取舍]`，MUST NOT 冒充经典事实（design D2 / §14）。
+        (UNDEAD_PEASANT, unit(58, 3, 4, 4, 1, 20)),
+        (UNDEAD_SOLDIER, unit(125, 4, 32, 200, 1, 30)),
+        (UNDEAD_TOWN_HALL, unit(130, 0, 0, 0, 0, 60)),
+        (UNDEAD_BARRACKS, unit(310, 0, 0, 0, 0, 40)),
+        (UNDEAD_RANGED, unit(88, 3, 19, 430, 2, 24)),
+        (UNDEAD_SIEGE, unit(185, 2, 50, 270, 3, 40)),
+        (UNDEAD_FARM, unit(210, 0, 0, 0, 0, 20)),
+        (UNDEAD_ALTAR, unit(305, 0, 0, 0, 0, 50)),
+        (UNDEAD_SMITHY, unit(300, 0, 0, 0, 0, 35)),
+        (UNDEAD_HERO, unit_with_mana(405, 4, 43, 200, 5, 60, 95)),
+        // P9 暗夜段 4xx（Q1' 双族全量）：扎根态生命之树 / 战争古树 /
+        // 月亮井 / 祭坛 / 猎手大厅一律 `speed_raw == 0`（R1.4），
+        // 拔根态古树 `speed_raw > 0` 判可移动（R1.2：可移动性 MUST
+        // 由定义层 `speed_raw` 数据决定，MUST NOT 用名字 / 段位 / 白名单）；
+        // 英雄 `mana > 0`。全部合成原创编译期整数 `[待核]`、零资产。
+        (NIGHT_ELF_PEASANT, unit(52, 4, 3, 4, 1, 18)),
+        (NIGHT_ELF_SOLDIER, unit(115, 5, 28, 200, 1, 28)),
+        (NIGHT_ELF_TOWN_HALL, unit(140, 0, 0, 0, 0, 60)),
+        (NIGHT_ELF_BARRACKS, unit(295, 0, 0, 0, 0, 40)),
+        (NIGHT_ELF_RANGED, unit(82, 4, 17, 450, 2, 24)),
+        (NIGHT_ELF_SIEGE, unit(175, 3, 46, 290, 3, 40)),
+        (NIGHT_ELF_FARM, unit(195, 0, 0, 0, 0, 20)),
+        (NIGHT_ELF_ALTAR, unit(315, 0, 0, 0, 0, 50)),
+        (NIGHT_ELF_SMITHY, unit(305, 0, 0, 0, 0, 35)),
+        (NIGHT_ELF_HERO, unit_with_mana(395, 5, 41, 210, 5, 60, 105)),
+        (NIGHT_ELF_ANCIENT_UPROOTED, unit(320, 2, 12, 160, 0, 0)),
+        // P8.5b T2 需求链真实定义：`complete_production` 查表后生成二线单位实体。
+        // 数值为合成原创 `[待核]`，不与既有种族 / 中立段重合。
+        (TIER2_UNIT, unit(150, 4, 26, 300, 2, 8)),
+        // P8.5c 合成野怪单位：生命刻意压低，便于真实装配 CPU 回归经既有
+        // `Attack` 命令面稳定清野；数值同样为原创 `[待核]`、零资产。
+        (CREEP_UNIT, unit(50, 6, 5, 2, 0, 1)),
+        // P8.5d 真实商店 / 友方主城定义：两者都 `speed_raw == 0`，供
+        // `derive_movability` 把商店 fixture 与回城目标一律判为不可移动。
+        // 商店按 Q6 是定义层货架表，不生成 R9.1 中立建筑实体。
+        (SHOP_DEF, unit(300, 0, 0, 0, 0, 0)),
+        (TOWN_HALL_PORTAL_DEF, unit(180, 0, 0, 0, 0, 60)),
+    ]
+}
+fn synthetic_abilities() -> Vec<(DefId, AbilityDef)> {
+    vec![
+        (
+            ABILITY,
+            AbilityDef {
+                mana_cost: 0,
+                cooldown_frames: 5,
+                cast_frames: 3,
+                behavior: 0,
+                effects: vec![EffectDef {
+                    kind: EffectKind::Damage,
+                    amount: 20,
+                    duration_frames: 0,
+                }],
+            },
+        ),
+        // P8.1 人族英雄主动技能（design D2 / P11）：以基础 `EffectKind`
+        // 的 `EffectDef` 组合表达，走既有 `Cast` 命令面；伤害 + 眩晕 +
+        // 自身增益三段组合，数值 `[待核]`。「不新增 EffectKind / 命令变体」
+        // 是 P8.1 当期约束、已被 P11 授权扩展取代（模块头 / design 结论 4）；
+        // JASS VM（N5）本期仍不引入。
+        (
+            HERO_ABILITY,
+            AbilityDef {
+                mana_cost: 20,
+                cooldown_frames: 30,
+                cast_frames: 3,
+                behavior: 0,
+                effects: vec![
+                    EffectDef {
+                        kind: EffectKind::Damage,
+                        amount: 60,
+                        duration_frames: 0,
+                    },
+                    EffectDef {
+                        kind: EffectKind::Stun,
+                        amount: 0,
+                        duration_frames: 5,
+                    },
+                    EffectDef {
+                        kind: EffectKind::BuffStat,
+                        amount: 4,
+                        duration_frames: 10,
+                    },
+                ],
+            },
+        ),
+        // P8.2 兽族英雄主动技能（design D2 / D10 / P11）：同样以基础
+        // `EffectKind` 的 `EffectDef` 组合、走既有 `Cast`。「不新增
+        // `EffectKind` / 命令变体」是 P8.2 当期约束、已被 P11 授权扩展
+        // 取代（模块头 / design 结论 4），JASS / wtg VM（N5）仍不引入。
+        // 语义只借 Warsmash `AbilityWarStomp.j`
+        // 「无目标 AoE 伤害 + 控制」的**结构**映射到 `Damage + Stun`
+        // （另加一段 `BuffStat` 增益表达组合），MUST NOT 复制其代码 /
+        // rawcode / 数值；不臆造对称兽族单位技能表（参考项目无
+        // `orcUnitActives.json`，design「兽族特有校正」）。数值 `[待核]`。
+        (
+            ORC_HERO_ABILITY,
+            AbilityDef {
+                mana_cost: 24,
+                cooldown_frames: 34,
+                cast_frames: 3,
+                behavior: 0,
+                effects: vec![
+                    EffectDef {
+                        kind: EffectKind::Damage,
+                        amount: 66,
+                        duration_frames: 0,
+                    },
+                    EffectDef {
+                        kind: EffectKind::Stun,
+                        amount: 0,
+                        duration_frames: 6,
+                    },
+                    EffectDef {
+                        kind: EffectKind::BuffStat,
+                        amount: 5,
+                        duration_frames: 12,
+                    },
+                ],
+            },
+        ),
+        // P9 不死英雄主动技能（Q1' / design D2 / N5 / P11）：以基础
+        // `EffectKind` 的 `EffectDef` 组合、走既有 `Cast` 命令面结算。
+        // 「不新增 `EffectKind` / 命令变体」是 P9 当期约束、已被 P11
+        // 授权扩展取代（模块头 / design 结论 4），JASS VM（N5）仍不引入。
+        // 数值合成原创 `[待核]`。
+        (
+            UNDEAD_HERO_ABILITY,
+            AbilityDef {
+                mana_cost: 22,
+                cooldown_frames: 32,
+                cast_frames: 3,
+                behavior: 0,
+                effects: vec![
+                    EffectDef {
+                        kind: EffectKind::Damage,
+                        amount: 62,
+                        duration_frames: 0,
+                    },
+                    EffectDef {
+                        kind: EffectKind::Stun,
+                        amount: 0,
+                        duration_frames: 5,
+                    },
+                    EffectDef {
+                        kind: EffectKind::BuffStat,
+                        amount: 4,
+                        duration_frames: 11,
+                    },
+                ],
+            },
+        ),
+        // P9 暗夜英雄主动技能（Q1' / design D2 / N5 / P11）：同样以基础
+        // `EffectKind` 的 `EffectDef` 组合、走既有 `Cast`，以
+        // `Heal + Damage + BuffStat` 表达「月光 / 自然」语义结构。
+        // 「不新增 `EffectKind` / 命令变体」是 P9 当期约束、已被 P11
+        // 授权扩展取代（模块头 / design 结论 4），JASS VM（N5）仍不引入；
+        // MUST NOT 复制任何参考项目代码 / rawcode / 数值。数值 `[待核]`。
+        (
+            NIGHT_ELF_HERO_ABILITY,
+            AbilityDef {
+                mana_cost: 21,
+                cooldown_frames: 30,
+                cast_frames: 3,
+                behavior: 0,
+                effects: vec![
+                    EffectDef {
+                        kind: EffectKind::Heal,
+                        amount: 24,
+                        duration_frames: 0,
+                    },
+                    EffectDef {
+                        kind: EffectKind::Damage,
+                        amount: 40,
+                        duration_frames: 0,
+                    },
+                    EffectDef {
+                        kind: EffectKind::BuffStat,
+                        amount: 5,
+                        duration_frames: 10,
+                    },
+                ],
+            },
+        ),
+    ]
+}
+fn synthetic_items() -> Vec<(DefId, ItemDef)> {
+    vec![
+        (
+            ITEM,
+            ItemDef {
+                hp_mod: 10,
+                damage_mod: 2,
+            },
+        ),
+        // P8.5d 五个合成道具 DefId 注册为真实 `ItemDef`：内核物品商店命令
+        // 面查的是 `ItemShopDefinitions` 类别 / 效果 / 价格段，本表保证装配层
+        // 不是只登记占位编号；数值原创 `[待核]`、零资产。
+        (
+            ITEM_SHOP_CONSUMABLE,
+            ItemDef {
+                hp_mod: 0,
+                damage_mod: 2,
+            },
+        ),
+        (
+            TOWN_PORTAL_ITEM,
+            ItemDef {
+                hp_mod: 0,
+                damage_mod: 0,
+            },
+        ),
+        (
+            ITEM_SHOP_PERMANENT,
+            ItemDef {
+                hp_mod: 10,
+                damage_mod: 2,
+            },
+        ),
+        (
+            ITEM_SHOP_DROP_CONSUMABLE,
+            ItemDef {
+                hp_mod: 0,
+                damage_mod: 1,
+            },
+        ),
+        (
+            ITEM_SHOP_DROP_PERMANENT,
+            ItemDef {
+                hp_mod: 5,
+                damage_mod: 1,
+            },
+        ),
+    ]
+}
+fn synthetic_upgrades() -> Vec<(u32, UpgradeDef)> {
+    vec![
+        (
+            UPGRADE,
+            UpgradeDef {
+                damage_mod: 4,
+                hp_mod: 10,
+                research_frames: 30,
+            },
+        ),
+        // P8.1 攻 / 防两项升级（design D2 / R4.4）：经既有 `Research`
+        // 路径接通，`research_frames` 到期后由内核 `apply_upgrade` 把
+        // `damage_mod` / `hp_mod` 结算到我方存活单位。数值 `[待核]`。
+        (
+            UPGRADE_WEAPONS,
+            UpgradeDef {
+                damage_mod: 8,
+                hp_mod: 0,
+                research_frames: 24,
+            },
+        ),
+        (
+            UPGRADE_ARMOR,
+            UpgradeDef {
+                damage_mod: 0,
+                hp_mod: 20,
+                research_frames: 24,
+            },
+        ),
+        // P8.2 兽族攻 / 防两项升级（design D2 / R4.4）：类别内唯一 ID
+        // （23 / 24，不占种族段），经既有 `Research` 路径接通，
+        // `research_frames` 到期后由内核 `apply_upgrade` 把 `damage_mod` /
+        // `hp_mod` 结算到我方存活单位。数值 `[待核]`，与人族的相对差异
+        // 只以合成常量大小表达 `[取舍]`、不是经典事实。
+        (
+            ORC_UPGRADE_WEAPONS,
+            UpgradeDef {
+                damage_mod: 9,
+                hp_mod: 0,
+                research_frames: 24,
+            },
+        ),
+        (
+            ORC_UPGRADE_ARMOR,
+            UpgradeDef {
+                damage_mod: 0,
+                hp_mod: 22,
+                research_frames: 24,
+            },
+        ),
+        // P8.5b T2 需求链真实定义：`apply_upgrade` 查表后结算攻击 / 生命修正。
+        // 数值为合成原创 `[待核]`，不是仅登记在需求链中的空 DefId。
+        (
+            TIER2_TECH,
+            UpgradeDef {
+                damage_mod: 3,
+                hp_mod: 6,
+                research_frames: 8,
+            },
+        ),
+        // P9 不死 / 暗夜攻防升级（Q1' / design D2 / R4.4）：类别内唯一 ID
+        // （25..=28），经既有 `Research` 路径接通，`research_frames` 到期后
+        // 由内核 `apply_upgrade` 把 `damage_mod` / `hp_mod` 结算到我方存活
+        // 单位。数值合成原创 `[待核]`，MUST NOT 冒充经典事实（§14）。
+        (
+            UNDEAD_UPGRADE_WEAPONS,
+            UpgradeDef {
+                damage_mod: 8,
+                hp_mod: 0,
+                research_frames: 26,
+            },
+        ),
+        (
+            UNDEAD_UPGRADE_ARMOR,
+            UpgradeDef {
+                damage_mod: 0,
+                hp_mod: 21,
+                research_frames: 26,
+            },
+        ),
+        (
+            NIGHT_ELF_UPGRADE_WEAPONS,
+            UpgradeDef {
+                damage_mod: 9,
+                hp_mod: 0,
+                research_frames: 25,
+            },
+        ),
+        (
+            NIGHT_ELF_UPGRADE_ARMOR,
+            UpgradeDef {
+                damage_mod: 0,
+                hp_mod: 19,
+                research_frames: 25,
+            },
+        ),
+    ]
+    // P8.5a：链式登记复活冻结常量与祭坛 / 英雄类别集合。类别由定义层
+    // `BTreeSet<DefId>` 驱动，MUST NOT 用建筑名 / rawcode 白名单（R1.2 / R13.3 / D2）。
+    // `FrozenDefinitions::new` 四参数签名保持不变，纯链式新增。
 }
 
 /// 本机导出数据的可选来源（ADR 0001 / design D2）。

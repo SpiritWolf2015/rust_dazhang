@@ -5,8 +5,6 @@
     "crates/w3-client/examples/render_probe.rs::main": 223,
     "crates/w3-client/src/hud.rs::draw_with_minimap": 435,
     "crates/w3-client/src/melee/command_card.rs::for_race_with_targets": 247,
-    "crates/w3-client/src/melee/defs.rs::synthetic_definitions": 412,
-    "crates/w3-client/src/melee/defs_tests.rs::units_def_ids_are_globally_unique_and_segmented": 229,
     "crates/w3-client/tests/melee_loop.rs::play_human_full_match": 362,
     "crates/w3-client/tests/melee_loop.rs::play_orc_full_match": 377,
     "crates/w3-client/tests/melee_loop_stages.rs::play_full_match_all_stages": 444,
@@ -14,7 +12,6 @@
     "crates/w3-core/src/sim_match_items_faction.rs::advance_faction_mechanics": 297,
     "crates/w3-core/src/sim_match_world.rs::settle_creep_deaths": 302,
     "crates/w3-net/src/payload.rs::to_pb_gameplay_kind": 278,
-    "crates/w3-net/src/payload_tests/mod.rs::sample_gameplay": 210,
     "crates/w3-relay/tests/ai_lockstep_match.rs::online_ai_seat_full_match_is_deterministic_replays_and_restarts_clean": 260
   },
   "schema": "code-budget-baseline/1"

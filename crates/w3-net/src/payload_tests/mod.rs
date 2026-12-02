@@ -36,6 +36,12 @@ fn sample() -> Vec<Command> {
 /// 其余 3 种 EffectKind 稳定码由专门用例覆盖。P8.5d 九个新变体
 /// 追加在 `SeedCreepCamp` 之后，`RefreshMarket` 用 NEUTRAL_OWNER(0)。
 fn sample_gameplay() -> Vec<GameplayCommand> {
+    let mut commands = sample_gameplay_part_a();
+    commands.extend(sample_gameplay_part_b());
+    commands
+}
+
+fn sample_gameplay_part_a() -> Vec<GameplayCommand> {
     let caster = entity_from_raw(1);
     let target = entity_from_raw(2);
     let producer = entity_from_raw(3);
@@ -131,6 +137,14 @@ fn sample_gameplay() -> Vec<GameplayCommand> {
                 altar_def: 22,
             },
         ),
+    ]
+}
+
+fn sample_gameplay_part_b() -> Vec<GameplayCommand> {
+    let caster = entity_from_raw(1);
+    let target = entity_from_raw(2);
+    let producer = entity_from_raw(3);
+    vec![
         GameplayCommand::new(
             Frame::new(7),
             2,

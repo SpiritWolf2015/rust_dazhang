@@ -336,6 +336,12 @@ fn definitions_cover_all_kinds_and_are_stable() {
 
 #[test]
 fn units_def_ids_are_globally_unique_and_segmented() {
+    check_def_id_uniqueness_and_constants();
+    check_def_id_segments();
+    check_p9_namespaces();
+}
+
+fn check_def_id_uniqueness_and_constants() {
     let ids = all_unit_ids();
     let unique: BTreeSet<DefId> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "units 类别 DefId 必须全局唯一");
@@ -392,7 +398,9 @@ fn units_def_ids_are_globally_unique_and_segmented() {
         category_ids.len(),
         "reason=category_internal_ids_must_be_unique"
     );
+}
 
+fn check_def_id_segments() {
     // 既有 6 个基线定义保持原值，分段常量不得与之冲突。
     let baseline: BTreeSet<DefId> = [1, 2, 3, 4, 5, 6].into_iter().collect();
     // P8.5b 两条 T2 需求链真实定义落在独立 `8xxx` 段，且不与基线冲突。
@@ -512,7 +520,36 @@ fn units_def_ids_are_globally_unique_and_segmented() {
     for id in [NEUTRAL_GOLD_MINE, NEUTRAL_TREE] {
         assert!((900..1000).contains(&id), "中立资源段应落在 9xx: {id}");
     }
+}
 
+fn check_p9_namespaces() {
+    let category_ids = [
+        ABILITY,
+        HERO_ABILITY,
+        ORC_HERO_ABILITY,
+        UNDEAD_HERO_ABILITY,
+        NIGHT_ELF_HERO_ABILITY,
+        UPGRADE,
+        UPGRADE_WEAPONS,
+        UPGRADE_ARMOR,
+        ORC_UPGRADE_WEAPONS,
+        ORC_UPGRADE_ARMOR,
+        UNDEAD_UPGRADE_WEAPONS,
+        UNDEAD_UPGRADE_ARMOR,
+        NIGHT_ELF_UPGRADE_WEAPONS,
+        NIGHT_ELF_UPGRADE_ARMOR,
+        ITEM,
+        TIER2_TECH,
+        CREEP_ITEM_ALWAYS,
+        CREEP_ITEM_CHOICE,
+        SHOP_DEF,
+        TOWN_HALL_PORTAL_DEF,
+        ITEM_SHOP_CONSUMABLE,
+        TOWN_PORTAL_ITEM,
+        ITEM_SHOP_PERMANENT,
+        ITEM_SHOP_DROP_CONSUMABLE,
+        ITEM_SHOP_DROP_PERMANENT,
+    ];
     // P9 五段分段唯一性（Q1' / Q5'）：四族 + 中立五段两两不重叠、
     // 每段区间内 DefId 唯一，且新段 MUST NOT 混入 `8xxx` / `9xxx` /
     // 道具 / 按钮 `70_000` / 槽位 `1_000_000` 命名空间。

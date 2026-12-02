@@ -277,6 +277,16 @@ pub struct ItemShopDefinitions {
     /// R6.4 / 块三十二：属性书永久三属性加成登记（键为货架 `item_def`）。
     /// 默认空表中性、既有道具使用行为逐字节不变。
     pub tome_bonuses: BTreeMap<DefId, TomeBonus>,
+    /// 块三十四：两套 `DefId` 空间对齐桥接表。键 = 货架 / 道具实例 /
+    /// 掉落表 / 类型码表使用的整数 `item_def`（含 client 合成分段
+    /// DefId），值 = 内容层 `definition_id()` FNV 空间的权威定义
+    /// `DefId`（`defs.items()` / `defs.units()` 的键）。默认空表时
+    /// `canonical_item_def` 恒返回原值、既有行为逐字节不变；注入真值
+    /// 后由 [`FrozenDefinitions::item_identity`](crate::FrozenDefinitions)
+    /// 按结算用的 `item_def` 查到道具定义，闭环「属性书 / 道具真值
+    /// 注入链路」（ADR 0001 / 0004）。纯冻结定义层登记、不进权威
+    /// 运行态 / 状态哈希 / 快照运行态字段。
+    pub def_id_aliases: BTreeMap<DefId, DefId>,
 }
 
 impl ItemShopDefinitions {
@@ -334,6 +344,11 @@ impl ItemShopDefinitions {
             hasher.write_i64(bonus.bonus_agi);
             hasher.write_i64(bonus.bonus_int);
         }
+        hasher.write_u64(self.def_id_aliases.len() as u64);
+        for (&alias, &canonical) in &self.def_id_aliases {
+            hasher.write_u32(alias);
+            hasher.write_u32(canonical);
+        }
     }
 
     /// 按货架 id 查冻结货架（数据驱动）。
@@ -386,6 +401,13 @@ impl ItemShopDefinitions {
     /// 哈希空间相互独立，MUST NOT 混用（`[待核]` 合成原创整数）。
     pub fn tome_bonus(&self, def_id: DefId) -> Option<TomeBonus> {
         self.tome_bonuses.get(&def_id).copied()
+    }
+
+    /// 块三十四：把结算用的整数 `item_def` 解析成 FNV 空间的权威定义
+    /// `DefId`；命中别名返回值、未命中（含默认空表）返回原值。默认
+    /// 中性逐字节不变（ADR 0002）。
+    pub fn canonical_item_def(&self, def_id: DefId) -> DefId {
+        self.def_id_aliases.get(&def_id).copied().unwrap_or(def_id)
     }
 
     /// 按冻结货架的购入价与售卖比例确定性推导回购价（`i128` 中间量，
@@ -537,6 +559,7 @@ pub fn synthetic_item_shop_definitions() -> ItemShopDefinitions {
         .collect(),
         town_portal_items: [9002u32].into_iter().collect(),
         tome_bonuses: BTreeMap::new(),
+        def_id_aliases: BTreeMap::new(),
     }
 }
 

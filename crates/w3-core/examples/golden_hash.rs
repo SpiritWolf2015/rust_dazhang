@@ -841,6 +841,19 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十二旧值
 //! `0x0a7989b915f8af24` 作历史沿革保留、不称失效、不冒充可免跑；
 //! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十四基线重取（两套 DefId 空间对齐，2026-12-02）：本块在
+//! `ItemShopDefinitions` 新增 `def_id_aliases` 冻结定义登记，并在
+//! `ItemShopDefinitions::hash` 显式追加 `write_u64(len)` 与每对
+//! key/value 编码，经 `compute_defs_hash` → `defs_hash` →
+//! `compute_state_hash()` 的 `self.defs.content_hash()` 使哈希布局
+//! 改变、基线必变、不沿用块三十三值；即使默认空表也写入 len 标记，
+//! 不冒充「哈希布局未变」。本块为纯冻结定义层改动、无新增权威
+//! 运行态字段，三版本号仍 16（不升），旧 v15 及更早拒绝边界不变。
+//! 按新实现连跑两次实跑重取（非沿用旧记录）：`final_hash=0xdefcd1bb1abd39b1`、
+//! 整份输出文本 sha256 为 `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十三旧值
+//! `0x8507a31605387218` 作历史沿革保留、不称失效、不冒充可免跑；
+//! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

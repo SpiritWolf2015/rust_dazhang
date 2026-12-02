@@ -33,9 +33,9 @@ pub mod textures;
 
 pub use definitions::{
     AbilityDef, CONTENT_HASH_SCHEMA, CampScriptRow, ConstantsPatch, DefinitionError,
-    DefinitionKind, DefinitionTables, DropTableRow, FrozenDefinitions, ItemDef, MechanismValues,
-    NeutralCategoryRow, ShopShelfRow, UnitCombatTypeRow, UnitDef, UnitRoleRow, UpgradeDef,
-    from_slk_tables,
+    DefinitionKind, DefinitionTables, DropTableRow, FrozenDefinitions, ItemDef, ItemDefAliasRow,
+    MechanismValues, NeutralCategoryRow, ShopShelfRow, UnitCombatTypeRow, UnitDef, UnitRoleRow,
+    UpgradeDef, from_slk_tables,
 };
 pub use gltf::{
     GeosetFilter, GltfError, ModelMesh, SubMesh, load_gltf, load_gltf_seasonal, parse_gltf,

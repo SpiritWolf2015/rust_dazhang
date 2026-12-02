@@ -771,6 +771,17 @@ impl FrozenDefinitions {
         self
     }
 
+    /// 块三十四：注入两套 `DefId` 空间的别名桥接表（整数 `item_def` →
+    /// FNV 权威定义 `DefId`）。纯冻结定义层改动：重算 `compute_defs_hash`
+    /// 并进入快照头部 `defs_hash`，不新增权威运行态字段 / 不改快照
+    /// 形状 / 不升三版本号（ADR 0002 §6-8）。空表时内容哈希与未注入
+    /// 默认逐字节一致。
+    pub fn with_item_def_aliases(mut self, aliases: BTreeMap<DefId, DefId>) -> Self {
+        self.item_shop.def_id_aliases = aliases;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
     /// 纯新增构造路径：注入 P9 族特色机制冻结常量段，重算内容哈希。
     ///
     /// 既有四参数 [`FrozenDefinitions::new`] 签名不变，未显式注入的装配层
@@ -1116,6 +1127,17 @@ impl FrozenDefinitions {
 
     pub fn items(&self) -> &BTreeMap<DefId, ItemDef> {
         &self.items
+    }
+
+    /// 块三十四：按结算用的 `item_def`（货架 / 道具实例 / 掉落表整数
+    /// 空间）经 `ItemShopDefinitions::canonical_item_def` 对齐到 FNV
+    /// 定义空间，再查 `defs.items()` 的冻结道具定义。默认空别名表时
+    /// 等价于直接 `items().get(&item_def)`；注入别名后同一道具的
+    /// 「定义」与「结算」两个身份归一，闭环真值注入前提。只读查询、
+    /// 不写权威状态、不进状态哈希（ADR 0002）。
+    pub fn item_identity(&self, item_def: DefId) -> Option<ItemDef> {
+        let canonical = self.item_shop().canonical_item_def(item_def);
+        self.items.get(&canonical).copied()
     }
 
     pub fn upgrades(&self) -> &BTreeMap<DefId, UpgradeDef> {

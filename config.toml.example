@@ -40,3 +40,7 @@ slk_dir = "C:/open_rts/godot_warcraft3/assets/slk-exported"
 # - 缺 map_dir 或导出数据无效时 `cargo run -p w3-client --example melee`
 #   显式失败、不回落合成 demo；玩法闭环 CPU 测试不依赖任何本机资产。
 # - 确定性契约见 ADR 0002：权威模拟用定点数、整数帧 30 Hz、不读墙钟 / 刷新率。
+# - 块三十九：`slk_dir` 下 8 张 `Misc/*.json` 为运行时必需表（缺表即显式报错），
+#   由本机真实 SLK 导出投射生成、**不入库**（ADR 0001）：
+#   `python tools/gen_misc_tables.py --slk-dir <slk_dir>`
+#   （`<slk_dir>` 与上面 `slk_dir` 同值；产物写 `<slk_dir>/Misc/`）。

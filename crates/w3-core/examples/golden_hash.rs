@@ -912,6 +912,17 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），
 //! 与块三十七记录逐字节一致、两次运行 `diff` 无差异；不据本记录扩大
 //! 为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十九基线复核（③ 补齐导出数据，2026-12-02）：本块只新增
+//! `tools/gen_misc_tables.py` 生成脚本与 `tools/test_gen_misc_tables.py`
+//! 自测、同步文档与配置模板说明，**w3-core / w3-net / w3-client /
+//! w3-relay / w3-render / w3-content 源码零 diff**。产物是本机导出目录
+//! `<slk-dir>/Misc/*.json`（不入库，ADR 0001），不参与构建、不进权威
+//! 状态 / 哈希 / 快照，三版本号仍 17（不升）。按新实现连跑两次实跑
+//! 复核（非沿用旧记录、不冒充可免跑）：`final_hash=0xdefcd1bb1abd39b1`、
+//! 整份输出文本 sha256 为 `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），
+//! 与块三十八记录逐字节一致、两次运行 `diff` 无差异；不据本记录扩大
+//! 为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

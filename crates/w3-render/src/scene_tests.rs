@@ -1,0 +1,836 @@
+use super::*;
+use w3_core::EntityView;
+
+fn entity(id: u64, owner: u8, x: i64) -> EntityView {
+    EntityView {
+        id,
+        x,
+        y: 0,
+        facing: 0,
+        speed: 3 * SCALE,
+        hp: 100,
+        owner,
+        alive: true,
+        has_target: false,
+    }
+}
+
+fn view(tick: u64, entities: Vec<EntityView>) -> WorldView {
+    WorldView {
+        tick,
+        rng: 0,
+        entities,
+    }
+}
+
+fn event(sequence: u64, entity: u64, kind: EventKind) -> Event {
+    Event {
+        frame: 0,
+        sequence,
+        entity,
+        kind,
+    }
+}
+
+fn terrain() -> TerrainMesh {
+    let hf: w3_content::TerrainHeightfield = serde_json::from_str(
+        r#"{"tilepointWidth":2,"tilepointHeight":2,"mapWidth":1,"mapHeight":1,
+            "heights":[0,0,0,0]}"#,
+    )
+    .unwrap();
+    TerrainMesh::from_heightfield(&hf).unwrap()
+}
+
+#[test]
+fn consume_builds_instances_from_read_only_view() {
+    let mut scene = Scene::default();
+    let view = view(1, vec![entity(1, 2, 65536), entity(2, 3, -131072)]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    assert_eq!(scene.len(), 2);
+    assert_eq!(scene.last_tick(), 1);
+    let ids: Vec<u64> = scene.instances().map(|i| i.id).collect();
+    assert_eq!(ids, vec![1, 2]);
+    let first = scene.instances().next().unwrap();
+    assert!((first.target_x - 1.0).abs() < 1e-6);
+    assert_eq!(first.team, 2);
+    // 空模型库 → 资源缺失，单位不显示。
+    assert_eq!(first.model_key, None);
+}
+
+#[test]
+fn despawned_entities_are_removed() {
+    let mut scene = Scene::default();
+    let library = ModelLibrary::default();
+    scene.consume(
+        FrameInput {
+            view: &view(1, vec![entity(1, 0, 0), entity(2, 0, 0)]),
+            events: &[],
+        },
+        &library,
+    );
+    assert_eq!(scene.len(), 2);
+    scene.consume(
+        FrameInput {
+            view: &view(2, vec![entity(1, 0, 0)]),
+            events: &[],
+        },
+        &library,
+    );
+    assert_eq!(scene.len(), 1);
+}
+
+#[test]
+fn events_are_deduplicated_by_sequence() {
+    let mut scene = Scene::default();
+    let view = view(1, vec![entity(1, 0, 0)]);
+    let events = vec![
+        event(1, 1, EventKind::AttackHit),
+        event(2, 1, EventKind::Arrived),
+    ];
+    let library = ModelLibrary::default();
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &events,
+        },
+        &library,
+    );
+    assert_eq!(scene.applied_events(), 2);
+    assert_eq!(scene.max_sequence(), Some(2));
+
+    // 重复投递同一批：全部被去重。
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &events,
+        },
+        &library,
+    );
+    assert_eq!(scene.applied_events(), 2);
+
+    // 新 sequence 才被应用。
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[event(3, 1, EventKind::Died)],
+        },
+        &library,
+    );
+    assert_eq!(scene.applied_events(), 3);
+    assert_eq!(scene.max_sequence(), Some(3));
+}
+
+#[test]
+fn interpolation_only_moves_visual_position() {
+    let mut scene = Scene::default();
+    scene.consume(
+        FrameInput {
+            view: &view(1, vec![entity(1, 0, 0)]),
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    // 制造一次位置推进。
+    scene.consume(
+        FrameInput {
+            view: &view(2, vec![entity(1, 0, 131072)]),
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    let instance = scene.instances().next().unwrap();
+    assert_eq!(instance.prev_x, 0.0);
+    assert_eq!(instance.target_x, 2.0);
+    scene.interpolate_all(0.5);
+    let instance = scene.instances().next().unwrap();
+    assert!((instance.x - 1.0).abs() < 1e-6);
+    // 逻辑目标不受插值影响。
+    assert_eq!(instance.target_x, 2.0);
+    assert_eq!(instance.prev_x, 0.0);
+}
+
+#[test]
+fn build_vertices_is_deterministic_and_skips_missing_models() {
+    let mut library = ModelLibrary::default();
+    library.insert("default", crate::model::Model::default());
+    let mut scene = Scene::default();
+    scene.consume(
+        FrameInput {
+            view: &view(1, vec![entity(1, 0, 65536)]),
+            events: &[],
+        },
+        &library,
+    );
+    let mesh = terrain();
+    let a = scene.build_vertices(&mesh);
+    let b = scene.build_vertices(&mesh);
+    assert_eq!(a, b, "顶点生成必须可复现");
+    // 地形 6 索引 + 1 个单位标记 12 顶点 = 18。
+    assert_eq!(a.len(), mesh.indices.len() + 12);
+    assert!(a.iter().any(|v| v.surface < 0.0), "应含单位标记");
+}
+
+fn test_instance(key: &str, team: u8) -> Instance {
+    Instance {
+        id: 1,
+        x: 0.0,
+        y: 0.0,
+        prev_x: 0.0,
+        prev_y: 0.0,
+        target_x: 0.0,
+        target_y: 0.0,
+        facing: 0.0,
+        team,
+        hp: 100,
+        alive: true,
+        model_key: Some(key.to_string()),
+        sequence: 0,
+    }
+}
+
+#[test]
+fn typed_markers_produce_distinct_geometry() {
+    let mesh = terrain();
+    let keys = [
+        "default",
+        "peasant",
+        "soldier",
+        "town-hall",
+        "barracks",
+        "gold-mine",
+        "tree",
+    ];
+    let mut counts = Vec::new();
+    for key in keys {
+        let instance = test_instance(key, 1);
+        let mut vertices = Vec::new();
+        append_typed_marker(&mut vertices, &instance, &mesh, key);
+        assert!(!vertices.is_empty());
+        assert!(vertices.iter().all(|v| v.surface < 0.0));
+        counts.push(vertices.len());
+    }
+    let distinct: std::collections::BTreeSet<usize> = counts.iter().copied().collect();
+    assert!(distinct.len() >= 3, "不同实体类型必须呈现不同几何");
+    assert_ne!(counts[3], counts[5], "主城与金矿几何必须不同");
+    assert_ne!(counts[1], counts[3], "农民与主城几何必须不同");
+}
+
+#[test]
+fn display_hints_derive_team_color_ring_and_hp() {
+    let red = display_hints(1, 50, 100, false);
+    let blue = display_hints(2, 50, 100, false);
+    assert_ne!(red.team_color, blue.team_color, "敌我队伍色必须不同");
+    assert_eq!(red.selection_ring, None);
+    let selected = display_hints(1, 50, 100, true);
+    assert!(selected.selection_ring.is_some());
+    assert!((selected.hp_fraction - 0.5).abs() < 1.0e-6);
+    assert_eq!(display_hints(1, 200, 100, false).hp_fraction, 1.0);
+}
+
+#[test]
+fn entity_binding_takes_priority_in_resolve() {
+    let mut library = ModelLibrary::default();
+    for key in ["default", "town-hall", "peasant"] {
+        library.insert(key, crate::model::Model::default());
+    }
+    library.bind_team(1, "default");
+    library.bind_entity(1, "town-hall");
+    assert_eq!(
+        library.resolve(&entity(1, 1, 0)).as_deref(),
+        Some("town-hall")
+    );
+    assert_eq!(
+        library.resolve(&entity(2, 1, 0)).as_deref(),
+        Some("default")
+    );
+}
+
+fn terrain_vertex(height: f32, surface: f32, cliff: f32, water: f32) -> TerrainVertex {
+    TerrainVertex {
+        position: [0.0, height, 0.0],
+        normal: [0.0, 1.0, 0.0],
+        surface,
+        cliff,
+        layer: 4.0,
+        water,
+    }
+}
+
+#[test]
+fn surface_color_water_requires_water_above_ground() {
+    // 真实导出 waterHeights 恒为正；只有水面高于地面顶点才是水。
+    let dry = surface_color(&terrain_vertex(722.0, 0.0, 15.0, 384.0));
+    let wet = surface_color(&terrain_vertex(226.0, 0.0, 15.0, 384.0));
+    assert_ne!(dry, wet, "同一 waterHeights 下陆地与水下必须不同");
+    // dry 走地表调色板（非蓝），wet 走水体蓝。
+    assert!(dry[1] > dry[2], "陆地偏绿而非水蓝");
+    assert!(wet[2] > wet[1], "水下偏蓝");
+}
+
+#[test]
+fn surface_color_cliff_sentinel_is_not_a_cliff() {
+    // cliffTextures=15 是「无悬崖」哨兵，不能刷成崖色。
+    let no_cliff = surface_color(&terrain_vertex(500.0, 0.0, 15.0, 0.0));
+    let real_cliff = surface_color(&terrain_vertex(500.0, 0.0, 1.0, 0.0));
+    assert_ne!(no_cliff, real_cliff);
+}
+
+#[test]
+fn ground_tileset_indices_produce_distinct_colors() {
+    let mut seen = std::collections::BTreeSet::new();
+    for index in 0..6 {
+        let color = surface_color(&terrain_vertex(500.0, index as f32, 15.0, 0.0));
+        let key = color.map(|c| (c * 1000.0) as i64);
+        seen.insert(key);
+    }
+    assert_eq!(seen.len(), 6, "6 种地表 tileset 必须呈现 6 种可区分颜色");
+}
+
+#[test]
+fn static_markers_render_and_survive_consume() {
+    let mesh = terrain();
+    let mut scene = Scene::default();
+    let markers = vec![
+        StaticMarker {
+            x: 0.0,
+            y: 0.0,
+            size: 6.0,
+            color: [0.1, 0.5, 0.2, 1.0],
+            shape: StaticShape::Tree,
+        },
+        StaticMarker {
+            x: 1.0,
+            y: 0.0,
+            size: 6.0,
+            color: [0.9, 0.8, 0.1, 1.0],
+            shape: StaticShape::GoldMine,
+        },
+    ];
+    scene.set_static_markers(markers);
+    assert_eq!(scene.static_marker_count(), 2);
+
+    let before = scene.build_vertices(&mesh);
+    assert!(before.len() > mesh.indices.len(), "静态摆放必须进入顶点");
+
+    // consume 只同步动态实例，不清除静态摆放。
+    let empty_view = view(2, vec![]);
+    scene.consume(
+        FrameInput {
+            view: &empty_view,
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    assert_eq!(scene.static_marker_count(), 2);
+    let after = scene.build_vertices(&mesh);
+    assert_eq!(before, after, "静态摆放顶点必须稳定可复现");
+    assert!(after.iter().any(|v| v.color[1] > 0.4 && v.surface < 0.0));
+}
+
+#[test]
+fn static_shapes_produce_distinct_geometry() {
+    let mesh = terrain();
+    let shapes = [
+        StaticShape::Tree,
+        StaticShape::GoldMine,
+        StaticShape::Building,
+        StaticShape::Rock,
+        StaticShape::StartLocation,
+        StaticShape::Generic,
+    ];
+    let mut counts = Vec::new();
+    for shape in shapes {
+        let marker = StaticMarker {
+            x: 0.0,
+            y: 0.0,
+            size: 6.0,
+            color: [0.5, 0.5, 0.5, 1.0],
+            shape,
+        };
+        let mut vertices = Vec::new();
+        append_static_marker(&mut vertices, &marker, &mesh);
+        assert!(!vertices.is_empty());
+        counts.push(vertices.len());
+    }
+    let distinct: std::collections::BTreeSet<usize> = counts.iter().copied().collect();
+    assert!(distinct.len() >= 3, "静态摆放形状必须可区分");
+}
+
+fn solid_tile(color: [u8; 4]) -> RgbaImage {
+    RgbaImage {
+        width: 2,
+        height: 2,
+        pixels: color.repeat(4),
+    }
+}
+
+#[test]
+fn terrain_color_uses_real_tile_pixels_not_palette() {
+    let vertex = terrain_vertex(500.0, 2.0, 15.0, 0.0);
+    // 无贴图：走 6 色调色板（index 2）。
+    let palette = terrain_color(&vertex, None);
+    // 有 6 层贴图：index 2 是纯红，采样结果应接近红色而非调色板绿。
+    let tiles: Vec<RgbaImage> = (0..6).map(|_| solid_tile([40, 200, 40, 255])).collect();
+    let mut red_tiles = tiles.clone();
+    red_tiles[2] = solid_tile([220, 30, 30, 255]);
+    let sampled = terrain_color(&vertex, Some(&red_tiles));
+    assert_ne!(sampled, palette, "贴图路径必须与调色板路径不同");
+    assert!(
+        sampled[0] > sampled[1],
+        "采样应取到红色 tile，红通道大于绿通道"
+    );
+}
+
+#[test]
+fn sample_tile_is_deterministic_and_oob_safe() {
+    let image = solid_tile([100, 150, 200, 255]);
+    let a = sample_tile(&image, 3.0, 7.0);
+    let b = sample_tile(&image, 3.0, 7.0);
+    assert_eq!(a, b);
+    // 任意世界坐标（含负 / 越界）都落在 [0,1]，不 panic。
+    for (x, z) in [(-130.0, -97.0), (0.0, 0.0), (1.0e6, -1.0e6)] {
+        let c = sample_tile(&image, x, z);
+        assert!(c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+    }
+}
+
+#[test]
+fn build_vertices_real_tiles_survive_consume_and_are_stable() {
+    let mesh = terrain();
+    let mut scene = Scene::default();
+    let tiles: Vec<RgbaImage> = (0..6).map(|_| solid_tile([90, 120, 60, 255])).collect();
+    scene.set_terrain_tiles(Some(tiles));
+    let before = scene.build_vertices(&mesh);
+    let view = view(3, vec![]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    let after = scene.build_vertices(&mesh);
+    assert_eq!(before, after, "真实贴图采样可复现、consume 不改地形顶点色");
+}
+
+/// 构造一个多三角形的真实模型（顶点数远超程序化标记的 12）。
+fn baked_model(triangles: usize) -> BakedModel {
+    let mut list = Vec::with_capacity(triangles);
+    for i in 0..triangles {
+        let h = i as f32 * 0.1;
+        list.push(crate::model_geometry::BakedTriangle::colored(
+            [[0.0, h, 0.0], [2.0, h, 0.0], [0.0, h + 1.0, 0.0]],
+            [[0.0, 1.0, 0.0]; 3],
+            [[0.2, 0.6, 0.3, 1.0]; 3],
+        ));
+    }
+    BakedModel { triangles: list }
+}
+
+#[test]
+fn static_real_models_replace_programmatic_markers() {
+    let mesh = terrain();
+    let mut scene = Scene::default();
+    scene.set_static_markers(vec![StaticMarker {
+        x: 1.0,
+        y: 2.0,
+        size: 6.0,
+        color: [0.1, 0.5, 0.2, 1.0],
+        shape: StaticShape::Tree,
+    }]);
+    let programmatic = scene.build_vertices(&mesh).len();
+
+    let model = baked_model(40);
+    let vertices = expand_model(
+        &model,
+        &ModelTransform {
+            origin: [1.0, 0.0, 2.0],
+            ..Default::default()
+        },
+    );
+    scene.set_static_model_vertices(vertices.clone());
+    assert_eq!(scene.static_model_vertex_count(), 120);
+    let with_real = scene.build_vertices(&mesh);
+    // 真实模型 120 顶点 >> 单个圆锥标记，且静态程序化几何被替换。
+    assert!(with_real.len() > programmatic);
+    assert_eq!(
+        with_real.iter().filter(|v| v.surface < 0.0).count(),
+        120,
+        "静态摆放应全部来自真实模型顶点"
+    );
+    // 确定性 + consume 不清除。
+    assert_eq!(with_real, scene.build_vertices(&mesh));
+    let empty_view = view(4, vec![]);
+    scene.consume(
+        FrameInput {
+            view: &empty_view,
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    assert_eq!(scene.static_model_vertex_count(), 120);
+}
+
+#[test]
+fn dynamic_real_models_replace_typed_markers_and_are_stable() {
+    let mut library = ModelLibrary::default();
+    library.insert("peasant", crate::model::Model::default());
+    library.bind_entity(1, "peasant");
+    let mut scene = Scene::default();
+    let view = view(1, vec![entity(1, 0, 0)]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &library,
+    );
+    let mesh = terrain();
+    let before = scene.build_vertices(&mesh);
+    // 程序化几何：四面体 12 顶点。
+    assert_eq!(before.iter().filter(|v| v.surface < 0.0).count(), 12);
+
+    let mut models = BTreeMap::new();
+    models.insert("peasant".to_string(), baked_model(30));
+    scene.set_entity_models(models);
+    assert_eq!(scene.entity_model_count(), 1);
+    let after = scene.build_vertices(&mesh);
+    assert_eq!(
+        after.iter().filter(|v| v.surface < 0.0).count(),
+        90,
+        "动态单位应由真实网格的 30 三角形展开"
+    );
+    assert!(after.len() > before.len());
+    assert_eq!(after, scene.build_vertices(&mesh), "逐帧展开可复现");
+}
+
+#[test]
+fn missing_entity_model_falls_back_to_programmatic_marker() {
+    let mut library = ModelLibrary::default();
+    library.insert("peasant", crate::model::Model::default());
+    library.bind_entity(1, "peasant");
+    let mut scene = Scene::default();
+    let view = view(1, vec![entity(1, 0, 0)]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &library,
+    );
+    // 注入了其它键的模型，peasant 无绑定 → 回退四面体。
+    let mut models = BTreeMap::new();
+    models.insert("soldier".to_string(), baked_model(10));
+    scene.set_entity_models(models);
+    let mesh = terrain();
+    let vertices = scene.build_vertices(&mesh);
+    assert_eq!(
+        vertices.iter().filter(|v| v.surface < 0.0).count(),
+        12,
+        "缺键回退到程序化几何"
+    );
+}
+
+fn test_layers() -> TerrainTextureLayers {
+    TerrainTextureLayers {
+        ground: [10.0, 11.0, 12.0, 13.0, 14.0, 15.0],
+        water: 20.0,
+    }
+}
+
+#[test]
+fn water_visible_margin_keeps_seabed_filters_shallows() {
+    // 缩放后水位 6.0、裕量 1.6：海床 water-ground>1.6 判水，浅滩 <1.6 判陆。
+    let seabed = terrain_vertex(3.0, 0.0, 15.0, 6.0);
+    assert!(is_water_vertex(&seabed), "明显低于水位的海床应为可见水");
+    let shallow = terrain_vertex(5.0, 0.0, 15.0, 6.0);
+    assert!(
+        !is_water_vertex(&shallow),
+        "水位线附近的浅滩不应判为水（避免绿地锯齿水面）"
+    );
+    let dry = terrain_vertex(9.0, 0.0, 15.0, 6.0);
+    assert!(!is_water_vertex(&dry), "高于水位的陆地不是水");
+}
+
+#[test]
+fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
+    let layers = test_layers();
+    // 陆地顶点：地表层 3，白色调制，UV 按世界 XZ 平铺。
+    let land_vertex = TerrainVertex {
+        position: [32.0, 9.0, 16.0],
+        normal: [0.0, 1.0, 0.0],
+        surface: 3.0,
+        cliff: 15.0,
+        layer: 4.0,
+        water: 6.0,
+    };
+    let land = build_terrain_vertex(&land_vertex, None, Some(&layers));
+    assert_eq!(land.tex_mode, TEX_MODE_TEXTURE);
+    assert_eq!(land.tex_layer, 13.0, "surface=3 应取 ground[3]");
+    assert_eq!(land.uv, [2.0, 1.0], "uv = 世界坐标 / 16");
+    assert_eq!(land.color, [1.0, 1.0, 1.0, 1.0], "陆地调制色为白色");
+
+    // 水顶点：水层，浅蓝调制。
+    let water_vertex = TerrainVertex {
+        position: [0.0, 3.0, 0.0],
+        normal: [0.0, 1.0, 0.0],
+        surface: 0.0,
+        cliff: 15.0,
+        layer: 4.0,
+        water: 6.0,
+    };
+    let water = build_terrain_vertex(&water_vertex, None, Some(&layers));
+    assert_eq!(water.tex_mode, TEX_MODE_TEXTURE);
+    assert_eq!(water.tex_layer, 20.0, "水顶点应取 water 层");
+    assert!(water.color[2] > water.color[0], "水调制色偏蓝");
+}
+
+#[test]
+fn gpu_terrain_without_layers_falls_back_to_colored() {
+    let vertex = terrain_vertex(500.0, 2.0, 15.0, 0.0);
+    let result = build_terrain_vertex(&vertex, None, None);
+    assert_eq!(result.tex_mode, TEX_MODE_COLOR, "无 layers 回退 CPU 顶点色");
+    assert_eq!(result.tex_layer, -1.0);
+}
+
+#[test]
+fn gpu_terrain_missing_layer_falls_back_to_solid_color() {
+    let mut layers = test_layers();
+    layers.ground[0] = -1.0;
+    layers.water = -1.0;
+    let vertex = terrain_vertex(9.0, 0.0, 15.0, 6.0);
+    let land = build_terrain_vertex(&vertex, None, Some(&layers));
+    assert_eq!(land.tex_mode, TEX_MODE_COLOR, "层缺失回退纯色，不花屏");
+    let seabed = terrain_vertex(3.0, 0.0, 15.0, 6.0);
+    let water = build_terrain_vertex(&seabed, None, Some(&layers));
+    assert_eq!(water.tex_mode, TEX_MODE_COLOR);
+}
+
+#[test]
+fn terrain_texture_layers_build_vertices_is_deterministic() {
+    let mesh = terrain();
+    let mut scene = Scene::default();
+    scene.set_terrain_texture_layers(Some(test_layers()));
+    let a = scene.build_vertices(&mesh);
+    let b = scene.build_vertices(&mesh);
+    assert_eq!(a, b, "GPU 地形顶点逐帧可复现");
+    assert!(
+        a.iter()
+            .filter(|v| v.surface >= 0.0)
+            .all(|v| v.tex_mode == TEX_MODE_TEXTURE),
+        "有 layers 时地形全部走 GPU 纹理采样"
+    );
+    // consume 不触碰 layers。
+    let view = view(5, vec![]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    assert_eq!(a, scene.build_vertices(&mesh));
+}
+
+/// 构造一个带真实烘焙模型的 Scene：单个实体绑定 `peasant`，模型为
+/// `baked_model(n)` 的已知三角形集合。供 `entity_screen_boxes` 单测用。
+fn scene_with_real_model(triangles: usize) -> Scene {
+    let mut library = ModelLibrary::default();
+    library.insert("peasant", crate::model::Model::default());
+    library.bind_entity(1, "peasant");
+    let mut scene = Scene::default();
+    let view = view(1, vec![entity(1, 1, 0)]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &library,
+    );
+    let mut models = BTreeMap::new();
+    models.insert("peasant".to_string(), baked_model(triangles));
+    scene.set_entity_models(models);
+    scene
+}
+
+#[test]
+fn entity_screen_boxes_match_real_model_vertices() {
+    use crate::Camera;
+    use crate::gpu::ScreenProjection;
+    let scene = scene_with_real_model(40);
+    let mesh = terrain();
+    let camera = Camera::new(16.0 / 9.0);
+    let width = 1280.0f32;
+    let height = 720.0f32;
+    let projection = ScreenProjection::new(&camera, &mesh, width, height);
+    let boxes = scene.entity_screen_boxes(&mesh, &projection);
+    let (min, max) = boxes.get(&1).expect("entity 1 should have a screen box");
+
+    // ① box 有限、落在视口内、尺寸合理（非旧 24 单位四面体的近全屏巨框）。
+    assert!(min.iter().chain(max.iter()).all(|v| v.is_finite()));
+    let w = max[0] - min[0];
+    let h = max[1] - min[1];
+    assert!(w > 0.0 && h > 0.0, "包围盒应有正尺寸，实际 {w}x{h}");
+    assert!(
+        w < f64::from(width) && h < f64::from(height),
+        "包围盒不应超过视口，实际 {w}x{h}"
+    );
+
+    // ② box 精确等于该实体真实模型顶点投影的 AABB（单一真值源自洽）。
+    let mut vmin = [f64::INFINITY, f64::INFINITY];
+    let mut vmax = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for v in &scene.instance_vertices(scene.instances.get(&1).unwrap(), &mesh) {
+        let p = projection.project_world_point(
+            f64::from(v.position[0]),
+            f64::from(v.position[1]),
+            f64::from(v.position[2]),
+        );
+        for a in 0..2 {
+            vmin[a] = vmin[a].min(p[a]);
+            vmax[a] = vmax[a].max(p[a]);
+        }
+    }
+    for a in 0..2 {
+        assert!((min[a] - vmin[a]).abs() < 1.0e-6);
+        assert!((max[a] - vmax[a]).abs() < 1.0e-6);
+    }
+
+    // ③ box 中心与旧 `world_to_screen`（低空四面体平面）明显不同，
+    // 证明 HUD / 框选确实换了真值源、不再用错位的旧口径。
+    let center = [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5];
+    let old = projection.world_to_screen([0.0, 0.0]);
+    assert!(
+        (center[1] - old[1]).abs() > 1.0,
+        "真实模型中心不应等于旧低空平面投影点，center={center:?} old={old:?}"
+    );
+}
+
+#[test]
+fn entity_screen_boxes_are_deterministic_and_skip_dead() {
+    use crate::Camera;
+    use crate::gpu::ScreenProjection;
+    let mut scene = scene_with_real_model(20);
+    let mesh = terrain();
+    let camera = Camera::new(1.0);
+    let projection = ScreenProjection::new(&camera, &mesh, 640.0, 480.0);
+    let a = scene.entity_screen_boxes(&mesh, &projection);
+    let b = scene.entity_screen_boxes(&mesh, &projection);
+    assert_eq!(a, b, "逐帧投影可复现");
+    assert!(a.contains_key(&1));
+    // 死亡实体不产出 box：消费一个该实体 alive=false 的视图。
+    let mut dead = entity(1, 1, 0);
+    dead.alive = false;
+    let view = view(2, vec![dead]);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &ModelLibrary::default(),
+    );
+    assert!(
+        !scene
+            .entity_screen_boxes(&mesh, &projection)
+            .contains_key(&1),
+        "死亡实体不应有屏幕包围盒"
+    );
+}
+
+/// 合成一帧只读迷雾可见性输入；集合按键稳定、无 `HashMap` 顺序。
+fn fog_visibility(visible: &[u64], remembered: &[u64]) -> RenderFogVisibility {
+    RenderFogVisibility {
+        visible_entity_ids: visible.iter().copied().collect(),
+        remembered_entity_ids: remembered.iter().copied().collect(),
+    }
+}
+
+#[test]
+fn fog_visibility_freezes_fogged_and_rebuilds_on_reentry() {
+    let mut scene = Scene::default();
+    let library = ModelLibrary::default();
+    // 帧 1：己方与敌方都 VISIBLE，缓存敌方上一已知态 x=20。
+    scene.set_fog_visibility(Some(fog_visibility(&[1, 2], &[])));
+    scene.consume(
+        FrameInput {
+            view: &view(1, vec![entity(1, 1, 0), entity(2, 2, 20)]),
+            events: &[],
+        },
+        &library,
+    );
+    assert_eq!(
+        scene.presented_instance_ids(),
+        vec![1, 2],
+        "reason=visible_entities_are_presented"
+    );
+
+    // 帧 2：敌方移到 x=40 但格状态为 FOGGED；呈现仍冻结 x=20。
+    scene.set_fog_visibility(Some(fog_visibility(&[1], &[2])));
+    scene.consume(
+        FrameInput {
+            view: &view(2, vec![entity(1, 1, 0), entity(2, 2, 40)]),
+            events: &[],
+        },
+        &library,
+    );
+    let frozen = scene.presented_instances();
+    assert_eq!(
+        frozen
+            .iter()
+            .map(|instance| instance.id)
+            .collect::<Vec<_>>(),
+        vec![1, 2],
+        "reason=fogged_entity_uses_last_known_state"
+    );
+    assert_eq!(
+        frozen[1].target_x,
+        world_to_f32(20),
+        "reason=fogged_position_does_not_follow_hidden_change"
+    );
+
+    // 帧 3：重新进入 VISIBLE 后按本帧只读视图重建到 x=40。
+    scene.set_fog_visibility(Some(fog_visibility(&[1, 2], &[])));
+    scene.consume(
+        FrameInput {
+            view: &view(3, vec![entity(1, 1, 0), entity(2, 2, 40)]),
+            events: &[],
+        },
+        &library,
+    );
+    let rebuilt = scene.presented_instances();
+    assert_eq!(
+        rebuilt[1].target_x,
+        world_to_f32(40),
+        "reason=reentered_entity_rebuilds_from_current_view"
+    );
+}
+
+#[test]
+fn fog_visibility_none_degrades_without_filter() {
+    let mut scene = Scene::default();
+    let library = ModelLibrary::default();
+    // `None` 是资源缺失显式降级：旧入口仍按在场性呈现，不套用迷雾过滤。
+    scene.set_fog_visibility(None);
+    scene.consume(
+        FrameInput {
+            view: &view(1, vec![entity(1, 1, 0), entity(2, 2, 20)]),
+            events: &[],
+        },
+        &library,
+    );
+    assert_eq!(
+        scene.presented_instance_ids(),
+        vec![1, 2],
+        "reason=missing_fog_resource_skips_visibility_filter"
+    );
+    assert_eq!(
+        scene.fog_visibility(),
+        None,
+        "reason=missing_fog_resource_is_explicit"
+    );
+}

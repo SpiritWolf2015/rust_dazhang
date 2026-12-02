@@ -17,8 +17,7 @@
     "crates/w3-core/tests/reverse_validation_item_shop_tp.rs": 1289,
     "crates/w3-core/tests/town_hall_upgrade.rs": 1044,
     "crates/w3-net/src/payload.rs": 3789,
-    "crates/w3-render/src/gpu/mod.rs": 1014,
-    "crates/w3-render/src/scene.rs": 1595
+    "crates/w3-render/src/gpu/mod.rs": 1014
   },
   "functions": {
     "crates/w3-app/src/inject.rs::freeze_constants": 104,

@@ -109,12 +109,17 @@ def rust_files() -> list[Path]:
 
 
 def is_test_file(rel: str) -> bool:
-    """判断文件是否属于测试目录或 tests.rs（测试函数豁免函数行数阈值）。"""
+    """判断文件是否属于测试目录、tests.rs 或外置 *_tests.rs 模块。
+
+    内联测试外置统一命名为 `*_tests.rs`（配 `#[path = "..."] mod tests;`），
+    门禁据此豁免测试函数，对齐 pnpm「Tests are exempt」与 clippy 实践。
+    """
     return (
         "/tests/" in rel
         or rel.endswith("/tests.rs")
         or "/tests.rs" in rel
         or rel.endswith("_test.rs")
+        or rel.endswith("_tests.rs")
     )
 
 

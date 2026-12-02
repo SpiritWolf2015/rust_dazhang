@@ -1,7 +1,5 @@
 {
-  "files": {
-    "crates/w3-core/src/gameplay.rs": 2179
-  },
+  "files": {},
   "functions": {
     "crates/w3-app/src/inject.rs::freeze_mechanisms": 252,
     "crates/w3-client/examples/render_probe.rs::main": 223,

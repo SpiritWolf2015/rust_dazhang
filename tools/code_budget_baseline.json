@@ -1,7 +1,6 @@
 {
   "files": {
     "crates/w3-client/tests/melee_loop.rs": 2663,
-    "crates/w3-content/src/definitions.rs": 2224,
     "crates/w3-core/src/gameplay.rs": 2179,
     "crates/w3-core/src/sim_match.rs": 6230
   },

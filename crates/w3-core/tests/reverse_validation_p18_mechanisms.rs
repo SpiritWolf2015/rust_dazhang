@@ -492,10 +492,10 @@ fn version_gate_rejects_v9(sim: &w3_core::RtsMatch, content: u64, gate_enabled: 
         w3_core::RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 9,
-            expected: 15
+            expected: 16
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 15 && SIM_VERSION == 15
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 16 && SIM_VERSION == 16
 }
 
 #[test]

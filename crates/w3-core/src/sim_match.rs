@@ -112,7 +112,7 @@ impl Default for MatchConfig {
 /// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
 /// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
 /// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
-/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 15）
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 16）
 /// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
 /// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -439,7 +439,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 15）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 16）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -454,7 +454,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 15）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 16）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -1820,8 +1820,78 @@ impl RtsMatch {
         }
     }
 
-    fn resolve_attacks(&mut self, frame: Frame, attacks: &[(EntityId, EntityId)]) {
+    /// R6.4 / 块三十三：按敏捷（等级派生 `hero_attributes` + 属性书永久
+    /// `StatMods.bonus_agi`）把攻击间隔基准整数帧缩短为实际间隔；
+    /// `base == 0` 返回 0 表示不启用攻速门控、默认中性逐字节不变。
+    /// 纯整数运算、无 f64 / 墙钟、不写权威状态（ADR 0002）。
+    fn attack_interval_frames(&self, attacker: EntityId) -> u32 {
+        let combat = &self.defs.melee_mechanisms().combat;
+        if combat.base_attack_interval_frames == 0 {
+            return 0;
+        }
+        let Some(unit) = self.units.get(&attacker) else {
+            return 0;
+        };
+        let level = unit.gameplay.hero.map(|hero| hero.level).unwrap_or(0);
+        let (_, agility, _) = combat.hero_attributes(level);
+        let agility = agility.saturating_add(unit.gameplay.stat_mods.bonus_agi);
+        combat.attack_interval(agility)
+    }
+
+    /// R6.4 / 块三十三：攻速冷却门控。按本帧攻击对的稳定顺序、每个
+    /// attacker 同帧只处理一次：`attack_cooldown_frames > 0` 递减并跳过；
+    /// 归零则允许攻击、并把冷却重置为 `interval - 1`（使实际间隔恰为
+    /// `interval` 个整数帧）。`interval <= 1` 时不写冷却、保持每帧可攻击。
+    /// 默认中性由调用方短路、不进入本方法（ADR 0002）。
+    fn gate_attacks_by_cooldown(
+        &mut self,
+        attacks: &[(EntityId, EntityId)],
+    ) -> Vec<(EntityId, EntityId)> {
+        let mut ready = Vec::new();
+        let mut seen: BTreeSet<EntityId> = BTreeSet::new();
         for &(attacker, target) in attacks {
+            if !seen.insert(attacker) {
+                continue;
+            }
+            let cooldown = self
+                .units
+                .get(&attacker)
+                .map(|unit| unit.gameplay.attack_cooldown_frames)
+                .unwrap_or(0);
+            if cooldown > 0 {
+                if let Some(unit) = self.units.get_mut(&attacker) {
+                    unit.gameplay.attack_cooldown_frames = cooldown - 1;
+                }
+                continue;
+            }
+            let interval = self.attack_interval_frames(attacker);
+            if interval > 1 {
+                if let Some(unit) = self.units.get_mut(&attacker) {
+                    unit.gameplay.attack_cooldown_frames = interval - 1;
+                }
+            }
+            ready.push((attacker, target));
+        }
+        ready
+    }
+
+    fn resolve_attacks(&mut self, frame: Frame, attacks: &[(EntityId, EntityId)]) {
+        // R6.4 / 块三十三：攻速冷却门控只在注入基准间隔 > 0 时启用；
+        // 默认中性走原 `attacks` 引用、零拷贝、既有逐帧结算逐字节不变。
+        let gated: Vec<(EntityId, EntityId)>;
+        let effective: &[(EntityId, EntityId)] = if self
+            .defs
+            .melee_mechanisms()
+            .combat
+            .base_attack_interval_frames
+            > 0
+        {
+            gated = self.gate_attacks_by_cooldown(attacks);
+            &gated
+        } else {
+            attacks
+        };
+        for &(attacker, target) in effective {
             // 存活复核：同帧先死者使后续针对它的攻击失效。
             if !self.is_alive(attacker) || !self.is_alive(target) {
                 continue;
@@ -7292,8 +7362,8 @@ mod tests {
     /// 快照往返均不改变权威状态。
     #[test]
     fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-        assert_eq!(SNAPSHOT_VERSION, 15, "snapshot version must be 15");
-        assert_eq!(SIM_VERSION, 15, "sim version must be 15");
+        assert_eq!(SNAPSHOT_VERSION, 16, "snapshot version must be 16");
+        assert_eq!(SIM_VERSION, 16, "sim version must be 16");
 
         let (defs, _, _) = movability_defs();
         let config = MatchConfig {

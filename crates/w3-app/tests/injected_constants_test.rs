@@ -448,3 +448,59 @@ fn moon_well_charges_patch_is_injected_into_frozen_definitions() {
         "reason=moon_well_charges_injection_changes_defs_hash"
     );
 }
+
+/// 块三十三 R6.4：攻速双常量注入链路（内容层 misc 表 → `from_slk_tables` →
+/// `freeze_definitions` → `CombatConstants`）。
+#[test]
+fn attack_speed_constants_patch_is_injected_into_frozen_definitions() {
+    const JSON: &str = r#"{
+      "records": [{
+        "combat_base_attack_interval_frames": 30,
+        "combat_agi_attack_speed_percent_per_point": 2
+      }]
+    }"#;
+    let injected = freeze(Some(&table(JSON)));
+    let combat = &injected.melee_mechanisms().combat;
+    assert_eq!(
+        combat.base_attack_interval_frames, 30,
+        "reason=base_interval_injected"
+    );
+    assert_eq!(
+        combat.agi_attack_speed_percent_per_point, 2,
+        "reason=agi_percent_injected"
+    );
+    // 注入后的纯函数：敏捷 50 × 2% = 100% → 间隔减半到 15 帧。
+    assert_eq!(
+        combat.attack_interval(50),
+        15,
+        "reason=injected_formula_shortens_interval"
+    );
+    // 缺表 / 缺列回落中性 0（不启用攻速门控），注入值改变 defs_hash。
+    let fallback = freeze(None);
+    assert_eq!(
+        fallback
+            .melee_mechanisms()
+            .combat
+            .base_attack_interval_frames,
+        0,
+        "reason=missing_base_interval_falls_back_to_neutral"
+    );
+    assert_eq!(
+        fallback
+            .melee_mechanisms()
+            .combat
+            .agi_attack_speed_percent_per_point,
+        0,
+        "reason=missing_agi_percent_falls_back_to_neutral"
+    );
+    assert_eq!(
+        fallback.melee_mechanisms().combat.attack_interval(50),
+        0,
+        "reason=neutral_disables_attack_speed_gate"
+    );
+    assert_ne!(
+        injected.content_hash(),
+        fallback.content_hash(),
+        "reason=attack_speed_constants_change_defs_hash"
+    );
+}

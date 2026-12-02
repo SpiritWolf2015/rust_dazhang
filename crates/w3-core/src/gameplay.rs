@@ -1528,6 +1528,12 @@ pub struct UnitGameplayState {
     pub hero: Option<HeroState>,
     pub production: Vec<ProductionItem>,
     pub stat_mods: StatMods,
+    /// R6.4 / 块三十三：攻击冷却剩余整数帧（权威运行态）。默认 0；攻速
+    /// 门控启用时每帧递减、归零才允许下一次攻击，攻击后重置为
+    /// `interval - 1`。进 `hash()` / 快照（内联 `PositionRecord.gameplay`）/
+    /// `first_difference()`（derive）/ `restore_snapshot` 四处同步
+    /// （ADR 0002）。默认中性恒 0、既有行为逐字节不变。
+    pub attack_cooldown_frames: u32,
     pub gathered: i64,
 }
 
@@ -1575,6 +1581,7 @@ impl UnitGameplayState {
         hasher.write_i64(self.stat_mods.bonus_str);
         hasher.write_i64(self.stat_mods.bonus_agi);
         hasher.write_i64(self.stat_mods.bonus_int);
+        hasher.write_u32(self.attack_cooldown_frames);
         hasher.write_i64(self.gathered);
     }
 }

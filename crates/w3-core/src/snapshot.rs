@@ -118,13 +118,22 @@ use crate::melee_mechanisms::MeleeMechanismsState;
 // `ItemShopDefinitions` 新增 `tome_bonuses` 冻结定义表并进 `defs_hash`。
 // 三版本号 14→15 全套同步，旧 v14 及更早快照 / 回放 / 网络包明确
 // 拒绝、不提供跨版本迁移（ADR 0002 §6-8 / ADR 0005 §3 / R6.4）。
-pub const SNAPSHOT_VERSION: u32 = 15;
-pub const SIM_VERSION: u32 = 15;
+// v16 由块三十三（R6.4 攻速承接）引入：`UnitGameplayState` 新增
+// `attack_cooldown_frames` 权威运行态字段（默认 0），四处同步进
+// 状态哈希（本类型 `hash` 显式 `write_u32`）/ 快照（内联
+// `PositionRecord.gameplay`）/ `first_difference()`（derive）/
+// `restore_snapshot`；`CombatConstants` 新增攻速双常量并进
+// `defs_hash`。三版本号 15→16 全套同步，旧 v15 及更早快照 /
+// 回放 / 网络包明确拒绝、不提供跨版本迁移（ADR 0002 §6-8 /
+// ADR 0005 §3 / R6.4）。默认 `base == 0` 时门控短路、既有逐帧
+// 结算逐字节不变。
+pub const SNAPSHOT_VERSION: u32 = 16;
+pub const SIM_VERSION: u32 = 16;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 15）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 16）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {

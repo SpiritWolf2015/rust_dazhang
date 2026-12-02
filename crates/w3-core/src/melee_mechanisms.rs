@@ -455,6 +455,15 @@ pub struct CombatConstants {
     /// 合法导出数据、不入库、不冒充原版月亮井存量（ADR 0001 / 0004）；
     /// 不新增权威字段 / 命令面 / proto / 快照形状 / 版本号。
     pub moon_well_charges: i64,
+    /// R6.4 / 块三十三：攻击间隔基准整数帧（默认 0 = 中性、不启用攻速
+    /// 冷却门控，攻击每帧结算、既有行为逐字节不变）。注入 > 0 时按
+    /// [`Self::agi_attack_speed_percent_per_point`] 与敏捷（等级派生 +
+    /// `StatMods.bonus_agi`）缩短间隔。数值 `[待核]` 合成原创整数、
+    /// 运行时读本机合法导出数据、不入库（ADR 0001 / 0004）。
+    pub base_attack_interval_frames: u32,
+    /// 每点敏捷提供的攻击加速百分比（默认 0 中性）。整数百分比，
+    /// `interval = max(1, base*100/(100 + agility*percent))`，封顶防除零。
+    pub agi_attack_speed_percent_per_point: i64,
 }
 
 impl Default for CombatConstants {
@@ -529,6 +538,8 @@ impl Default for CombatConstants {
             buff_category_damage_per_tick: 0,
             buff_category_regen_hp_per_tick: 0,
             moon_well_charges: 0,
+            base_attack_interval_frames: 0,
+            agi_attack_speed_percent_per_point: 0,
         }
     }
 }
@@ -620,6 +631,23 @@ impl CombatConstants {
             .saturating_mul(self.armor_reduction_percent_per_point.max(0))
             .min(80);
         100 - reduction
+    }
+
+    /// R6.4 / 块三十三：按敏捷把攻击间隔基准整数帧缩短为实际间隔（纯函数、
+    /// 不写权威状态）。`base == 0` 恒返回 0 表示不启用攻速门控；默认
+    /// `percent == 0` 时恒返回 `base`，与既有「每帧结算」中性一致。
+    /// 整数百分比 + `saturating_*`，无 f64 / 墙钟 / 除零（ADR 0002）。
+    pub fn attack_interval(&self, agility: i64) -> u32 {
+        let base = self.base_attack_interval_frames;
+        if base == 0 {
+            return 0;
+        }
+        let percent = agility.saturating_mul(self.agi_attack_speed_percent_per_point.max(0));
+        let denom = 100i64.saturating_add(percent).max(1);
+        i64::from(base)
+            .saturating_mul(100)
+            .saturating_div(denom)
+            .max(1) as u32
     }
 
     /// R6.4：单级属性成长换算到既有权威字段的生命 / 法力增量。
@@ -759,6 +787,8 @@ impl CombatConstants {
         hasher.write_i64(self.buff_category_damage_per_tick);
         hasher.write_i64(self.buff_category_regen_hp_per_tick);
         hasher.write_i64(self.moon_well_charges);
+        hasher.write_u32(self.base_attack_interval_frames);
+        hasher.write_i64(self.agi_attack_speed_percent_per_point);
     }
 }
 

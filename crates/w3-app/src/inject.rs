@@ -724,6 +724,15 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             neutral.buff_category_regen_hp_per_tick,
         ),
         moon_well_charges: i64_or(p.combat_moon_well_charges, neutral.moon_well_charges),
+        base_attack_interval_frames: i64_or(
+            p.combat_base_attack_interval_frames,
+            i64::from(neutral.base_attack_interval_frames),
+        )
+        .clamp(0, u32::MAX as i64) as u32,
+        agi_attack_speed_percent_per_point: i64_or(
+            p.combat_agi_attack_speed_percent_per_point,
+            neutral.agi_attack_speed_percent_per_point,
+        ),
     };
     let mechanisms = MeleeMechanismsConstants {
         damage_matrix,

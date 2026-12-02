@@ -827,6 +827,20 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十一旧值
 //! `0x615db87f94a644ac` 作历史沿革保留、不称失效、不冒充可免跑；
 //! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十三基线重取（R6.4 攻速承接 + 攻击冷却权威字段，2026-12-02）：
+//! 本块在 `UnitGameplayState` 新增 1 个权威运行态字段
+//! `attack_cooldown_frames`，`UnitGameplayState::hash` 显式追加一段
+//! `write_u32` 编码；`CombatConstants` 新增 `base_attack_interval_frames`
+//! / `agi_attack_speed_percent_per_point` 两个可注入常量并进 `hash`。
+//! 即使默认全 0 中性，哈希布局也已改变、基线必变、不沿用块三十二值；
+//! 新增权威运行态字段按 ADR 0002 §7 联动 `SNAPSHOT_VERSION` /
+//! `SIM_VERSION` / `PROTOCOL_VERSION` 15→16（本块 proto 线格式一字
+//! 不动、仅因联动 bump），旧 v15 及更早快照 / 回放 / 网络包明确拒绝。
+//! 按新实现连跑两次实跑重取（非沿用旧记录）：`final_hash=0x8507a31605387218`、
+//! 整份输出文本 sha256 为 `3e419546996fa60deeb97485bc238cebe01395f1bdc16a5beafcf4d63ed2054a`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十二旧值
+//! `0x0a7989b915f8af24` 作历史沿革保留、不称失效、不冒充可免跑；
+//! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

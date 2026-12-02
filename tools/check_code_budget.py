@@ -5,12 +5,16 @@
      python tools/check_code_budget.py --update-baseline
 
 只读统计 crates/**/*.rs，超阈值以英文报错并以非零退出码失败。
-判定口径为「非空、非纯注释的代码行」，对齐 clippy::too_many_lines 与
-pnpm CODE_STYLE_GUIDE 的计数口径；物理行数只在报告中给出供参考。
-存量超红线项登记在 tools/code_budget_baseline.json 执行 ratchet：
-已登记项只许降不许升；未登记的新文件 / 新函数一律按目标值判定。
---update-baseline 只允许把已有基线项下调，绝不自动新增超红线项，
-防止用维护动作洗白新引入的超标代码；新增项须人工审查后手动登记。
+阈值（用户 2026-12-02 二次拍板）：单文件 2000 行、单函数 200 行，
+单一硬阈值，不另设目标值。
+计数口径：只数「非空、非纯注释的代码行」——不算注释与空行；
+不统计第三方库自动生成的代码（按路径与文件头标记排除）。
+物理行数只在报告中给出供参考。
+存量超阈值项登记在 tools/code_budget_baseline.json 执行 ratchet：
+已登记项只许降不许升；未登记的新文件 / 新函数一律按硬阈值判定。
+--update-baseline 只允许把已有基线项下调；拆分 / 外置导致函数换文件时，
+仅当旧键已从当前统计中消失且函数名相同才允许继承旧上界（取 min），
+绝不自动新增无来源的超阈值项，防止用维护动作洗白新引入的超标代码。
 输出为英文；注释中文。只用 Python 标准库，平台差异用 os.name 判断。
 """
 
@@ -27,14 +31,15 @@ ROOT = Path(__file__).resolve().parent.parent
 CRATES = ROOT / "crates"
 BASELINE = ROOT / "tools" / "code_budget_baseline.json"
 
-# 单文件硬红线（用户 2026-12-02 经验值），代码行口径。
-FILE_RED_LINE = 2000
-# 单文件目标值：新代码 MUST 遵守、存量收敛目标。
-FILE_TARGET = 1000
-# 单函数硬红线（用户 2026-12-02 经验值），代码行口径。
-FUNCTION_RED_LINE = 200
-# 单函数目标值：对齐 clippy too-many-lines-threshold 官方默认 100。
-FUNCTION_TARGET = 100
+# 单一硬阈值（用户 2026-12-02 二次拍板），代码行口径。
+FILE_LIMIT = 2000
+FUNCTION_LIMIT = 200
+
+# 第三方库自动生成代码不纳入统计：按路径与文件头标记排除。
+# 本项目 prost-build 产物在 OUT_DIR（payload.rs 里 include! 引入），
+# 不在 crates/**/*.rs 内，天然不进统计；此处为将来生成文件入库兜底。
+GENERATED_PATH_MARKERS = ("/proto/", "/generated/", "_generated.rs", ".generated.rs")
+GENERATED_HEADER_MARKERS = ("@generated", "DO NOT EDIT", "automatically generated")
 
 # 函数起始行：支持 pub(...) / async / unsafe / const / extern "C" 前缀。
 FN_RE = re.compile(
@@ -77,8 +82,8 @@ def code_line_count(lines: list[str]) -> int:
     """统计非空、非纯注释的代码行；块注释状态跨行延续。
 
     与 clippy::too_many_lines 的 `code_in_line` 判定同口径：
-    去掉函数体外层大括号、trim 首尾空行后，只数含代码的行。
-    多行字符串内容计入，纯注释行与空行不计。
+    只数含代码的行，纯注释行、文档注释行与空行不计，多行字符串内容计入。
+    函数体统计为启发式粗统计，包含签名行与闭合括号行，故略高于 clippy。
     """
     count = 0
     in_block = False
@@ -103,16 +108,20 @@ def code_line_count(lines: list[str]) -> int:
     return count
 
 
-def rust_files() -> list[Path]:
-    """返回 crates/** 下全部 .rs 文件，按相对路径稳定排序。"""
-    return sorted(CRATES.rglob("*.rs"), key=lambda p: p.relative_to(ROOT).as_posix())
+def is_generated(path: Path, text: str) -> bool:
+    """判断是否为第三方库自动生成的代码，不纳入统计。"""
+    rel = path.relative_to(ROOT).as_posix()
+    if any(marker in rel for marker in GENERATED_PATH_MARKERS):
+        return True
+    head = "\n".join(text.split("\n")[:5])
+    return any(marker in head for marker in GENERATED_HEADER_MARKERS)
 
 
 def is_test_file(rel: str) -> bool:
     """判断文件是否属于测试目录、tests.rs 或外置 *_tests.rs 模块。
 
-    内联测试外置统一命名为 `*_tests.rs`（配 `#[path = "..."] mod tests;`），
-    门禁据此豁免测试函数，对齐 pnpm「Tests are exempt」与 clippy 实践。
+    内联测试外置统一命名为 `*_tests.rs`（配 `#[path = "..."] mod tests;`）。
+    该标记只用于报告测试函数数量，不豁免函数行数硬阈值。
     """
     return (
         "/tests/" in rel
@@ -123,14 +132,17 @@ def is_test_file(rel: str) -> bool:
     )
 
 
-def measure_file(path: Path) -> tuple[FileMetrics, list[FunctionMetrics]]:
+def measure_file(
+    path: Path, text: str
+) -> tuple[FileMetrics, list[FunctionMetrics]]:
     """测量单个文件的物理行数 / 代码行数，并用启发式识别函数体跨度。"""
     rel = path.relative_to(ROOT).as_posix()
-    lines = path.read_text(encoding="utf-8").split("\n")
+    lines = text.split("\n")
     file_metrics = FileMetrics(rel=rel, physical=len(lines), code=code_line_count(lines))
 
-    first_cfg_test = next(
-        (i for i, line in enumerate(lines) if "#[cfg(test)]" in line), None
+    test_block_start = next(
+        (i for i, line in enumerate(lines) if re.match(r"^\s*mod\s+tests\s*\{", line)),
+        None,
     )
     test_file = is_test_file(rel)
     functions: list[FunctionMetrics] = []
@@ -154,7 +166,7 @@ def measure_file(path: Path) -> tuple[FileMetrics, list[FunctionMetrics]]:
             continue
         body = lines[i : end + 1]
         is_test = test_file or (
-            first_cfg_test is not None and i >= first_cfg_test
+            test_block_start is not None and i >= test_block_start
         )
         functions.append(
             FunctionMetrics(
@@ -170,6 +182,23 @@ def measure_file(path: Path) -> tuple[FileMetrics, list[FunctionMetrics]]:
     return file_metrics, functions
 
 
+def collect() -> tuple[list[FileMetrics], list[FunctionMetrics], int]:
+    """遍历 crates/**/*.rs，排除自动生成代码，返回指标与排除文件数。"""
+    files: list[FileMetrics] = []
+    functions: list[FunctionMetrics] = []
+    excluded = 0
+    paths = sorted(CRATES.rglob("*.rs"), key=lambda p: p.relative_to(ROOT).as_posix())
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        if is_generated(path, text):
+            excluded += 1
+            continue
+        file_metrics, function_metrics = measure_file(path, text)
+        files.append(file_metrics)
+        functions.extend(function_metrics)
+    return files, functions, excluded
+
+
 def load_baseline() -> dict:
     """读取 ratchet 基线；缺失时返回空基线。"""
     if not BASELINE.exists():
@@ -183,18 +212,14 @@ def write_baseline(baseline: dict) -> None:
     BASELINE.write_bytes(payload.encode("utf-8"))
 
 
-def over_target_items(
+def over_limit_items(
     files: list[FileMetrics], functions: list[FunctionMetrics]
 ) -> tuple[dict[str, int], dict[str, int]]:
-    """汇总当前超目标值的文件与函数，用于首次生成 / 下调基线。
-
-    ratchet 覆盖所有超目标值项，而不只是超硬红线项；否则存量项会在
-    门禁启用当天全部以 reason=target 报红，形同虚设。
-    """
-    file_items = {f.rel: f.code for f in files if f.code > FILE_TARGET}
+    """汇总当前超硬阈值的文件与函数，用于首次生成 / 下调基线。"""
+    file_items = {f.rel: f.code for f in files if f.code > FILE_LIMIT}
     function_items: dict[str, int] = {}
     for fn in functions:
-        if fn.is_test or fn.code <= FUNCTION_TARGET:
+        if fn.code <= FUNCTION_LIMIT:
             continue
         function_items[fn.key] = max(function_items.get(fn.key, 0), fn.code)
     return file_items, function_items
@@ -203,28 +228,14 @@ def over_target_items(
 def update_baseline(
     files: list[FileMetrics], functions: list[FunctionMetrics]
 ) -> int:
-    """只允许把已有基线项下调，绝不自动新增超目标值项。"""
+    """只允许把已有基线项下调；同名函数换路径时继承旧上界。"""
     baseline = load_baseline()
-    current_files, current_functions = over_target_items(files, functions)
-    first_run = not baseline.get("files") and not baseline.get("functions")
-
-    new_files: dict[str, int] = {}
-    for key, allowed in baseline.get("files", {}).items():
-        measured = current_files.get(key)
-        if measured is None:
-            # 该项已降到目标值以下，从基线移除。
-            continue
-        new_files[key] = min(allowed, measured)
-
-    new_functions: dict[str, int] = {}
-    for key, allowed in baseline.get("functions", {}).items():
-        measured = current_functions.get(key)
-        if measured is None:
-            continue
-        new_functions[key] = min(allowed, measured)
+    current_files, current_functions = over_limit_items(files, functions)
+    old_files = baseline.get("files", {})
+    old_functions = baseline.get("functions", {})
+    first_run = not old_files and not old_functions
 
     if first_run:
-        # 首次生成：把当前所有超目标值项按实测值登记为 ratchet 上界。
         write_baseline(
             {
                 "schema": "code-budget-baseline/1",
@@ -238,45 +249,62 @@ def update_baseline(
         )
         return 0
 
-    # 只允许下调：若当前实测反而超过旧上界，显式拒绝，防止洗白新超标。
-    for key, measured in current_files.items():
-        if key in baseline.get("files", {}) and measured > baseline["files"][key]:
+    # 文件：按路径精确匹配，只许下调；新路径文件超阈值且无旧键则拒绝。
+    new_files: dict[str, int] = {}
+    for key, allowed in old_files.items():
+        measured = current_files.get(key)
+        if measured is None:
+            continue
+        if measured > allowed:
             print(
                 f"reason=ratchet_increased kind=file file={key} "
-                f"measured={measured} allowed={baseline['files'][key]}",
+                f"measured={measured} allowed={allowed}",
                 file=sys.stderr,
             )
             return 1
-    for key, measured in current_functions.items():
-        if (
-            key in baseline.get("functions", {})
-            and measured > baseline["functions"][key]
-        ):
+        new_files[key] = min(allowed, measured)
+    for key, measured in current_files.items():
+        if key not in old_files:
             print(
-                f"reason=ratchet_increased kind=function function={key} "
-                f"measured={measured} allowed={baseline['functions'][key]}",
+                f"reason=unregistered_limit kind=file file={key} measured={measured}",
                 file=sys.stderr,
             )
             return 1
 
-    # 首次运行允许创建基线；此后若出现未登记的新超红线项，拒绝自动登记。
-    if baseline.get("files") or baseline.get("functions"):
-        for key in current_files:
-            if key not in baseline.get("files", {}):
-                print(
-                    f"reason=unregistered_red_line kind=file file={key} "
-                    f"measured={current_files[key]}",
-                    file=sys.stderr,
-                )
-                return 1
-        for key in current_functions:
-            if key not in baseline.get("functions", {}):
-                print(
-                    f"reason=unregistered_red_line kind=function function={key} "
-                    f"measured={current_functions[key]}",
-                    file=sys.stderr,
-                )
-                return 1
+    # 函数：拆分 / 外置会换路径，仅当同名旧键已从当前统计中消失才继承。
+    disappeared: dict[str, int] = {}
+    for key, allowed in old_functions.items():
+        if key in current_functions:
+            continue
+        name = key.rsplit("::", 1)[-1]
+        disappeared[name] = min(disappeared.get(name, allowed), allowed)
+
+    new_functions: dict[str, int] = {}
+    for key, allowed in old_functions.items():
+        measured = current_functions.get(key)
+        if measured is None:
+            continue
+        if measured > allowed:
+            print(
+                f"reason=ratchet_increased kind=function function={key} "
+                f"measured={measured} allowed={allowed}",
+                file=sys.stderr,
+            )
+            return 1
+        new_functions[key] = min(allowed, measured)
+    for key, measured in current_functions.items():
+        if key in old_functions:
+            continue
+        name = key.rsplit("::", 1)[-1]
+        if name in disappeared:
+            new_functions[key] = min(disappeared[name], measured)
+        else:
+            print(
+                f"reason=unregistered_limit kind=function function={key} "
+                f"measured={measured}",
+                file=sys.stderr,
+            )
+            return 1
 
     write_baseline(
         {
@@ -292,7 +320,9 @@ def update_baseline(
 
 
 def check(
-    files: list[FileMetrics], functions: list[FunctionMetrics]
+    files: list[FileMetrics],
+    functions: list[FunctionMetrics],
+    excluded: int,
 ) -> tuple[list[str], dict]:
     """执行预算检查，返回英文违规列表与统计摘要。"""
     baseline = load_baseline()
@@ -308,20 +338,13 @@ def check(
                     f"reason=ratchet_increased kind=file file={file.rel} "
                     f"measured={file.code} allowed={allowed}"
                 )
-        elif file.code > FILE_RED_LINE:
+        elif file.code > FILE_LIMIT:
             violations.append(
-                f"reason=red_line kind=file file={file.rel} "
-                f"measured={file.code} limit={FILE_RED_LINE}"
-            )
-        elif file.code > FILE_TARGET:
-            violations.append(
-                f"reason=target kind=file file={file.rel} "
-                f"measured={file.code} limit={FILE_TARGET}"
+                f"reason=limit kind=file file={file.rel} "
+                f"measured={file.code} limit={FILE_LIMIT}"
             )
 
     for fn in functions:
-        if fn.is_test:
-            continue
         if fn.key in baseline_functions:
             allowed = baseline_functions[fn.key]
             if fn.code > allowed:
@@ -329,30 +352,25 @@ def check(
                     f"reason=ratchet_increased kind=function function={fn.key} "
                     f"measured={fn.code} allowed={allowed}"
                 )
-        elif fn.code > FUNCTION_RED_LINE:
+        elif fn.code > FUNCTION_LIMIT:
             violations.append(
-                f"reason=red_line kind=function function={fn.key} "
-                f"measured={fn.code} limit={FUNCTION_RED_LINE}"
-            )
-        elif fn.code > FUNCTION_TARGET:
-            violations.append(
-                f"reason=target kind=function function={fn.key} "
-                f"measured={fn.code} limit={FUNCTION_TARGET}"
+                f"reason=limit kind=function function={fn.key} "
+                f"measured={fn.code} limit={FUNCTION_LIMIT}"
             )
 
-    over_files = sum(1 for f in files if f.code > FILE_RED_LINE)
-    over_functions = sum(
-        1 for fn in functions if not fn.is_test and fn.code > FUNCTION_RED_LINE
-    )
     summary = {
         "platform": PLATFORM,
         "files": len(files),
         "functions": len(functions),
+        "test_functions": sum(1 for fn in functions if fn.is_test),
+        "excluded_generated_files": excluded,
         "module_files": len(files),
         "total_physical_lines": sum(f.physical for f in files),
         "total_code_lines": sum(f.code for f in files),
-        "over_red_line_files": over_files,
-        "over_red_line_functions": over_functions,
+        "over_limit_files": sum(1 for f in files if f.code > FILE_LIMIT),
+        "over_limit_functions": sum(
+            1 for fn in functions if fn.code > FUNCTION_LIMIT
+        ),
         "ratchet_entries": len(baseline_files) + len(baseline_functions),
     }
     return violations, summary
@@ -365,17 +383,11 @@ def main() -> int:
         print("usage: check_code_budget.py [--update-baseline]", file=sys.stderr)
         return 2
 
-    files: list[FileMetrics] = []
-    functions: list[FunctionMetrics] = []
-    for path in rust_files():
-        file_metrics, function_metrics = measure_file(path)
-        files.append(file_metrics)
-        functions.extend(function_metrics)
-
+    files, functions, excluded = collect()
     if update:
         return update_baseline(files, functions)
 
-    violations, summary = check(files, functions)
+    violations, summary = check(files, functions, excluded)
     if violations:
         print("Code budget check FAILED:", file=sys.stderr)
         for violation in violations[:50]:

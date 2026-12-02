@@ -1,0 +1,625 @@
+use super::*;
+
+impl RtsMatch {
+    /// P11 技能系统逐帧结算：按稳定 ID 顺序递减运行态，并从本帧唯一主 LCG
+    /// 后继状态派生随机消费记录。此函数不推进 `self.rng`，不新增独立随机流。
+    pub(super) fn advance_ability_system(&mut self, frame: Frame, rng_before: u64, rng_after: u64) {
+        // `runtime` 借 `gameplay.abilities`、`expired_units` 借 `self.units`
+        // 是不同字段，解构分离借用；`RtsMatch` 仍是唯一权威写入者。
+        let Self {
+            defs,
+            gameplay,
+            units,
+            ..
+        } = self;
+        let constants = defs.ability_system().constants;
+        let runtime = &mut gameplay.abilities;
+
+        let zone_ids: Vec<EntityId> = runtime.zones.keys().copied().collect();
+        for id in zone_ids {
+            let expired = runtime.zones.get_mut(&id).is_some_and(|zone| {
+                zone.remaining = zone.remaining.saturating_sub(1);
+                zone.remaining == 0
+            });
+            if expired {
+                runtime.zones.remove(&id);
+            }
+        }
+
+        // 块二十九 R6：召唤物寿命结束的生命周期闭环。此前 summon 到期仅
+        // 从 `runtime.summons` 移除登记，召唤实体本身仍以 `alive == true`
+        // 留在 `units` / `entities` 里继续移动、被索敌、被计入存活（幽灵
+        // 单位缺陷）。到期时按稳定 `EntityId` 序把该实体标记为不可操作：
+        // 写既有权威字段 `alive = false` 并清订单 / 路径（复用
+        // `Settlement::damage` 致死与 `settle_attack_death` 清理的形状），
+        // `EntityStore` 不删实体、不判负、不触发击杀收益 / 掉落 / 经验 /
+        // 英雄复活 / 野怪死亡通知（自然到期不是被击杀、MUST NOT 走结算
+        // 服务）。`alive` 是既有权威字段（已进状态哈希与快照），本块不
+        // 新增权威字段 / 帧阶段 / proto / 快照形状 / 状态哈希参与字段，
+        // 四处同步无需改动、三版本号仍 13；默认行为即闭环，既有「到期
+        // 仍存活」缺陷被修正，数值 `[待核]` 无关、不入库（ADR 0001 / 0004）。
+        let summon_ids: Vec<EntityId> = runtime.summons.keys().copied().collect();
+        let mut expired_summon_ids: Vec<EntityId> = Vec::new();
+        for id in summon_ids {
+            let expired = runtime.summons.get_mut(&id).is_some_and(|summon| {
+                summon.remaining = summon.remaining.saturating_sub(1);
+                summon.remaining == 0
+            });
+            if expired {
+                runtime.summons.remove(&id);
+                expired_summon_ids.push(id);
+            }
+        }
+        for id in expired_summon_ids {
+            if let Some(unit) = units.get_mut(&id) {
+                if unit.alive {
+                    unit.alive = false;
+                    unit.order = Order::Idle;
+                    unit.pending.clear();
+                    unit.goal = None;
+                    unit.path.clear();
+                    unit.path_index = 0;
+                    unit.blocked_frames = 0;
+                    unit.group = 0;
+                }
+            }
+        }
+
+        let transform_ids: Vec<EntityId> = runtime.transformations.keys().copied().collect();
+        for id in transform_ids {
+            let expired = runtime.transformations.get_mut(&id).is_some_and(|state| {
+                state.remaining = state.remaining.saturating_sub(1);
+                state.remaining == 0
+            });
+            if expired {
+                runtime.transformations.remove(&id);
+            }
+        }
+
+        let chain_ids: Vec<EntityId> = runtime.chains.keys().copied().collect();
+        for id in chain_ids {
+            let expired = runtime.chains.get_mut(&id).is_some_and(|chain| {
+                chain.remaining = chain.remaining.saturating_sub(1);
+                chain.remaining == 0
+            });
+            if expired {
+                runtime.chains.remove(&id);
+            }
+        }
+
+        let proc_keys: Vec<(EntityId, DefId)> = runtime.passive_procs.keys().copied().collect();
+        let mut random_requests = Vec::new();
+        for key in proc_keys {
+            let mut expired = false;
+            let mut random = false;
+            if let Some(state) = runtime.passive_procs.get_mut(&key) {
+                if state.remaining != u32::MAX {
+                    state.remaining = state.remaining.saturating_sub(1);
+                    expired = state.remaining == 0;
+                }
+                random = state.random;
+            }
+            if expired {
+                runtime.passive_procs.remove(&key);
+            } else if random {
+                random_requests.push(key);
+            }
+        }
+
+        for (unit, ability) in random_requests {
+            let has_random = defs.abilities().get(&ability).is_some_and(|def| {
+                def.effects
+                    .iter()
+                    .any(|effect| effect.kind == EffectKind::RandomDraw)
+            });
+            if !has_random {
+                continue;
+            }
+            let seq = runtime.next_rng_seq;
+            let mixed = mix_ability_rng(rng_after, constants.rng_mix_salt, seq, ability);
+            let roll = mixed % constants.proc_modulus.max(1);
+            runtime.rng_draws.insert(
+                seq,
+                AbilityRngDraw {
+                    seq,
+                    frame: frame.value(),
+                    unit,
+                    ability,
+                    rng_before,
+                    rng_after,
+                    roll,
+                    behavior: BehaviorKind::RandomDraw,
+                },
+            );
+            runtime.next_rng_seq = seq.saturating_add(1);
+        }
+    }
+
+    pub fn read_view(&self) -> WorldView {
+        let units = &self.units;
+        WorldView {
+            tick: self.clock.current().value(),
+            rng: self.rng,
+            entities: self
+                .entities
+                .iter()
+                .map(|id| {
+                    let unit = units.get(&id).expect("every live entity has state");
+                    EntityView {
+                        id: id.value(),
+                        x: unit.x.raw(),
+                        y: unit.y.raw(),
+                        facing: unit.facing.raw(),
+                        speed: unit.speed.raw(),
+                        hp: unit.hp,
+                        owner: unit.owner,
+                        alive: unit.alive,
+                        has_target: unit.goal.is_some(),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    pub fn drain_events(&mut self) -> Vec<Event> {
+        // 事件序号在取出后刻意不重置。
+        std::mem::take(&mut self.events)
+    }
+
+    pub fn compute_state_hash(&self) -> u64 {
+        let mut hasher = StateHasher::new();
+        hasher.write_u64(self.clock.current().value());
+        hasher.write_u64(self.rng);
+        hasher.write_u64(self.entities.next_id());
+        hasher.write_u64(self.commands.next_arrival());
+        hasher.write_u64(self.next_event_seq);
+        hasher.write_u64(self.config.seed);
+        hasher.write_u64(self.config.content_hash);
+        hasher.write_u32(self.config.logic_fps);
+        hasher.write_u64(self.world.identity());
+
+        let units = &self.units;
+        hasher.write_u64(self.entities.len() as u64);
+        for id in self.entities.iter() {
+            hasher.write_u64(id.value());
+            hash_unit(
+                &mut hasher,
+                units.get(&id).expect("every live entity has state"),
+            );
+        }
+
+        hasher.write_u64(self.obstacles.len() as u64);
+        for (&id, area) in &self.obstacles {
+            hasher.write_u64(id);
+            hasher.write_i64(area.x as i64);
+            hasher.write_i64(area.y as i64);
+            hasher.write_i64(area.w as i64);
+            hasher.write_i64(area.h as i64);
+        }
+
+        hasher.write_u64(self.group_plans.len() as u64);
+        for (&group, plan) in &self.group_plans {
+            hasher.write_u32(group);
+            hasher.write_i64(plan.goal.0.raw());
+            hasher.write_i64(plan.goal.1.raw());
+            hasher.write_u64(plan.members.len() as u64);
+            for id in &plan.members {
+                hasher.write_u64(id.value());
+            }
+            hasher.write_u64(plan.slots.len() as u64);
+            for &(x, y) in &plan.slots {
+                hasher.write_i64(x.raw());
+                hasher.write_i64(y.raw());
+            }
+            hasher.write_u64(plan.progress as u64);
+        }
+
+        hasher.write_u64(self.commands.pending().len() as u64);
+        for command in self.commands.pending() {
+            hash_command(&mut hasher, command);
+        }
+        // P5：冻结定义的内容哈希与全部玩法运行态进入权威状态哈希。
+        // P11：技能系统全部权威运行态经 WorldGameplayState::hash 进入；
+        // P13：顺延项全量技能系统七字段也由 WorldGameplayState::hash
+        // 接入同一条 FNV-1a 链，定义层技能常量仍只以内容哈希身份出现。
+        hasher.write_u64(self.defs.content_hash());
+        self.gameplay.hash(&mut hasher);
+        // P8.5a：英雄复活三组权威状态（死亡登记 / 队列 / 费用）必须进入哈希。
+        self.revive.hash(&mut hasher);
+        // P8.5b：主城升级三组权威状态（等级 / 升级队列 / 费用登记）必须进入哈希。
+        self.town_hall.hash(&mut hasher);
+        // P8.5c：野怪 / 营地 / 中立归属 / 地面物品 / 实例 / 收益 /
+        // 确定性随机码消费序列全部权威状态必须进入哈希（Q1 / D5）。
+        self.creep_camps.hash(&mut hasher);
+        // P8.5d：六格定长实例背包 / 复活死亡背包 / 事实 / 库存 / 刷新 /
+        // 回城传送 / 消费序列 / 购买扣费登记全部权威状态必须进入哈希
+        // （Q4 / Q7 / D1 / D5 / ADR 0002 §6）。
+        self.item_shop.hash(&mut hasher);
+        // P9 / Q2 / Q4：族特色机制顶层权威状态（腐地 / 尸体 / 金矿 /
+        // 古树 / 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身
+        // + Q4 全量结算态）必须进入哈希；全落 BTreeMap / BTreeSet、
+        // 按稳定 EntityId 顺序遍历（ADR 0002 §6 / CODEBUDDY.md §5）。
+        // fog 可见性 MUST NOT 进入哈希（R10.5 / §0.3 T3）。
+        self.faction_mechanics.hash(&mut hasher);
+        // P18：全量 Melee 机制顶层权威运行态（三类经验机制结算 / 阈值分档 /
+        // 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）必须进入哈希；
+        // 六字段经 `MeleeMechanismsState::hash` 按稳定 EntityId 顺序编码，
+        // 漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6 / D1 / D5）。
+        self.melee_mechanisms.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// 返回首个出现差异的字段名，用于 desync 诊断。
+    /// 比较顺序稳定，因此报告结果可复现。
+    pub fn first_difference(&self, other: &Self) -> Option<&'static str> {
+        if self.clock.current() != other.clock.current() {
+            return Some("tick");
+        }
+        if self.rng != other.rng {
+            return Some("rng");
+        }
+        if self.entities.next_id() != other.entities.next_id() {
+            return Some("next_entity_id");
+        }
+        if self.commands.next_arrival() != other.commands.next_arrival() {
+            return Some("next_arrival");
+        }
+        if self.next_event_seq != other.next_event_seq {
+            return Some("next_event_seq");
+        }
+        if self.config.seed != other.config.seed {
+            return Some("seed");
+        }
+        if self.config.content_hash != other.config.content_hash {
+            return Some("content_hash");
+        }
+        if self.config.logic_fps != other.config.logic_fps {
+            return Some("logic_fps");
+        }
+        if self.world.identity() != other.world.identity() {
+            return Some("world_identity");
+        }
+        if self.entities.iter().collect::<Vec<_>>() != other.entities.iter().collect::<Vec<_>>() {
+            return Some("entities");
+        }
+        for id in self.entities.iter() {
+            if self.units.get(&id) != other.units.get(&id) {
+                return Some("units");
+            }
+        }
+        if self.obstacles != other.obstacles {
+            return Some("obstacles");
+        }
+        if self.group_plans != other.group_plans {
+            return Some("group_plans");
+        }
+        if self.commands.pending() != other.commands.pending() {
+            return Some("pending_commands");
+        }
+        if self.defs != other.defs {
+            return Some("frozen_definitions");
+        }
+        // P11：技能系统字段由 WorldGameplayState::first_difference 按同一
+        // 稳定顺序返回，漏接任一新权威字段 MUST 在反向验证中验红。
+        // P13：顺延项全量技能系统七字段也经同一稳定顺序返回首个差异字段。
+        if let Some(field) = self.gameplay.first_difference(&other.gameplay) {
+            return Some(field);
+        }
+        // P8.5a：三组复活权威状态按同一稳定顺序定位首个差异字段。
+        if let Some(field) = self.revive.first_difference(&other.revive) {
+            return Some(field);
+        }
+        // P8.5b：三组主城升级权威状态按同一稳定顺序定位首个差异字段。
+        if let Some(field) = self.town_hall.first_difference(&other.town_hall) {
+            return Some(field);
+        }
+        // P8.5c：野怪营地与掉落全部权威状态按同一稳定顺序定位首个差异字段。
+        if let Some(field) = self.creep_camps.first_difference(&other.creep_camps) {
+            return Some(field);
+        }
+        // P8.5d：物品 / 商店 / 回城全部权威状态按同一稳定顺序定位首个差异字段。
+        if let Some(field) = self.item_shop.first_difference(&other.item_shop) {
+            return Some(field);
+        }
+        // P9 / Q2 / Q4：族特色机制顶层权威状态按同一稳定顺序定位首个差异
+        // 字段（ADR 0002 §6）。新增字段 MUST 同步接入本处 / 哈希 / 快照 /
+        // 恢复（CODEBUDDY.md §5 硬门禁）。fog 可见性 MUST NOT 进入
+        // first_difference()（R10.5 / §0.3 T3）。
+        if let Some(field) = self
+            .faction_mechanics
+            .first_difference(&other.faction_mechanics)
+        {
+            return Some(field);
+        }
+        // P18：全量 Melee 机制顶层权威运行态按同一稳定顺序定位首个差异
+        // 字段（六字段独立诊断名），漏接任一字段 MUST 在反向验证中验红
+        // （ADR 0002 §6 / CODEBUDDY.md §5 / D1 / D5）。
+        if let Some(field) = self
+            .melee_mechanisms
+            .first_difference(&other.melee_mechanisms)
+        {
+            return Some(field);
+        }
+        None
+    }
+
+    pub fn capture_snapshot(&self) -> Snapshot {
+        let units = &self.units;
+        Snapshot {
+            version: SNAPSHOT_VERSION,
+            sim_version: SIM_VERSION,
+            seed: self.config.seed,
+            content_hash: self.config.content_hash,
+            defs_hash: self.defs.content_hash(),
+            logic_fps: self.config.logic_fps,
+            tick: self.clock.current().value(),
+            rng: self.rng,
+            next_entity_id: self.entities.next_id(),
+            alive_entities: self.entities.iter().map(|id| id.value()).collect(),
+            positions: self
+                .entities
+                .iter()
+                .map(|id| {
+                    let unit = units.get(&id).expect("every live entity has state");
+                    PositionRecord {
+                        entity: id.value(),
+                        // 块三十：def_id 是权威运行态，进快照（ADR 0002 §6）。
+                        def_id: unit.def_id,
+                        x: unit.x.raw(),
+                        y: unit.y.raw(),
+                        facing: unit.facing.raw(),
+                        speed: unit.speed.raw(),
+                        hp: unit.hp,
+                        max_hp: unit.max_hp,
+                        owner: unit.owner,
+                        attack_damage: unit.attack_damage,
+                        attack_range: unit.attack_range.raw(),
+                        turn_rate: unit.turn_rate,
+                        alive: unit.alive,
+                        order: order_record(unit.order),
+                        pending: unit
+                            .pending
+                            .iter()
+                            .map(|order| order_record(*order))
+                            .collect(),
+                        goal: unit.goal.map(|(x, y)| (x.raw(), y.raw())),
+                        path: unit.path.iter().map(|&(x, y)| (x.raw(), y.raw())).collect(),
+                        path_index: unit.path_index as u32,
+                        blocked_frames: unit.blocked_frames,
+                        group: unit.group,
+                        gameplay: unit.gameplay.clone(),
+                    }
+                })
+                .collect(),
+            pending_commands: self.commands.pending().to_vec(),
+            next_arrival: self.commands.next_arrival(),
+            next_event_seq: self.next_event_seq,
+            world_identity: self.world.identity(),
+            obstacles: self
+                .obstacles
+                .iter()
+                .map(|(&id, area)| ObstacleRecord {
+                    id,
+                    x: area.x,
+                    y: area.y,
+                    w: area.w,
+                    h: area.h,
+                })
+                .collect(),
+            group_plans: self
+                .group_plans
+                .iter()
+                .map(|(&group, plan)| GroupPlanRecord {
+                    group,
+                    goal: (plan.goal.0.raw(), plan.goal.1.raw()),
+                    members: plan.members.iter().map(|id| id.value()).collect(),
+                    slots: plan
+                        .slots
+                        .iter()
+                        .map(|&(x, y)| (x.raw(), y.raw()))
+                        .collect(),
+                    progress: plan.progress as u32,
+                })
+                .collect(),
+            defs: self.defs.clone(),
+            // P11：帧 N 提交后的 Snapshot.gameplay 必须含技能权威运行态
+            // （zone / 召唤 / 光环受益集 / 被动 proc / 变身 / buff 分类 /
+            // 链接 / `rng_draws` / 进行中施法），恢复后从 N+1 继续。
+            gameplay: self.gameplay.clone(),
+            revive: self.revive.clone(),
+            town_hall: self.town_hall.clone(),
+            // P8.5c：帧 N 提交后的完整状态必须含野怪营地与掉落权威状态
+            // （含事件驱动随机流状态与消费序列，ADR 0002 §6-8 / Q6）。
+            creep_camps: self.creep_camps.clone(),
+            // P8.5d：帧 N 提交后的完整状态必须含六格实例背包 / 复活死亡背包 /
+            // 事实 / 库存 / 刷新 / 回城传送 / 消费序列 / 购买扣费登记，
+            // 恢复后从 N+1 继续不残留、不重复购买或刷新（ADR 0002 §6-8 / R11.5）。
+            item_shop: self.item_shop.clone(),
+            // P9 / Q2 / Q4：帧 N 提交后的完整状态 MUST 含族特色机制顶层
+            // 权威状态（由 SNAPSHOT_VERSION = 11 定义的 Snapshot 顶层字段），
+            // 恢复后从 N+1 继续不残留、不重复结算（ADR 0002 §6-8）。
+            // fog 可见性 MUST NOT 进入快照（R10.5 / §0.3 T3）。
+            faction_mechanics: self.faction_mechanics.clone(),
+            // P18：帧 N 提交后的完整状态 MUST 含全量 Melee 机制顶层权威
+            // 运行态（六字段全落 BTreeMap 稳定序），恢复后从 N+1 继续
+            // 不残留、不重复结算（ADR 0002 §6-8 / D1 / D5 / R12.4）。
+            melee_mechanisms: self.melee_mechanisms.clone(),
+            // P13：顶层字段与 Snapshot.gameplay.ability_roster 镜像一致，
+            // 恢复时两处不一致 MUST 明确拒绝，避免半初始化权威状态。
+            ability_roster: self.gameplay.ability_roster.clone(),
+        }
+    }
+
+    /// 从帧边界快照重建对局。历史事件不会被重放，只恢复事件序号计数器。
+    /// 调用方须提供与快照身份一致的冻结世界。
+    pub fn restore_snapshot(
+        snapshot: Snapshot,
+        world: StaticWorld,
+        expected_content_hash: u64,
+    ) -> Result<Self, SnapshotError> {
+        if snapshot.version != SNAPSHOT_VERSION {
+            return Err(SnapshotError::UnsupportedVersion {
+                found: snapshot.version,
+            });
+        }
+        if snapshot.sim_version != SIM_VERSION {
+            return Err(SnapshotError::SimVersionMismatch {
+                found: snapshot.sim_version,
+                expected: SIM_VERSION,
+            });
+        }
+        if snapshot.content_hash != expected_content_hash {
+            return Err(SnapshotError::ContentMismatch);
+        }
+        // 冻结定义的内容哈希进快照头；定义被替换或篡改时明确拒绝，
+        // 不产生「哈希相同而定义不同」的半初始化对局。
+        if snapshot.defs_hash != snapshot.defs.content_hash() {
+            return Err(SnapshotError::DefsMismatch);
+        }
+        if snapshot.world_identity != world.identity() {
+            return Err(SnapshotError::WorldMismatch);
+        }
+        // P13：顶层字段与 Snapshot.gameplay 镜像 MUST 一致；任一侧漏写或
+        // 被抹去都按明确错误拒绝，不静默恢复半初始化技能权威运行态。
+        if snapshot.ability_roster != snapshot.gameplay.ability_roster {
+            return Err(SnapshotError::AbilityRosterMismatch);
+        }
+
+        let config = MatchConfig {
+            seed: snapshot.seed,
+            logic_fps: snapshot.logic_fps,
+            content_hash: snapshot.content_hash,
+        };
+        let entities = EntityStore::restore(snapshot.next_entity_id, &snapshot.alive_entities);
+
+        let mut units = BTreeMap::new();
+        for record in snapshot.positions {
+            let id =
+                EntityId::new(record.entity).ok_or(SnapshotError::UnknownEntity(record.entity))?;
+            if !entities.contains(id) {
+                return Err(SnapshotError::UnknownEntity(record.entity));
+            }
+            units.insert(
+                id,
+                UnitState {
+                    // 块三十：def_id 从快照恢复，与 capture_snapshot 对称（ADR 0002 §6）。
+                    def_id: record.def_id,
+                    x: SimFixed::from_raw(record.x),
+                    y: SimFixed::from_raw(record.y),
+                    facing: Angle::from_raw(record.facing),
+                    speed: SimFixed::from_raw(record.speed),
+                    hp: record.hp,
+                    max_hp: record.max_hp,
+                    owner: record.owner,
+                    attack_damage: record.attack_damage,
+                    attack_range: SimFixed::from_raw(record.attack_range),
+                    turn_rate: record.turn_rate,
+                    alive: record.alive,
+                    order: order_from_record(record.order),
+                    pending: record
+                        .pending
+                        .iter()
+                        .map(|order| order_from_record(*order))
+                        .collect(),
+                    goal: record
+                        .goal
+                        .map(|(x, y)| (SimFixed::from_raw(x), SimFixed::from_raw(y))),
+                    path: record
+                        .path
+                        .iter()
+                        .map(|&(x, y)| (SimFixed::from_raw(x), SimFixed::from_raw(y)))
+                        .collect(),
+                    path_index: record.path_index as usize,
+                    blocked_frames: record.blocked_frames,
+                    group: record.group,
+                    gameplay: record.gameplay.clone(),
+                },
+            );
+        }
+        if units.len() != entities.len() {
+            return Err(SnapshotError::MissingMotion);
+        }
+
+        let obstacles: DynamicObstacles = snapshot
+            .obstacles
+            .iter()
+            .map(|record| {
+                (
+                    record.id,
+                    GridArea {
+                        x: record.x,
+                        y: record.y,
+                        w: record.w,
+                        h: record.h,
+                    },
+                )
+            })
+            .collect();
+        let mut group_plans = BTreeMap::new();
+        for record in &snapshot.group_plans {
+            // 槽位与成员必须一一对应，进度不得越界，否则后续规划会越界访问。
+            if record.slots.len() != record.members.len()
+                || record.progress as usize > record.members.len()
+            {
+                return Err(SnapshotError::MalformedGroupPlan);
+            }
+            let mut members = Vec::with_capacity(record.members.len());
+            for &value in &record.members {
+                let id = EntityId::new(value).ok_or(SnapshotError::UnknownEntity(value))?;
+                if !entities.contains(id) {
+                    return Err(SnapshotError::UnknownEntity(value));
+                }
+                members.push(id);
+            }
+            group_plans.insert(
+                record.group,
+                GroupPlan {
+                    goal: (
+                        SimFixed::from_raw(record.goal.0),
+                        SimFixed::from_raw(record.goal.1),
+                    ),
+                    members,
+                    slots: record
+                        .slots
+                        .iter()
+                        .map(|&(x, y)| (SimFixed::from_raw(x), SimFixed::from_raw(y)))
+                        .collect(),
+                    progress: record.progress as usize,
+                },
+            );
+        }
+
+        // P13：以 Snapshot 顶层字段为权威副本回填 WorldGameplayState 镜像，
+        // 恢复后 compute_state_hash / first_difference / 后续逐帧推进一致。
+        let mut gameplay = snapshot.gameplay.clone();
+        gameplay.ability_roster = snapshot.ability_roster.clone();
+
+        Ok(Self {
+            config,
+            clock: FrameClock::at(Frame::new(snapshot.tick), snapshot.logic_fps),
+            entities,
+            units,
+            commands: CommandQueue::restore(snapshot.next_arrival, snapshot.pending_commands),
+            world,
+            obstacles,
+            group_plans,
+            rng: snapshot.rng,
+            events: Vec::new(),
+            next_event_seq: snapshot.next_event_seq,
+            defs: snapshot.defs.clone(),
+            // P11 / P13：头部校验通过后恢复完整 `WorldGameplayState`，
+            // 技能权威运行态与新增七字段逐帧哈希与销毁前一致。
+            gameplay,
+            revive: snapshot.revive.clone(),
+            town_hall: snapshot.town_hall.clone(),
+            creep_camps: snapshot.creep_camps.clone(),
+            item_shop: snapshot.item_shop.clone(),
+            // P9 / Q2 / Q4：从 v11 快照恢复族特色机制顶层权威状态，
+            // 逐帧哈希与销毁前一致（ADR 0002 §6-8 / Q3）。
+            faction_mechanics: snapshot.faction_mechanics.clone(),
+            // P18：从快照恢复全量 Melee 机制顶层权威运行态，四处同步，
+            // 逐帧哈希与销毁前一致（ADR 0002 §6-8 / D1 / D3）。
+            melee_mechanisms: snapshot.melee_mechanisms.clone(),
+        })
+    }
+}

@@ -1,0 +1,1024 @@
+use super::*;
+
+impl RtsMatch {
+    /// R5.3 完整按 DefId：查单位权威运行态 `UnitState.def_id` → 定义层
+    /// `unit_type_codes` 表命中返回真值 `(攻击类型码, 护甲类型码)`；未命中
+    /// （含 `def_id == 0` / 空表）回落 `EntityId % LEGACY_TYPE_DERIVE_BASE`
+    /// 稳定派生（码 0..3，命中 7×8 矩阵前 4×4 原值），保证无本机导出表时
+    /// 既有寻路 / 移动 / 攻击 / 战斗效果四处结算逐字节不变（ADR 0002 / R5.3）。
+    /// 真值码返回后由 `damage_ratio` / `is_flying` / `attack_mode` 各自钳到
+    /// 维度内，纯整数、零文件 IO、干净环境可构造、不引入浮点。
+    pub(super) fn unit_combat_codes(&self, entity: EntityId) -> (usize, usize) {
+        let def_id = self.units.get(&entity).map(|unit| unit.def_id).unwrap_or(0);
+        if let Some((attack, armor)) = self.defs.combat_type_codes(def_id) {
+            return (attack as usize, armor as usize);
+        }
+        let legacy = (entity.value() % LEGACY_TYPE_DERIVE_BASE as u64) as usize;
+        (legacy, legacy)
+    }
+
+    /// 用默认开放世界创建对局（无导航地图的轻量入口）。
+    pub fn create(config: MatchConfig) -> Self {
+        Self::create_with_world(config, StaticWorld::default())
+    }
+
+    /// 由 app 层注入冻结地图数据；`w3-core` 不读取文件、不依赖内容层。
+    pub fn create_with_world(config: MatchConfig, world: StaticWorld) -> Self {
+        // P8.5c：事件驱动掉落流由 `seed` 经同一整数 LCG 域分隔派生（Q6）。
+        // 主流 `rng` 仍每帧恰好消耗一次（ADR 0002 §4），掉落流只在死亡
+        // 事件按稳定 `EntityId` 顺序消费，流状态随快照恢复。
+        let mut creep_camps = CreepCampState::default();
+        creep_camps.rng_state = next_rng(config.seed ^ CREEP_RNG_SALT);
+        creep_camps.next_ground_item_id = GROUND_ITEM_ID_BASE;
+        Self {
+            config,
+            clock: FrameClock::new(config.logic_fps),
+            entities: EntityStore::new(),
+            units: BTreeMap::new(),
+            commands: CommandQueue::new(),
+            world,
+            obstacles: BTreeMap::new(),
+            group_plans: BTreeMap::new(),
+            rng: config.seed,
+            events: Vec::new(),
+            next_event_seq: 0,
+            defs: FrozenDefinitions::empty(),
+            gameplay: WorldGameplayState::default(),
+            revive: HeroReviveState::default(),
+            town_hall: TownHallUpgradeState::default(),
+            creep_camps,
+            item_shop: ItemShopState::default(),
+            faction_mechanics: FactionMechanicsState::default(),
+            // P18：机制全量顶层权威运行态以空容器初始化，重开无残留
+            // （R11.5 / R12.4 / ADR 0002 §6-8）。
+            melee_mechanisms: MeleeMechanismsState::default(),
+        }
+    }
+
+    /// 注入冻结内容定义；创建后不提供任何运行期热更新入口。
+    pub fn create_with_definitions(
+        config: MatchConfig,
+        world: StaticWorld,
+        defs: FrozenDefinitions,
+    ) -> Self {
+        let mut sim = Self::create_with_world(config, world);
+        // P8.5d：商店库存初值来自冻结货架清单（权威状态初值，非定义层本身）。
+        let item_shop_defs = defs.item_shop().clone();
+        sim.item_shop.initialize_stock(&item_shop_defs);
+        // 四族角色 / 8 类中立建筑：定义层实例段投影成权威运行态初值
+        // （无主、不可移动，联机两端一致、进 defs_hash，R9.1 / R1.4 /
+        // ADR 0004）。与 item_shop 初值同精神：定义层内容 → 权威运行态。
+        sim.gameplay.neutral_buildings.initialize_from_definitions(
+            defs.neutral_building_instances(),
+            defs.neutral_building_categories(),
+        );
+        sim.defs = defs;
+        // R10.2 开局相位：定义层冻结常量投影成昼夜时钟权威运行态初值
+        // （与 `initialize_stock` / `initialize_from_definitions` 同精神，
+        // 定义层内容 → 权威运行态初值）。默认偏移 0 派生白昼起点
+        // `Day / 0 / 0`、既有行为逐字节不变；注入真值后由既有 `settle()`
+        // 逐帧增量逻辑推进，首次入夜 / 夜间隐身 / 野怪睡眠 / 回血条件
+        // 真正按开局相位发生。数值 `[待核]`、运行时读本机合法导出数据、
+        // 不入库（ADR 0001 / 0004）。
+        sim.faction_mechanics.day_night = sim.defs.faction_mechanics().opening_day_night();
+        sim
+    }
+
+    /// 冻结定义的只读视图。
+    pub fn definitions(&self) -> &FrozenDefinitions {
+        &self.defs
+    }
+
+    /// P8.5d 物品 / 商店 / 回城权威状态的只读 owned 拷贝（只读投影）。
+    pub fn item_shop_state(&self) -> ItemShopState {
+        self.item_shop.clone()
+    }
+
+    /// P9 / Q2 / Q4 族特色机制权威状态的只读 owned 拷贝（只读投影）。
+    /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）；
+    /// fog 可见性 MUST 由表现层只读派生，MUST NOT 进本投影
+    /// （R10.5 / §0.3 T3）。
+    pub fn faction_mechanics_state(&self) -> FactionMechanicsState {
+        self.faction_mechanics.clone()
+    }
+
+    /// P11 技能系统权威运行态的只读 owned 拷贝（只读投影）。
+    /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）。
+    pub fn ability_system_state(&self) -> AbilitySystemState {
+        self.gameplay.abilities.clone()
+    }
+
+    /// P13 顺延项全量技能系统权威运行态的只读 owned 拷贝（只读投影）。
+    /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）；
+    /// 七字段与 `compute_state_hash` / `Snapshot.ability_roster` /
+    /// `first_difference()` / `restore_snapshot` 四处同步一致。
+    pub fn ability_roster_state(&self) -> AbilityRosterRuntimeState {
+        self.gameplay.ability_roster.clone()
+    }
+
+    /// 四族建造约束 + 8 类中立建筑权威运行态的只读 owned 拷贝。
+    ///
+    /// 只读投影，供表现层只读派生（R10.5），MUST NOT 反写权威状态；
+    /// 与 `compute_state_hash` / `first_difference` / `Snapshot.gameplay`
+    /// 四处同步（ADR 0002 §6-8 / CODEBUDDY.md §5）。
+    pub fn neutral_building_state(&self) -> NeutralBuildingState {
+        self.gameplay.neutral_buildings.clone()
+    }
+
+    /// P18 全量 Melee 机制顶层权威运行态的只读 owned 拷贝（只读投影）。
+    /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）；
+    /// 六字段与 `compute_state_hash` / `Snapshot.melee_mechanisms` /
+    /// `first_difference()` 四处同步一致（D1 / D5）。
+    pub fn melee_mechanisms_state(&self) -> MeleeMechanismsState {
+        self.melee_mechanisms.clone()
+    }
+
+    pub fn config(&self) -> MatchConfig {
+        self.config
+    }
+
+    /// 只读派生：返回指定玩家的权威资源快照 `(gold, supply_used)`，供
+    /// 表现层 HUD 显示与 R3.2 维护费回归观测。返回值是整数拷贝、修改它
+    /// 不影响模拟；不新增权威状态字段、不进状态哈希（ADR 0002）。
+    pub fn player_resources(&self, player: u8) -> Option<(i64, i64)> {
+        self.gameplay
+            .players
+            .get(&player)
+            .map(|economy| (economy.gold, economy.supply_used))
+    }
+
+    pub fn submit_command(&mut self, command: Command) -> Result<u64, CommandError> {
+        if command.execute_frame.value() < self.clock.current().value() {
+            return Err(CommandError::FrameInPast);
+        }
+        self.commands.submit(command)
+    }
+
+    /// 玩家与 AI 命令共用的校验入口（帧窗口 + 实体合法性）。
+    pub(super) fn validate_gameplay_command(
+        &self,
+        command: &GameplayCommand,
+    ) -> Result<(), GameplayCommandError> {
+        if command.execute_frame.value() < self.clock.current().value() {
+            return Err(GameplayCommandError::FrameInPast);
+        }
+        validate_gameplay_entities(&command.kind)
+    }
+
+    /// 玩家与 AI 共用的玩法命令提交入口（与 `submit_command` 同源校验）。
+    pub fn submit_gameplay_command(
+        &mut self,
+        command: GameplayCommand,
+    ) -> Result<u64, GameplayCommandError> {
+        self.validate_gameplay_command(&command)?;
+        self.gameplay.commands.submit(command)
+    }
+
+    /// 完整推进一个逻辑帧；不接受调用方传入的 delta，也不读取墙钟。
+    pub fn step(&mut self) {
+        let frame = self.clock.current();
+
+        // 1. 冻结本帧命令，按稳定顺序执行。
+        let due = self.commands.freeze_frame(frame);
+        let mut attacks = Vec::new();
+        let mut group_requests: BTreeMap<u32, Vec<(EntityId, SimFixed, SimFixed)>> =
+            BTreeMap::new();
+        let mut obstacles_changed = false;
+        for command in due {
+            self.apply(
+                command,
+                frame,
+                &mut attacks,
+                &mut group_requests,
+                &mut obstacles_changed,
+            );
+        }
+
+        // 2. 同帧群体移动聚类，按稳定 ID 排序后进入规划队列。
+        for (group, mut members) in group_requests {
+            members.sort_by_key(|(id, _, _)| *id);
+            self.enqueue_group(group, members);
+        }
+
+        // 3. 动态占地变化 → 在途单位确定性重规划。
+        if obstacles_changed {
+            self.replan_all();
+        }
+
+        // 4. 群体规划按固定工作量推进，每帧最多提交一个作业。
+        self.advance_group_plans();
+
+        // 5. 移动积分（转向 / 坡度 / 到达 / 拥堵）。
+        self.advance_motions(frame);
+
+        // 5a. P19 三命令确定性自动索敌 / 交战（R13.2 / ADR 0002 §2-3）：
+        //     `HoldPosition` 原地反击、`AttackMove` 遇敌停下交战 / 目标消失
+        //     恢复行军、`Patrol` 往返途中反击。稳定 EntityId 顺序、纯整数
+        //     平方距离、无墙钟 / 无 f64 / 无独立随机源，产出的攻击对汇入
+        //     阶段 6 的同一结算序列（不写回命令队列、不注入重放）。
+        self.resolve_command_engagements(&mut attacks);
+
+        // 5b. P8.5c 野怪 leash / 归巢 AI：复用既有 `Attack` / `Move` 命令面与
+        //     `run_ai` 确定性重算框架，内部命令不写回队列、不注入重放，
+        //     产出的攻击对汇入本帧同一结算序列（R8.5 / D3）。
+        self.run_creep_ai(frame, &mut attacks);
+
+        // 5c. R4.5 防御建筑自动索敌（注入开启、默认中性关闭）：`speed == 0`
+        //     且有攻击力的建筑按稳定 EntityId 顺序在索敌半径内查最近敌人，
+        //     产出的攻击对汇入本帧同一结算序列，复用 `resolve_attacks`
+        //     统一结算射程 / 伤害 / 死亡（不新增权威字段，ADR 0002）。
+        self.run_defense_ai(&mut attacks);
+
+        // 6. 同帧攻击结算，按稳定顺序、带存活复核。
+        self.resolve_attacks(frame, &attacks);
+
+        // 6b. P8.5c 共享结算服务：按稳定 `EntityId` 顺序只结算一次击杀收益
+        //     与掉落（R6.1 / R6.5 / R8.3 / R7.2 / R8.6）。
+        self.settle_creep_deaths(frame);
+
+        // 7. 冻结本帧玩法命令并执行（费用事务提交 + 效果链，统一结算）。
+        let due_gameplay = self.gameplay.commands.freeze_frame(frame);
+        for command in due_gameplay {
+            self.apply_gameplay(command, frame);
+        }
+
+        // 8. 推进玩法运行态（施法 / 引导、冷却、Buff 到期、光环 / 波次、生产 / 研究）。
+        self.advance_gameplay_timers(frame);
+
+        // 8b. 推进祭坛复活队列效果链（费用提交事务在阶段 7 已完成，此处仅执行
+        //     剩余帧递减 / 事务性退款 / 恢复本体，两者分离见主 gameplay-systems/spec.md:19）。
+        self.advance_revive_queue(frame);
+
+        // 8c. 推进主城升级队列效果链（费用提交事务同样在阶段 7 完成，此处仅执行
+        //     剩余帧递减 / 事务性退款 / tier 递进，两者分离见主 gameplay-systems/spec.md:19）。
+        self.advance_town_hall_queue(frame);
+
+        // 8d. P8.5c 地面物品实例冷却逐帧推进（R7.5 独立状态，位置不变）。
+        //     P8.5d 起持有实例的共享冷却按同一整数帧推进（R7.5）。
+        self.advance_ground_items();
+
+        // 8e. P8.5d 物品 / 商店 / 回城卷轴帧阶段：购买事务提交 / 回城施法 /
+        //     市场刷新，按稳定顺序执行；费用提交事务在阶段 7 已完成（D2 / D4）。
+        self.advance_item_shop(frame);
+
+        // 8f. P9 / Q4 族特色机制帧阶段：按 30 Hz 整数帧逐 tick 查表结算
+        //     昼夜循环全量 / 腐地扩张 / 尸体衰减 / 金矿采集 / R10.3 回血 /
+        //     隐身反隐 / 夜间隐身 / 野怪睡眠（Q2 / Q4 / ADR 0002 §2-3）。
+        //     结算由冻结常量 + 整数帧 + 稳定 EntityId 顺序确定性派生，
+        //     无墙钟 / 无 f64 / 无 HashMap 迭代顺序 / 无表现层独立随机源。
+        //     fog 可见性 MUST 表现层只读派生（R10.5 / §0.3 T3），本阶段
+        //     MUST NOT 把 fog 可见性反写权威状态。
+        self.advance_faction_mechanics(frame);
+
+        // 8g. P11 技能系统帧阶段：先取本帧唯一主 LCG 后继状态，供 zone /
+        //     召唤 / 光环 / proc / 变身 / 链接 / `rng_draws` 按冻结常量
+        //     与稳定 EntityId 顺序结算。此处不推进 `self.rng`，阶段 11
+        //     才提交唯一一次主 LCG 消费；技能随机只从该后继状态派生，
+        //     MUST NOT 新增 per-skill 独立流（ADR 0002 §4）。
+        let rng_before = self.rng;
+        let rng_after = next_rng(rng_before);
+        self.advance_ability_system(frame, rng_before, rng_after);
+
+        // 9. 胜负判定：既定帧阶段、稳定顺序、只结算一次。
+        self.resolve_victory(frame);
+
+        // 10. 确定性 AI：每帧重算，内部命令不写回命令队列、不注入重放。
+        self.run_ai(frame);
+
+        // 11. 每帧恰好消费一次随机流；该流属于权威状态（主 LCG 主流，
+        //     与事件驱动掉落流 `creep_camps.rng_state` 分离，ADR 0002 §4）。
+        self.rng = rng_after;
+
+        // 12. 提交本帧。
+        self.clock.advance();
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        command: Command,
+        frame: Frame,
+        attacks: &mut Vec<(EntityId, EntityId)>,
+        group_requests: &mut BTreeMap<u32, Vec<(EntityId, SimFixed, SimFixed)>>,
+        obstacles_changed: &mut bool,
+    ) {
+        match command.kind {
+            CommandKind::Noop => {}
+            CommandKind::Spawn {
+                x,
+                y,
+                hp,
+                speed,
+                attack_damage,
+                attack_range,
+                unit_def,
+            } => {
+                let id = self.entities.spawn();
+                let mut unit = UnitState::new(
+                    unit_def,
+                    x,
+                    y,
+                    command.player_id,
+                    hp,
+                    speed,
+                    attack_damage,
+                    attack_range,
+                );
+                unit.gameplay.mana = DEFAULT_UNIT_MANA;
+                unit.gameplay.max_mana = DEFAULT_UNIT_MANA;
+                self.units.insert(id, unit);
+                self.push_event(frame, id, EventKind::Spawned);
+            }
+            CommandKind::Move {
+                entity,
+                x,
+                y,
+                group,
+                append,
+            } => {
+                // 执行时重新校验：被接收不等于可执行。
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                // P18 / R1.4：命令分发处命中定义层可移动性过滤（只读派生，
+                // 不进权威状态 / 哈希 / 快照）。金矿 / 树木 / 建筑 / 资源点
+                // 等不可移动实体 MUST NOT 响应 `Move`、MUST NOT 改变位置；
+                // 判据用运行时权威 `UnitState.speed`（由定义层
+                // `UnitDef.speed_raw` 投影，`speed == 0` 即不可移动），
+                // MUST NOT 用建筑名字符串 / DefId 白名单（R1.2 / R13.3）。
+                // frame-0 `Spawn` 校验 speed > 0，故本判据只作用于运行时
+                // 动态实体，框选含建筑时只给可移动单位生成 `Move`（D7）。
+                // 机制全量 / leash / 回购落地 MUST NOT 借新命令旁路此过滤。
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                // R1.2：扎根古树 MUST NOT 响应 `Move`（默认中性关闭、既有
+                // 行为逐字节不变）。复用既有 `rooted_ancients` 权威集合，
+                // 拔根（`false`）后恢复可移动；判据落在既有 R1.4 可移动性
+                // 过滤之后，MUST NOT 绕过分层判据。
+                if self
+                    .defs
+                    .melee_mechanisms()
+                    .combat
+                    .rooted_ancients_block_move
+                    && self.faction_mechanics.rooted_ancients.get(&entity).copied() == Some(true)
+                {
+                    return;
+                }
+                if append {
+                    if let Some(unit) = self.units.get_mut(&entity) {
+                        if unit.pending.len() < MAX_PENDING_ORDERS {
+                            unit.pending.push(Order::Move { x, y, group });
+                        }
+                    }
+                    return;
+                }
+                if group != 0 {
+                    // 旧订单继续，直到规划提交；不立即改变路径。
+                    group_requests
+                        .entry(group)
+                        .or_default()
+                        .push((entity, x, y));
+                } else {
+                    self.assign_move(entity, x, y, 0);
+                }
+            }
+            CommandKind::Stop { entity } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                self.stop_unit(entity);
+                self.push_event(frame, entity, EventKind::Stopped);
+            }
+            // P19 三命令：`HoldPosition` 与 `Stop` 语义分离（R13.2:280），
+            // 三者都复用 `is_actionable` + `is_movable_entity` 的 R1.4
+            // 分层可移动性过滤（数据驱动 `speed == 0`，非名字白名单）。
+            CommandKind::HoldPosition { entity } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                self.stop_unit(entity);
+                if let Some(unit) = self.units.get_mut(&entity) {
+                    unit.order = Order::HoldPosition;
+                }
+                self.push_event(frame, entity, EventKind::Stopped);
+            }
+            CommandKind::Patrol {
+                entity,
+                x,
+                y,
+                group,
+                append,
+            } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                // 锚点 = 下达命令时单位的当前位置（权威只读，非表现层输入）。
+                let (anchor_x, anchor_y) = self
+                    .units
+                    .get(&entity)
+                    .map(|unit| (unit.x, unit.y))
+                    .unwrap_or((x, y));
+                let order = Order::Patrol {
+                    x,
+                    y,
+                    anchor_x,
+                    anchor_y,
+                    group,
+                    leg: true,
+                };
+                if append {
+                    if let Some(unit) = self.units.get_mut(&entity) {
+                        if unit.pending.len() < MAX_PENDING_ORDERS {
+                            unit.pending.push(order);
+                        }
+                    }
+                    return;
+                }
+                self.assign_order(entity, order);
+            }
+            CommandKind::AttackMove {
+                entity,
+                x,
+                y,
+                group,
+                append,
+            } => {
+                if !self.is_actionable(entity, command.player_id) {
+                    return;
+                }
+                if !self.is_movable_entity(entity) {
+                    return;
+                }
+                let order = Order::AttackMove { x, y, group };
+                if append {
+                    if let Some(unit) = self.units.get_mut(&entity) {
+                        if unit.pending.len() < MAX_PENDING_ORDERS {
+                            unit.pending.push(order);
+                        }
+                    }
+                    return;
+                }
+                self.assign_order(entity, order);
+            }
+            CommandKind::Attack { attacker, target } => {
+                if !self.is_actionable(attacker, command.player_id) || !self.is_alive(target) {
+                    return;
+                }
+                // P8.5c：玩家命令与野怪 AI 共用同一订单赋值路径（复用既有
+                // `Attack` 命令面，不新设 AI × lockstep 架构，D3）。
+                self.order_attack(attacker, target, attacks);
+            }
+            CommandKind::SetObstacle { id, x, y, w, h } => {
+                let area = GridArea { x, y, w, h };
+                if !self.obstacle_in_bounds(area) {
+                    return;
+                }
+                self.obstacles.insert(id, area);
+                *obstacles_changed = true;
+            }
+            CommandKind::RemoveObstacle { id } => {
+                if self.obstacles.remove(&id).is_some() {
+                    *obstacles_changed = true;
+                }
+            }
+        }
+    }
+
+    pub(super) fn is_alive(&self, entity: EntityId) -> bool {
+        self.entities.contains(entity) && self.units.get(&entity).is_some_and(|unit| unit.alive)
+    }
+
+    /// 可操作校验：存活、归属匹配，且未被眩晕（`Stun` Buff 仍在生效）。
+    ///
+    /// P8.5c：中立登记的野怪 / 地面物品 MUST NOT 响应任何玩家命令
+    /// （R1.4 / R8.1 / Q7，消除 `player_id == 0` 旁路）。野怪 AI 走
+    /// `run_creep_ai` 复用的 `order_attack` / `assign_move` 内部路径，
+    /// 不经 `is_actionable`。地面物品不是 `EntityStore` 实体，天然不
+    /// 出现在 `Move` 生成集合、位置不变。
+    /// P8.5d：商店是定义层货架表（非中立建筑实体），其稳定标识与地面
+    /// 物品同属 `GROUND_ITEM_ID_BASE` 以上的保留段，MUST NOT 生成 `Move`
+    /// （R1.1 / R1.4 / R9.1 / R13.6），不借只读视图投影放松旁路门禁。
+    pub(super) fn is_actionable(&self, entity: EntityId, player_id: u8) -> bool {
+        if self.creep_camps.neutral.contains_key(&entity) {
+            return false;
+        }
+        // R9.1 / R1.4：已登记中立建筑 MUST NOT 响应任何玩家命令（含 Move）。
+        // 保留 ID 段由下面的 `GROUND_ITEM_ID_BASE` 检查覆盖，这里再按权威
+        // 登记集合显式兜底，不依赖 ID 数值分段（数据驱动、无白名单）。
+        if self
+            .gameplay
+            .neutral_buildings
+            .registered
+            .contains_key(&entity)
+        {
+            return false;
+        }
+        if entity.value() >= GROUND_ITEM_ID_BASE {
+            return false;
+        }
+        self.entities.contains(entity)
+            && self.units.get(&entity).is_some_and(|unit| {
+                unit.alive
+                    && unit.owner == player_id
+                    && !unit
+                        .gameplay
+                        .buffs
+                        .iter()
+                        .any(|buff| buff.kind == EffectKind::Stun && buff.remaining > 0)
+            })
+    }
+
+    /// P18 / R1.4 定义层可移动性只读判据：`speed == 0` 的实体（建筑 /
+    /// 资源点 / 金矿 / 树木）MUST NOT 响应 `Move`。
+    ///
+    /// 判据只读权威 `UnitState.speed`（由定义层 `UnitDef.speed_raw` 在
+    /// `complete_production` 投影写入），由定义层数据驱动、MUST NOT 用
+    /// 建筑名字符串或 DefId 白名单（R1.2 / R13.3 / D7）。此判据是表现层
+    /// 输入翻译层只读派生的内核等价物，**不新增 / 不改写**任何权威状态
+    /// 字段、不进状态哈希 / 快照 / `first_difference()`（ADR 0002 / D7
+    /// 「零影响」）。frame-0 `Spawn` 已校验 `speed > 0`，故 frame-0 装配
+    /// 实体恒可移动、不受本判据影响；运行时动态实体按 `speed == 0` 判定。
+    /// 群体规划提交（`advance_group_plans`）与野怪 leash（`run_creep_ai`）
+    /// 复用同一 `assign_move` 面时，野怪 speed > 0、归巢路径不受影响。
+    pub(super) fn is_movable_entity(&self, entity: EntityId) -> bool {
+        self.units
+            .get(&entity)
+            .is_some_and(|unit| unit.speed.raw() != 0)
+    }
+
+    pub(super) fn obstacle_in_bounds(&self, area: GridArea) -> bool {
+        let width = self.world.width() as i64;
+        let height = self.world.height() as i64;
+        area.x >= 0
+            && area.y >= 0
+            && area.x as i64 + area.w as i64 <= width
+            && area.y as i64 + area.h as i64 <= height
+    }
+
+    pub(super) fn stop_unit(&mut self, entity: EntityId) {
+        if let Some(unit) = self.units.get_mut(&entity) {
+            unit.order = Order::Stop;
+            unit.pending.clear();
+            unit.goal = None;
+            unit.path.clear();
+            unit.path_index = 0;
+            unit.blocked_frames = 0;
+            unit.group = 0;
+            // 停住单位不参与移动积分，也不会被其它单位推移。
+        }
+    }
+
+    /// 设定移动意图并尝试寻路；失败时保留空路径，由拥堵逻辑累计。
+    pub(super) fn assign_move(&mut self, entity: EntityId, x: SimFixed, y: SimFixed, group: u32) {
+        self.assign_order(entity, Order::Move { x, y, group });
+    }
+
+    /// 设定任意「带行军目标」的订单并寻路（P19 三命令与既有 `Move` 共用）。
+    ///
+    /// `order_move_goal` 返回 `None` 的订单（`HoldPosition` / `Stop` /
+    /// `Attack` / `AttackMoveEngaged`）不参与移动积分，本方法对它们零效果。
+    /// 三命令的 `group` 字段进命令 / 订单 / 哈希 / 快照 / 线格式，但按单实体
+    /// 直接下发（群体落点规划是既有 `Move` 专属能力，本 change 不扩展它）。
+    pub(super) fn assign_order(&mut self, entity: EntityId, order: Order) {
+        let Some((x, y, group)) = order_move_goal(&order) else {
+            return;
+        };
+        if !self.is_alive(entity) {
+            return;
+        }
+        if let Some(unit) = self.units.get_mut(&entity) {
+            unit.pending.clear();
+            unit.order = order;
+            unit.goal = Some((x, y));
+            unit.path.clear();
+            unit.path_index = 0;
+            unit.blocked_frames = 0;
+            unit.group = group;
+        }
+        self.prepare_move(entity, x, y, group);
+    }
+
+    /// 从当前位置到目标重新寻路，转成世界坐标路点（末段为精确目标）。
+    pub(super) fn prepare_move(&mut self, entity: EntityId, x: SimFixed, y: SimFixed, _group: u32) {
+        let Some((start_cell, goal_cell)) = self.units.get(&entity).map(|unit| {
+            (
+                self.world.world_to_cell(unit.x, unit.y),
+                self.world.world_to_cell(x, y),
+            )
+        }) else {
+            return;
+        };
+        // R5.6 / R5.3：攻击类型码按 `UnitState.def_id` 查定义层类型码表，
+        // 未命中回落稳定 EntityId 派生（码 0..3）；查冻结定义判空中单位，
+        // 无导出表时全地面、行为与既有逐字节一致。
+        let (attack_code, _) = self.unit_combat_codes(entity);
+        let flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
+        let Some(cells) = nav::find_path(
+            &self.world,
+            &self.obstacles,
+            start_cell,
+            goal_cell,
+            DEFAULT_NODE_BUDGET,
+            flying,
+        ) else {
+            let unit = self.units.get_mut(&entity).expect("checked above");
+            unit.path.clear();
+            unit.path_index = 0;
+            return;
+        };
+        let mut waypoints: Vec<(SimFixed, SimFixed)> = cells
+            .iter()
+            .skip(1)
+            .map(|&cell| self.world.cell_center(cell))
+            .collect();
+        waypoints.push((x, y));
+        let unit = self.units.get_mut(&entity).expect("checked above");
+        unit.path = waypoints;
+        unit.path_index = 0;
+    }
+
+    pub(super) fn enqueue_group(
+        &mut self,
+        group: u32,
+        members: Vec<(EntityId, SimFixed, SimFixed)>,
+    ) {
+        if members.is_empty() {
+            return;
+        }
+        let goal = (members[0].1, members[0].2);
+        let ids: Vec<EntityId> = members.iter().map(|(id, _, _)| *id).collect();
+        let cell_size = self.world.cell_size();
+        let slots: Vec<(SimFixed, SimFixed)> = (0..ids.len())
+            .map(|index| formation_slot(index, goal, cell_size))
+            .collect();
+        self.group_plans.insert(
+            group,
+            GroupPlan {
+                goal,
+                members: ids,
+                slots,
+                progress: 0,
+            },
+        );
+    }
+
+    pub(super) fn advance_group_plans(&mut self) {
+        let mut committed = None;
+        let group_ids: Vec<u32> = self.group_plans.keys().copied().collect();
+        for group in group_ids {
+            let plan = self.group_plans.get_mut(&group).expect("key from keys()");
+            let remaining = plan.members.len().saturating_sub(plan.progress);
+            plan.progress += remaining.min(PLAN_BUDGET);
+            if plan.progress >= plan.members.len() && committed.is_none() {
+                committed = Some(group);
+            }
+        }
+        if let Some(group) = committed {
+            let plan = self.group_plans.remove(&group).expect("committed key");
+            for (index, &id) in plan.members.iter().enumerate() {
+                let (x, y) = plan.slots[index];
+                self.assign_move(id, x, y, group);
+            }
+        }
+    }
+
+    pub(super) fn replan_all(&mut self) {
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        for id in ids {
+            let Some(unit) = self.units.get(&id) else {
+                continue;
+            };
+            if !unit.alive {
+                continue;
+            }
+            let Some((x, y, group)) = order_move_goal(&unit.order) else {
+                continue;
+            };
+            self.prepare_move(id, x, y, group);
+        }
+    }
+
+    pub(super) fn advance_motions(&mut self, frame: Frame) {
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        let fps = SimFixed::from_int(self.config.logic_fps as i64).unwrap_or(SimFixed::ONE);
+
+        // 阶段 A：每单位每帧最多激活一个待执行订单（拥堵失败续队列）。
+        for &id in &ids {
+            let next = {
+                let Some(unit) = self.units.get_mut(&id) else {
+                    continue;
+                };
+                if unit.alive && unit.order == Order::Idle && !unit.pending.is_empty() {
+                    Some(unit.pending.remove(0))
+                } else {
+                    None
+                }
+            };
+            if let Some(next) = next {
+                self.assign_order(id, next);
+            }
+        }
+
+        // 阶段 B：按稳定 EntityId 顺序逐帧积分（P19：所有带行军目标的
+        // 订单——Move / AttackMove / Patrol——共用同一积分路径）。
+        let mut finished: Vec<(EntityId, bool)> = Vec::new();
+        for &id in &ids {
+            let snapshot = {
+                let Some(unit) = self.units.get(&id) else {
+                    continue;
+                };
+                if !unit.alive || order_move_goal(&unit.order).is_none() {
+                    continue;
+                }
+                (
+                    unit.x,
+                    unit.y,
+                    unit.speed,
+                    unit.turn_rate,
+                    unit.facing,
+                    unit.path.clone(),
+                    unit.path_index,
+                    unit.blocked_frames,
+                )
+            };
+            let (mut x, mut y, speed, turn_rate, facing, path, mut path_index, blocked_frames) =
+                snapshot;
+
+            // 拥堵检测：当前格被动态障碍覆盖或无有效路径 → 停下累计。
+            // R5.6 / R5.3：攻击类型码按 `UnitState.def_id` 查定义层类型码表，
+            // 未命中回落稳定 EntityId 派生；空中单位忽略动态占地、只保留
+            // 无路径判据，无导出表时全地面、既有拥堵行为逐字节不变（ADR 0002）。
+            let (attack_code, _) = self.unit_combat_codes(id);
+            let flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
+            let current_cell = self.world.world_to_cell(x, y);
+            let obstructed = !flying
+                && self
+                    .obstacles
+                    .values()
+                    .any(|area| area.contains(current_cell));
+            if obstructed || path.is_empty() {
+                let blocked = blocked_frames.saturating_add(1);
+                if let Some(unit) = self.units.get_mut(&id) {
+                    unit.blocked_frames = blocked;
+                }
+                if blocked >= CONGESTION_TIMEOUT_FRAMES {
+                    finished.push((id, false));
+                }
+                continue;
+            }
+            if let Some(unit) = self.units.get_mut(&id) {
+                unit.blocked_frames = 0;
+            }
+
+            if path_index >= path.len() {
+                finished.push((id, true));
+                continue;
+            }
+
+            // 本帧只转向一次；多段共享同一位移预算与倍率。
+            let (tx, ty) = path[path_index];
+            let dx = tx.raw().saturating_sub(x.raw());
+            let dy = ty.raw().saturating_sub(y.raw());
+            let dist = isqrt((dx as i128) * (dx as i128) + (dy as i128) * (dy as i128));
+            if dist == 0 {
+                path_index += 1;
+                if let Some(unit) = self.units.get_mut(&id) {
+                    unit.path_index = path_index;
+                }
+                if path_index >= path.len() {
+                    finished.push((id, true));
+                }
+                continue;
+            }
+            let desired = Angle::from_direction(dx, dy);
+            let new_facing = facing.turn_towards(desired, turn_rate);
+            let turn_scale = new_facing.turn_speed_scale(desired);
+            let from_cell = self.world.world_to_cell(x, y);
+            let to_cell = self.world.world_to_cell(tx, ty);
+            let from_height = self.world.height_at(from_cell).raw();
+            let to_height = self.world.height_at(to_cell).raw();
+            let rise = to_height.saturating_sub(from_height);
+            let slope_scale =
+                slope_speed_scale(SimFixed::from_raw(rise), SimFixed::from_raw(dist as i64));
+            let scale = turn_scale.checked_mul(slope_scale).unwrap_or(SimFixed::ONE);
+            let per_frame = speed.checked_div(fps).unwrap_or(SimFixed::ZERO);
+            let mut budget = per_frame.checked_mul(scale).unwrap_or(SimFixed::ZERO).raw() as i128;
+
+            while budget > 0 && path_index < path.len() {
+                let (tx, ty) = path[path_index];
+                let dx = tx.raw().saturating_sub(x.raw());
+                let dy = ty.raw().saturating_sub(y.raw());
+                let d = isqrt((dx as i128) * (dx as i128) + (dy as i128) * (dy as i128));
+                if d == 0 {
+                    path_index += 1;
+                    continue;
+                }
+                if budget >= d {
+                    x = SimFixed::from_raw(tx.raw());
+                    y = SimFixed::from_raw(ty.raw());
+                    path_index += 1;
+                    budget -= d;
+                } else {
+                    let nx = x.raw().saturating_add(((dx as i128) * budget / d) as i64);
+                    let ny = y.raw().saturating_add(((dy as i128) * budget / d) as i64);
+                    x = SimFixed::from_raw(nx);
+                    y = SimFixed::from_raw(ny);
+                    budget = 0;
+                }
+            }
+
+            if let Some(unit) = self.units.get_mut(&id) {
+                unit.x = x;
+                unit.y = y;
+                unit.facing = new_facing;
+                unit.path_index = path_index;
+            }
+            if path_index >= path.len() {
+                finished.push((id, true));
+            }
+        }
+
+        for (id, success) in finished {
+            self.finish_order(id, frame, success);
+        }
+    }
+
+    pub(super) fn finish_order(&mut self, entity: EntityId, frame: Frame, success: bool) {
+        // P19 / R13.2:273：巡逻到达一端 MUST 翻转 leg 并重新寻路到另一端，
+        // MUST NOT 退化为 `Order::Idle`（两点往返是持续订单）。
+        let patrol = match self.units.get(&entity).map(|unit| unit.order) {
+            Some(Order::Patrol {
+                x,
+                y,
+                anchor_x,
+                anchor_y,
+                group,
+                leg,
+            }) => Some((x, y, anchor_x, anchor_y, group, !leg)),
+            _ => None,
+        };
+        if let Some((x, y, anchor_x, anchor_y, group, leg)) = patrol {
+            let order = Order::Patrol {
+                x,
+                y,
+                anchor_x,
+                anchor_y,
+                group,
+                leg,
+            };
+            self.assign_order(entity, order);
+            self.push_event(frame, entity, EventKind::Arrived);
+            return;
+        }
+        if let Some(unit) = self.units.get_mut(&entity) {
+            unit.order = Order::Idle;
+            unit.goal = None;
+            unit.path.clear();
+            unit.path_index = 0;
+            unit.blocked_frames = 0;
+            unit.group = 0;
+        }
+        let kind = if success {
+            EventKind::Arrived
+        } else {
+            EventKind::MoveFailed
+        };
+        self.push_event(frame, entity, kind);
+        // 待执行订单保留，下一帧阶段 A 激活，避免同帧重复发放运动预算。
+    }
+
+    /// 返回半径内最近的敌方存活单位（稳定顺序：平方距离 → `EntityId`）。
+    ///
+    /// 纯 `i128` 整数运算、无 `f64`、无 `HashMap` 迭代顺序、无墙钟；敌对
+    /// 判据是 `owner` 不同（含中立野怪对所有玩家敌对，R8.1），MUST NOT
+    /// 用单位名 / `DefId` 白名单（R1.2）。索敌半径是编译期合成原创整数
+    /// `[待核]`、不冒充原版（ADR 0001 / 0004）。
+    pub(super) fn nearest_enemy(
+        &self,
+        self_id: EntityId,
+        owner: u8,
+        ax: i64,
+        ay: i64,
+        radius_raw: i64,
+    ) -> Option<EntityId> {
+        let radius_sq = (radius_raw as i128).saturating_mul(radius_raw as i128);
+        let mut best: Option<(i128, u64, EntityId)> = None;
+        for (&id, unit) in &self.units {
+            if id == self_id || !unit.alive || unit.owner == owner {
+                continue;
+            }
+            let dx = (unit.x.raw().saturating_sub(ax)) as i128;
+            let dy = (unit.y.raw().saturating_sub(ay)) as i128;
+            let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            if dist_sq > radius_sq {
+                continue;
+            }
+            let key = (dist_sq, id.value());
+            let better = match best {
+                None => true,
+                Some((best_dist, best_id, _)) => key < (best_dist, best_id),
+            };
+            if better {
+                best = Some((dist_sq, id.value(), id));
+            }
+        }
+        best.map(|(_, _, id)| id)
+    }
+
+    /// P19 三命令的确定性自动索敌 / 交战结算（R13.2 / R13.6）。
+    ///
+    /// 固定帧阶段（阶段 5a）、按稳定 `EntityId` 顺序遍历 `BTreeMap`，
+    /// 产出的攻击对汇入本帧同一 `attacks` 序列，交由既有 `resolve_attacks`
+    /// 统一结算射程 / 伤害 / 死亡（单一结算所有者，ADR 0002）。
+    /// 订单切换（交战 / 恢复行军）是权威状态变更，经 `hash_order` 进
+    /// 状态哈希、`order_record` 进快照，MUST NOT 由表现层反写。
+    pub(super) fn resolve_command_engagements(&mut self, attacks: &mut Vec<(EntityId, EntityId)>) {
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        let mut transitions: Vec<(EntityId, Order)> = Vec::new();
+        for &id in &ids {
+            let Some(unit) = self.units.get(&id) else {
+                continue;
+            };
+            if !unit.alive {
+                continue;
+            }
+            let (owner, ax, ay, attack_range) = (
+                unit.owner,
+                unit.x.raw(),
+                unit.y.raw(),
+                unit.attack_range.raw(),
+            );
+            match unit.order {
+                // 保持位置：钉在原地、不追击，只对攻击射程内敌人反击。
+                Order::HoldPosition => {
+                    if let Some(target) = self.nearest_enemy(id, owner, ax, ay, attack_range) {
+                        attacks.push((id, target));
+                    }
+                }
+                // 攻击移动行军中：发现警戒范围内敌人即停下转入交战订单。
+                Order::AttackMove { x, y, group } => {
+                    if let Some(target) =
+                        self.nearest_enemy(id, owner, ax, ay, COMMAND_ENGAGE_RANGE_RAW)
+                    {
+                        transitions.push((
+                            id,
+                            Order::AttackMoveEngaged {
+                                x,
+                                y,
+                                group,
+                                target,
+                            },
+                        ));
+                        attacks.push((id, target));
+                    }
+                }
+                // 交战中：目标存活则持续交战，死亡 / 消失则恢复原行军目标。
+                Order::AttackMoveEngaged {
+                    x,
+                    y,
+                    group,
+                    target,
+                } => {
+                    if self.is_alive(target) {
+                        attacks.push((id, target));
+                    } else {
+                        transitions.push((id, Order::AttackMove { x, y, group }));
+                    }
+                }
+                // 巡逻往返途中对警戒范围内敌人反击，订单保持不变（leg
+                // 翻转只在 `finish_order` 的到达事件处发生）。
+                Order::Patrol { .. } => {
+                    if let Some(target) =
+                        self.nearest_enemy(id, owner, ax, ay, COMMAND_ENGAGE_RANGE_RAW)
+                    {
+                        attacks.push((id, target));
+                    }
+                }
+                Order::Idle | Order::Stop | Order::Move { .. } | Order::Attack { .. } => {}
+            }
+        }
+        for (id, order) in transitions {
+            match order {
+                // 恢复行军：复用 `assign_order` 重新寻路到原目标点。
+                Order::AttackMove { .. } => self.assign_order(id, order),
+                // 转入交战：清路径 / 目标，钉在原地交战（不移动）。
+                Order::AttackMoveEngaged { .. } => {
+                    if let Some(unit) = self.units.get_mut(&id) {
+                        unit.order = order;
+                        unit.goal = None;
+                        unit.path.clear();
+                        unit.path_index = 0;
+                        unit.blocked_frames = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

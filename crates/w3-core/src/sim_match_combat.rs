@@ -1,0 +1,1031 @@
+use super::*;
+
+impl RtsMatch {
+    /// R6.4 / 块三十三：按敏捷（等级派生 `hero_attributes` + 属性书永久
+    /// `StatMods.bonus_agi`）把攻击间隔基准整数帧缩短为实际间隔；
+    /// `base == 0` 返回 0 表示不启用攻速门控、默认中性逐字节不变。
+    /// 纯整数运算、无 f64 / 墙钟、不写权威状态（ADR 0002）。
+    pub(super) fn attack_interval_frames(&self, attacker: EntityId) -> u32 {
+        let combat = &self.defs.melee_mechanisms().combat;
+        if combat.base_attack_interval_frames == 0 {
+            return 0;
+        }
+        let Some(unit) = self.units.get(&attacker) else {
+            return 0;
+        };
+        let level = unit.gameplay.hero.map(|hero| hero.level).unwrap_or(0);
+        let (_, agility, _) = combat.hero_attributes(level);
+        let agility = agility.saturating_add(unit.gameplay.stat_mods.bonus_agi);
+        combat.attack_interval(agility)
+    }
+
+    /// R6.4 / 块三十三：攻速冷却门控。按本帧攻击对的稳定顺序、每个
+    /// attacker 同帧只处理一次：`attack_cooldown_frames > 0` 递减并跳过；
+    /// 归零则允许攻击、并把冷却重置为 `interval - 1`（使实际间隔恰为
+    /// `interval` 个整数帧）。`interval <= 1` 时不写冷却、保持每帧可攻击。
+    /// 默认中性由调用方短路、不进入本方法（ADR 0002）。
+    pub(super) fn gate_attacks_by_cooldown(
+        &mut self,
+        attacks: &[(EntityId, EntityId)],
+    ) -> Vec<(EntityId, EntityId)> {
+        let mut ready = Vec::new();
+        let mut seen: BTreeSet<EntityId> = BTreeSet::new();
+        for &(attacker, target) in attacks {
+            if !seen.insert(attacker) {
+                continue;
+            }
+            let cooldown = self
+                .units
+                .get(&attacker)
+                .map(|unit| unit.gameplay.attack_cooldown_frames)
+                .unwrap_or(0);
+            if cooldown > 0 {
+                if let Some(unit) = self.units.get_mut(&attacker) {
+                    unit.gameplay.attack_cooldown_frames = cooldown - 1;
+                }
+                continue;
+            }
+            let interval = self.attack_interval_frames(attacker);
+            if interval > 1 {
+                if let Some(unit) = self.units.get_mut(&attacker) {
+                    unit.gameplay.attack_cooldown_frames = interval - 1;
+                }
+            }
+            ready.push((attacker, target));
+        }
+        ready
+    }
+
+    pub(super) fn resolve_attacks(&mut self, frame: Frame, attacks: &[(EntityId, EntityId)]) {
+        // R6.4 / 块三十三：攻速冷却门控只在注入基准间隔 > 0 时启用；
+        // 默认中性走原 `attacks` 引用、零拷贝、既有逐帧结算逐字节不变。
+        let gated: Vec<(EntityId, EntityId)>;
+        let effective: &[(EntityId, EntityId)] = if self
+            .defs
+            .melee_mechanisms()
+            .combat
+            .base_attack_interval_frames
+            > 0
+        {
+            gated = self.gate_attacks_by_cooldown(attacks);
+            &gated
+        } else {
+            attacks
+        };
+        for &(attacker, target) in effective {
+            // 存活复核：同帧先死者使后续针对它的攻击失效。
+            if !self.is_alive(attacker) || !self.is_alive(target) {
+                continue;
+            }
+            // R10.4 / R10.2：隐身且未被反隐揭示的目标 MUST NOT 被攻击
+            // （默认中性关闭、既有行为逐字节不变）。`stealth` 登记隐身态、
+            // `detected` 是既有反隐揭示判定结果（帧末结算产出、本帧消费
+            // 上一帧值，确定性一致）；被揭示的目标仍可被攻击。
+            if self.defs.melee_mechanisms().combat.stealth_blocks_attacks {
+                let hidden = self
+                    .faction_mechanics
+                    .stealth
+                    .get(&target)
+                    .is_some_and(|record| record.cloaked)
+                    && !self.faction_mechanics.detected.contains(&target);
+                if hidden {
+                    continue;
+                }
+            }
+            let (damage, range, ax, ay) = {
+                let unit = self.units.get(&attacker).expect("checked above");
+                (
+                    unit.attack_damage
+                        .saturating_add(unit.gameplay.stat_mods.damage),
+                    unit.attack_range.raw(),
+                    unit.x.raw(),
+                    unit.y.raw(),
+                )
+            };
+            let (tx, ty) = {
+                let unit = self.units.get(&target).expect("checked above");
+                (unit.x.raw(), unit.y.raw())
+            };
+            let dx = tx.saturating_sub(ax);
+            let dy = ty.saturating_sub(ay);
+            let distance = isqrt((dx as i128) * (dx as i128) + (dy as i128) * (dy as i128));
+            if distance > range as i128 {
+                continue;
+            }
+            // R5.6 / R10.5：视线阻挡（默认半径 0 不启用、既有行为逐字节
+            // 不变）。复用既有 `sight_blockers` 权威集合；按整数椭圆判定
+            // 阻挡实体到攻守双方距离之和 <= 双方距离 + 注入半径时视为
+            // 阻挡并跳过本次攻击（纯 `isqrt` 整数几何、稳定 EntityId 序、
+            // 属结构近似、非原版视线射线算法）。
+            let sight_radius = self.defs.melee_mechanisms().combat.sight_blocker_radius_raw;
+            if sight_radius > 0 && !self.faction_mechanics.sight_blockers.is_empty() {
+                let blockers: Vec<EntityId> = self
+                    .faction_mechanics
+                    .sight_blockers
+                    .iter()
+                    .copied()
+                    .collect();
+                let blocked = blockers.iter().any(|blocker| {
+                    self.units.get(blocker).is_some_and(|unit| {
+                        if !unit.alive {
+                            return false;
+                        }
+                        let bdx = unit.x.raw().saturating_sub(ax) as i128;
+                        let bdy = unit.y.raw().saturating_sub(ay) as i128;
+                        let tdx = tx.saturating_sub(unit.x.raw()) as i128;
+                        let tdy = ty.saturating_sub(unit.y.raw()) as i128;
+                        let d_ab = isqrt(bdx * bdx + bdy * bdy);
+                        let d_bt = isqrt(tdx * tdx + tdy * tdy);
+                        d_ab.saturating_add(d_bt) <= distance.saturating_add(sight_radius as i128)
+                    })
+                });
+                if blocked {
+                    continue;
+                }
+            }
+            // R5.3：攻击类型 × 护甲类型二维克制矩阵查表。类型码由稳定
+            // `EntityId` 确定性派生（纯整数、零文件 IO、干净环境可构造）。
+            // `damage_outcomes` 保留 p18 的二维查表**结构占位产出**登记
+            // （`synthetic_damage_ratio()`，仅诊断、不冒充真值）；真实伤害改用
+            // 冻结定义注入倍率（`melee_mechanisms()`，未注入取中性 100%、
+            // 注入真值后以真值为准），并**乘入实际伤害结算**（不再只登记）：
+            // `apply_effect` 用 `settled_damage`，改变受击方权威生命值。
+            // 块三十 R5.3 完整按 DefId：攻击方攻击类型码与受击方护甲类型码
+            // 各按自身 `UnitState.def_id` 查定义层类型码表，未命中回落稳定
+            // EntityId 派生（码 0..3，命中矩阵前 4×4 原值），无导出表时
+            // 既有伤害结算逐字节不变（ADR 0002 / R5.3 / §15 拍板行）。
+            let (attack_code, _) = self.unit_combat_codes(attacker);
+            let (_, armor_code) = self.unit_combat_codes(target);
+            let damage_outcome =
+                scale_damage_by_ratio(damage, synthetic_damage_ratio(attack_code, armor_code));
+            let matrix_damage = scale_damage_by_ratio(
+                damage,
+                self.defs
+                    .melee_mechanisms()
+                    .damage_ratio(attack_code, armor_code),
+            );
+            // R6.4：英雄敏捷派生护甲 → 减伤（纯函数、不落权威状态）。
+            // 只有英雄目标按等级派生；非英雄 / 默认中性恒 ratio=100，
+            // 既有伤害结算逐字节不变（ADR 0002）。块三十二：等级派生敏捷
+            // 叠加属性书永久敏捷加成（`stat_mods.bonus_agi` 权威账本），
+            // 默认 bonus=0 与既有逐字节一致。
+            let armor_ratio = self
+                .units
+                .get(&target)
+                .and_then(|unit| {
+                    unit.gameplay
+                        .hero
+                        .map(|state| (state.level, unit.gameplay.stat_mods.bonus_agi))
+                })
+                .map(|(level, bonus_agi)| {
+                    self.defs
+                        .melee_mechanisms()
+                        .combat
+                        .armor_damage_ratio_with_bonus(level, bonus_agi)
+                })
+                .unwrap_or(100);
+            let settled_damage = scale_damage_by_ratio(matrix_damage, armor_ratio);
+            self.melee_mechanisms
+                .damage_outcomes
+                .insert((attacker, target), damage_outcome);
+            // 单一结算所有者：攻击不得绕过 Settlement 直接改权威生命值。
+            let outcome = self.apply_effect(
+                target,
+                &EffectDef {
+                    kind: EffectKind::Damage,
+                    amount: settled_damage,
+                    duration_frames: 0,
+                },
+                None,
+            );
+            let died = !self.is_alive(target);
+            if died {
+                self.settle_attack_death(attacker, target, frame);
+            }
+            if outcome == EffectOutcome::Applied {
+                self.push_event(frame, target, EventKind::AttackHit);
+            }
+            if died {
+                self.push_event(frame, target, EventKind::Died);
+            }
+            // R5.4 溅射 / 弹射：主目标结算后对附近敌人施加递减副伤害
+            // （默认中性不触发、注入真值后生效，见 `apply_combat_effects`）。
+            self.apply_combat_effects(attacker, target, settled_damage, frame);
+        }
+    }
+
+    /// 单位被攻击致死的权威后处理（订单 / 路径清理 + 英雄死亡登记 +
+    /// 野怪击杀通知）。从 `resolve_attacks` 主循环抽出，供 R5.4 溅射 /
+    /// 弹射副伤害击杀时复用同一套登记，避免副目标死亡却漏登记造成状态
+    /// 不一致（ADR 0002）。事件顺序仍由调用方保持（AttackHit → Died）。
+    pub(super) fn settle_attack_death(
+        &mut self,
+        attacker: EntityId,
+        target: EntityId,
+        frame: Frame,
+    ) {
+        // 沿用现状语义：只清订单 / 路径、不删实体、不判负。
+        if let Some(unit) = self.units.get_mut(&target) {
+            unit.order = Order::Idle;
+            unit.pending.clear();
+            unit.goal = None;
+            unit.path.clear();
+            unit.path_index = 0;
+            unit.blocked_frames = 0;
+            unit.group = 0;
+        }
+        // 英雄阵亡登记：整数帧号 + 完整玩法运行态快照（等级 / 经验 /
+        // 背包 / 技能登记 / 法力），不删实体、不判负（R6.3 / R11.2）。
+        let hero_snapshot = self.units.get(&target).and_then(|unit| {
+            unit.gameplay
+                .hero
+                .map(|_| (unit.gameplay.clone(), unit.owner, unit.max_hp))
+        });
+        if let Some((gameplay, owner, max_hp)) = hero_snapshot {
+            self.register_hero_death(target, frame, gameplay, owner, max_hp);
+        }
+        // P8.5c：野怪死亡通知进共享结算服务（幂等，Q6 / tasks 4.2）。
+        // 击杀方 owner 用于 R8.3 金币结算；MUST NOT 由表现层反写。
+        if self.creep_camps.creeps.contains_key(&target) {
+            let killer_owner = self
+                .units
+                .get(&attacker)
+                .map(|unit| unit.owner)
+                .unwrap_or(NEUTRAL_OWNER);
+            self.notify_creep_death(target, attacker, killer_owner);
+        }
+        // R6.1：击杀敌方（非野怪）单位授予击杀方英雄基础经验（默认
+        // `kill_unit_xp=0` 中性、既有行为逐字节不变）。野怪击杀经验由
+        // `settle_creep_deaths` 单独结算，MUST NOT 在此重复授予；经验落
+        // 在既有权威字段 `HeroState.xp`（已进哈希 / 快照，不新增字段）。
+        let kill_xp = self.defs.melee_mechanisms().combat.kill_unit_xp;
+        if kill_xp > 0 && !self.creep_camps.creeps.contains_key(&target) {
+            let killer_owner = self
+                .units
+                .get(&attacker)
+                .map(|unit| unit.owner)
+                .unwrap_or(NEUTRAL_OWNER);
+            if killer_owner != NEUTRAL_OWNER {
+                let heroes: Vec<EntityId> = self
+                    .units
+                    .iter()
+                    .filter(|(_, unit)| {
+                        unit.alive && unit.owner == killer_owner && unit.gameplay.hero.is_some()
+                    })
+                    .map(|(&id, _)| id)
+                    .collect();
+                for hero in heroes {
+                    if let Some(unit) = self.units.get_mut(&hero) {
+                        if let Some(state) = unit.gameplay.hero.as_mut() {
+                            state.xp = state.xp.saturating_add(kill_xp);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// R5.4 溅射 / 弹射副伤害结算（注入优先、默认中性）。
+    ///
+    /// 按攻击类型码查 [`CombatConstants::attack_mode`]：`Normal` 不触发、
+    /// `Splash` 对主目标落点半径内全部敌方存活单位施加固定递减伤害、
+    /// `Bounce` 按稳定 `EntityId` 顺序顺延前 N 个目标并逐级递减。副伤害
+    /// 一律经 `apply_effect`（单一结算所有者）改变受击方权威生命值，
+    /// 击杀复用 `settle_attack_death` 完整登记；默认中性时 mode 全
+    /// `Normal`、半径 0、目标 0，既有行为逐字节不变（ADR 0002）。
+    pub(super) fn apply_combat_effects(
+        &mut self,
+        attacker: EntityId,
+        primary: EntityId,
+        settled_damage: i64,
+        frame: Frame,
+    ) {
+        if settled_damage <= 0 {
+            return;
+        }
+        let (mode, radius, splash_falloff, bounce_targets, bounce_falloff) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            let (attack_code, _) = self.unit_combat_codes(attacker);
+            (
+                combat.attack_mode(attack_code),
+                combat.splash_radius_raw,
+                combat.splash_falloff_percent,
+                combat.bounce_targets,
+                combat.bounce_falloff_percent,
+            )
+        };
+        let (limit, cx, cy) = match mode {
+            AttackMode::Normal => return,
+            AttackMode::Splash => {
+                if radius <= 0 {
+                    return;
+                }
+                (
+                    usize::MAX,
+                    self.units.get(&primary).map(|u| u.x.raw()).unwrap_or(0),
+                    self.units.get(&primary).map(|u| u.y.raw()).unwrap_or(0),
+                )
+            }
+            AttackMode::Bounce => {
+                if bounce_targets == 0 || radius <= 0 {
+                    return;
+                }
+                (
+                    bounce_targets as usize,
+                    self.units.get(&primary).map(|u| u.x.raw()).unwrap_or(0),
+                    self.units.get(&primary).map(|u| u.y.raw()).unwrap_or(0),
+                )
+            }
+        };
+        let secondaries = self.collect_secondary_targets(attacker, primary, cx, cy, radius, limit);
+        let mut damage = settled_damage;
+        for secondary in secondaries {
+            damage = match mode {
+                AttackMode::Splash => scale_damage_by_ratio(settled_damage, splash_falloff),
+                AttackMode::Bounce => scale_damage_by_ratio(damage, bounce_falloff),
+                AttackMode::Normal => 0,
+            };
+            if damage <= 0 {
+                continue;
+            }
+            let outcome = self.apply_effect(
+                secondary,
+                &EffectDef {
+                    kind: EffectKind::Damage,
+                    amount: damage,
+                    duration_frames: 0,
+                },
+                None,
+            );
+            let died = !self.is_alive(secondary);
+            if died {
+                self.settle_attack_death(attacker, secondary, frame);
+            }
+            if outcome == EffectOutcome::Applied {
+                self.push_event(frame, secondary, EventKind::AttackHit);
+            }
+            if died {
+                self.push_event(frame, secondary, EventKind::Died);
+            }
+        }
+    }
+
+    /// 收集以 `(cx, cy)` 为圆心、半径内、敌方、存活、非攻击者非主目标的
+    /// 单位，按稳定 `EntityId` 顺序取前 `limit` 个（BTreeMap 已有序）。
+    /// 半径用 Q47.16 raw 平方距离比较（纯整数，与主攻击射程判据同源）。
+    pub(super) fn collect_secondary_targets(
+        &self,
+        attacker: EntityId,
+        primary: EntityId,
+        cx: i64,
+        cy: i64,
+        radius_raw: i64,
+        limit: usize,
+    ) -> Vec<EntityId> {
+        let attacker_owner = self
+            .units
+            .get(&attacker)
+            .map(|u| u.owner)
+            .unwrap_or(NEUTRAL_OWNER);
+        let radius_sq = (radius_raw as i128).saturating_mul(radius_raw as i128);
+        let mut out = Vec::new();
+        for (&id, unit) in &self.units {
+            if id == attacker || id == primary || !unit.alive || unit.owner == attacker_owner {
+                continue;
+            }
+            let dx = (unit.x.raw().saturating_sub(cx)) as i128;
+            let dy = (unit.y.raw().saturating_sub(cy)) as i128;
+            let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            if dist_sq > radius_sq {
+                continue;
+            }
+            out.push(id);
+            if out.len() >= limit {
+                break;
+            }
+        }
+        out
+    }
+
+    /// R4.5 防御建筑自动索敌（注入开启、默认中性关闭）。
+    ///
+    /// `speed == 0 && attack_damage > 0` 的不移动且有攻击力的建筑按稳定
+    /// `EntityId` 顺序在 `defense_acquisition_range_raw` 内查最近敌人，
+    /// 产出的攻击对汇入本帧同一 `attacks` 序列、由 `resolve_attacks`
+    /// 统一结算射程 / 伤害 / 死亡（单一结算所有者，ADR 0002）。
+    pub(super) fn run_defense_ai(&mut self, attacks: &mut Vec<(EntityId, EntityId)>) {
+        let (enabled, radius) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.defense_auto_engage,
+                combat.defense_acquisition_range_raw,
+            )
+        };
+        if !enabled || radius <= 0 {
+            return;
+        }
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        for tower in ids {
+            let Some((ax, ay, owner)) = self
+                .units
+                .get(&tower)
+                .filter(|u| u.alive && u.speed.raw() == 0 && u.attack_damage > 0)
+                .map(|u| (u.x.raw(), u.y.raw(), u.owner))
+            else {
+                continue;
+            };
+            if let Some(enemy) = self.nearest_enemy(tower, owner, ax, ay, radius) {
+                attacks.push((tower, enemy));
+            }
+        }
+    }
+
+    /// 既有 `Attack` 命令面的内部订单赋值，供 `apply` 与野怪 AI 共用（D3）。
+    pub(super) fn order_attack(
+        &mut self,
+        attacker: EntityId,
+        target: EntityId,
+        attacks: &mut Vec<(EntityId, EntityId)>,
+    ) {
+        if let Some(unit) = self.units.get_mut(&attacker) {
+            unit.pending.clear();
+            unit.order = Order::Attack { target };
+            unit.goal = None;
+            unit.path.clear();
+            unit.path_index = 0;
+            unit.blocked_frames = 0;
+            unit.group = 0;
+        }
+        attacks.push((attacker, target));
+    }
+
+    pub(super) fn push_event(&mut self, frame: Frame, entity: EntityId, kind: EventKind) {
+        self.push_event_raw(frame, entity.value(), kind);
+    }
+
+    /// 供营地 id / 地面物品 id 这类非 `EntityStore` 实体发只读事实事件
+    /// （`Event.entity` 是 `u64`，营地实例 id 与地面物品稳定 ID 段直接用）。
+    pub(super) fn push_event_raw(&mut self, frame: Frame, entity: u64, kind: EventKind) {
+        self.events.push(Event {
+            frame: frame.value(),
+            sequence: self.next_event_seq,
+            entity,
+            kind,
+        });
+        self.next_event_seq += 1;
+    }
+
+    /// 从 `UnitState` 构造结算视图；上限字段先复制，避免借用冲突。
+    pub(super) fn make_vitals(unit: &mut UnitState) -> Vitals<'_> {
+        let max_hp = unit.max_hp;
+        Vitals {
+            hp: &mut unit.hp,
+            max_hp,
+            alive: &mut unit.alive,
+            mana: &mut unit.gameplay.mana,
+            buffs: &mut unit.gameplay.buffs,
+            stat_mods: &mut unit.gameplay.stat_mods,
+        }
+    }
+
+    /// 块三十五 / 三十六：把道具定义的属性修正（`ItemDef.hp_mod` /
+    /// `damage_mod`）沿块三十四对齐的 [`FrozenDefinitions::item_identity`]
+    /// 查表，经结算服务落到持有英雄的既有权威态 `stat_mods`（与
+    /// `apply_upgrade` / 属性书同款）。攻击结算读 `stat_mods.damage`、
+    /// 治疗封顶读 `stat_mods.max_hp`，故真值注入后确实进入结算（ADR 0002）。
+    /// 块三十六追加：按 `instance_id` 把实际生效值记进实例账本，账本非 0
+    /// 时幂等跳过；未对齐 / 未注入定义或修正全 0 时不改动任何权威态、
+    /// 账本保持 0（默认中性逐字节不变）。不再「不回退」——丢弃 / 售卖 /
+    /// 移交源由 `revert_item_stat_mods` 按账本精确回退。
+    pub(super) fn apply_item_stat_mods(
+        &mut self,
+        hero: EntityId,
+        instance_id: EntityId,
+        item_def: DefId,
+    ) {
+        // 账本非 0 表示已应用过，幂等跳过（重复拾取 / 移交不重复累加）。
+        if self
+            .creep_camps
+            .item_instances
+            .get(&instance_id)
+            .is_some_and(|instance| {
+                instance.applied_damage_mod != 0 || instance.applied_hp_mod != 0
+            })
+        {
+            return;
+        }
+        let Some(def) = self.defs.item_identity(item_def) else {
+            return;
+        };
+        if def.hp_mod == 0 && def.damage_mod == 0 {
+            return;
+        }
+        {
+            let Some(unit) = self.units.get_mut(&hero) else {
+                return;
+            };
+            Settlement::apply_stat_mod(&mut Self::make_vitals(unit), def.damage_mod, def.hp_mod);
+        }
+        // 账本落实际生效值（上面已 return 的路径保持 0）。
+        if let Some(instance) = self.creep_camps.item_instances.get_mut(&instance_id) {
+            instance.applied_damage_mod = def.damage_mod;
+            instance.applied_hp_mod = def.hp_mod;
+        }
+    }
+
+    /// 块三十六：道具失去持有（丢弃 / 售卖 / 移交源）时按实例账本精确
+    /// 回退属性修正并清零账本。账本为 0（未应用 / 中性 / 旧快照恢复）
+    /// 时不改动任何权威态；混合累加账本只减该实例贡献，不动科技 / 属性书。
+    /// 死亡不挂钩（道具移入 `death_bags` 未销毁、复活时 `stat_mods` 与
+    /// 实例一并恢复，语义自洽）；消耗品用完实例销毁、属一次性永久加成。
+    pub(super) fn revert_item_stat_mods(&mut self, hero: EntityId, instance_id: EntityId) {
+        let Some(instance) = self.creep_camps.item_instances.get(&instance_id) else {
+            return;
+        };
+        let (damage_mod, hp_mod) = (instance.applied_damage_mod, instance.applied_hp_mod);
+        if damage_mod == 0 && hp_mod == 0 {
+            return;
+        }
+        {
+            let Some(unit) = self.units.get_mut(&hero) else {
+                return;
+            };
+            Settlement::revert_stat_mod(&mut Self::make_vitals(unit), damage_mod, hp_mod);
+        }
+        if let Some(instance) = self.creep_camps.item_instances.get_mut(&instance_id) {
+            instance.applied_damage_mod = 0;
+            instance.applied_hp_mod = 0;
+        }
+    }
+
+    /// 单个效果经统一结算服务落到目标；目标死亡后后续效果返回 `NoEffect`。
+    /// P11 新增效果原语转入技能权威运行态目录，旧效果仍只经 `Settlement`。
+    pub(super) fn apply_effect(
+        &mut self,
+        target: EntityId,
+        effect: &EffectDef,
+        context: Option<AbilityEffectContext>,
+    ) -> EffectOutcome {
+        if !matches!(
+            effect.kind,
+            EffectKind::Damage | EffectKind::Heal | EffectKind::BuffStat | EffectKind::Stun
+        ) {
+            let fallback = AbilityEffectContext {
+                caster: target,
+                ability: 0,
+                target: AbilityTargetKind::Entity(target),
+                player: 0,
+                frame: 0,
+            };
+            return self.apply_ability_effect(target, effect, context.unwrap_or(fallback));
+        }
+        let Self {
+            units, gameplay, ..
+        } = self;
+        let Some(unit) = units.get_mut(&target) else {
+            return EffectOutcome::NoEffect;
+        };
+        let mut vitals = Self::make_vitals(unit);
+        let outcome = match effect.kind {
+            EffectKind::Damage => Settlement::damage(&mut vitals, effect.amount),
+            EffectKind::Heal => Settlement::heal(&mut vitals, effect.amount),
+            // BuffStat 经结算同时改属性修正并登记短期 Buff；Stun 登记眩晕 Buff。
+            EffectKind::BuffStat => Settlement::stat_mod(&mut vitals, effect),
+            EffectKind::Stun => Settlement::buff(&mut vitals, effect),
+            _ => EffectOutcome::NoEffect,
+        };
+        if outcome == EffectOutcome::Applied
+            && matches!(effect.kind, EffectKind::BuffStat | EffectKind::Stun)
+        {
+            gameplay
+                .abilities
+                .buff_categories
+                .entry(target)
+                .or_default()
+                .insert(BuffCategory::from_effect_kind(effect.kind));
+        }
+        outcome
+    }
+
+    /// P11 技能效果原语：按单一行为目录查表分派，只写技能权威运行态；
+    /// 生命 / Buff 改写仍经 `Settlement`，不新增独立随机流。
+    pub(super) fn apply_ability_effect(
+        &mut self,
+        target: EntityId,
+        effect: &EffectDef,
+        context: AbilityEffectContext,
+    ) -> EffectOutcome {
+        let Self {
+            units,
+            gameplay,
+            defs,
+            entities,
+            ..
+        } = self;
+        let behavior_id = defs
+            .abilities()
+            .get(&context.ability)
+            .map_or(0, |def| def.behavior);
+        let Some(behavior) = defs
+            .ability_system()
+            .behaviors
+            .dispatch_by_effect(effect.kind)
+            .or_else(|| defs.ability_system().behaviors.dispatch_by_id(behavior_id))
+        else {
+            return EffectOutcome::NoEffect;
+        };
+        let constants = defs.ability_system().constants;
+        let runtime = &mut gameplay.abilities;
+        let beneficiary_ids: BTreeSet<EntityId> = units
+            .iter()
+            .filter_map(|(&id, unit)| unit.alive.then_some(id))
+            .collect();
+        let caster_state = units.get(&context.caster).cloned();
+
+        if behavior == BehaviorKind::Summon {
+            let Some(mut summoned) = caster_state else {
+                return EffectOutcome::NoEffect;
+            };
+            let id = entities.spawn();
+            summoned.owner = context.player;
+            summoned.hp = constants.summon_hp.max(1);
+            summoned.max_hp = summoned.hp;
+            summoned.alive = true;
+            summoned.order = Order::Idle;
+            summoned.pending.clear();
+            summoned.goal = None;
+            summoned.path.clear();
+            summoned.path_index = 0;
+            summoned.blocked_frames = 0;
+            summoned.group = 0;
+            summoned.gameplay = UnitGameplayState::default();
+            units.insert(id, summoned);
+            runtime.summons.insert(
+                id,
+                SummonState {
+                    summon: id,
+                    owner: context.caster,
+                    player: context.player,
+                    ability: context.ability,
+                    remaining: constants.summon_frames.max(1),
+                },
+            );
+            return EffectOutcome::Applied;
+        }
+
+        let Some(unit) = units.get_mut(&target) else {
+            return EffectOutcome::NoEffect;
+        };
+        let mut vitals = Self::make_vitals(unit);
+        match behavior {
+            BehaviorKind::Zone => {
+                let id = EntityId::new(runtime.next_zone_id).unwrap_or(EntityId::NONE);
+                runtime.next_zone_id = runtime.next_zone_id.saturating_add(1);
+                if id == EntityId::NONE {
+                    return EffectOutcome::NoEffect;
+                }
+                let (x, y) = context.target.point();
+                let radius_raw = context.target.radius_raw(constants.point_radius_raw);
+                let beneficiaries = beneficiary_ids.iter().copied().take(8).collect();
+                runtime.zones.insert(
+                    id,
+                    ZoneState {
+                        id,
+                        source: context.caster,
+                        ability: context.ability,
+                        owner: context.player,
+                        x,
+                        y,
+                        radius_raw,
+                        remaining: constants.zone_frames.max(1),
+                        beneficiaries,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::Aura => {
+                runtime.aura_beneficiaries.insert(
+                    context.caster,
+                    AuraBeneficiarySet {
+                        source: context.caster,
+                        ability: context.ability,
+                        beneficiaries: beneficiary_ids,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::PassiveProc => {
+                runtime.passive_procs.insert(
+                    (target, context.ability),
+                    PassiveProcState {
+                        subscribed_frame: context.frame,
+                        remaining: u32::MAX,
+                        random: false,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::Transform => {
+                runtime.transformations.insert(
+                    target,
+                    TransformState {
+                        ability: context.ability,
+                        state_code: effect.duration_frames as u8,
+                        remaining: constants.transform_frames.max(1),
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::PointTarget => {
+                runtime.point_targets.insert(
+                    context.caster,
+                    PointTargetState {
+                        caster: context.caster,
+                        ability: context.ability,
+                        target: context.target,
+                        frame: context.frame,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::RemoveBuffCategory => {
+                let Some(category) = BuffCategory::from_code(effect.amount as u8) else {
+                    return EffectOutcome::NoEffect;
+                };
+                if category == BuffCategory::None {
+                    return EffectOutcome::NoEffect;
+                }
+                let mut empty = false;
+                if let Some(categories) = runtime.buff_categories.get_mut(&target) {
+                    categories.remove(&category);
+                    empty = categories.is_empty();
+                }
+                if empty {
+                    runtime.buff_categories.remove(&target);
+                }
+                Settlement::remove_buff_category(&mut vitals, category)
+            }
+            BehaviorKind::ChainBounce => {
+                let id = EntityId::new(runtime.next_chain_id).unwrap_or(EntityId::NONE);
+                runtime.next_chain_id = runtime.next_chain_id.saturating_add(1);
+                if id == EntityId::NONE {
+                    return EffectOutcome::NoEffect;
+                }
+                runtime.chains.insert(
+                    id,
+                    ChainState {
+                        id,
+                        source: context.caster,
+                        target: context.target.entity_or(target),
+                        ability: context.ability,
+                        bounces: constants.chain_bounces.max(1),
+                        remaining: constants.zone_frames.max(1),
+                    },
+                );
+                Settlement::damage(&mut vitals, constants.chain_damage)
+            }
+            BehaviorKind::RandomDraw => {
+                runtime.passive_procs.insert(
+                    (target, context.ability),
+                    PassiveProcState {
+                        subscribed_frame: context.frame,
+                        remaining: u32::MAX,
+                        random: true,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::Summon => EffectOutcome::NoEffect,
+        }
+    }
+
+    /// 法力费用提交事务：与效果执行链分离，失败不产生任何改动。
+    pub(super) fn commit_mana_cost(&mut self, caster: EntityId, cost: i64) -> bool {
+        let Some(unit) = self.units.get_mut(&caster) else {
+            return false;
+        };
+        Settlement::commit_cost(&mut Self::make_vitals(unit), cost)
+    }
+
+    /// 技能效果链：顺序执行；目标中途死亡后由 `Settlement` 自然返回 `NoEffect`，
+    /// 已提交的效果不回滚、不重复扣费。
+    pub(super) fn apply_ability_effects(&mut self, context: AbilityEffectContext) {
+        let effects = resolve_effects(&self.defs, &self.gameplay, context.ability);
+        let target = context.target.entity_or(context.caster);
+        for effect in effects {
+            self.apply_effect(target, &effect, Some(context));
+        }
+    }
+
+    /// 英雄技能学习 / 升级：技能点、等级与 6 级大招由冻结清单与运行态共同校验。
+    pub(super) fn learn_ability(&mut self, hero: EntityId, ability: DefId, player: u8) {
+        if !self.is_actionable(hero, player) {
+            return;
+        }
+        let Some(entry) = self.defs.ability_system().abilities.get(ability).copied() else {
+            return;
+        };
+        let Some(level) = self
+            .units
+            .get(&hero)
+            .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
+        else {
+            return;
+        };
+        if entry.category == AbilityCategory::HeroUltimate && level < 6 {
+            return;
+        }
+        let key = (hero, ability);
+        let learned = self
+            .gameplay
+            .abilities
+            .ability_levels
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+        if learned >= u32::from(entry.levels) {
+            return;
+        }
+        let points = self
+            .gameplay
+            .abilities
+            .hero_skill_points
+            .entry(hero)
+            .or_insert(level.max(1));
+        if *points == 0 {
+            return;
+        }
+        *points -= 1;
+        self.gameplay
+            .abilities
+            .ability_levels
+            .insert(key, learned.saturating_add(1));
+    }
+
+    /// 英雄升级并累积技能点；本期不含 AI 自主升级 / 施法路径。
+    pub(super) fn level_up_hero(&mut self, hero: EntityId, player: u8) {
+        if !self.is_actionable(hero, player) {
+            return;
+        }
+        // R6.1 等级上限门控（默认 u32::MAX 无上限、注入 10 即经典 1–10 级）。
+        // 显式命令与经验自动升级共用同一上限，MUST NOT 出现越级英雄。
+        let cap = self.defs.melee_mechanisms().combat.hero_level_cap;
+        let level = self
+            .units
+            .get(&hero)
+            .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
+            .unwrap_or(0);
+        if level >= cap {
+            return;
+        }
+        self.apply_hero_level_up(hero);
+    }
+
+    /// 英雄升一级：等级 / 技能点 + R6.4 属性成长（作用在既有权威字段，
+    /// 不新增 `UnitState` 槽；`max_hp` / `hp` / `attack_damage` 进
+    /// `hash_unit`，`mana` / `max_mana` 进 `UnitGameplayState::hash`，
+    /// ADR 0002 四处同步无需改动）。显式命令与经验自动升级共用同一入口。
+    pub(super) fn apply_hero_level_up(&mut self, hero: EntityId) {
+        let (hp_gain, damage_gain, mana_gain) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            // R6.4：三属性按等级纯派生，单级成长换算到既有生命 / 法力
+            // 字段（护甲不落权威状态、在结算时派生）；默认全 0 中性。
+            let (attr_hp, attr_mana) = combat.attribute_growth_per_level();
+            (
+                combat.hero_hp_per_level.saturating_add(attr_hp),
+                // 块十五 R6.4：力量成长经 `damage_per_str` 换算落进攻击
+                // 伤害（默认 0 中性、既有只按 `hero_damage_per_level`
+                // 成长的行为逐字节不变）。
+                combat
+                    .hero_damage_per_level
+                    .saturating_add(combat.strength_damage_per_level()),
+                combat.hero_mana_per_level.saturating_add(attr_mana),
+            )
+        };
+        if let Some(unit) = self.units.get_mut(&hero) {
+            if let Some(state) = unit.gameplay.hero.as_mut() {
+                state.level = state.level.saturating_add(1);
+            }
+            unit.max_hp = unit.max_hp.saturating_add(hp_gain.max(0));
+            unit.hp = unit.hp.saturating_add(hp_gain.max(0));
+            unit.attack_damage = unit.attack_damage.saturating_add(damage_gain);
+            unit.gameplay.mana = unit.gameplay.mana.saturating_add(mana_gain.max(0));
+            unit.gameplay.max_mana = unit.gameplay.max_mana.saturating_add(mana_gain.max(0));
+        }
+        let points = self
+            .gameplay
+            .abilities
+            .hero_skill_points
+            .entry(hero)
+            .or_insert(1);
+        *points = points.saturating_add(1);
+    }
+
+    /// R6.4 / 块三十二：属性书永久加成，与 [`Self::apply_hero_level_up`]
+    /// 同构——力量 / 智力的换算增量一次性落进既有权威字段
+    /// （`max_hp` / `hp` / `attack_damage` / `mana` / `max_mana`），
+    /// 敏捷 bonus 只登记在 `stat_mods` 权威账本、由护甲结算派生；
+    /// 三属性原始加成同时记入 `stat_mods`，进状态哈希 / 快照 /
+    /// `first_difference()`（ADR 0002）。默认中性（空登记）不调用本方法。
+    pub(super) fn apply_tome_bonus(&mut self, hero: EntityId, bonus: TomeBonus) {
+        let (hp_per_str, damage_per_str, mana_per_int) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.hp_per_str,
+                combat.damage_per_str,
+                combat.mana_per_int,
+            )
+        };
+        let hp_gain = bonus.bonus_str.saturating_mul(hp_per_str).max(0);
+        let damage_gain = bonus.bonus_str.saturating_mul(damage_per_str);
+        let mana_gain = bonus.bonus_int.saturating_mul(mana_per_int).max(0);
+        if let Some(unit) = self.units.get_mut(&hero) {
+            {
+                let mods = &mut unit.gameplay.stat_mods;
+                mods.bonus_str = mods.bonus_str.saturating_add(bonus.bonus_str);
+                mods.bonus_agi = mods.bonus_agi.saturating_add(bonus.bonus_agi);
+                mods.bonus_int = mods.bonus_int.saturating_add(bonus.bonus_int);
+            }
+            unit.max_hp = unit.max_hp.saturating_add(hp_gain);
+            unit.hp = unit.hp.saturating_add(hp_gain);
+            unit.attack_damage = unit.attack_damage.saturating_add(damage_gain);
+            unit.gameplay.mana = unit.gameplay.mana.saturating_add(mana_gain);
+            unit.gameplay.max_mana = unit.gameplay.max_mana.saturating_add(mana_gain);
+        }
+    }
+
+    /// 施法（玩家命令与 AI 共用入口）：同源校验 → 费用事务 → 运行态 / 效果链。
+    /// 点 / 范围 / 方向目标与实体目标共用同一命令面，不新增 AI 决策源。
+    pub(super) fn execute_cast(
+        &mut self,
+        caster: EntityId,
+        ability: DefId,
+        target: AbilityTargetKind,
+        player: u8,
+        frame: Frame,
+    ) {
+        if !self.is_actionable(caster, player) {
+            return;
+        }
+        if let AbilityTargetKind::Entity(entity) = target {
+            if !self.is_alive(entity) {
+                return;
+            }
+        }
+        let Some(def) = self.defs.abilities().get(&ability).cloned() else {
+            return;
+        };
+        let on_cooldown = self
+            .units
+            .get(&caster)
+            .and_then(|unit| unit.gameplay.cooldowns.get(&ability))
+            .is_some();
+        if on_cooldown || !self.commit_mana_cost(caster, def.mana_cost) {
+            return;
+        }
+        if def.cooldown_frames > 0 {
+            if let Some(unit) = self.units.get_mut(&caster) {
+                unit.gameplay.cooldowns.insert(ability, def.cooldown_frames);
+            }
+        }
+        let context = AbilityEffectContext {
+            caster,
+            ability,
+            target,
+            player,
+            frame: frame.value(),
+        };
+        if def.cast_frames > 0 {
+            if let Some(unit) = self.units.get_mut(&caster) {
+                unit.gameplay.cast = Some(CastRuntime {
+                    ability,
+                    target: target.entity_or(caster),
+                    remaining_frames: def.cast_frames,
+                    channel: true,
+                });
+            }
+            self.gameplay.abilities.pending_casts.insert(
+                caster,
+                PendingAbilityCast {
+                    caster,
+                    ability,
+                    target,
+                    player,
+                    frame: frame.value(),
+                },
+            );
+            if def.behavior != 0 {
+                self.gameplay.auras.insert(
+                    caster.value() as u32,
+                    AuraState {
+                        source: caster,
+                        ability,
+                        remaining: def.cast_frames,
+                    },
+                );
+            }
+        } else {
+            self.apply_ability_effects(context);
+        }
+    }
+}

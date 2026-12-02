@@ -648,11 +648,82 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             damage_matrix[row_index][col_index] = value;
         }
     }
+    let combat = freeze_combat(m, p);
+    let mechanisms = MeleeMechanismsConstants {
+        damage_matrix,
+        hero_xp_thresholds: m.hero_xp_thresholds.clone(),
+        xp_tier_factors: m.xp_tier_factors.clone(),
+        buyback: BuybackConstants {
+            gold_base: m.buyback_gold_base,
+            gold_per_level: m.buyback_gold_per_level,
+            gold_cap: m.buyback_gold_cap,
+            lumber_base: i64_or(
+                p.melee_buyback_lumber_base,
+                SYNTHETIC_BUYBACK_CONSTANTS.lumber_base,
+            ),
+            lumber_per_level: i64_or(
+                p.melee_buyback_lumber_per_level,
+                SYNTHETIC_BUYBACK_CONSTANTS.lumber_per_level,
+            ),
+            lumber_cap: i64_or(
+                p.melee_buyback_lumber_cap,
+                SYNTHETIC_BUYBACK_CONSTANTS.lumber_cap,
+            ),
+            frames_base: m.buyback_frames_base.clamp(0, u32::MAX as i64) as u32,
+            frames_per_level: m.buyback_frames_per_level.clamp(0, u32::MAX as i64) as u32,
+            frames_cap: m.buyback_frames_cap.clamp(0, u32::MAX as i64) as u32,
+        },
+        buyback_hp_percent: m.buyback_hp_percent,
+        buyback_mana_percent: m.buyback_mana_percent,
+        repurchase_ratio_percent: m.repurchase_ratio_percent,
+        repurchase_interact_radius_raw: m.repurchase_interact_radius,
+        combat,
+    };
+    let creep = CreepConstants {
+        leash_radius_raw: m.leash_radius,
+        return_threshold_raw: m.return_threshold,
+        acquisition_range_raw: i64_or(
+            p.creep_acquisition_range_raw,
+            SYNTHETIC_CREEP_CONSTANTS.acquisition_range_raw,
+        ),
+        xp_share_radius_raw: m.xp_share_radius,
+        day_frames: u32_or(p.creep_day_frames, SYNTHETIC_CREEP_CONSTANTS.day_frames),
+        night_frames: u32_or(p.creep_night_frames, SYNTHETIC_CREEP_CONSTANTS.night_frames),
+        hero_level_xp_factor: m.hero_level_xp_factor,
+        camp_tiers: [
+            u8_or(p.creep_camp_tier_0, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[0]),
+            u8_or(p.creep_camp_tier_1, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[1]),
+            u8_or(p.creep_camp_tier_2, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[2]),
+        ],
+        random_pool_category: u32_or(
+            p.creep_random_pool_category,
+            SYNTHETIC_CREEP_CONSTANTS.random_pool_category,
+        ),
+        item_charges: u32_or(p.creep_item_charges, SYNTHETIC_CREEP_CONSTANTS.item_charges),
+        item_cooldown_frames: u32_or(
+            p.creep_item_cooldown_frames,
+            SYNTHETIC_CREEP_CONSTANTS.item_cooldown_frames,
+        ),
+        ai_decision_period: u32_or(
+            p.creep_ai_decision_period,
+            SYNTHETIC_CREEP_CONSTANTS.ai_decision_period,
+        ),
+    };
+    (mechanisms, creep)
+}
+
+fn freeze_combat(m: &MechanismValues, p: &ConstantsPatch) -> CombatConstants {
+    let mut damage_matrix = [[100i64; ARMOR_TYPE_COUNT]; ATTACK_TYPE_COUNT];
+    for (row_index, row) in m.damage_matrix.iter().enumerate().take(ATTACK_TYPE_COUNT) {
+        for (col_index, &value) in row.iter().enumerate().take(ARMOR_TYPE_COUNT) {
+            damage_matrix[row_index][col_index] = value;
+        }
+    }
     // 块二四个已核机制的可注入常量：缺列逐字段回落 `CombatConstants::default()`
     // 中性值（采金 1 / 无维护费 / 无溅射弹射 / 全地面 / 塔不自动索敌），
     // 故无 misc 补丁时既有结算行为逐字节不变（ADR 0001 / 0004）。
     let neutral = CombatConstants::default();
-    let combat = CombatConstants {
+    CombatConstants {
         gather_gold_base: i64_or(p.combat_gather_gold_base, neutral.gather_gold_base),
         upkeep_low_threshold: i64_or(p.combat_upkeep_low_threshold, neutral.upkeep_low_threshold),
         upkeep_high_threshold: i64_or(
@@ -832,68 +903,7 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
             p.combat_agi_attack_speed_percent_per_point,
             neutral.agi_attack_speed_percent_per_point,
         ),
-    };
-    let mechanisms = MeleeMechanismsConstants {
-        damage_matrix,
-        hero_xp_thresholds: m.hero_xp_thresholds.clone(),
-        xp_tier_factors: m.xp_tier_factors.clone(),
-        buyback: BuybackConstants {
-            gold_base: m.buyback_gold_base,
-            gold_per_level: m.buyback_gold_per_level,
-            gold_cap: m.buyback_gold_cap,
-            lumber_base: i64_or(
-                p.melee_buyback_lumber_base,
-                SYNTHETIC_BUYBACK_CONSTANTS.lumber_base,
-            ),
-            lumber_per_level: i64_or(
-                p.melee_buyback_lumber_per_level,
-                SYNTHETIC_BUYBACK_CONSTANTS.lumber_per_level,
-            ),
-            lumber_cap: i64_or(
-                p.melee_buyback_lumber_cap,
-                SYNTHETIC_BUYBACK_CONSTANTS.lumber_cap,
-            ),
-            frames_base: m.buyback_frames_base.clamp(0, u32::MAX as i64) as u32,
-            frames_per_level: m.buyback_frames_per_level.clamp(0, u32::MAX as i64) as u32,
-            frames_cap: m.buyback_frames_cap.clamp(0, u32::MAX as i64) as u32,
-        },
-        buyback_hp_percent: m.buyback_hp_percent,
-        buyback_mana_percent: m.buyback_mana_percent,
-        repurchase_ratio_percent: m.repurchase_ratio_percent,
-        repurchase_interact_radius_raw: m.repurchase_interact_radius,
-        combat,
-    };
-    let creep = CreepConstants {
-        leash_radius_raw: m.leash_radius,
-        return_threshold_raw: m.return_threshold,
-        acquisition_range_raw: i64_or(
-            p.creep_acquisition_range_raw,
-            SYNTHETIC_CREEP_CONSTANTS.acquisition_range_raw,
-        ),
-        xp_share_radius_raw: m.xp_share_radius,
-        day_frames: u32_or(p.creep_day_frames, SYNTHETIC_CREEP_CONSTANTS.day_frames),
-        night_frames: u32_or(p.creep_night_frames, SYNTHETIC_CREEP_CONSTANTS.night_frames),
-        hero_level_xp_factor: m.hero_level_xp_factor,
-        camp_tiers: [
-            u8_or(p.creep_camp_tier_0, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[0]),
-            u8_or(p.creep_camp_tier_1, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[1]),
-            u8_or(p.creep_camp_tier_2, SYNTHETIC_CREEP_CONSTANTS.camp_tiers[2]),
-        ],
-        random_pool_category: u32_or(
-            p.creep_random_pool_category,
-            SYNTHETIC_CREEP_CONSTANTS.random_pool_category,
-        ),
-        item_charges: u32_or(p.creep_item_charges, SYNTHETIC_CREEP_CONSTANTS.item_charges),
-        item_cooldown_frames: u32_or(
-            p.creep_item_cooldown_frames,
-            SYNTHETIC_CREEP_CONSTANTS.item_cooldown_frames,
-        ),
-        ai_decision_period: u32_or(
-            p.creep_ai_decision_period,
-            SYNTHETIC_CREEP_CONSTANTS.ai_decision_period,
-        ),
-    };
-    (mechanisms, creep)
+    }
 }
 
 /// 把内容层全量常量补丁转换成内核 5 段冻结常量（复活 / 主城 / 族特色 /

@@ -2051,7 +2051,17 @@ fn hash_gameplay_command(hasher: &mut StateHasher, command: &GameplayCommand) {
     hasher.write_u8(command.player_id);
     hasher.write_u32(command.sequence);
     hasher.write_u64(command.arrival());
-    match command.kind {
+    if hash_gameplay_group_1(hasher, command.kind) {
+        return;
+    }
+    if hash_gameplay_group_2(hasher, command.kind) {
+        return;
+    }
+    hash_gameplay_group_3(hasher, command.kind);
+}
+
+fn hash_gameplay_group_1(hasher: &mut StateHasher, kind: GameplayCommandKind) -> bool {
+    match kind {
         GameplayCommandKind::Cast {
             caster,
             ability,
@@ -2147,6 +2157,13 @@ fn hash_gameplay_command(hasher: &mut StateHasher, command: &GameplayCommand) {
         }
         // P8.5d：追加唯一编码 15–23，既有码 1–14 一个不动；每个字段
         // 显式小端编码，且与校验 / 穷尽分发三处同步（Q5 / D2）。
+        _ => return false,
+    }
+    true
+}
+
+fn hash_gameplay_group_2(hasher: &mut StateHasher, kind: GameplayCommandKind) -> bool {
+    match kind {
         GameplayCommandKind::PickupGroundItem { hero, ground_item } => {
             hasher.write_u8(15);
             hasher.write_u64(hero.value());
@@ -2240,6 +2257,13 @@ fn hash_gameplay_command(hasher: &mut StateHasher, command: &GameplayCommand) {
             hasher.write_u8(28);
             hasher.write_u64(mine.value());
         }
+        _ => return false,
+    }
+    true
+}
+
+fn hash_gameplay_group_3(hasher: &mut StateHasher, kind: GameplayCommandKind) -> bool {
+    match kind {
         GameplayCommandKind::SetAncientRoot { ancient, rooted } => {
             hasher.write_u8(29);
             hasher.write_u64(ancient.value());
@@ -2338,7 +2362,9 @@ fn hash_gameplay_command(hasher: &mut StateHasher, command: &GameplayCommand) {
             hasher.write_u64(hero.value());
             hasher.write_u64(tavern.value());
         }
+        _ => return false,
     }
+    true
 }
 
 /// 玩家与 AI 命令共用的实体合法性校验（同一校验入口的一部分）。

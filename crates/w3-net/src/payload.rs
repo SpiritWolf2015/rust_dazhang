@@ -326,7 +326,14 @@ fn from_pb_kind(kind: pb::command::Kind) -> CommandKind {
 
 /// 把 42 类 `GameplayCommandKind` 映射为 protobuf `GameplayCommand.kind` oneof；穷尽匹配。
 pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::Kind {
-    match *kind {
+    to_pb_group_1(kind)
+        .or_else(|| to_pb_group_2(kind))
+        .or_else(|| to_pb_group_3(kind))
+        .expect("all gameplay command kinds are covered")
+}
+
+fn to_pb_group_1(kind: &GameplayCommandKind) -> Option<pb::gameplay_command::Kind> {
+    Some(match *kind {
         GameplayCommandKind::Cast {
             caster,
             ability,
@@ -416,6 +423,12 @@ pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::
         // P8.5d 物品 / 商店 / 回城 9 个变体（tag 37–45）。EntityId 一律用
         // uint64 的 value()，shop / shelf / batch 一律用 uint32 定宽；均为
         // 无损映射，一个变体对应一个 proto tag、不合并、不复用（ADR 0005 §3）。
+        _ => return None,
+    })
+}
+
+fn to_pb_group_2(kind: &GameplayCommandKind) -> Option<pb::gameplay_command::Kind> {
+    Some(match *kind {
         GameplayCommandKind::PickupGroundItem { hero, ground_item } => {
             pb::gameplay_command::Kind::PickupGroundItem(pb::GameplayPickupGroundItem {
                 hero: hero.value(),
@@ -515,6 +528,12 @@ pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::
                 mine: mine.value(),
             })
         }
+        _ => return None,
+    })
+}
+
+fn to_pb_group_3(kind: &GameplayCommandKind) -> Option<pb::gameplay_command::Kind> {
+    Some(match *kind {
         GameplayCommandKind::SetAncientRoot { ancient, rooted } => {
             pb::gameplay_command::Kind::SetAncientRoot(pb::GameplaySetAncientRoot {
                 ancient: ancient.value(),
@@ -623,7 +642,8 @@ pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::
                 tavern: tavern.value(),
             })
         }
-    }
+        _ => return None,
+    })
 }
 
 /// 把 protobuf `GameplayCommand.kind` oneof 还原为 42 类 `GameplayCommandKind`；穷尽匹配。

@@ -603,13 +603,7 @@ impl CommandCatalog {
             ],
         );
         // 商店卡：占位（`G` 在此卡复用采集语义，`[待核]` 具体购买键）。
-        let shop = CommandCard::new(
-            CardId::Shop,
-            &[
-                btn(BTN_SHOP_ITEM, 0, 0, 'g', C::Gather, "Item"),
-                btn(BTN_CANCEL, 3, 2, 'c', C::CancelTrain, "Cancel"),
-            ],
-        );
+        let shop = Self::command_card_shop();
 
         let mut cards = BTreeMap::new();
         for card in [main, worker, producer, build, train, shop] {
@@ -621,7 +615,24 @@ impl CommandCatalog {
         // 双族新定义（Q1' / Q2 按表补齐四族登记）；未登记 `DefId` 由
         // `kind_of` 回退通用类型，运行时动态实体也能按只读查表派生。
         // 表只读派生，MUST NOT 反写权威状态 / 进哈希 / 快照（ADR 0002）。
-        let def_kinds: BTreeMap<DefId, CardKind> = [
+        let def_kinds = Self::command_card_def_kinds();
+
+        Self { cards, def_kinds }
+    }
+
+    fn command_card_shop() -> CommandCard {
+        use CardCommand as C;
+        CommandCard::new(
+            CardId::Shop,
+            &[
+                btn(BTN_SHOP_ITEM, 0, 0, 'g', C::Gather, "Item"),
+                btn(BTN_CANCEL, 3, 2, 'c', C::CancelTrain, "Cancel"),
+            ],
+        )
+    }
+
+    fn command_card_def_kinds() -> BTreeMap<DefId, CardKind> {
+        [
             (SOLDIER, CardKind::Combat),
             (PEASANT, CardKind::Worker),
             (TOWN_HALL, CardKind::Producer),
@@ -672,9 +683,7 @@ impl CommandCatalog {
             (NEUTRAL_TREE, CardKind::Resource),
         ]
         .into_iter()
-        .collect();
-
-        Self { cards, def_kinds }
+        .collect()
     }
 
     /// 由显式卡片与 `DefId` 分类表构造目录（装配 / 反向验证注入点）。

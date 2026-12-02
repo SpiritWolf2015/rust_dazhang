@@ -41,10 +41,10 @@
 
 ## 待确认项（如实标注，不冒充已拍板）
 
-- **阈值具体数值（四类指标：总行数 / 单文件行数 / 函数体行数 / 模块文件数）** → 待 apply 阶段基线测量（task 1.1）产出当前 `crates/` 规模分布后，由规格门用户拍板；不臆造外部项目数字（C4 / D2）。
-- **硬阈值门禁 vs 仅文档约定二选一** → 待规格门用户拍板；spec 用行为式 SHALL、tasks 用条件式措辞，二选一不推翻 spec requirement 与 task 结构（`design.md` D6）。
-- **是否挂进 `tools/verify_all.py`**（一行 `run(...)` 挂载） → 待规格门用户拍板；成文只写「SHALL 可挂进」（能力），不臆造「已挂载」（D6 / task 2.2）。
-- **是否纳入 CI 双平台**（`.github/workflows/ci.yml` 的 `windows-latest` / `ubuntu-latest` matrix） → 待规格门用户拍板；CI 由人工 push 后触发，本轮不预先声称通过（C8 / task 2.3 / 4.4）。
+- **[已结案 2026-12-02] 阈值具体数值（四类指标：总行数 / 单文件行数 / 函数体行数 / 模块文件数）** → 用户 2026-12-02 明确「2000 行 / 200 行是经验值，请查 Rust 官方、Google、微软、著名 Rust 开源项目后结合本项目给出具体数值」。本轮 apply 先做只读基线测量（task 1.1）：`crates/**/*.rs` 175 文件、物理 111302 行、非空代码行 88915；按代码行口径 6 个文件超 2000、9 个非测试函数超 200。外部口径核对结论：Rust 官方 Style Guide / rustfmt 只规定 `max_width = 100` 列，无文件 / 函数行数数字；Google `rustguide.md`、Microsoft Rust Guidelines、rust-analyzer Style 均只作定性要求、无数字；唯一可机械执行的 Rust 官方数值是 clippy `too-many-lines-threshold` 默认 100（工具配置约定，非外部项目规模数字）。结合本项目存量（约 3900 个函数、大量内联测试尚未外置）不照搬任何外部项目的规模数字，采用双档：硬红线单文件 **2000** / 单函数 **200**（用户经验值保留）、目标值单文件 **1000** / 单函数 **100**（100 对齐 clippy 官方默认）；判定用「非空、非纯注释代码行」，总行数 / 模块文件数只报告趋势、不设硬阈值；测试函数豁免函数行数阈值。证据锚：`tools/check_code_budget.py` 常量、`tools/code_budget_baseline.json`、本轮只读盘点命令输出。外部项目规模数字未冻结成本项目阈值、未写进 spec / 权威文件（C4 / R1 / D2）。
+- **[已结案 2026-12-02] 硬阈值门禁 vs 仅文档约定二选一** → 用户 2026-12-02 拍板「硬阈值门禁」。落地形态为 ratchet：存量超目标值项登记进 `tools/code_budget_baseline.json` 作为允许上界，只许降不许升；未登记的新文件 / 新函数一律按目标值硬判定；`--update-baseline` 只允许下调已有项、绝不自动新增超目标值项，防止用维护动作洗白新引入的超标代码。超阈值英文报错 + 非零退出（`design.md` D6 二选一就此收敛）。
+- **[已结案 2026-12-02] 是否挂进 `tools/verify_all.py`** → 用户 2026-12-02 拍板「挂 verify_all.py」。已在 `tools/verify_all.py::main()` 以一行 `run("code budget (file / function lines)", ...)` 挂在 encoding 之后（fail-fast）；本轮 `python tools/verify_all.py` 复核（task 2.2）。
+- **[已结案 2026-12-02] 是否纳入 CI 双平台** → 用户 2026-12-02 拍板「进 CI 双平台」。核对 `.github/workflows/ci.yml`：`verify` job 已是 `matrix.os: [ubuntu-latest, windows-latest]` 且 `run: python tools/verify_all.py`，挂载即双平台自动覆盖，无需重写流水线；另在 `conventions` job 加一步独立 `python tools/check_code_budget.py` 让纯 Python 门禁更快失败。CI 由人工 push 后触发，本轮不预先声称通过（C8 / task 2.3 / 4.4）。
 - **护栏为本项目自定的工程治理约定** → 阈值与适用范围由规格门用户拍板（不臆造、不冒充已核验）；MUST NOT 登记为第六个参考项目（C4 / C9）。
 - **apply 阶段执行时机与 owner 分工** → 一个 change 一个 owner、不同时改多 owner 文件；`tools/**`（脚本与挂载）/ `config.yaml` + `CODEBUDDY.md` + `critic.md`（规则文字）/ CI 各自 owner 由 leader 安排后续独立会话（C10）；本轮不实施代码、不勾任一复选框。
 - **规格门批准记录回填** → 「## 规格门」保持 `status: pending`；四件套指纹（`python tools/verify_all.py --fingerprint p14-ai-workflow-guardrails`）、`critic` 规格门报告、`reference-researcher` 对照报告（本 change 判定不命中矩阵、无报告，待 `critic` 第 12 项复核该判定）、`approved_by` / `date` 均由 leader / 用户后续拍板回填，本轮不碰、AI 未 self-approve（C7 / C10 / C11）。

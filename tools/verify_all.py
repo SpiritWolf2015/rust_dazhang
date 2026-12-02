@@ -319,6 +319,10 @@ def main() -> int:
     ok = True
     ok &= run("encoding (UTF-8 no BOM, LF)", [sys.executable, "tools/check_encoding.py"])
     ok &= run(
+        "code budget (file / function lines)",
+        [sys.executable, "tools/check_code_budget.py"],
+    )
+    ok &= run(
         "source conventions (comments / logs / scripts)",
         [sys.executable, "tools/check_source_conventions.py"],
     )

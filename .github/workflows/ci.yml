@@ -32,6 +32,12 @@ jobs:
       - name: Check source conventions
         run: python tools/check_source_conventions.py
 
+      # 代码规模预算：纯 Python 只读门禁，无需 Rust 工具链，放 conventions 快速失败。
+      # verify job 的双平台矩阵跑同一 python tools/verify_all.py 入口，
+      # 预算门禁已挂进该入口，故自动覆盖 ubuntu-latest / windows-latest。
+      - name: Check code budget
+        run: python tools/check_code_budget.py
+
       - name: Check commit messages
         run: python tools/check_commit_messages.py --base "${{ github.event.pull_request.base.sha || github.event.before }}"
 

@@ -20,6 +20,7 @@
 - **工具脚本一律用跨平台运行时**：需要写工具 / 校验 / 生成脚本时，优先 Python（`tools/*.py`）或 Node（`tools/*.mjs`），**不写 Windows PowerShell（`.ps1`）或平台专属 shell 脚本（`.sh` / `.bat` / `.cmd`）**；入口统一为 `python tools/xxx.py` / `node tools/xxx.mjs`。这样既支持 Windows / Linux 跨平台使用，也避开上一条 PowerShell 5.x 无法输出 UTF-8 无 BOM 的编码坑。需要平台差异时在脚本内用 `os.name` / `process.platform` 判断，不维护两套脚本（现有 `verify_all.py::openspec_command()` 即为例）。
 - 本条只约束**工具链**跨平台；[ADR 0002](docs/decisions/0002-determinism.md) 的「模拟内核跨平台确定性」仍是待验证项，不得据本条声称已达成。
 - 中文注释本身不会乱码；乱码的根因是编码/换行不一致，不靠改变注释语言解决。注释语言是团队约定，编码基线才是防乱码手段。
+- **代码规模预算（2026-12-02 用户拍板）**：`tools/check_code_budget.py` 只读统计 `crates/**/*.rs` 的总行数 / 单文件行数 / 函数体行数 / 模块文件数，超阈值英文报错 + 非零退出，挂进 `tools/verify_all.py`；CI 的 `verify` job 双平台矩阵跑同一入口，故自动覆盖 Windows / Linux，另在 `conventions` job 加独立一步快速失败。判定口径为「非空、非纯注释的代码行」，物理行数只作报告。数值分两档：硬红线单文件 **2000** 行 / 单函数 **200** 行，目标值单文件 **1000** 行 / 单函数 **100** 行（100 对齐 clippy `too-many-lines-threshold` 官方默认配置）；总行数 / 模块文件数只报告趋势、不设硬阈值。存量超目标值项登记在 `tools/code_budget_baseline.json` 执行 ratchet：已登记项只许降不许升，未登记的新文件 / 新函数一律按目标值判定；测试函数豁免函数行数阈值。`--update-baseline` 只允许下调已有项、绝不自动新增超目标值项，禁止用它洗白新引入的超标代码；拆分存量后逐批跑该命令收紧基线，review 须核对基线 diff。
 
 ## 3. 注释、日志与文案
 

@@ -854,6 +854,20 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变）；块三十三旧值
 //! `0x8507a31605387218` 作历史沿革保留、不称失效、不冒充可免跑；
 //! 不据本记录扩大为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块三十五基线复核（道具真值注入 → 结算链路，2026-12-02）：本块只在
+//! `RtsMatch` 新增 `apply_item_stat_mods()` 结算接线（拾取永久宝物 /
+//! 购买完成 / 使用消耗品三处），沿块三十四 `item_identity()` 查到
+//! `ItemDef.hp_mod` / `damage_mod` 后经既有 `Settlement::apply_stat_mod`
+//! 写入既有权威运行态 `stat_mods`，攻击结算 / 治疗封顶已消费这两字段。
+//! 零新增权威字段、零 `hash()` / 快照形状 / 命令面 / proto 变化，三版本
+//! 号仍 16（不升）；默认中性（`item_identity` 返回 `None` 或修正全 0）
+//! 逐字节不变，故 defs_hash / 状态哈希布局不变、golden hash 基线不变。
+//! 按新实现连跑两次实跑复核（非沿用旧记录、不冒充可免跑）：
+//! `final_hash=0xdefcd1bb1abd39b1`、整份输出文本 sha256 为
+//! `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块三十四记录
+//! 逐字节一致、两次运行 `diff` 无差异；不据本记录扩大为跨平台确定性
+//! 结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

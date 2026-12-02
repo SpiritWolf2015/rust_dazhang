@@ -2302,6 +2302,28 @@ impl RtsMatch {
         }
     }
 
+    /// 块三十五：把道具定义的属性修正（`ItemDef.hp_mod` / `damage_mod`）
+    /// 沿块三十四对齐的 [`FrozenDefinitions::item_identity`] 查表，经结算
+    /// 服务落到持有英雄的既有权威态 `stat_mods`（与 `apply_upgrade` /
+    /// 属性书同款）。攻击结算读 `stat_mods.damage`、治疗封顶读
+    /// `stat_mods.max_hp`，故真值注入后确实进入结算（ADR 0002）。
+    /// 未对齐 / 未注入定义（`item_identity` 返回 `None`）或修正全 0 时
+    /// 不改动任何权威态，既有行为逐字节不变。不新增权威字段 / 不改
+    /// 哈希布局 / 不升版本号；「获得/使用时一次性永久加成、不回退」
+    /// 属登记 `[取舍]`（丢弃 / 售卖 / 移交源 / 死亡不回退）。
+    fn apply_item_stat_mods(&mut self, hero: EntityId, item_def: DefId) {
+        let Some(def) = self.defs.item_identity(item_def) else {
+            return;
+        };
+        if def.hp_mod == 0 && def.damage_mod == 0 {
+            return;
+        }
+        let Some(unit) = self.units.get_mut(&hero) else {
+            return;
+        };
+        Settlement::apply_stat_mod(&mut Self::make_vitals(unit), def.damage_mod, def.hp_mod);
+    }
+
     /// 单个效果经统一结算服务落到目标；目标死亡后后续效果返回 `NoEffect`。
     /// P11 新增效果原语转入技能权威运行态目录，旧效果仍只经 `Settlement`。
     fn apply_effect(
@@ -2988,6 +3010,12 @@ impl RtsMatch {
         let mut bag = bag;
         bag.set(slot, Some(ground.instance));
         self.item_shop.bags.insert(hero, bag);
+        // 块三十五：永久宝物获得即把 ItemDef 属性修正落到持有英雄
+        // 的既有权威态（消耗品留到 `submit_use_item` 使用时应用，
+        // 类别互斥避免同一道具双重累加）。
+        if self.defs.item_shop().item_category(ground.item_def) == Some(ItemCategory::Permanent) {
+            self.apply_item_stat_mods(hero, ground.item_def);
+        }
         self.record_item_fact(
             frame,
             ItemShopFactKind::Pickup,
@@ -3163,6 +3191,11 @@ impl RtsMatch {
             let mut bag = bag;
             bag.set(charge.slot, Some(charge.instance));
             self.item_shop.bags.insert(charge.hero, bag);
+            // 块三十五：永久宝物购买完成（实例入包）即应用定义层属性修正。
+            if self.defs.item_shop().item_category(shelf.item_def) == Some(ItemCategory::Permanent)
+            {
+                self.apply_item_stat_mods(charge.hero, shelf.item_def);
+            }
             self.item_shop.stock.insert(charge.shelf, stock - 1);
             self.item_shop.charges.remove(&seq);
             self.record_item_fact(
@@ -3256,6 +3289,12 @@ impl RtsMatch {
         }
         let charges = instance.charges.saturating_sub(1);
         let consumable = category == Some(ItemCategory::Consumable);
+        // 块三十五：消耗品 / 属性书类在使用时把 ItemDef 属性修正落到
+        // 持有英雄（与 `tome_bonus` 同位置）；永久宝物在拾取 / 购买
+        // 获得时已应用，类别互斥不重复累加。
+        if consumable {
+            self.apply_item_stat_mods(hero, instance.item_def);
+        }
         if charges == 0 && consumable {
             self.creep_camps.item_instances.remove(&instance_id);
             let mut bag = bag;

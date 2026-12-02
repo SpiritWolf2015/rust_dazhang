@@ -782,6 +782,18 @@ impl FrozenDefinitions {
         self
     }
 
+    /// 块三十八：注入由真实导出 `ItemData.abilList` 派生的道具效果表
+    /// （R7.6 真值独立通道）。无条件调用、不依赖 `Misc/ShopShelves.json`
+    /// 是否存在；空表时循环不执行、逐字节中性。已有键按 SLK 真值覆盖
+    /// （开发夹具 / Misc 合成占位不优先），重算 `compute_defs_hash`。
+    pub fn with_item_effects(mut self, effects: BTreeMap<DefId, EffectDef>) -> Self {
+        for (def, effect) in effects {
+            self.item_shop.item_effects.insert(def, effect);
+        }
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
     /// 纯新增构造路径：注入 P9 族特色机制冻结常量段，重算内容哈希。
     ///
     /// 既有四参数 [`FrozenDefinitions::new`] 签名不变，未显式注入的装配层

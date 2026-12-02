@@ -4,7 +4,8 @@
 //! 进内容层 `content_hash`，但 app 层零消费；道具效果此前唯一来源是
 //! `Misc/ShopShelves.json` / `Misc/DropTables.json` 自定义键三列。本块把
 //! `abilList` 关联技能的 `CoreAbilityDef.effects` 派生进 `item_effects`
-//! （R7.6 的 `EffectDef` 组合边界），Misc 显式非零优先、默认零效果补位。
+//! （R7.6 的 `EffectDef` 组合边界）。块三十八起 SLK 真值经无条件
+//! `with_item_effects` 覆盖、优先级高于 Misc 合成占位，且不依赖 Misc 表。
 //!
 //! 纯内容层 / app 注入层改动：零新增内核权威态、零 `hash()` / 快照 /
 //! 命令面 / proto 变化、三版本号仍 17、golden hash 不变（example 不调
@@ -78,24 +79,24 @@ fn abil_list_derives_item_effect_when_shelf_has_default_zero_effect() {
 }
 
 #[test]
-fn explicit_shelf_effect_takes_priority_over_abil_list() {
+fn abil_list_takes_priority_over_explicit_shelf_effect() {
+    // 块三十八：优先级反转为 SLK 真值优先，Misc 显式非零不再覆盖。
     let defs = freeze(&content(SKILL, 42, true, 23));
     assert_eq!(
         effect_amount(&defs),
-        Some(23),
-        "reason=misc_explicit_effect_wins"
+        Some(42),
+        "reason=slk_truth_wins_over_misc"
     );
 }
 
 #[test]
-fn missing_shelf_table_leaves_default_neutral() {
-    // 受既有 `with_item_shop` 调用条件约束：无 Misc 货架表时内核保持默认，
-    // abilList 派生值不进结算（如实登记的已知限制）。
+fn slk_truth_reaches_core_without_misc_table() {
+    // 块三十八：`with_item_effects` 无条件注入，真值不再借道 Misc 表门控。
     let defs = freeze(&content(SKILL, 42, false, 0));
     assert_eq!(
         effect_amount(&defs),
-        None,
-        "reason=no_shelf_table_means_no_injection"
+        Some(42),
+        "reason=truth_does_not_depend_on_misc_table"
     );
 }
 

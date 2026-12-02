@@ -305,11 +305,13 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                     &defs.shop_shelves,
                     item_shop,
                     &aliases,
-                    &abil_effects,
                 ))
             };
+            // 块三十八：SLK `abilList` 派生真值无条件覆盖 `item_effects`
+            // （R7.6 独立通道，不受 `shop_shelves` 是否为空门控；空表中性）。
             // 块三十四：别名表无条件落地（空表时 defs_hash 与既有默认一致）。
-            core.with_item_def_aliases(aliases)
+            core.with_item_effects(abil_effects.clone())
+                .with_item_def_aliases(aliases)
         })
 }
 
@@ -417,7 +419,6 @@ fn build_item_shop_definitions(
     rows: &[ShopShelfRow],
     constants: ItemShopConstants,
     aliases: &BTreeMap<DefId, DefId>,
-    abil_effects: &BTreeMap<DefId, EffectDef>,
 ) -> ItemShopDefinitions {
     let mut defs = synthetic_item_shop_definitions();
     defs.constants = constants;
@@ -504,17 +505,6 @@ fn build_item_shop_definitions(
         shop_defs.insert(shop_id);
     }
 
-    // 块三十七：Misc 货架表显式非零效果优先；缺键或仅有默认零效果
-    // （effectAmount 全 0）时由 `ItemData.abilList` 派生真值补位。
-    // 无 abilList 时循环不执行、逐字节不变（默认中性）。
-    for (&def, &effect) in abil_effects {
-        let has_explicit = item_effects
-            .get(&def)
-            .is_some_and(|e| e.amount != 0 || e.kind != EffectKind::Damage);
-        if !has_explicit {
-            item_effects.insert(def, effect);
-        }
-    }
     defs.shelves = shelves;
     defs.item_categories = item_categories;
     defs.item_effects = item_effects;
@@ -1131,6 +1121,16 @@ fn freeze_faction_roles(
 /// 调用方在运行时提供（来自 gitignored `config.toml` 或环境变量），绝不入库
 /// （ADR 0001）。真实导出表优先于旧版规范化合成表；机制数值表为可选扩展点。
 pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String> {
+    /// 块三十八：必需导出表缺失 / 解析失败 MUST 显式报错，
+    /// 不再静默回退合成默认假装数据齐全（错误信息只含相对路径）。
+    fn required(dir: &Path, relative: &str) -> Result<SlkTable, String> {
+        let path = dir.join(relative);
+        if !path.exists() {
+            return Err(format!("missing required export table: {relative}"));
+        }
+        load_table(&path)
+            .map_err(|error| format!("load_table failed for {}: {error}", path.display()))
+    }
     fn optional(dir: &Path, relative: &str) -> Result<Option<SlkTable>, String> {
         let path = dir.join(relative);
         if !path.exists() {
@@ -1142,34 +1142,34 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     }
 
     // 真实导出表（四类实体 + 机制扩展点，主键列名由内容层 join 处理）。
-    let unit_data = optional(dir, "Units/UnitData.json")?;
-    let unit_balance = optional(dir, "Units/UnitBalance.json")?;
-    let unit_weapons = optional(dir, "Units/UnitWeapons.json")?;
-    let unit_abilities = optional(dir, "Units/UnitAbilities.json")?;
-    let ability_data = optional(dir, "Units/AbilityData.json")?;
-    let item_data = optional(dir, "Units/ItemData.json")?;
-    let upgrade_data = optional(dir, "Units/UpgradeData.json")?;
-    let ability_buff = optional(dir, "Units/AbilityBuffData.json")?;
-    let misc = optional(dir, "Misc/MechanismValues.json")?;
+    let unit_data = required(dir, "Units/UnitData.json")?;
+    let unit_balance = required(dir, "Units/UnitBalance.json")?;
+    let unit_weapons = required(dir, "Units/UnitWeapons.json")?;
+    let unit_abilities = required(dir, "Units/UnitAbilities.json")?;
+    let ability_data = required(dir, "Units/AbilityData.json")?;
+    let item_data = required(dir, "Units/ItemData.json")?;
+    let upgrade_data = required(dir, "Units/UpgradeData.json")?;
+    let ability_buff = required(dir, "Units/AbilityBuffData.json")?;
+    let misc = required(dir, "Misc/MechanismValues.json")?;
     // 可选单位角色映射表（列名为内容层自定义键、类别码是合成枚举码，
     // 非导出真值字段；缺表时四族仍按 race 稳定映射、中立类别为空）。
-    let unit_roles = optional(dir, "Misc/UnitRoles.json")?;
+    let unit_roles = required(dir, "Misc/UnitRoles.json")?;
     // 可选商店货架清单表（列名为内容层自定义键、非导出真值字段名，R7.3；
     // 缺表时货架清单为空、app 层不注入 `with_item_shop`、既有行为逐字节不变）。
-    let shop_shelves = optional(dir, "Misc/ShopShelves.json")?;
+    let shop_shelves = required(dir, "Misc/ShopShelves.json")?;
     // 可选野怪营地整表（列名为内容层自定义键、非导出真值字段名，R8.x）；
     // 缺表时三张表为空、app 层向 `with_creep_camps` 传空 BTreeMap、
     // 既有行为逐字节不变。
-    let camp_scripts = optional(dir, "Misc/CampScripts.json")?;
-    let drop_tables = optional(dir, "Misc/DropTables.json")?;
-    let neutral_categories = optional(dir, "Misc/NeutralCategories.json")?;
+    let camp_scripts = required(dir, "Misc/CampScripts.json")?;
+    let drop_tables = required(dir, "Misc/DropTables.json")?;
+    let neutral_categories = required(dir, "Misc/NeutralCategories.json")?;
     // 可选单位战斗类型码表（R5.3，列名为内容层自定义键、非导出真值字段名）；
     // 缺表时类型码表为空、app 层 `with_unit_type_codes` 传空表，攻击结算
     // 回落稳定 `EntityId` 派生、既有行为逐字节不变。
-    let unit_combat_types = optional(dir, "Misc/UnitCombatTypes.json")?;
+    let unit_combat_types = required(dir, "Misc/UnitCombatTypes.json")?;
     // 块三十四：可选两套 DefId 空间对齐别名表（列名为内容层自定义键、
     // 非导出真值字段名）；缺表时空清单、既有行为逐字节不变。
-    let item_def_aliases = optional(dir, "Misc/DefIdAliases.json")?;
+    let item_def_aliases = required(dir, "Misc/DefIdAliases.json")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.json")?;
     let abilities = optional(dir, "abilities.json")?;
@@ -1181,22 +1181,22 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         abilities: abilities.as_ref(),
         items: items.as_ref(),
         upgrades: upgrades.as_ref(),
-        unit_data: unit_data.as_ref(),
-        unit_balance: unit_balance.as_ref(),
-        unit_weapons: unit_weapons.as_ref(),
-        unit_abilities: unit_abilities.as_ref(),
-        ability_data: ability_data.as_ref(),
-        item_data: item_data.as_ref(),
-        upgrade_data: upgrade_data.as_ref(),
-        ability_buff: ability_buff.as_ref(),
-        misc: misc.as_ref(),
-        unit_roles: unit_roles.as_ref(),
-        shop_shelves: shop_shelves.as_ref(),
-        camp_scripts: camp_scripts.as_ref(),
-        drop_tables: drop_tables.as_ref(),
-        neutral_categories: neutral_categories.as_ref(),
-        unit_combat_types: unit_combat_types.as_ref(),
-        item_def_aliases: item_def_aliases.as_ref(),
+        unit_data: Some(&unit_data),
+        unit_balance: Some(&unit_balance),
+        unit_weapons: Some(&unit_weapons),
+        unit_abilities: Some(&unit_abilities),
+        ability_data: Some(&ability_data),
+        item_data: Some(&item_data),
+        upgrade_data: Some(&upgrade_data),
+        ability_buff: Some(&ability_buff),
+        misc: Some(&misc),
+        unit_roles: Some(&unit_roles),
+        shop_shelves: Some(&shop_shelves),
+        camp_scripts: Some(&camp_scripts),
+        drop_tables: Some(&drop_tables),
+        neutral_categories: Some(&neutral_categories),
+        unit_combat_types: Some(&unit_combat_types),
+        item_def_aliases: Some(&item_def_aliases),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }

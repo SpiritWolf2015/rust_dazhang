@@ -413,7 +413,13 @@ fn local_export_dir_loads_read_only_when_present() {
     if !path.exists() {
         return;
     }
-    let defs = w3_app::load_export_definitions(path).expect("read-only export load must succeed");
+    // 块三十八：本机导出包若缺必需表，加载显式报错；可选冒烟如实跳过、
+    // 不假装执行、也不把报错误判为成功。
+    let defs = match w3_app::load_export_definitions(path) {
+        Ok(defs) => defs,
+        Err(error) if error.contains("missing required export table") => return,
+        Err(error) => panic!("read-only export load failed: {error}"),
+    };
     let core = w3_app::freeze_definitions(&defs).expect("freeze must succeed");
     // 只校验链路可用、哈希非零、且真值确实进入内核定义（不输出任何导出数值）。
     assert_ne!(defs.content_hash(), 0);

@@ -1,7 +1,7 @@
 //! 针对本机导出地图目录的端到端校验。
 //!
 //! 用法：
-//!   cargo run -p w3-content --example load_export -- <map-dir> [slk-table.json]
+//!   cargo run -p w3-content --example load_export -- <map-dir> [slk-table.yaml]
 //!
 //! 路径在运行时提供，绝不提交。导出的 JSON 来自玩家本机的经典客户端，
 //! 必须留在本仓库之外。
@@ -13,7 +13,7 @@ use w3_content::{load_map, load_table};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: load_export <map-dir> [slk-table.json]");
+        eprintln!("usage: load_export <map-dir> [slk-table.yaml]");
         std::process::exit(2);
     }
 

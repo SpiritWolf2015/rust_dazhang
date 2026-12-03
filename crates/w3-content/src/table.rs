@@ -1,4 +1,4 @@
-//! `tools/slk-export` 产出的 `slk-exported/*.json`（每张 SLK 表一个 JSON）。
+//! 本机导出的 `*.yaml`（每张 SLK 表一个 YAML 文件）。
 //!
 //! 载荷结构：`{ source, columns, rows, headers, recordCount, records }`。
 //! `records` 是以列名为键的行对象列表。
@@ -41,7 +41,7 @@ impl SlkTable {
     }
 
     /// 返回 `column` 列的字符串等于 `value` 的第一行。
-    /// BTreeMap 保证行内字段顺序稳定，与 JSON 键顺序无关。
+    /// BTreeMap 保证行内字段顺序稳定，与 YAML 键顺序无关。
     pub fn find_row(&self, column: &str, value: &str) -> Option<&BTreeMap<String, Value>> {
         self.records
             .iter()
@@ -65,7 +65,7 @@ mod tests {
                 {"unitID": "BBBB", "Name": "Synthetic B", "hitPoints": 200}
             ]
         }"#;
-        let table: SlkTable = serde_json::from_str(json).unwrap();
+        let table: SlkTable = serde_yml::from_str(json).unwrap();
         table.validate().unwrap();
         let row = table.find_row("unitID", "BBBB").unwrap();
         assert_eq!(row.get("hitPoints").and_then(Value::as_i64), Some(200));
@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn declared_record_count_must_match() {
         let json = r#"{"recordCount": 5, "records": []}"#;
-        let table: SlkTable = serde_json::from_str(json).unwrap();
+        let table: SlkTable = serde_yml::from_str(json).unwrap();
         assert_eq!(
             table.validate(),
             Err(TableError::RecordCountMismatch {

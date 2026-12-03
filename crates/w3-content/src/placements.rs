@@ -1,4 +1,4 @@
-//! `units.json`（`war3mapUnits.doo`）与 `doodads.json`（`war3map.doo`）。
+//! `units.yaml`（`war3mapUnits.doo`）与 `doodads.yaml`（`war3map.doo`）。
 //!
 //! 只读取 P1 所需字段；其余上游字段（背包、技能、掉落物品集、缩放等）由 serde
 //! 刻意忽略，因此上游 schema 增长不会破坏读取器。
@@ -84,7 +84,7 @@ impl UnitsFile {
     pub fn validate(&self) -> Result<(), PlacementError> {
         if self.count != 0 && self.count != self.units.len() {
             return Err(PlacementError::CountMismatch {
-                file: "units.json",
+                file: "units.yaml",
                 declared: self.count,
                 found: self.units.len(),
             });
@@ -97,7 +97,7 @@ impl DoodadsFile {
     pub fn validate(&self) -> Result<(), PlacementError> {
         if self.count != 0 && self.count != self.doodads.len() {
             return Err(PlacementError::CountMismatch {
-                file: "doodads.json",
+                file: "doodads.yaml",
                 declared: self.count,
                 found: self.doodads.len(),
             });
@@ -125,7 +125,7 @@ mod tests {
             }],
             "_bytesRemaining": 0
         }"#;
-        let file: UnitsFile = serde_json::from_str(json).unwrap();
+        let file: UnitsFile = serde_yml::from_str(json).unwrap();
         file.validate().unwrap();
         assert_eq!(file.units[0].type_id, "AAAA");
         assert_eq!(file.units[0].owner, 3);
@@ -135,11 +135,11 @@ mod tests {
     #[test]
     fn declared_count_must_match() {
         let json = r#"{"count": 3, "units": []}"#;
-        let file: UnitsFile = serde_json::from_str(json).unwrap();
+        let file: UnitsFile = serde_yml::from_str(json).unwrap();
         assert_eq!(
             file.validate(),
             Err(PlacementError::CountMismatch {
-                file: "units.json",
+                file: "units.yaml",
                 declared: 3,
                 found: 0,
             })

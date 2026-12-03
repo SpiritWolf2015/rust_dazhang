@@ -214,7 +214,7 @@ mod tests {
     }"#;
 
     fn parse(json: &str) -> TerrainHeightfield {
-        serde_json::from_str(json).unwrap()
+        serde_yml::from_str(json).unwrap()
     }
 
     #[test]

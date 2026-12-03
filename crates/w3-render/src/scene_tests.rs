@@ -33,7 +33,7 @@ fn event(sequence: u64, entity: u64, kind: EventKind) -> Event {
 }
 
 fn terrain() -> TerrainMesh {
-    let hf: w3_content::TerrainHeightfield = serde_json::from_str(
+    let hf: w3_content::TerrainHeightfield = serde_yml::from_str(
         r#"{"tilepointWidth":2,"tilepointHeight":2,"mapWidth":1,"mapHeight":1,
             "heights":[0,0,0,0]}"#,
     )

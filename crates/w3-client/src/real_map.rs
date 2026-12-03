@@ -58,7 +58,7 @@ const START_COLOR: [f32; 4] = [0.20, 0.80, 0.90, 1.0];
 pub struct RealMapPaths {
     /// `assets/map-parsed/<slug>/` 目录。
     pub map_dir: PathBuf,
-    /// 可选：`slk-exported/TerrainArt/Terrain.json`（阶段 2 贴图映射用）。
+    /// 可选：`local_data/tables/TerrainArt/Terrain.yaml`（阶段 2 贴图映射用）。
     pub tileset_table: Option<PathBuf>,
     /// 可选：`war3mapMap.png`（阶段 2 小地图底图用）。
     pub minimap_image: Option<PathBuf>,
@@ -516,14 +516,14 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "# local export paths\nmap_dir = \"C:/maps/echoisles\"\ntileset_table = 'C:/slk/Terrain.json'\ntileset_dir = 'C:/converted/LordaeronSummer'\nwater_texture = 'C:/converted/Water/A_Water00.png'\nmodels_dir = 'C:/converted'\nslk_dir = 'C:/slk'\nunknown = 1\n",
+            "# local export paths\nmap_dir = \"C:/maps/echoisles\"\ntileset_table = 'C:/slk/Terrain.yaml'\ntileset_dir = 'C:/converted/LordaeronSummer'\nwater_texture = 'C:/converted/Water/A_Water00.png'\nmodels_dir = 'C:/converted'\nslk_dir = 'C:/slk'\nunknown = 1\n",
         )
         .unwrap();
         let paths = load_paths(&path).unwrap();
         assert_eq!(paths.map_dir, PathBuf::from("C:/maps/echoisles"));
         assert_eq!(
             paths.tileset_table,
-            Some(PathBuf::from("C:/slk/Terrain.json"))
+            Some(PathBuf::from("C:/slk/Terrain.yaml"))
         );
         assert_eq!(
             paths.tileset_dir,

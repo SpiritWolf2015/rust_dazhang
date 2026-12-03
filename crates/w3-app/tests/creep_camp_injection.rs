@@ -1,8 +1,8 @@
 //! 块二十「野怪营地整表注入」的 CPU 确定性回归。
 //!
 //! 路径 A 拍板记录「结构决策 (a)」最后一项大结构：本机导出
-//! `Misc/CampScripts.json` / `Misc/DropTables.json` /
-//! `Misc/NeutralCategories.json`（内容层自定义键、非导出真值字段名）→
+//! `Misc/CampScripts.yaml` / `Misc/DropTables.yaml` /
+//! `Misc/NeutralCategories.yaml`（内容层自定义键、非导出真值字段名）→
 //! `from_slk_tables` → `FrozenDefinitions` 三段 → `w3-app::freeze_definitions`
 //! 经既有 `with_creep_camps` 注入内核冻结营地脚本 / 掉落表 / 中立类别。
 //! 缺表时三张表为空向量、build 结果为空 `BTreeMap`（与既有传参等价），

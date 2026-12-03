@@ -1468,7 +1468,7 @@ fn export_source_falls_back_without_io() {
 
     let provided = ExportSource {
         map_dir: Some("C:/export/echoisles".to_string()),
-        table_path: Some("C:/export/UnitBalance.json".to_string()),
+        table_path: Some("C:/export/UnitBalance.yaml".to_string()),
     };
     assert!(provided.is_available());
     assert_eq!(provided.definitions(), synthetic_definitions());

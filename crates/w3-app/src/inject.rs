@@ -1026,7 +1026,7 @@ fn freeze_constants(
 ///   按序映射到 `FactionSlot::ALL[0..4]`，第 5+ 归 `FactionSlot::Neutral`。
 /// - `is_building`：由注入 `spd` 定点列 `== 0` 判定（非名字白名单，R1.2）。
 /// - `requires_blight` / `uprootable` / `is_worker` / 中立建筑类别：取可选
-///   `Misc/UnitRoles.json` 表；缺表 / 缺行取显式默认（false / 类别码 0），
+///   `Misc/UnitRoles.yaml` 表；缺表 / 缺行取显式默认（false / 类别码 0），
 ///   该 fallback **非真值**、只保证无本机数据时既有行为不变（ADR 0001 / 0004）。
 ///
 /// 全部经 `compute_defs_hash` 进 `defs_hash` / `content_hash`，联机两端
@@ -1152,39 +1152,39 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     }
 
     // 真实导出表（四类实体 + 机制扩展点，主键列名由内容层 join 处理）。
-    let unit_data = required(dir, "Units/UnitData.json")?;
-    let unit_balance = required(dir, "Units/UnitBalance.json")?;
-    let unit_weapons = required(dir, "Units/UnitWeapons.json")?;
-    let unit_abilities = required(dir, "Units/UnitAbilities.json")?;
-    let ability_data = required(dir, "Units/AbilityData.json")?;
-    let item_data = required(dir, "Units/ItemData.json")?;
-    let upgrade_data = required(dir, "Units/UpgradeData.json")?;
-    let ability_buff = required(dir, "Units/AbilityBuffData.json")?;
-    let misc = required(dir, "Misc/MechanismValues.json")?;
+    let unit_data = required(dir, "Units/UnitData.yaml")?;
+    let unit_balance = required(dir, "Units/UnitBalance.yaml")?;
+    let unit_weapons = required(dir, "Units/UnitWeapons.yaml")?;
+    let unit_abilities = required(dir, "Units/UnitAbilities.yaml")?;
+    let ability_data = required(dir, "Units/AbilityData.yaml")?;
+    let item_data = required(dir, "Units/ItemData.yaml")?;
+    let upgrade_data = required(dir, "Units/UpgradeData.yaml")?;
+    let ability_buff = required(dir, "Units/AbilityBuffData.yaml")?;
+    let misc = required(dir, "Misc/MechanismValues.yaml")?;
     // 可选单位角色映射表（列名为内容层自定义键、类别码是合成枚举码，
     // 非导出真值字段；缺表时四族仍按 race 稳定映射、中立类别为空）。
-    let unit_roles = required(dir, "Misc/UnitRoles.json")?;
+    let unit_roles = required(dir, "Misc/UnitRoles.yaml")?;
     // 可选商店货架清单表（列名为内容层自定义键、非导出真值字段名，R7.3；
     // 缺表时货架清单为空、app 层不注入 `with_item_shop`、既有行为逐字节不变）。
-    let shop_shelves = required(dir, "Misc/ShopShelves.json")?;
+    let shop_shelves = required(dir, "Misc/ShopShelves.yaml")?;
     // 可选野怪营地整表（列名为内容层自定义键、非导出真值字段名，R8.x）；
     // 缺表时三张表为空、app 层向 `with_creep_camps` 传空 BTreeMap、
     // 既有行为逐字节不变。
-    let camp_scripts = required(dir, "Misc/CampScripts.json")?;
-    let drop_tables = required(dir, "Misc/DropTables.json")?;
-    let neutral_categories = required(dir, "Misc/NeutralCategories.json")?;
+    let camp_scripts = required(dir, "Misc/CampScripts.yaml")?;
+    let drop_tables = required(dir, "Misc/DropTables.yaml")?;
+    let neutral_categories = required(dir, "Misc/NeutralCategories.yaml")?;
     // 可选单位战斗类型码表（R5.3，列名为内容层自定义键、非导出真值字段名）；
     // 缺表时类型码表为空、app 层 `with_unit_type_codes` 传空表，攻击结算
     // 回落稳定 `EntityId` 派生、既有行为逐字节不变。
-    let unit_combat_types = required(dir, "Misc/UnitCombatTypes.json")?;
+    let unit_combat_types = required(dir, "Misc/UnitCombatTypes.yaml")?;
     // 块三十四：可选两套 DefId 空间对齐别名表（列名为内容层自定义键、
     // 非导出真值字段名）；缺表时空清单、既有行为逐字节不变。
-    let item_def_aliases = required(dir, "Misc/DefIdAliases.json")?;
+    let item_def_aliases = required(dir, "Misc/DefIdAliases.yaml")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
-    let units = optional(dir, "units.json")?;
-    let abilities = optional(dir, "abilities.json")?;
-    let items = optional(dir, "items.json")?;
-    let upgrades = optional(dir, "upgrades.json")?;
+    let units = optional(dir, "units.yaml")?;
+    let abilities = optional(dir, "abilities.yaml")?;
+    let items = optional(dir, "items.yaml")?;
+    let upgrades = optional(dir, "upgrades.yaml")?;
 
     let tables = DefinitionTables {
         units: units.as_ref(),
@@ -1233,7 +1233,7 @@ fn owner_to_player(owner: i64) -> u8 {
 /// - 格子数取 `tilepoint - 1`；每格高度取对应瓦片左上角顶点。
 /// - 非正 `tileSize` 在冻结边界显式拒绝，避免 `world_to_cell` 与
 ///   `cell_center` 的格距口径不自洽。
-/// - P2 竖切**不读 `pathing.json`（WPM）**：静态阻挡保持全可走，动态阻挡
+/// - P2 竖切**不读 `pathing.yaml`（WPM）**：静态阻挡保持全可走，动态阻挡
 ///   由帧命令增删（见 `design.md` 的 Open Questions 结论）。
 /// - 未注入 SLK 定义时 `definitions` 为空集、`content_hash` 为地图身份。
 pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {

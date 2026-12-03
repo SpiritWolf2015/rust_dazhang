@@ -367,7 +367,7 @@ fn combat_constants_patch_is_injected_into_frozen_definitions() {
     );
 }
 
-/// 块三十 R5.3 整表注入链路：本机导出 `Misc/UnitCombatTypes.json` →
+/// 块三十 R5.3 整表注入链路：本机导出 `Misc/UnitCombatTypes.yaml` →
 /// `from_slk_tables` → `freeze_definitions` → 内核 `with_unit_type_codes`。
 /// 非正主键稳定跳过、重复主键 keep-first；缺表回落空表、defs_hash 不变。
 #[test]

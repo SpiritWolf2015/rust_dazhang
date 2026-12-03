@@ -11,4 +11,5 @@ w3-content = { path = "../w3-content" }
 w3-net = { path = "../w3-net" }
 
 [dev-dependencies]
+serde_yml = "0.0.13"
 serde_json = "1"

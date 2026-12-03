@@ -1,7 +1,7 @@
 //! P1 内容读取层：把上游 `godot_warcraft3` 导出的 JSON 转成中立的 Rust 结构。
 //!
 //! 范围（ADR 0003 的 P1）：读取 `map-parsed/<slug>/`（地形高度场、单位与装饰物摆放）
-//! 以及 `slk-exported/*.json` 表。**本 crate 不含任何原生 MPQ、SLK、MDX 或 W3X
+//! 以及本机导出的 `*.yaml` 表。**本 crate 不含任何原生 MPQ、SLK、MDX 或 W3X
 //! 解析器**——该步骤由上游的 Node 工具负责。
 //!
 //! ## 确定性边界（ADR 0002）

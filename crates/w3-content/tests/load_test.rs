@@ -63,7 +63,7 @@ fn missing_heightfield_is_reported() {
 
 #[test]
 fn slk_table_loads_records() {
-    let table = load_table(&fixture("tables/units.json")).unwrap();
+    let table = load_table(&fixture("tables/units.yaml")).unwrap();
     assert_eq!(table.headers, vec!["unitID", "Name", "hitPoints"]);
     assert_eq!(table.records.len(), 2);
     let row = table.find_row("unitID", "BBBB").unwrap();
@@ -76,6 +76,6 @@ fn slk_table_loads_records() {
 
 #[test]
 fn missing_table_is_reported() {
-    let error = load_table(&fixture("tables/nope.json")).unwrap_err();
+    let error = load_table(&fixture("tables/nope.yaml")).unwrap_err();
     assert!(matches!(error, ContentError::MissingTable(_)));
 }

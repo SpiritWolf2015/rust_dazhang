@@ -2,7 +2,7 @@ use super::*;
 
 /// 从合成 JSON 构造一张 SLK 表；所有 fixture 均为内联合成数据。
 fn slk(json: &str) -> SlkTable {
-    serde_json::from_str(json).expect("synthetic table must parse")
+    serde_yml::from_str(json).expect("synthetic table must parse")
 }
 
 /// 覆盖四类定义各一条的合成表集合，供哈希类测试复用。

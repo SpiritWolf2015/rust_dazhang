@@ -2,7 +2,7 @@
 //!
 //! 盘点结论：`abilList` 已随本机 SLK 导出读入 `ContentDefinitions.items`、
 //! 进内容层 `content_hash`，但 app 层零消费；道具效果此前唯一来源是
-//! `Misc/ShopShelves.json` / `Misc/DropTables.json` 自定义键三列。本块把
+//! `Misc/ShopShelves.yaml` / `Misc/DropTables.yaml` 自定义键三列。本块把
 //! `abilList` 关联技能的 `CoreAbilityDef.effects` 派生进 `item_effects`
 //! （R7.6 的 `EffectDef` 组合边界）。块三十八起 SLK 真值经无条件
 //! `with_item_effects` 覆盖、优先级高于 Misc 合成占位，且不依赖 Misc 表。

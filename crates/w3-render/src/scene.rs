@@ -701,7 +701,7 @@ pub enum StaticShape {
     Generic,
 }
 
-/// 导出地图的静态摆放（units.json / doodads.json）。纯表现层几何，
+/// 导出地图的静态摆放（units.yaml / doodads.yaml）。纯表现层几何，
 /// MUST NOT 进入权威状态、状态哈希或快照；由 [`Scene::set_static_markers`]
 /// 一次性注入，`consume` 不触碰。
 #[derive(Clone, Debug, PartialEq)]

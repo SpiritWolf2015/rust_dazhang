@@ -1,4 +1,4 @@
-//! `tools/map-parse` 产出的 `terrain-heightfield.json`（顶点平行数组）。
+//! 本机导出的 `terrain-heightfield.yaml`（顶点平行数组）。
 //!
 //! 头部字段遵循 `docs/architecture/MAP_DATA.md`：瓦片点尺寸为
 //! `mapWidth + 1` / `mapHeight + 1`，每个平行数组的长度均为
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn valid_heightfield_passes_and_indexes_vertices() {
-        let hf: TerrainHeightfield = serde_json::from_str(VALID).unwrap();
+        let hf: TerrainHeightfield = serde_yml::from_str(VALID).unwrap();
         assert_eq!(hf.validate(), Ok(9));
         assert_eq!(hf.height_at(0, 0), Some(0.0));
         assert_eq!(hf.height_at(2, 1), Some(5.0));
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn short_required_array_is_rejected() {
         let json = VALID.replace("[0,1,2,3,4,5,6,7,8]", "[0,1,2]");
-        let hf: TerrainHeightfield = serde_json::from_str(&json).unwrap();
+        let hf: TerrainHeightfield = serde_yml::from_str(&json).unwrap();
         assert_eq!(
             hf.validate(),
             Err(HeightfieldError::WrongArrayLength {
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn short_optional_array_is_rejected() {
         let json = VALID.replace("[0,1,0,1,0,1,0,1,0]", "[0,1]");
-        let hf: TerrainHeightfield = serde_json::from_str(&json).unwrap();
+        let hf: TerrainHeightfield = serde_yml::from_str(&json).unwrap();
         assert_eq!(
             hf.validate(),
             Err(HeightfieldError::WrongArrayLength {
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn map_size_must_match_tilepoint_dimensions() {
         let json = VALID.replace("\"mapWidth\": 2", "\"mapWidth\": 5");
-        let hf: TerrainHeightfield = serde_json::from_str(&json).unwrap();
+        let hf: TerrainHeightfield = serde_yml::from_str(&json).unwrap();
         assert!(matches!(
             hf.validate(),
             Err(HeightfieldError::MapSizeMismatch { .. })
@@ -202,7 +202,7 @@ mod tests {
             "mapWidth": 1, "mapHeight": 1,
             "heights": [0,0,0,0]
         }"#;
-        let hf: TerrainHeightfield = serde_json::from_str(json).unwrap();
+        let hf: TerrainHeightfield = serde_yml::from_str(json).unwrap();
         assert_eq!(hf.validate(), Ok(4));
     }
 }

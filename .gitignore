@@ -67,3 +67,6 @@ Thumbs.db
 # Python 字节码缓存（门禁脚本 / 单测运行时产生，勿入库、勿进编码扫描）
 __pycache__/
 *.py[cod]
+
+# 本机私有导出数据目录（自研导出器产物，ADR 0001）。
+/local_data/

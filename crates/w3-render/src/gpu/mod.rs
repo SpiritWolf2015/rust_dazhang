@@ -270,7 +270,7 @@ mod projection_tests {
     use super::*;
 
     fn terrain() -> TerrainMesh {
-        let hf: w3_content::TerrainHeightfield = serde_json::from_str(
+        let hf: w3_content::TerrainHeightfield = serde_yml::from_str(
             r#"{"tilepointWidth":2,"tilepointHeight":2,"mapWidth":1,"mapHeight":1,
                 "heights":[0,0,0,0]}"#,
         )
@@ -1183,7 +1183,7 @@ mod tests {
 
     #[test]
     fn camera_matrix_is_finite() {
-        let hf: w3_content::TerrainHeightfield = serde_json::from_str(
+        let hf: w3_content::TerrainHeightfield = serde_yml::from_str(
             r#"{"tilepointWidth":2,"tilepointHeight":2,"mapWidth":1,"mapHeight":1,
                 "heights":[0,0,0,0]}"#,
         )

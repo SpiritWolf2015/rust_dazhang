@@ -10,7 +10,7 @@ use w3_content::{ParsedMap, TerrainHeightfield, UnitsFile};
 use w3_core::{Command, CommandKind, EntityId, Frame, GridCell, RtsMatch, SimFixed};
 
 fn synthetic_map() -> ParsedMap {
-    let heightfield: TerrainHeightfield = serde_json::from_str(
+    let heightfield: TerrainHeightfield = serde_yml::from_str(
         r#"{
             "tilepointWidth": 3, "tilepointHeight": 3,
             "mapWidth": 2, "mapHeight": 2,
@@ -19,7 +19,7 @@ fn synthetic_map() -> ParsedMap {
         }"#,
     )
     .unwrap();
-    let units: UnitsFile = serde_json::from_str(
+    let units: UnitsFile = serde_yml::from_str(
         r#"{
             "count": 2,
             "units": [
@@ -38,7 +38,7 @@ fn synthetic_map() -> ParsedMap {
 
 /// 形状与 Echo Isles 头部同量级：tileSize=128、centerOffset=(-8192,-6144)。
 fn echo_isles_shape_map() -> ParsedMap {
-    let heightfield: TerrainHeightfield = serde_json::from_str(
+    let heightfield: TerrainHeightfield = serde_yml::from_str(
         r#"{
             "tilepointWidth": 5, "tilepointHeight": 5,
             "mapWidth": 4, "mapHeight": 4,
@@ -47,7 +47,7 @@ fn echo_isles_shape_map() -> ParsedMap {
         }"#,
     )
     .unwrap();
-    let units: UnitsFile = serde_json::from_str(
+    let units: UnitsFile = serde_yml::from_str(
         r#"{
             "count": 1,
             "units": [{"typeId":"AAAA","position":{"x":-7936.0,"y":-5888.0,"z":0.0},"owner":1}]
@@ -181,7 +181,7 @@ fn slk_definitions_are_injected_and_settle_in_a_real_match() {
     use w3_core::{GameplayCommand, GameplayCommandKind};
 
     // 合成 SLK 表（不含任何真实导出数据）。
-    let units: SlkTable = serde_json::from_str(
+    let units: SlkTable = serde_yml::from_str(
         r#"{
             "columns": 2, "rows": 1, "headers": ["unitID", "hitPoints"],
             "recordCount": 1,
@@ -189,7 +189,7 @@ fn slk_definitions_are_injected_and_settle_in_a_real_match() {
         }"#,
     )
     .unwrap();
-    let abilities: SlkTable = serde_json::from_str(
+    let abilities: SlkTable = serde_yml::from_str(
         r#"{
             "columns": 3, "rows": 1, "headers": ["abilityID", "manaCost", "cooldown"],
             "recordCount": 1,
@@ -273,7 +273,7 @@ fn slk_definitions_are_injected_and_settle_in_a_real_match() {
 /// 合成 SLK 表用**真实导出列名**，但所有值都是合成整数，不含任何导出真值。
 /// 经 `load_table` 真实入口读入（写 OS 临时目录，不写仓库）。
 fn write_temp_table(name: &str, json: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("w3_app_step_b_{name}.json"));
+    let path = std::env::temp_dir().join(format!("w3_app_step_b_{name}.yaml"));
     std::fs::write(&path, json.as_bytes()).expect("write synthetic temp table");
     path
 }
@@ -352,21 +352,21 @@ fn real_ability_item_upgrade_columns_flow_to_core_definitions() {
     use w3_app::{definition_id, freeze_definitions};
     use w3_content::{DefinitionTables, SlkTable};
 
-    let ability_data: SlkTable = serde_json::from_str(
+    let ability_data: SlkTable = serde_yml::from_str(
         r#"{"recordCount":1,"records":[
             {"alias":"A001","code":"X000","hero":1,"levels":3,"Cost1":25,"Cool1":1.5,
              "Cast1":0.5,"Dur1":2,"DataA1":40,"DataB1":7}
         ]}"#,
     )
     .unwrap();
-    let item_data: SlkTable = serde_json::from_str(
+    let item_data: SlkTable = serde_yml::from_str(
         r#"{"recordCount":1,"records":[
             {"itemID":"I001","class":"permanent","Level":2,"uses":3,"goldcost":175,
              "HP":12,"sellable":1,"perishable":0}
         ]}"#,
     )
     .unwrap();
-    let upgrade_data: SlkTable = serde_json::from_str(
+    let upgrade_data: SlkTable = serde_yml::from_str(
         r#"{"recordCount":1,"records":[
             {"upgradeid":"G001","maxlevel":3,"goldbase":100,"timebase":30,
              "base1":5,"mod1":2}

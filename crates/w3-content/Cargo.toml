@@ -3,7 +3,7 @@ name = "w3-content"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "P1 reader for upstream WC3 JSON exports (no native MPQ/SLK parsing yet)"
+description = "P1 reader for local WC3 YAML exports (no native MPQ/SLK parsing yet)"
 
 [lib]
 name = "w3_content"
@@ -12,6 +12,8 @@ path = "src/lib.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 导出表 YAML 解析（MIT OR Apache-2.0，与 GPLv3 兼容，见 NOTICE.md）。
+serde_yml = "0.0.13"
 # 真实地表 tileset / 小地图 PNG 解码（BLP→PNG 由上游产出）；只启用 png，
 # 保持最小依赖面。MIT OR Apache-2.0，与 GPLv3 兼容（见 NOTICE.md）。
 image = { version = "0.25", default-features = false, features = ["png"] }

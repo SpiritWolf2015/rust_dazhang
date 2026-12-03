@@ -1,46 +1,52 @@
 # rust_dazhang 配置模板——复制为 config.toml 后按需修改路径。
-# config.toml 已被 .gitignore 忽略：它含有本机绝对路径，绝不能提交。
-# 本仓库不含任何游戏资产；下面每个路径都指向你本机合法获得 / 导出的文件。
+# config.toml 已被 .gitignore 忽略：它含有本机路径，绝不能提交。
+# 本仓库不含任何游戏资产；下面每个路径都指向本机 `local_data/` 目录。
 #
 # 解析方：crates/w3-client/src/real_map.rs::load_paths
-# 只识别下面 7 个 `key = "value"` 键（极简解析，无 toml 依赖；注释 / 分段
-# 标题 / 未知键会被忽略）。键名与 `config.toml` 当前实际用法一致。
+# 只识别下面 7 个 `key = "value"` 键（极简解析，无 toml 依赖；注释 /
+# 分段标题 / 未知键会被忽略）。相对路径按进程 CWD 解析，建议从仓库根运行。
+#
+# `local_data/` 是 git 排除的本机私有数据目录，由自研导出器 `w3-export` 生成；
+# 目录结构与 YAML 格式规范见 docs/references/EXPORT-YAML-SCHEMA.md。
+# 导出数据为可注释的 YAML，属 MPQ 派生资产：不得提交、不得随发行物分发、
+# 不得转发第三方（ADR 0001）。仅同一用户自有设备间复制使用。
 
-# 已解析的 Echo Isles 地图目录（w3-content::load_map 读取
-# terrain-heightfield.json / units.json / doodads.json）。必填。
-map_dir = "C:/open_rts/godot_warcraft3/assets/map-parsed/echoisles"
+# 已解析的地图目录（w3-content::load_map 读取
+# terrain-heightfield.yaml / units.yaml / doodads.yaml）。必填。
+map_dir = "local_data/maps/echoisles"
 
-# 可选：地表 tileset SLK 表（阶段 2 贴图映射，当前装配未直接消费）。
-tileset_table = "C:/open_rts/godot_warcraft3/assets/slk-exported/TerrainArt/Terrain.json"
+# 可选：地表 tileset 表（阶段 2 贴图映射，当前装配未直接消费）。
+tileset_table = "local_data/tables/TerrainArt/Terrain.yaml"
 
 # 可选：真实小地图底图 PNG（阶段 2 HUD 底图）。
-minimap_image = "C:/open_rts/godot_warcraft3/assets/map-parsed/echoisles/war3mapMap.png"
+minimap_image = "local_data/maps/echoisles/war3mapMap.png"
 
-# 可选：6 张 BLP→PNG 地表贴图目录（阶段 2 真实地表顶点色 / 阶段 4 GPU 平铺）。
+# 可选：6 张 BLP→PNG 地表贴图目录（阶段 2 真实地表 / 阶段 4 GPU 平铺）。
 # 目录内需含 Lords_Dirt.png / Lords_DirtRough.png / Lords_DirtGrass.png /
 # Lords_Rock.png / Lords_Grass.png / Lords_GrassDark.png。
-tileset_dir = "C:/open_rts/godot_warcraft3/assets/asset-converted/TerrainArt/LordaeronSummer"
+tileset_dir = "local_data/textures/LordaeronSummer"
 
 # 可选：真实水面贴图 PNG（阶段 4 真 GPU 纹理管线的水贴图层）。
-# 未配置时水顶点回退半透明纯色；已配置但文件读取 / 解码失败会显式报错
-# （melee example 启动失败），故路径 MUST 指向本机存在且有效的 PNG。
-water_texture = "C:/open_rts/godot_warcraft3/assets/asset-converted/ReplaceableTextures/Water/A_Water00.png"
+# 未配置时水顶点回退半透明纯色；已配置但文件读取 / 解码失败会显式报错。
+water_texture = "local_data/textures/Water/A_Water00.png"
 
-# 可选：真实 glTF 模型根目录（阶段 3，asset-convert 产物，含 .gltf/.bin/PNG）。
-models_dir = "C:/open_rts/godot_warcraft3/assets/asset-converted"
+# 可选：真实 glTF 模型根目录（asset-convert 产物，含 .gltf/.bin/PNG）。
+models_dir = "local_data/models"
 
-# 可选：SLK 表根目录（阶段 3 模型映射，需含 Units/unitUI.json 与
-# Doodads/Doodads.json）。models_dir 与 slk_dir 必须同时提供才装配真实模型；
+# 可选：SLK 表根目录（模型映射，需含 Units/unitUI.yaml 与
+# Doodads/Doodads.yaml）。models_dir 与 slk_dir 必须同时提供才装配真实模型；
 # 二者缺失时优雅降级到程序化几何、CI 无资产环境可跑。
-slk_dir = "C:/open_rts/godot_warcraft3/assets/slk-exported"
+slk_dir = "local_data/tables"
 
 # 说明：
-# - 以上路径全部由只读参考项目 godot_warcraft3 的上游 dev-setup / asset-convert
-#   在玩家本机从合法获得的经典客户端导出；本仓库零资产、绝不入库（ADR 0001）。
+# - 以上路径全部由自研导出器在玩家本机从合法获得的经典客户端导出；
+#   仓库零资产、绝不入库（ADR 0001）。
+# - `slk_dir` 下 8 张 `Units/*.yaml` 与 8 张 `Misc/*.yaml` 为运行时必需表
+#   （缺表即显式报错）；Misc 结构表由本机真实 SLK 导出投射生成、不入库：
+#   `python tools/gen_misc_tables.py --slk-dir local_data/tables`
+#   （产物写 `local_data/tables/Misc/`）。
+# - `cargo run -p w3-app --example inject_export -- <map-dir> <defs-dir>`
+#   的 `<defs-dir>` 传 `local_data/tables`（与上面 `slk_dir` 同值）。
 # - 缺 map_dir 或导出数据无效时 `cargo run -p w3-client --example melee`
 #   显式失败、不回落合成 demo；玩法闭环 CPU 测试不依赖任何本机资产。
 # - 确定性契约见 ADR 0002：权威模拟用定点数、整数帧 30 Hz、不读墙钟 / 刷新率。
-# - 块三十九：`slk_dir` 下 8 张 `Misc/*.json` 为运行时必需表（缺表即显式报错），
-#   由本机真实 SLK 导出投射生成、**不入库**（ADR 0001）：
-#   `python tools/gen_misc_tables.py --slk-dir <slk_dir>`
-#   （`<slk_dir>` 与上面 `slk_dir` 同值；产物写 `<slk_dir>/Misc/`）。

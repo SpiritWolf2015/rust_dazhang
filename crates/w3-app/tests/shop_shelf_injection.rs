@@ -1,7 +1,7 @@
 //! 块十九 R7.3「商店货架清单解析与注入结构」的 CPU 确定性回归。
 //!
 //! 路径 A 拍板记录「结构决策 (a)」中最后一项可直接落地的整表注入通道：
-//! 本机导出 `Misc/ShopShelves.json`（内容层自定义键、非导出真值字段名）→
+//! 本机导出 `Misc/ShopShelves.yaml`（内容层自定义键、非导出真值字段名）→
 //! `from_slk_tables` → `FrozenDefinitions.shop_shelves` →
 //! `w3-app::freeze_definitions` 经既有 `with_item_shop` 注入内核商店定义。
 //! 缺表时**不调用** `with_item_shop`，内核默认（空货架）逐字节不变；有表时

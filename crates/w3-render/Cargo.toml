@@ -33,3 +33,6 @@ log = "0.4"
 # 依赖，正是当初关闭 default 所规避的对象，因此不得启用任何 wayland feature。
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+
+[dev-dependencies]
+serde_yml = "0.0.13"

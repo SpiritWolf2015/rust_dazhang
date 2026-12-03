@@ -55,7 +55,7 @@ GPLv3 保证的是：任何分发的修改版都必须以同协议提供源码�
 ```bash
 # 1. 复制本机配置（config.toml 已被 .gitignore 排除）
 cp config.toml.example config.toml
-#    按需修改其中的 wc3_dir / wc3_exported 路径
+#    按需修改其中的 map_dir / slk_dir 等 7 个键（见 config.toml.example）
 
 # 2. 单元测试与确定性验收
 cargo test -p w3-core --lib

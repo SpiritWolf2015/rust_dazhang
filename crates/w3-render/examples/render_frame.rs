@@ -3,7 +3,7 @@
 //! 用法：
 //! `cargo run -p w3-render --example render_frame -- <assets-dir> <output.png>`
 //!
-//! - `<assets-dir>`：本机导出目录，读 `terrain-heightfield.json` 与 `models/*.json`；
+//! - `<assets-dir>`：本机导出目录，读 `terrain-heightfield.yaml` 与 `models/*.json`；
 //!   省略时用合成高度场，单位因模型缺失降级为不显示（spec Scenario）。
 //! - `<output.png>`：截图路径，默认 `w3-render-frame.png`。
 //!
@@ -244,8 +244,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let terrain = match assets.as_ref() {
         Some(dir) => {
-            let text = std::fs::read_to_string(dir.join("terrain-heightfield.json"))?;
-            let hf: w3_content::TerrainHeightfield = serde_json::from_str(&text)?;
+            let text = std::fs::read_to_string(dir.join("terrain-heightfield.yaml"))?;
+            let hf: w3_content::TerrainHeightfield = serde_yml::from_str(&text)?;
             TerrainMesh::from_heightfield(&hf)?
         }
         None => fallback_terrain(),

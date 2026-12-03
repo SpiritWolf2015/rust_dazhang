@@ -6,7 +6,6 @@ ItemData 派生出非空行、price 来自 goldcost、类别来自 class，防�
 「脚本恒生成空表」这类缺陷态退化成恒真。
 """
 
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -25,7 +24,7 @@ def write_table(path: Path, records: list) -> None:
         "recordCount": len(records),
         "records": records,
     }
-    path.write_bytes((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+    path.write_bytes(gen.dump_yaml_table(payload).encode("utf-8"))
 
 
 def make_slk_dir(root: Path) -> Path:
@@ -34,7 +33,7 @@ def make_slk_dir(root: Path) -> Path:
         write_table(slk / "Units" / name, [])
     # 最小 ItemData：两条真实形状的行（合成原创值，不冒充导出真值）。
     write_table(
-        slk / "Units" / "ItemData.json",
+        slk / "Units" / "ItemData.yaml",
         [
             {
                 "itemID": "I002",
@@ -60,7 +59,7 @@ def make_slk_dir(root: Path) -> Path:
 
 
 def load(path: Path) -> dict:
-    return json.loads(path.read_bytes().decode("utf-8"))
+    return gen.parse_yaml_table(path.read_bytes().decode("utf-8"))
 
 
 def run() -> None:
@@ -78,7 +77,7 @@ def run() -> None:
             assert table["recordCount"] == len(table["records"]), f"reason=valid_{name}"
             assert isinstance(table["source"], str) and table["source"]
 
-        shelves = load(out / "ShopShelves.json")
+        shelves = load(out / "ShopShelves.yaml")
         rows = shelves["records"]
         # 元断言防恒真：确实从 ItemData 派生、非空、数值来自真实列。
         assert len(rows) == 2, "reason=derived_from_item_data"
@@ -97,12 +96,12 @@ def run() -> None:
 
         # 7 张无导出对应源的表：结构完整空表 + 明确来源标注。
         for name in gen.MISC_TABLES:
-            if name == "ShopShelves.json":
+            if name == "ShopShelves.yaml":
                 continue
             table = load(out / name)
             assert "no War3 SLK export counterpart" in table["source"], f"reason=labeled_{name}"
         for name in gen.MISC_TABLES:
-            if name in ("ShopShelves.json", "MechanismValues.json"):
+            if name in ("ShopShelves.yaml", "MechanismValues.yaml"):
                 continue
             assert load(out / name)["records"] == [], f"reason=empty_{name}"
 
@@ -113,7 +112,7 @@ def run() -> None:
         assert before == after, "reason=idempotent_output"
 
         # 缺一张真实 SLK 表 MUST 报错，不静默生成（① 边界）。
-        (slk / "Units" / "AbilityData.json").unlink()
+        (slk / "Units" / "AbilityData.yaml").unlink()
         try:
             gen.generate(slk, out)
         except ValueError as error:

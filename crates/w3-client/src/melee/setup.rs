@@ -31,7 +31,7 @@ pub const LOCAL_PLAYER: u8 = 1;
 /// AI 对手编号。
 pub const AI_PLAYER: u8 = 2;
 
-/// 开局出生点对齐真实 Echo Isles 的两个 sloc（`units.json` 缩放后世界坐标）。
+/// 开局出生点对齐真实 Echo Isles 的两个 sloc（`units.yaml` 缩放后世界坐标）。
 ///
 /// 真实导出 sloc：本地 `(-5184, 2944)`、AI `(4672, 2944)`，乘 `WORLD_SCALE
 /// = 2/128` 得 `(-81, 46)`、`(73, 46)`。玩法世界（`synthetic_world`，覆盖

@@ -8,10 +8,10 @@
 //! 并推进若干帧验证链路可用。
 //!
 //! 可选的 `defs-dir` 是 SLK 导出表目录：优先读真实导出表
-//! `Units/UnitData.json` / `UnitBalance.json` / `UnitWeapons.json` /
-//! `UnitAbilities.json` / `AbilityData.json` / `ItemData.json` /
-//! `UpgradeData.json`（按主键 join 合并），缺文件视为空定义集；也兼容旧版
-//! `units.json` / `abilities.json` / `items.json` / `upgrades.json` 合成夹具。
+//! `Units/UnitData.yaml` / `UnitBalance.yaml` / `UnitWeapons.yaml` /
+//! `UnitAbilities.yaml` / `AbilityData.yaml` / `ItemData.yaml` /
+//! `UpgradeData.yaml`（按主键 join 合并），缺文件视为空定义集；也兼容旧版
+//! `units.yaml` / `abilities.yaml` / `items.yaml` / `upgrades.yaml` 合成夹具。
 //! 提供该目录时走 `inject_map_with_definitions`，把冻结定义与组合内容哈希
 //! 注入对局；否则退化为仅地图注入。
 

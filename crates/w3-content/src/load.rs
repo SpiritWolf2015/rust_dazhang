@@ -1,6 +1,6 @@
-//! 文件边界加载：把本机导出的 JSON 读入 `ParsedMap`。
+//! 文件边界加载：把本机导出的 YAML 读入 `ParsedMap`。
 //!
-//! `terrain-heightfield.json` 为必需；`units.json` 与 `doodads.json` 可选
+//! `terrain-heightfield.yaml` 为必需；`units.yaml` 与 `doodads.yaml` 可选
 //! （地图可以合法地没有摆放物）。本模块不写文件，也不访问模拟 crate。
 
 use std::fmt;
@@ -15,7 +15,7 @@ use crate::table::{SlkTable, TableError};
 #[derive(Debug)]
 pub enum ContentError {
     Io { path: PathBuf, message: String },
-    Json { path: PathBuf, message: String },
+    Yaml { path: PathBuf, message: String },
     Heightfield(HeightfieldError),
     Placements(PlacementError),
     Table(TableError),
@@ -29,14 +29,14 @@ impl fmt::Display for ContentError {
             Self::Io { path, message } => {
                 write!(f, "cannot read {}: {message}", path.display())
             }
-            Self::Json { path, message } => {
-                write!(f, "invalid JSON in {}: {message}", path.display())
+            Self::Yaml { path, message } => {
+                write!(f, "invalid YAML in {}: {message}", path.display())
             }
             Self::Heightfield(error) => write!(f, "invalid heightfield: {error:?}"),
             Self::Placements(error) => write!(f, "invalid placements: {error:?}"),
             Self::Table(error) => write!(f, "invalid table: {error:?}"),
             Self::MissingHeightfield(path) => {
-                write!(f, "missing terrain-heightfield.json in {}", path.display())
+                write!(f, "missing terrain-heightfield.yaml in {}", path.display())
             }
             Self::MissingTable(path) => write!(f, "missing table file {}", path.display()),
         }
@@ -52,11 +52,11 @@ pub struct ParsedMap {
     pub doodads: Vec<DoodadPlacement>,
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, ContentError> {
+fn read_yaml<T: DeserializeOwned + 'static>(path: &Path) -> Result<Option<T>, ContentError> {
     match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text)
+        Ok(text) => serde_yml::from_str(&text)
             .map(Some)
-            .map_err(|error| ContentError::Json {
+            .map_err(|error| ContentError::Yaml {
                 path: path.to_path_buf(),
                 message: error.to_string(),
             }),
@@ -70,12 +70,12 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, ContentError
 
 /// 加载一个已解析的地图目录（`assets/map-parsed/<slug>/`）。
 pub fn load_map(dir: &Path) -> Result<ParsedMap, ContentError> {
-    let heightfield_path = dir.join("terrain-heightfield.json");
-    let heightfield: TerrainHeightfield = read_json(&heightfield_path)?
+    let heightfield_path = dir.join("terrain-heightfield.yaml");
+    let heightfield: TerrainHeightfield = read_yaml(&heightfield_path)?
         .ok_or_else(|| ContentError::MissingHeightfield(heightfield_path.clone()))?;
     heightfield.validate().map_err(ContentError::Heightfield)?;
 
-    let units = match read_json::<UnitsFile>(&dir.join("units.json"))? {
+    let units = match read_yaml::<UnitsFile>(&dir.join("units.yaml"))? {
         Some(file) => {
             file.validate().map_err(ContentError::Placements)?;
             file.units
@@ -83,7 +83,7 @@ pub fn load_map(dir: &Path) -> Result<ParsedMap, ContentError> {
         None => Vec::new(),
     };
 
-    let doodads = match read_json::<DoodadsFile>(&dir.join("doodads.json"))? {
+    let doodads = match read_yaml::<DoodadsFile>(&dir.join("doodads.yaml"))? {
         Some(file) => {
             file.validate().map_err(ContentError::Placements)?;
             file.doodads
@@ -98,10 +98,10 @@ pub fn load_map(dir: &Path) -> Result<ParsedMap, ContentError> {
     })
 }
 
-/// 加载一张已导出的 SLK 表 JSON。
+/// 加载一张已导出的 SLK 表 YAML。
 pub fn load_table(path: &Path) -> Result<SlkTable, ContentError> {
     let table: SlkTable =
-        read_json(path)?.ok_or_else(|| ContentError::MissingTable(path.to_path_buf()))?;
+        read_yaml(path)?.ok_or_else(|| ContentError::MissingTable(path.to_path_buf()))?;
     table.validate().map_err(ContentError::Table)?;
     Ok(table)
 }

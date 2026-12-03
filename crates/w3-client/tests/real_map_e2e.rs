@@ -32,7 +32,7 @@ fn local_real_map() -> Option<RealMap> {
             return None;
         }
     };
-    if !paths.map_dir.join("terrain-heightfield.json").exists() {
+    if !paths.map_dir.join("terrain-heightfield.yaml").exists() {
         eprintln!(
             "skip=real_map_e2e reason=no_export_data dir={}",
             paths.map_dir.display()
@@ -111,6 +111,10 @@ fn local_full_map() -> Option<RealMap> {
         return None;
     }
     let paths = load_paths(&config).ok()?;
+    if !paths.map_dir.join("terrain-heightfield.yaml").exists() {
+        eprintln!("skip=real_map_textures reason=no_yaml_export_data");
+        return None;
+    }
     if paths.tileset_dir.is_none() || paths.minimap_image.is_none() {
         eprintln!("skip=real_map_textures reason=no_texture_config");
         return None;
@@ -191,7 +195,11 @@ fn local_model_paths() -> Option<w3_client::real_map::RealMapPaths> {
 }
 
 fn local_model_map() -> Option<RealMap> {
-    local_model_paths()?;
+    let paths = local_model_paths()?;
+    if !paths.map_dir.join("terrain-heightfield.yaml").exists() {
+        eprintln!("skip=real_map_models reason=no_yaml_export_data");
+        return None;
+    }
     let (map, _) = assemble(&config_path()).expect("full real map with models must assemble");
     Some(map)
 }

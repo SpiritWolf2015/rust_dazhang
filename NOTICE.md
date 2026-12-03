@@ -112,6 +112,18 @@ P6 `p6-playable-client` change 新增 `crates/w3-client`（可玩客户端集成
 - 资产边界不变：解码的 PNG 派生自玩家本机合法获得的经典客户端，留在本机、绝不入库（见 [ADR 0001](docs/decisions/0001-license.md)）；本 crate 只含读取器，测试用合成 fixture。
 - 其余传递依赖未逐一核验，`Cargo.lock` 为依赖图权威清单。
 
+## 第三方 crate 依赖（YAML 导出表解析）
+
+B0 在 `w3-content` 新增 `serde_yml`（0.0.13）与其传递依赖 `noyalib`（0.0.5），用于读取本机可注释的 YAML 导出表；`w3-app` / `w3-render` 仅在测试与示例中使用同一解析器。许可证结论由 `cargo metadata` 的 `license` 字段核对：
+
+| crate | 版本 | 许可证 |
+|---|---|---|
+| `serde_yml`（直接依赖） | 0.0.13 | MIT OR Apache-2.0 |
+| `noyalib`（传递依赖） | 0.0.5 | MIT OR Apache-2.0 |
+
+- 兼容性结论：均为 MIT / Apache-2.0 宽松许可，与本项目 GPLv3 兼容；版本由 `Cargo.lock` 锁定，未复制任何上游源码进仓库。
+- 资产边界不变：YAML 导出表派生自玩家本机合法获得的经典客户端，留在 `local_data/`（git 排除），绝不入库、不随发行物分发、不转发第三方（见 [ADR 0001](docs/decisions/0001-license.md)）。
+
 ## 第三方资产与商标
 
 Warcraft、Warcraft III、The Frozen Throne 及相关名称、美术、音乐与游戏内容归其各自权利人所有。本项目与暴雪娱乐无关联、未获其授权或背书。玩家须自备合法获得的经典客户端；仓库不分发任何资产或由资产派生的文件。

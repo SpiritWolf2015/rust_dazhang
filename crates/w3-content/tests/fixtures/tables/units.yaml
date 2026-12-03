@@ -1,0 +1,14 @@
+# 合成 fixture：不含任何游戏派生资产（ADR 0001）。
+# 导出数据格式约定见 docs/references/EXPORT-YAML-SCHEMA.md。
+source: "Units/SyntheticUnitData.slk"
+columns: 3
+rows: 2
+headers: ["unitID", "Name", "hitPoints"]
+recordCount: 2
+records:
+  - unitID: "AAAA"
+    Name: "Synthetic A"
+    hitPoints: 100
+  - unitID: "BBBB"
+    Name: "Synthetic B"
+    hitPoints: 200

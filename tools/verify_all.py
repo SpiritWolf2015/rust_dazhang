@@ -24,7 +24,7 @@ BANNED_SUFFIXES = {
     ".bin", ".wav", ".mp3",
 }
 # 禁止提交的导出目录名（导出数据只允许留在本机）。
-BANNED_DIRS = {"slk-exported", "map-parsed", "asset-converted", "assets-export"}
+BANNED_DIRS = {"slk-exported", "map-parsed", "asset-converted", "assets-export", "local_data"}
 # 决策纪要必填小节（按标题前缀匹配，允许标题带括号说明）。
 REQUIRED_MEMO_SECTIONS = ("承重约束", "拍板决策", "待确认项")
 # 小改动可显式省略三类小节，但必须给出理由。

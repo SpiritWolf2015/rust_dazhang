@@ -71,7 +71,7 @@ pub fn load_rgba(path: &Path) -> Result<RgbaImage, TextureError> {
 }
 
 /// 6 张 Lordaeron Summer 地表贴图的文件名，与 `groundTilesets` 顺序对应。
-/// 顺序来自上游 `TerrainArt/Terrain.json` 的 `Ldrt..Lgrd` 记录。
+/// 顺序来自上游 `TerrainArt/Terrain.yaml` 的 `Ldrt..Lgrd` 记录。
 pub const LORDAERON_SUMMER_FILES: [&str; 6] = [
     "Lords_Dirt.png",
     "Lords_DirtRough.png",

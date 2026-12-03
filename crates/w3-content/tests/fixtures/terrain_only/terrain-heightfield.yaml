@@ -1,0 +1,7 @@
+# 合成 fixture：不含任何游戏派生资产（ADR 0001）。
+# 导出数据格式约定见 docs/references/EXPORT-YAML-SCHEMA.md。
+tilepointWidth: 2
+tilepointHeight: 2
+mapWidth: 1
+mapHeight: 1
+heights: [0.0, 0.5, 1.0, 1.5]

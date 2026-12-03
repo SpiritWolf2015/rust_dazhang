@@ -1,7 +1,7 @@
 //! 本机导出模型目录索引与「摆放 id → glTF」映射（真实模型视觉阶段）。
 //!
 //! 上游 `asset-convert` 把 WC3 MDX 转成 922 个 glTF；SLK 表
-//! `Units/unitUI.json` / `Doodads/Doodads.json` 的 `file` 字段给出每个单位 /
+//! `Units/unitUI.yaml` / `Doodads/Doodads.yaml` 的 `file` 字段给出每个单位 /
 //! 装饰物的模型逻辑路径。本模块把两者拼成可查询的 [`ModelCatalog`]，供表现层
 //! 装配 [`crate::gltf::load_gltf`] 读取真实网格。
 //!
@@ -37,15 +37,15 @@ pub enum ModelClass {
 pub enum ModelIndexError {
     /// 目录读取失败。
     Io { path: PathBuf, message: String },
-    /// SLK 表 JSON 非法。
-    Json { path: PathBuf, message: String },
+    /// SLK 表 YAML 非法。
+    Yaml { path: PathBuf, message: String },
 }
 
 impl std::fmt::Display for ModelIndexError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io { path, message } => write!(f, "cannot read {}: {message}", path.display()),
-            Self::Json { path, message } => {
+            Self::Yaml { path, message } => {
                 write!(f, "cannot parse {}: {message}", path.display())
             }
         }
@@ -140,7 +140,7 @@ fn read_id_file_map(
         message: error.to_string(),
     })?;
     let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|error| ModelIndexError::Json {
+        serde_yml::from_str(&text).map_err(|error| ModelIndexError::Yaml {
             path: path.to_path_buf(),
             message: error.to_string(),
         })?;
@@ -182,8 +182,8 @@ impl ModelCatalog {
         let mut variants: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         scan_gltf(converted_root, converted_root, &mut by_path, &mut variants)?;
 
-        let doodad_files = read_id_file_map(&slk_root.join("Doodads/Doodads.json"), "doodID")?;
-        let unit_files = read_id_file_map(&slk_root.join("Units/unitUI.json"), "unitUIID")?;
+        let doodad_files = read_id_file_map(&slk_root.join("Doodads/Doodads.yaml"), "doodID")?;
+        let unit_files = read_id_file_map(&slk_root.join("Units/unitUI.yaml"), "unitUIID")?;
         for list in variants.values_mut() {
             list.sort();
             list.dedup();
@@ -342,12 +342,12 @@ mod tests {
         std::fs::create_dir_all(slk.join("Units")).unwrap();
         std::fs::create_dir_all(slk.join("Doodads")).unwrap();
         std::fs::write(
-            slk.join("Units/unitUI.json"),
+            slk.join("Units/unitUI.yaml"),
             r#"{"records":[{"unitUIID":"hfoo","file":"units\\human\\Footman\\Footman"}]}"#,
         )
         .unwrap();
         std::fs::write(
-            slk.join("Doodads/Doodads.json"),
+            slk.join("Doodads/Doodads.yaml"),
             r#"{"records":[
                 {"doodID":"LRrk","file":"Doodads\\LordaeronSummer\\Rocks\\Lords_Rock\\Lords_Rock"},
                 {"doodID":"LTlt","file":""}
@@ -514,8 +514,8 @@ mod tests {
         }
         std::fs::create_dir_all(slk.join("Units")).unwrap();
         std::fs::create_dir_all(slk.join("Doodads")).unwrap();
-        std::fs::write(slk.join("Units/unitUI.json"), r#"{"records":[]}"#).unwrap();
-        std::fs::write(slk.join("Doodads/Doodads.json"), r#"{"records":[]}"#).unwrap();
+        std::fs::write(slk.join("Units/unitUI.yaml"), r#"records: []"#).unwrap();
+        std::fs::write(slk.join("Doodads/Doodads.yaml"), r#"records: []"#).unwrap();
         (conv, slk)
     }
 

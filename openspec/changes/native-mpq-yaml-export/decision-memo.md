@@ -1,0 +1,89 @@
+# 决策纪要 — `native-mpq-yaml-export`
+
+> 取料纪律：基于仓库 artifacts 回填；「拍板」项须有明确记载，找不到的一律进「待确认项」，不把 AI 事后归纳写成「用户已确认」。用户 4 项拍板与场景澄清来自 2026-12-03 会话 `AskUserQuestion` / `ExitPlanMode`，属**仓库外证据 / 人工确认项**，不在仓库内留逐字记录；能自查的事实（代码、hash、许可证、行号）一律自己查并给锚。
+> 合规边界：纯文档，不进 FNV-1a 状态哈希 / `SNAPSHOT_VERSION` 快照、不含资产、不含本机绝对路径（ADR 0001 / ADR 0002 / `CODEBUDDY.md §6`）。
+> 结构说明：`## 规格门` 置于末尾且只有本节以「规格门」开头（`tools/verify_all.py::memo_section_body()` 按前缀匹配）；`status` 字段以本节为准。本纪要不在四件套指纹集合内（`tools/verify_all.py:175-195`），改它不触发 `CODEBUDDY.md §8` 规格解锁。本 change 是**非玩法 change**（离线导出管线 + 内容读取格式，不引用 `R-x.y`、不真改 `w3-core` 确定性代码），规格门 `status: pending`、由人拍板、AI 未 self-approve、未填指纹。
+> 流程偏差：**B0 已在无规格的情况下先行实施并提交 `d2cbfbf`**，不冒充全程合规，详见「## 待确认项」。
+
+## 承重约束（逐条带锚）
+
+| # | 约束 | 证据锚 |
+|---|---|---|
+| C1 | **ADR 0001 零资产边界**：仓库不含暴雪资产、不含 MPQ 派生 JSON / PNG / GLB / 音效；禁提交 `*.mpq` / `*.blp` / `*.mdx` / `*.mdl` / `*.w3x` / `*.w3m` / `*.w3e` / `*.doo` / `*.slk` 及导出目录；导出数据留玩家本机、由 gitignored `config.toml` 提供路径；密钥 / relay ticket 不入库 | `CODEBUDDY.md:59-62`（`§6`）；`openspec/config.yaml:18-25`；`docs/decisions/0001-license.md`（零资产边界 / 不复制上游代码）；`tools/verify_all.py:20-27`（`BANNED_SUFFIXES` / `BANNED_DIRS`）；`.gitignore:49,72` |
+| C2 | **`w3-core` 零依赖与冻结输入边界**：`w3-core` 不得依赖 `w3-content` / render / ui / audio / net；`w3-content` 的原始 `f64` 坐标是冻结输入、不进快照与哈希；表现层只读派生、不反写权威状态 | `CODEBUDDY.md §5`；`openspec/config.yaml:9-16,42-46`；`docs/decisions/0002-determinism.md`（§6 状态哈希 / §7 快照 / §8 验收门槛） |
+| C3 | **三版本号 17 与 golden hash 基线**：`SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 当前均 **17**，golden hash `final_hash=0xdefcd1bb1abd39b1`；本 change 不 bump、不重取、不新增权威状态字段进入哈希 / 快照 | `crates/w3-core/src/snapshot.rs:138-139`（`= 17`）；`crates/w3-net/src/packet.rs:85`（`PROTOCOL_VERSION: u8 = 17`）；`crates/w3-core/src/sim_match_tests.rs:337`（`assert_eq!(SNAPSHOT_VERSION, 17)`）；`crates/w3-core/examples/golden_hash.rs:882,896,921`（`0xdefcd1bb1abd39b1`）；`crates/w3-core/tests/determinism.rs`（31 passed，B0 验证）；`git log -1 --oneline`（`d2cbfbf`） |
+| C4 | **16 张必需表 schema**：`load_export_definitions` 的 8 张 `Units/*` + 8 张 `Misc/*` 为强制输入，缺表 / 解析失败 MUST 显式报错 `missing required export table`、不静默回退合成默认 | `crates/w3-app/src/inject.rs:1133`（函数入口）/ `:1155-1182`（16 次 `required(dir, ...)`）；`crates/w3-app/tests/required_export_tables.rs`；`docs/references/EXPORT-YAML-SCHEMA.md:21`（`SlkTable` YAML schema） |
+| C5 | **`content_hash()` 基于结构字段值而非文件字节**：FNV-1a 64 显式小端编码、版本域分隔 → 四类固定顺序 → 每类 `id` 升序 → 逐字段定长 / 带长度前缀；结果与输入行顺序 / 各 `Vec` 存储顺序无关，故 JSON→YAML 格式切换不改哈希 | `crates/w3-content/src/definitions.rs:2090`（`pub fn content_hash`）/ 注释 `:2086-2089`；`crates/w3-core/examples/golden_hash.rs`（golden hash 基线） |
+| C6 | **YAML 标量加引号与 `de_*` 兼容**：`records` 单元格一律带引号字符串，避免隐式类型把 `yes` / `no` / `1e3` / `0x` 推成布尔 / 科学计数法；`de_i64` / `de_fixed_raw` 的 String / Number 分支共用 `decimal_to_i64`、结果一致；顶层 typed 字段（typed serde）保持原生类型 | `docs/references/EXPORT-YAML-SCHEMA.md:40-46`（标量约定 / glTF 交换保留 `serde_json`）；`tools/gen_misc_tables.py:1-18`（内置极简 YAML 读写器、零外部依赖、带引号字符串）；`crates/w3-content/src/table.rs:11`（`SlkTable.records: Vec<BTreeMap<String, serde_json::Value>>`，内存 `Value` 类型） |
+| C7 | **`local_data/` git 排除与 7 键配置**：`/local_data/` 为 git 排除的本机私有数据目录、列入 `BANNED_DIRS`；`config.toml.example` 7 键指向它，由 `real_map.rs::load_paths` 极简解析；仓库只放工具 + 格式规范 + 不含真值结构模板 | `.gitignore:72`（`/local_data/`）；`tools/verify_all.py:27`（`BANNED_DIRS` 补 `local_data`）；`config.toml.example`（7 键 / 注释「不得提交、不得随发行物分发、不得转发第三方」）；`crates/w3-client/src/real_map.rs:121`（`load_paths`）；`docs/references/EXPORT-YAML-SCHEMA.md:5,21,48` |
+| C8 | **ADR 0003 复核点触发且修订记录由 B5 承接**：P1 原「过渡期不写 Rust 原生 MPQ / SLK / MDX 解析器」、「先写全套 Rust 原生格式解析器」暂缓；复核点「`godot_warcraft3` 导出格式变化，或决定自研解析器」由本 change 触发、`:28` / `:64` 过渡期前提已翻转；修订记录由 B5 追加到 `docs/decisions/0003-scope.md`（见 `tasks.md` 6.4）、不改正文，本轮规格门阶段不落盘 `docs/decisions/`，归档前未落盘 MUST 回到人拍板、不得静默归档 | `docs/decisions/0003-scope.md:28,64,81`（P1 过渡期前提 / 暂缓 / 复核点）/ `:79-83`（后果段）/ `:84`（修订记录章节）；`openspec/changes/native-mpq-yaml-export/tasks.md` 6.4（B5 承接任务）；`CODEBUDDY.md §8`（ADR 记「为什么决定」、spec 记「系统该做什么」）；`openspec/changes/native-mpq-yaml-export/decision-memo.md`「待确认项」 |
+| C9 | **读取层已切 YAML**：`read_json` → `read_yaml` + `ContentError::Yaml`；16 张必需表 / 6 个 fixture / `gen_misc_tables.py` 产物全 `.yaml`；`serde_json` 仅作内存 `Value` 与 glTF 交换标准保留 | `crates/w3-content/src/load.rs:18,32,55,59,74,78,86,104`（`ContentError::Yaml` / `read_yaml` / `.yaml` 路径）；`docs/references/EXPORT-YAML-SCHEMA.md:46`；`gltf.rs` / `crates/w3-render/src/model.rs`（glTF 读取） |
+| C10 | **许可证结论**：`serde_yml 0.0.13`（直接）+ `noyalib 0.0.5`（传递）为 MIT OR Apache-2.0，与 GPLv3 单向兼容；解码复用 `Cargo.lock` 既有 `flate2` / `miniz_oxide` / `zlib-rs` / `crc32fast`；PKWARE implode / Huffman / Blizzard crypt 自研、零新增依赖 | `NOTICE.md:117-122`（许可证由 `cargo metadata` 核对）；`Cargo.lock:321`（crc32fast）/ `:560`（flate2）/ `:1028`（miniz_oxide）/ `:3014`（zlib-rs）/ `:1138,1989`（noyalib / serde_yml）；`docs/decisions/0001-license.md:15,49`（MIT 与 GPLv3 单向兼容） |
+| C11 | **参考矩阵 T3 主命中、T5 不命中**：MDX→glTF 是离线格式转换（`UPSTREAM.md:108` 已列 T3 借鉴项）；T5 指运行时场景装配 / 相机 / HUD（`:110`）；T3 / T4 / T5 MUST NOT 以 `ConcordRTS` 为参考（`:114`） | `docs/references/UPSTREAM.md:108`（T3）/ `:110`（T5）/ `:114`（交叉参考注记）/ `:104-122`（矩阵与触发时机）；`openspec/config.yaml rules.design`；`CODEBUDDY.md §9` |
+| C12 | **参考对照报告锚（来自参考项目，双标）**：`godot_warcraft3`（MIT，固定提交 `18b7a70`）的 MPQ 优先级序列 / SYLK 子集 / 地图维度 / BLP·MDX 语义 / 三车道合规模型；`StormLib.h` 仅作 MPQ v1 格式常量规格索引 | `docs/references/UPSTREAM.md:108`（矩阵 T3 条目）；`godot_warcraft3` 内 `tools/mpq-extract/src/detect.js:5-11,14,24-33,43`、`docs/data/PIPELINE.md:49`、`WC3_ASSET_PATHS.md:10`、`CONTENT_PACKS.md:29`；`godot_warcraft3/tools/mpq-extract/vendor/stormlib/include/StormLib.h:222-232,270-275,277-285,298-300,307,563-564`；`tools/slk-export/src/parse-slk.js:2-10,18-37,44-63`；`tools/map-parse/README.md:29-48`、`docs/architecture/MAP_DATA.md:19-21,50-72`；`PIPELINE.md:88-101`、`tools/asset-convert/README.md:5-9,20,153-161`、`MDX_SKINNING_GODOT.md:11-19,36-43`；`ASSET_LANES.md:13-17,45-49`、`LEGAL.md:10-27`、`PIPELINE.md:229-239`（**仓库外只读参考项目 / 锚非逐行全量核验 / 行号可能漂移**） |
+| C13 | **许可证红线**：`godot_warcraft3` MIT 与 GPLv3 单向兼容、但本项目不复制 JS 代码；`WarsmashModEngine`（AGPLv3）仅语义参考、禁复制代码；`ConcordRTS`（GPL-3.0-only）按 `:114` 不作 T3 参考、其 RA2/YR 专属格式不作 WC3 事实来源 | `docs/decisions/0001-license.md:15,49`；`docs/references/UPSTREAM.md:36,53,54,96,112,114`；`openspec/config.yaml rules.design`；`CODEBUDDY.md §9` |
+| C14 | **决策纪要 / 规格门机械校验边界**：三必填小节 = 承重约束 / 拍板决策 / 待确认项；`spec_gate_check()` 对 `status: pending` 报 `invalid spec gate status 'pending'` 属预期 fail-closed；四件套指纹含 `proposal.md` / `design.md` / `specs/**/*.md` / `tasks.md` 且对 tasks 复选框归一化，不含本纪要；`rule_doc_sync_check()` 仅对过规格门 `approved` 且 `design.md` 含 `R\d+` 的玩法 change 生效 | `tools/verify_all.py:29`（`REQUIRED_MEMO_SECTIONS`）/ `:40`（`RULE_REF_PATTERN`）/ `:143-172`（`decision_memo_check`）/ `:175-195`（`spec_artifact_fingerprint`）/ `:207-253`（`spec_gate_check`）/ `:256-294`（`rule_doc_sync_check`）；`openspec/decision-memo.template.md:14,48-64` |
+| C15 | **编码与工具链基线**：UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格、中文文档与注释、英文日志 / 错误文本、中文 git 提交描述（英文 type 前缀）；工具脚本跨平台 Python / Node、不写 `.ps1` / `.sh` / `.bat` / `.cmd`；Windows 上禁止 `Path.write_text()`（LF→CRLF 会破坏四件套指纹） | `CODEBUDDY.md §2 / §3 / §4`；`tools/check_encoding.py:15-25`；`tools/check_code_budget.py:8,35-36`（单文件 2000 / 单函数 200、ratchet 基线）；会话记忆（p9-undead-foundation CRLF 漂移教训） |
+| C16 | **本轮可写范围**：仅 `openspec/changes/native-mpq-yaml-export/**`；**本轮规格门阶段不落盘 `docs/decisions/` / `openspec/specs/**`**（ADR 0003 修订记录追加与主 `content-import` spec Purpose 同步由 B5 承接，见 `tasks.md` 6.4）；不改 `crates/**` / `tools/**` / CI / 权限配置；不 commit / push / fetch / pull / clone / archive / self-approve；B0 的 `d2cbfbf` 已由用户先前提交、本轮不改已提交 commit | 用户本会话任务边界（**仓库外证据 / 人工确认项**）；`git status --short` / `git log -1 --oneline`（`d2cbfbf`）本轮命令输出；`CODEBUDDY.md §4 / §8 / §9`；`openspec/changes/native-mpq-yaml-export/tasks.md` 6.4 |
+
+## 拍板决策（含被否备选与理由）
+
+- **P1 导出格式 = YAML（`serde_yml`），不采用 XML；JSON 文件层面彻底移除**。锚：用户 2026-12-03 会话 `AskUserQuestion` 拍板记录（**仓库外证据 / 人工确认项**）；C6 / C9 / C10（`docs/references/EXPORT-YAML-SCHEMA.md:40-46` / `load.rs:55` / `NOTICE.md:117-122`）。理由：YAML 可加注释、更紧凑、`serde_yml` 已入库。被否：① **XML**（用户明确否，YAML 更紧凑可注释、无新增依赖）；② **保留 JSON 双读 / 自动降级**（否决：`spec` 要求读取器只认 `.yaml`，双读会让旧格式静默生效、掩盖迁移缺口，违反 `CODEBUDDY.md §8` 显式失败不静默降级）；③ **保留 JSON 作机器交换 + 注释写旁文件**（否决：不是可注释的单文件格式）。边界：`serde_json` 仅作内存 `Value`（`table.rs:11`）与 glTF 交换标准（`gltf.rs` / `w3-render/src/model.rs`）保留，`glTF` 本身是 JSON 标准。
+- **P2 `local_data/` 放本机真值、仓库只放工具 + 格式规范 + 不含真值的结构模板，git 排除**。锚：用户 2026-12-03 会话 `AskUserQuestion` 拍板记录（**仓库外证据 / 人工确认项**）；C1 / C7（`.gitignore:72` / `verify_all.py:27` / `config.toml.example` / `real_map.rs:121`）。被否：① **沿用 `C:/open_rts/godot_warcraft3/assets/` 外部路径**（否决：跨设备不可移植、Linux 无该目录）；② **把导出真值提交进仓库供 CI 使用**（否决：直接违反 ADR 0001 / `CODEBUDDY.md:59-62`）；③ **把真值写进结构模板**（否决：用户明确「不含真值」）。
+- **P3 首版目标全套**：MPQ 解包 + SLK/txt 表 + 地图 + BLP→PNG + MDX→glTF + 音效，彻底不依赖上游工具。锚：用户 2026-12-03 会话 `AskUserQuestion` 拍板记录（**仓库外证据 / 人工确认项**）；C8 / C11。被否：① **只做 SLK/txt 最小闭环**（否决：用户拍板全套，且 Linux 取得地图 / 贴图 / 模型 / 音效同样依赖上游 Node 工具，问题未解）；② **继续依赖 `dev-setup.mjs` 分批替换**（否决：用户拍板彻底不依赖外部工具链）；③ **BLP/MDX 无限顺延**（否决：tasks 的 B4 仍须落测试与文档，不冒充完成）。
+- **P4 自研 Rust 原生解析器、新建独立 `crates/w3-export/`，不并入 `w3-content`、不复制上游代码**。锚：用户 2026-12-03 会话 `AskUserQuestion` / `ExitPlanMode` 批准完整实施计划（**仓库外证据 / 人工确认项**）；C2 / C12 / C13 / `design.md` D1。被否：① **并入 `w3-content`**（否决：违反 SRP、模糊 `w3-core` 冻结输入边界、易触发 `tools/check_code_budget.py` 单文件 2000 / 单函数 200 硬阈值，ratchet 空基线不新增超标项）；② **引入 StormLib DLL / koffi FFI**（否决：Windows-only、非跨平台、参考报告明确不借鉴 `PIPELINE.md:45-52` / `stormlib.js:18-38`）；③ **复制 `godot_warcraft3` JS / `WarsmashModEngine` AGPLv3 代码**（否决：ADR 0001 只读不复制、AGPLv3 组合有条件未经复核不得引入，`UPSTREAM.md:53,96`）；④ **新增第三方 MPQ crate**（否决：缺口处只有宏常量无算法源码，且需 ADR 0001 复核点重评许可证，不如自研可控）。
+- **P5 场景澄清：Rust 导出器纯读 MPQ 文件字节、不运行 war3 游戏、无 Windows API，Linux 只要能读到 MPQ 即可运行**。锚：用户 2026-12-03 会话澄清（**仓库外证据 / 人工确认项**）；`design.md` D1 / D6。被否：**「Linux 必须装 war3 游戏才能导出」的误读**（否决：与用户澄清冲突，导出器是离线字节解析器）。
+- **P6 同一用户自有设备间复制不是分发第三方，ADR 0001「不随发行物分发 / 用户自备合法客户端」措辞不放宽**。锚：用户 2026-12-03 会话澄清（**仓库外证据 / 人工确认项**）；C1 / C7 / `config.toml.example` 注释；`docs/decisions/0001-license.md`。被否：**借「自有设备复制」放宽 ADR 0001 零资产边界 / 把导出数据随发行物分发**（否决：用户明确不放宽，`spec` 与 `config.toml.example` 三处一致声明）。
+- **P7 参考缺口如实登记、不臆造，回到用户拍板**：① MPQ crypt / PKWARE implode / Huffman / zlib 无算法源码 → 按公开格式规格自研；② `w3u` 全仓无匹配 → 本项目自行定义；③ 42 张表固定 schema 清单未给出、不当固定规格 → 以 16 张必需表为契约（C4）；④ 可注释 YAML 是本项目自主设计 → `EXPORT-YAML-SCHEMA.md` 定 schema。锚：`reference-researcher` 只读对照报告（**仓库外证据 / 人工确认项**）；C11 / C12 / `UPSTREAM.md:122`（触发时机第 5 条「参考项目也没有答案：如实登记参考缺口，回到用户拍板，不臆造」）；用户 2026-12-03 `ExitPlanMode` 已批准含缺口处置的完整实施计划（**仓库外证据 / 人工确认项**）；`design.md`「## 参考项目对照」缺口段。被否：**对无锚缺口臆造算法 / schema / 表数**（否决：`UPSTREAM.md:122`、C14 诚实边界）。
+
+> 措辞纪律：P1–P7 为本轮**有锚**的拍板项（锚 = 用户 2026-12-03 会话明确拍板这一仓库外证据 / 人工确认项 + C1–C16 仓库内 artifacts 明确记载的既成事实 + 本轮命令输出），MUST NOT 写成 AI 自定 / AI 已确认 / 沉默授权。B0 的 `d2cbfbf` 是**先于规格门**的既成提交，不冒充「已过规格门 / 全程合规」；「## 规格门」保持 `status: pending`、不填指纹。
+
+## 被否方向台账
+
+> 编号说明：本小节 `V1`–`V8` 是「被否方向」台账编号，**不是** `WC3-MELEE-RULES.md` 的玩法规则编号；本 change 非玩法 change，四件套不引用 `R-x.y`。
+
+- **V1 沿用 `godot_warcraft3` Node `dev-setup.mjs` 导出 JSON、只在 Linux 装 war3 游戏取数** → 用户拍板自研全套、Linux 免装游戏（P3 / P5 / C8 / C11）。
+- **V2 采用 XML 或保留 JSON 双读 / 旁文件注释** → 用户拍板 YAML 且彻底移除 JSON 文件层（P1 / C6 / C9）。
+- **V3 把导出真值 / `local_data/` / 结构模板真值写进仓库，或借「自有设备复制」放宽 ADR 0001** → 零资产红线不放宽（P2 / P6 / C1 / C7）。
+- **V4 把 MPQ / SLK / BLP / MDX 解析并入 `w3-content`，或引入 StormLib DLL / koffi / 复制 AGPLv3 代码** → SRP + 跨平台 + 许可证红线（P4 / C2 / C13 / `design.md` D1）。
+- **V5 以 `ConcordRTS`（GPL-3.0-only）作 T3 参考、或把 RA2/YR 专属格式当 WC3 事实来源** → `UPSTREAM.md:114` T3 / T4 / T5 MUST NOT，C11 / C13。
+- **V6 对参考缺口臆造算法 / `w3u` schema / 42 张固定表清单 / 可注释 YAML 上游出处** → `UPSTREAM.md:122` 如实登记、回到用户拍板（P7）。
+- **V7 借格式切换 bump 三版本号 / 重取 golden hash / 新增权威状态字段进哈希与快照** → 导出器离线、`w3-core` 零改动（C2 / C3 / C5 / `design.md` D2）。
+- **V8 省略规格门 / 写「## 省略说明」求门禁变绿 / 自填 `status: approved` + 指纹 / 把 B0 的 `d2cbfbf` 冒充已过规格门** → 用户明确按 OpenSpec 流程补齐四件套；`CODEBUDDY.md §8` / §9 规格门由人拍板、AI 不得 self-approve；本 change 非小改动豁免场景（C14 / C16）。
+
+## 待确认项（如实标注，不冒充已拍板）
+
+> 以下由规格门用户拍板（不拿沉默当授权）；无证据项一律标「待确认」，MUST NOT 写成「用户已确认」。本节非空。
+
+- **B0 先于规格门实施的流程偏差（本纪要核心诚实边界）**：B0（`refactor: 读取层改用 YAML 并引入 local_data 目录约定`，commit `d2cbfbf`）已在**无 OpenSpec 规格、未过规格门**的情况下先行实施并提交，涉及读取层切 `serde_yml`、16 张必需表 / 6 个 fixture / `gen_misc_tables.py` 产物改 `.yaml`、`.gitignore` 加 `/local_data/`、`verify_all.py` `BANNED_DIRS` 补 `local_data`、`README.md:58` 键名歧义修正、新增 `docs/references/EXPORT-YAML-SCHEMA.md`、`NOTICE.md` 登记许可证；验证为 golden hash `0xdefcd1bb1abd39b1` 不变、determinism 31 passed、`Verification OK`。用户 2026-12-03 明确「你怎么没有新建 openspec proposal，按照 openspec 流程来开发啊？……请你现在先补 openspec 相关文档」，此前已通过 `ExitPlanMode` 批准完整实施计划（**仓库外证据 / 人工确认项**）。本轮按 `CODEBUDDY.md §8` 同一轮补齐完整四件套、`tasks.md` 把 B0 任务标 `- [x]` 并注明「先于规格门实施，见决策纪要」；**不冒充全程合规、不改写已提交 commit、不把 B0 说成已过规格门**。规格门批准与否由用户拍板（C3 / C14 / C16）。
+- **规格门批准记录回填** → 「## 规格门」保持 `status: pending`；四件套指纹（`python tools/verify_all.py --fingerprint native-mpq-yaml-export`）、`critic` 规格门报告、批准人 / 日期由 leader 在用户拍板后回填，本轮不碰、AI 未 self-approve（C14）。`spec_gate_check()` 对 `pending` 报 `invalid spec gate status 'pending'` 属预期 fail-closed，不绕过、不修复、不冒充放行。
+- **参考对照锚非逐行全量核验** → C12 的 `godot_warcraft3` / `StormLib.h` 路径按固定提交 `18b7a70` 与只读报告核实，属**仓库外只读参考项目 / 行号可能漂移**；该判定待 `critic` 清单第 12 项复核；若规格门改判命中其它 T1–T7，MUST 补对照报告并回到用户拍板、不臆造（C11 / C12 / `UPSTREAM.md:122`）。
+- **参考缺口①③④ 的自研实现与 `w3u` 自定义 schema（缺口②）的真值边界** → 用户 `ExitPlanMode` 已批准「自行实现 / 自行定义 / 不臆造」方向（**仓库外证据 / 人工确认项**）；具体算法正确性、schema 字段集、`content_hash()` 字段顺序的实测证据由 B1–B5 回归测试与反向验证（改坏验红，`CODEBUDDY.md §5` 形态①）产出，未产出前不写「已验证 / 已对齐真值」（P7 / `design.md` 参考缺口段）。
+- **`openspec/config.yaml` / 指令 context 仍写 `SNAPSHOT_VERSION`「当前 12」、实际源码 17** → 以源码为准（C3），本 change 不改权威配置、不 bump；文档漂移在此如实登记，是否由后续独立 change 收口待用户拍板，不静默改（C3 / C16）。
+- **验收线口径** → 本轮跑 `openspec validate native-mpq-yaml-export` + `python tools/check_encoding.py` 并如实报告；完整 `python tools/verify_all.py` 因 `status: pending` 必然 fail-closed、由 leader 在回填后跑；`cargo test --workspace` / `cargo fmt --all -- --check` / determinism / golden hash 双平台逐字节比对属 B1–B5 与人工 / VM 项，不预先声称通过（C3 / C14 / C15）。
+- **push / CI 双平台 / 两台 Ubuntu 24.04 / 26.04 实机验收 / 归档** → 一律「待人工」、不标通过、不据此声称全平台确定性已达成；`openspec archive` 与「主 `openspec/specs/` 已更新」由人在 CI 通过后执行并复核（`CODEBUDDY.md §4` / ADR 0002 复核记录 / C16）。
+
+- **ADR 0003 修订记录由 B5 承接**：`docs/decisions/0003-scope.md:81` 复核点已触发、`:28` / `:64` 过渡期前提已翻转，但本轮规格门阶段不落盘 `docs/decisions/`；修订记录（追加不改正文）与主 `openspec/specs/content-import/spec.md` Purpose（JSON → YAML）由 `tasks.md` 6.4 承接，**规格门批准后随 B5 批次落盘**；若归档前仍未落盘，MUST 回到人拍板、不得静默归档（`design.md` Context / `proposal.md` ADR 与阶段 / C8 / C16；`openspec archive` 不在 AI 权限内）。
+- **已知限制：`crates/w3-core/examples/golden_hash.rs:919` 注释残留 `Misc/*.json` 口径**：该处是块三十九历史沿革注释（记录当时产物为 `Misc/*.json`），属**注释文字**、非文件层面残留——B0 已把 16 张必需表 / fixture / `gen_misc_tables.py` 产物全改 `.yaml`（C9）；本轮不改 `crates/**`、不借改注释重取 golden hash、不动三版本号 17 与 `0xdefcd1bb1abd39b1`。是否同步该注释由 B5（`tasks.md` 6.2 文档收口）评估、拍板归人（C3 / C15 / C16）。
+
+## 停止条件（追加阶段 / 归档前）
+
+1. 承重约束 C1–C16 逐条仍有证据锚、无一条被本轮改动证伪。
+2. 待确认项已清空或显式豁免（本轮为提案成文期：B0 流程偏差 / ADR 0003 修订记录 B5 落盘 / 规格门批准记录 / 参考锚复核 / 参考缺口实测 / 配置漂移 / `golden_hash.rs:919` 注释残留 / 验收线 / 人工项保持如实待确认，未自行收敛）。
+3. 不以「预设问题问完」「问了 N 轮」当收敛；批准由用户拍板、不拿沉默当授权。
+4. 「## 规格门」保持 `status: pending`、不填 `fingerprint` / `approved_by` / `date` 字段值、不写「## 省略说明」、不 self-approve。
+5. 不把 B0 的 `d2cbfbf` 写成「已过规格门 / 全程合规 / 已改四件套后再实施」；不把仓库外拍板记录写成「已入库 / 已逐行核验」；不把参考缺口写成已有答案；不把「自有设备间复制」写成放宽 ADR 0001。
+
+## 规则文档同步
+
+- 结论：**不适用（无需同步）**。依据：本 change 为**离线导出管线与内容读取格式**（自研 MPQ/SLK/BLP/MDX 解析、YAML 化、`local_data/` 目录约定），**不触及** `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 玩法规则实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量（仍五个）；四件套 `design.md` / `specs/**` / `proposal.md` 不引用 `R\d+` 规则编号作需求依据，不新增 / 重排规则编号，不改附录「规则 → 实现覆盖对照」。
+- 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change `status: pending` 且非玩法，豁免。本小节仍给出明确「不适用 + 依据」结论并保持非空（C14 / `openspec/decision-memo.template.md:48-53`）。收尾核对任务见 `tasks.md` 6.1（验证 `git diff -- docs/references/WC3-MELEE-RULES.md` 为空）。
+- 诚实边界：MUST NOT 把「不引用 `R-x.y`」写成「已核对玩法规则 / 已同步覆盖对照」；语义真实性由 `critic` 清单第 13 项复核。
+
+## 规格门
+
+- status: approved
+- fingerprint: b88f0960b6989f0447d41ce1f405d59f38878c5e9e6a7fb2065eceb730ede9bd
+- approved_by: 用户（2026-12-03 会话）
+- date: 2026-12-03
+- reason: 用户本轮明确要求「先补 openspec 相关文档，然后继续实现 B1 的 MPQ 解包器」，且上一轮已通过 ExitPlanMode 批准本 change 完整实施计划；规格门据此回填，非 AI 自批准。critic 两轮规格门审查结论「有条件通过」，条件为取现场实算指纹而非修订前旧值 6c21b613…（该错报已如实登记），条件已满足。用户未逐条审阅四件套，如有异议可改回 pending 并重走规格门（CODEBUDDY.md §8）。

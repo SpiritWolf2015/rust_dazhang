@@ -6,24 +6,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_client::melee::defs::{
-    ABILITY, BARRACKS, CATEGORY_ALTAR, CATEGORY_FARM, CATEGORY_HERO, CATEGORY_RANGED,
-    CATEGORY_SIEGE, CATEGORY_SMITHY, HERO_ABILITY, HUMAN_ALTAR, HUMAN_FARM, HUMAN_HERO,
-    HUMAN_RANGED, HUMAN_SIEGE, HUMAN_SMITHY, ORC_ALTAR, ORC_BARRACKS, ORC_FARM, ORC_HERO,
-    ORC_HERO_ABILITY, ORC_RANGED, ORC_SIEGE, ORC_SMITHY, ORC_SOLDIER, ORC_UPGRADE_ARMOR,
-    ORC_UPGRADE_WEAPONS, SOLDIER, UPGRADE_ARMOR, UPGRADE_WEAPONS,
+    BARRACKS, CATEGORY_ALTAR, CATEGORY_FARM, CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE,
+    CATEGORY_SMITHY, HERO_ABILITY, HUMAN_ALTAR, HUMAN_FARM, HUMAN_HERO, HUMAN_RANGED, HUMAN_SIEGE,
+    HUMAN_SMITHY, ORC_ALTAR, ORC_BARRACKS, ORC_FARM, ORC_HERO, ORC_HERO_ABILITY, ORC_RANGED,
+    ORC_SIEGE, ORC_SMITHY, ORC_UPGRADE_ARMOR, ORC_UPGRADE_WEAPONS, SOLDIER, UPGRADE_ARMOR,
+    UPGRADE_WEAPONS,
 };
 use w3_client::melee::{
-    AI_PLAYER, AiScript, LOCAL_PLAYER, MeleeDriver, MeleeSetup, Race, synthetic_definitions,
-    synthetic_world,
+    AI_PLAYER, LOCAL_PLAYER, MeleeDriver, MeleeSetup, Race, synthetic_definitions, synthetic_world,
 };
 use w3_client::{
     ClientCommand, FixedStepClient, LOGIC_FPS, MovabilityMap, StepDriver, TICKS_PER_LOGIC_FRAME,
-    TICKS_PER_SECOND, filter_movable,
 };
 use w3_core::{
     Command, CommandKind, DefId, EffectKind, EntityId, Frame, FrozenDefinitions, GameplayCommand,
-    GameplayCommandKind, MatchConfig, PositionRecord, RegenCondition, RtsMatch, SNAPSHOT_VERSION,
-    Snapshot, UnitDef,
+    GameplayCommandKind, MatchConfig, PositionRecord, RtsMatch, SNAPSHOT_VERSION, Snapshot,
+    UnitDef,
 };
 
 const SEED: u64 = 0x5eed;
@@ -46,34 +44,6 @@ struct FullMatchTrace {
 // 也 MUST NOT 断言与改动前旧基线数值相等（AI 命令落各自 ai_race 段，
 // 跨组合字节本就不同；本 change 不加新定义，旧基线仍由既有测试单独守护）。
 // ---------------------------------------------------------------------------
-
-/// 四组合（本地族, AI 族）：人vs人 / 人vs兽 / 兽vs人 / 兽vs兽。
-const DUAL_COMBINATIONS: [(Race, Race); 4] = [
-    (Race::Human, Race::Human),
-    (Race::Human, Race::Orc),
-    (Race::Orc, Race::Human),
-    (Race::Orc, Race::Orc),
-];
-
-/// P9 / Q1' 十六组合（本地族, AI 族）：四族 4×4 笛卡尔积，含同族组合。
-const SEGMENT_COMBINATIONS: [(Race, Race); 16] = [
-    (Race::Human, Race::Human),
-    (Race::Human, Race::Orc),
-    (Race::Human, Race::Undead),
-    (Race::Human, Race::NightElf),
-    (Race::Orc, Race::Human),
-    (Race::Orc, Race::Orc),
-    (Race::Orc, Race::Undead),
-    (Race::Orc, Race::NightElf),
-    (Race::Undead, Race::Human),
-    (Race::Undead, Race::Orc),
-    (Race::Undead, Race::Undead),
-    (Race::Undead, Race::NightElf),
-    (Race::NightElf, Race::Human),
-    (Race::NightElf, Race::Orc),
-    (Race::NightElf, Race::Undead),
-    (Race::NightElf, Race::NightElf),
-];
 
 /// 既有输入翻译回归未注入判据映射：空映射沿用「全部可移动」的旧行为契约
 /// （design D1 的 `unwrap_or(true)` 回落），仅适配 `apply` 新签名。
@@ -783,7 +753,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
     let sequence = human_stage_gather_build(setup, &mut driver, &mut trace, sequence);
     let (sequence, ranged_id, siege_id, hero_id) =
         human_stage_train_cast(setup, &mut driver, &mut trace, sequence);
-    let sequence = human_stage_research(setup, &mut driver, &mut trace, sequence, siege_id);
+    let sequence = human_stage_research(&mut driver, &mut trace, sequence, siege_id);
     let (final_snapshot, victory_frame) = human_stage_combat(
         setup,
         &mut driver,
@@ -1039,7 +1009,6 @@ fn human_stage_train_cast(
 }
 
 fn human_stage_research(
-    setup: &MeleeSetup,
     driver: &mut MeleeDriver,
     trace: &mut FullMatchTrace,
     mut sequence: u32,

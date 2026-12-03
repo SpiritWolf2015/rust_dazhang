@@ -13,19 +13,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use w3_client::melee::defs::{
     HUMAN_ALTAR, HUMAN_FARM, HUMAN_HERO, HUMAN_PEASANT, HUMAN_RANGED, HUMAN_SIEGE, HUMAN_SMITHY,
-    HUMAN_TOWN_HALL, NEUTRAL_GOLD_MINE, NEUTRAL_TREE, ORC_ALTAR, ORC_BARRACKS, ORC_FARM, ORC_HERO,
-    ORC_PEASANT, ORC_RANGED, ORC_SIEGE, ORC_SMITHY, ORC_SOLDIER, ORC_TOWN_HALL,
+    HUMAN_TOWN_HALL, NEUTRAL_GOLD_MINE, NEUTRAL_TREE, ORC_PEASANT, ORC_TOWN_HALL,
 };
 use w3_client::melee::synthetic_definitions;
 use w3_client::{
-    ClientApp, ClientCommand, FixedStepClient, InputAction, InputState, LOGIC_FPS, MovabilityMap,
-    ScreenMapper, TICKS_PER_LOGIC_FRAME, TICKS_PER_SECOND, derive_movability, effective_movability,
-    filter_movable,
+    ClientApp, ClientCommand, FixedStepClient, InputAction, InputState, MovabilityMap,
+    ScreenMapper, TICKS_PER_LOGIC_FRAME, derive_movability, effective_movability, filter_movable,
 };
 use w3_core::{
-    Command, CommandKind, DefId, EntityId, EntityView, Frame, FrozenDefinitions, GameplayCommand,
-    GameplayCommandKind, MatchConfig, RtsMatch, SCALE, SNAPSHOT_VERSION, SimFixed, StaticWorld,
-    UnitDef, WorldView,
+    Command, CommandKind, DefId, EntityView, Frame, FrozenDefinitions, SCALE, SNAPSHOT_VERSION,
+    SimFixed, StaticWorld, UnitDef, WorldView,
 };
 use w3_render::{ModelLibrary, TerrainMesh, TerrainVertex};
 
@@ -70,17 +67,6 @@ const H_TREE: u64 = 10;
 // EntityView.speed 判定（complete_production 按真实 def.speed_raw 写入，
 // 建筑 0、单位 >0）。两条来源 MUST NOT 互相替代（design D2 / D3 / D4 / D5）。
 // ---------------------------------------------------------------------------
-
-/// 运行时动态实体的冻结定义编号（合成原创常量，不读取任何资产）。
-const RT_BUILDING_DEF: DefId = 1;
-const RT_UNIT_DEF: DefId = 2;
-
-/// 运行时生产对局的三类实体 ID。
-struct RuntimeIds {
-    producer: u64,
-    building: u64,
-    unit: u64,
-}
 
 /// 退化过滤器（缺陷态）：不过滤，把所有实体都当可移动。
 ///
@@ -981,158 +967,6 @@ fn human_new_buildings_all_immovable_keep_state_hash_and_snapshot() {
         "reason=all_immovable_must_not_change_snapshot"
     );
     assert!(app.last_error().is_none(), "reason=no_input_error");
-}
-
-/// 构造「建筑 speed_raw == 0 / 战斗单位 speed_raw > 0」两类冻结定义。
-/// 全部为编译期整数常量，train_frames 取 2 便于推进到完成帧。
-fn runtime_definitions() -> (FrozenDefinitions, i64, i64) {
-    let building_speed_raw = 0;
-    let unit_speed_raw = SimFixed::from_int(5).unwrap().raw();
-    let building = UnitDef {
-        hp: 50,
-        mana: 0,
-        speed_raw: building_speed_raw,
-        damage: 0,
-        range_raw: 0,
-        supply: 0,
-        train_frames: 2,
-    };
-    let unit = UnitDef {
-        hp: 80,
-        mana: 0,
-        speed_raw: unit_speed_raw,
-        damage: 10,
-        range_raw: SimFixed::from_int(10).unwrap().raw(),
-        supply: 1,
-        train_frames: 2,
-    };
-    let defs = FrozenDefinitions::new(
-        vec![(RT_BUILDING_DEF, building), (RT_UNIT_DEF, unit)],
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("movability: reason=runtime_definitions_invalid");
-    (defs, building_speed_raw, unit_speed_raw)
-}
-
-/// 经 `RtsMatch` 既有公开通路真实生产运行时建筑与战斗单位，推进到完成帧。
-/// 帧 0 出生、帧 1 入队并递减、帧 2 生产完成；`step()` 全程无参。
-fn runtime_production_match() -> (RtsMatch, FrozenDefinitions) {
-    let (defs, _, _) = runtime_definitions();
-    let config = MatchConfig {
-        seed: SEED,
-        logic_fps: LOGIC_FPS,
-        content_hash: defs.content_hash(),
-    };
-    let mut sim = RtsMatch::create_with_definitions(config, StaticWorld::default(), defs.clone());
-    sim.submit_command(spawn(1, 0, 100))
-        .expect("movability: reason=producer_spawn_rejected");
-    let producer = EntityId::new(1).expect("movability: reason=invalid_producer_id");
-    sim.submit_gameplay_command(GameplayCommand::new(
-        Frame::new(1),
-        1,
-        1,
-        GameplayCommandKind::Train {
-            producer,
-            unit_def: RT_BUILDING_DEF,
-            is_building: true,
-        },
-    ))
-    .expect("movability: reason=building_train_rejected");
-    sim.submit_gameplay_command(GameplayCommand::new(
-        Frame::new(1),
-        1,
-        2,
-        GameplayCommandKind::Train {
-            producer,
-            unit_def: RT_UNIT_DEF,
-            is_building: false,
-        },
-    ))
-    .expect("movability: reason=unit_train_rejected");
-    for _ in 0..3 {
-        sim.step();
-    }
-    (sim, defs)
-}
-
-/// 由真实生产视图注入每个实体的可控屏幕包围盒：全屏拖框选中全部，
-/// 右键点落在所有盒之外（走群体 `Move` 分支而非 `Attack` 分支）。
-fn runtime_mapper(view: &WorldView) -> ScreenMapper {
-    let mut boxes = BTreeMap::new();
-    for (index, entity) in view.entities.iter().enumerate() {
-        let x0 = 100.0 + 200.0 * index as f64;
-        boxes.insert(entity.id, ([x0, 100.0], [x0 + 40.0, 140.0]));
-    }
-    ScreenMapper::new(1280.0, 720.0, 256.0, [0.0, 0.0], 1.0).with_entity_boxes(boxes)
-}
-
-/// 完整夹具：真实生产对局、只读视图、拾取映射、装配期映射与三类实体 ID。
-/// 装配期映射只登记 frame-0 生产者（可移动单位定义），运行时 Train 产出的
-/// 实体刻意不在关联中——精确复现 B1「映射未登记动态实体」的场景。
-fn runtime_fixture() -> (
-    RtsMatch,
-    FrozenDefinitions,
-    WorldView,
-    ScreenMapper,
-    MovabilityMap,
-    RuntimeIds,
-) {
-    let (sim, defs) = runtime_production_match();
-    let view = sim.read_view();
-    assert_eq!(
-        view.entities.len(),
-        3,
-        "reason=producer_plus_two_runtime_entities"
-    );
-    let runtime: Vec<&EntityView> = view.entities.iter().filter(|e| e.id != 1).collect();
-    let ids = RuntimeIds {
-        producer: 1,
-        building: runtime
-            .iter()
-            .find(|e| e.speed == 0)
-            .expect("movability: reason=runtime_building_missing")
-            .id,
-        unit: runtime
-            .iter()
-            .find(|e| e.speed > 0)
-            .expect("movability: reason=runtime_unit_missing")
-            .id,
-    };
-    let def_ids: BTreeMap<u64, DefId> = [(ids.producer, RT_UNIT_DEF)].into_iter().collect();
-    let assembly = derive_movability(&defs, &def_ids);
-    let mapper = runtime_mapper(&view);
-    (sim, defs, view, mapper, assembly, ids)
-}
-
-/// 被反向验证的单一断言：运行时生产建筑 MUST NOT 出现在 `Move` 生成集合中。
-fn runtime_building_does_not_move(commands: &[ClientCommand], building_id: u64) -> bool {
-    !move_targets(commands).contains(&building_id)
-}
-
-/// 全屏框选并右键，走真实 `InputState::apply` 群体 `Move` 路径。
-fn runtime_group_move(
-    view: &WorldView,
-    mapper: &ScreenMapper,
-    movability: &MovabilityMap,
-) -> Vec<ClientCommand> {
-    let mut input = InputState::new(1);
-    select_all(&mut input, view, mapper, movability);
-    assert_eq!(
-        input.selection().len(),
-        view.entities.len(),
-        "reason=all_entities_selected"
-    );
-    input
-        .apply(
-            InputAction::ContextAction([900.0, 600.0]),
-            view,
-            mapper,
-            &[],
-            movability,
-        )
-        .unwrap()
 }
 
 /// 合并函数纯函数断言（tasks 2.1 / D2 / D3）：四类输入的分层判据。

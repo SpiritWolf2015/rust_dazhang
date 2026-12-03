@@ -8,8 +8,10 @@ use super::MpqError;
 /// 单个 hash / block 表项字节数。
 pub const HASH_ENTRY_SIZE: usize = 16;
 pub const BLOCK_ENTRY_SIZE: usize = 16;
-/// 空 hash 项的 block 下标哨兵。
+/// 空 hash 项的 block 下标哨兵：探测遇到即终止。
 pub const HASH_FREE: u32 = 0xFFFF_FFFF;
+/// 已删除 hash 项的 block 下标哨兵：探测须跳过继续。
+pub const HASH_DELETED: u32 = 0xFFFF_FFFE;
 
 /// 文件标志位（规格索引 `StormLib.h:222-232`）。
 pub const FILE_IMPLODE: u32 = 0x0000_0100;

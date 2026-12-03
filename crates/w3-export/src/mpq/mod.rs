@@ -17,12 +17,15 @@ mod tables;
 use std::fmt;
 
 pub use archive::MpqArchive;
-pub use crypt::{HASH_FILE_KEY, HASH_NAME_A, HASH_NAME_B, KEY_BLOCK_TABLE, KEY_HASH_TABLE};
+pub use crypt::{
+    HASH_FILE_KEY, HASH_KEY2_MIX, HASH_NAME_A, HASH_NAME_B, HASH_TABLE_INDEX, KEY_BLOCK_TABLE,
+    KEY_HASH_TABLE,
+};
 pub use crypt::{decrypt_block, encrypt_block, hash_string};
 pub use header::{MPQ_MAGIC, MpqHeader};
 pub use tables::{
     BLOCK_ENTRY_SIZE, BlockEntry, FILE_COMPRESS, FILE_DELETE_MARKER, FILE_ENCRYPTED, FILE_EXISTS,
-    FILE_FIX_KEY, FILE_IMPLODE, FILE_PATCH_FILE, FILE_SECTOR_CRC, FILE_SINGLE_UNIT,
+    FILE_FIX_KEY, FILE_IMPLODE, FILE_PATCH_FILE, FILE_SECTOR_CRC, FILE_SINGLE_UNIT, HASH_DELETED,
     HASH_ENTRY_SIZE, HASH_FREE, HashEntry, parse_block_table, parse_hash_table,
 };
 

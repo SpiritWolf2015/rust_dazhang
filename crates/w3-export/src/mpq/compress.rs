@@ -8,17 +8,20 @@ use std::io::Read;
 
 use super::MpqError;
 
-/// 多压缩字节中的各压缩位（规格索引 `StormLib.h:270-285`）。
+/// 多压缩字节中的各压缩位（规格索引 `StormLib.h:277-285`）。
+/// 注意 `0x10` 是 BZIP2（Warcraft III 新增）、`0x20` 才是 SPARSE（SC2 新增）。
 pub const COMPRESSION_HUFFMANN: u8 = 0x01;
 pub const COMPRESSION_ZLIB: u8 = 0x02;
 pub const COMPRESSION_PKWARE: u8 = 0x08;
-pub const COMPRESSION_SPARSE: u8 = 0x10;
+pub const COMPRESSION_BZIP2: u8 = 0x10;
+pub const COMPRESSION_SPARSE: u8 = 0x20;
 pub const COMPRESSION_ADPCM_MONO: u8 = 0x40;
 pub const COMPRESSION_ADPCM_STEREO: u8 = 0x80;
 
 /// 本批次尚未实现、且遇到时必须显式失败的压缩位。
 const UNSUPPORTED_MASK: u8 = COMPRESSION_HUFFMANN
     | COMPRESSION_PKWARE
+    | COMPRESSION_BZIP2
     | COMPRESSION_SPARSE
     | COMPRESSION_ADPCM_MONO
     | COMPRESSION_ADPCM_STEREO;
@@ -56,7 +59,9 @@ fn zlib_decompress(data: &[u8], expected: usize) -> Result<Vec<u8>, MpqError> {
     Ok(out)
 }
 
-/// CRC32 校验助手（`crc32fast`，供扇区 CRC 校验使用）。
+/// CRC32 校验助手（`crc32fast`）；供 `FILE_SECTOR_CRC` 扇区校验预留，
+/// 本批次尚未接线（与 `NOTICE.md` 的「预留能力」措辞一致）。
+#[allow(dead_code)]
 pub fn crc32(data: &[u8]) -> u32 {
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(data);
@@ -105,6 +110,7 @@ mod tests {
         for mask in [
             COMPRESSION_HUFFMANN,
             COMPRESSION_PKWARE,
+            COMPRESSION_BZIP2,
             COMPRESSION_SPARSE,
             COMPRESSION_ADPCM_MONO,
             COMPRESSION_ADPCM_STEREO,

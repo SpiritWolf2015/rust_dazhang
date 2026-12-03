@@ -66,6 +66,16 @@
 - **ADR 0003 修订记录由 B5 承接**：`docs/decisions/0003-scope.md:81` 复核点已触发、`:28` / `:64` 过渡期前提已翻转，但本轮规格门阶段不落盘 `docs/decisions/`；修订记录（追加不改正文）与主 `openspec/specs/content-import/spec.md` Purpose（JSON → YAML）由 `tasks.md` 6.4 承接，**规格门批准后随 B5 批次落盘**；若归档前仍未落盘，MUST 回到人拍板、不得静默归档（`design.md` Context / `proposal.md` ADR 与阶段 / C8 / C16；`openspec archive` 不在 AI 权限内）。
 - **已知限制：`crates/w3-core/examples/golden_hash.rs:919` 注释残留 `Misc/*.json` 口径**：该处是块三十九历史沿革注释（记录当时产物为 `Misc/*.json`），属**注释文字**、非文件层面残留——B0 已把 16 张必需表 / fixture / `gen_misc_tables.py` 产物全改 `.yaml`（C9）；本轮不改 `crates/**`、不借改注释重取 golden hash、不动三版本号 17 与 `0xdefcd1bb1abd39b1`。是否同步该注释由 B5（`tasks.md` 6.2 文档收口）评估、拍板归人（C3 / C15 / C16）。
 
+## B1 第一批真实缺陷与修复（本机实测登记）
+
+- **发现方式**：`e2672b6`（B1 第一批）的 23 个 lib 单测全绿、`critic` 代码门「通过」，但全部基于**合成 fixture 自洽**；改用本机经典 1.27a 的四个 MPQ 做端到端验证时发现对真实归档全部不可用——`w3-export --list` 对四个 MPQ 均输出 0 行。此为「仅全绿不构成验证」的实测反例。
+- **缺陷① hash 类型常量整体偏移 0x100**：`crates/w3-export/src/mpq/crypt.rs` 原 `HASH_NAME_A=0x000` / `HASH_NAME_B=0x100` / `HASH_FILE_KEY=0x200`，公开格式规格为 `TABLE_OFFSET=0x000` / `NAME_A=0x100` / `NAME_B=0x200` / `FILE_KEY=0x300`（`wowdev.wiki/MPQ`「Hash Types / Known Values」）；`archive.rs::find_file` 起始下标亦误用 `NAME_A` 段，公开规格为 `TABLE_OFFSET` 段。权威向量 `hash_string("(hash table)", FILE_KEY)=0xC3AF3770`（`StormLib.h:299` 注释）只有 `0x300` 能算出。修复后新增 `storm_buffer_matches_public_format_vectors` / `hash_string_matches_public_format_vectors` / `find_file_uses_table_offset_hash_as_probe_start` 三个带公开真值的防退化单测（元断言：常量或起始下标回退必红）。
+- **缺陷② 加密多扇区解密顺序**：原实现把整个文件 buffer 用 `key` 解一次、再对扇区偏移表用 `key-1` 二次解密；公开规格为「偏移表 `key-1`、第 `i` 扇区 `key+i`」分段解密。真实 `ENCRYPTED|FIX_KEY` 文件原报 `offsets are not monotonic`。修复后新增 `encrypted_multi_sector_uses_per_sector_keys` 合成回归，含「第二扇区误用 `key` 必读不出明文」的反向验红。
+- **压缩常量勘误**：`0x10` 是 BZIP2（WC3 新增）、`0x20` 才是 SPARSE（SC2 新增），原 `compress.rs` 把 `0x10` 标成 SPARSE；按 `StormLib.h:281-282` 更正并补 `COMPRESSION_BZIP2`，`UNSUPPORTED_MASK` 同步纳入。
+- **本机实测证据（不入库、不含真值）**：修复后 `--list` 对主归档输出上万条目；`Units\UnitBalance.slk` 解出字节数与 block 表 `file_size` 一致、以 `ID;PWXL;N;E` 开头；`ENCRYPTED|FIX_KEY` 的 `UI\MiscData.txt` 与 `FILE_SECTOR_CRC` 的 `(attributes)` 均成功读出。真实归档只在本机合法客户端目录 / `local_data/`，未提交进仓库（ADR 0001）。
+- **真实压缩分布（2.3 范围的实测依据，全扇区复核）**：对四个 MPQ 的**全部**压缩扇区逐扇区统计多压缩 mask（非仅首扇区）：zlib `0x02` 69548、`RAW` 未压缩扇区 27238、`0x41`（ADPCM_MONO `0x40` + HUFFMANN `0x01` 音频组合压缩）10408、PKWARE `0x08` 6708（全在 `War3xLocal.mpq`，头字节样本为 `cmpType=0` / `dsizeBits=4,5,6`）、`0x40`（ADPCM_MONO 单独）1；**单独 `0x01` 纯 Huffman、`0x10` BZIP2、`0x20` SPARSE 未出现**；`MPQ_FILE_IMPLODE` block 标志在四个 MPQ 仍均为 0（6708 个 `0x08` 是多压缩扇区 mask，非 block flag）。本节前版据「首扇区统计」写的「Huffman / ADPCM 未出现、PKWARE 仅 753」经全扇区复核后订正为上述分布——首扇区抽样不足以代表整档。该分布是 `tasks.md` 2.3（自研 PKWARE implode / Huffman 解码）如何收敛的实测依据，**未据此静默改四件套**。
+- **诚实边界**：以上为**修复 B1 第一批已提交代码的缺陷**，不冒充 B1 已完整完成；`tasks.md` 2.3 / 2.6 仍未勾选，PKWARE implode / Huffman 仍按「显式失败、不静默降级」处理。真值边界须回到用户拍板：PKWARE `0x08` 有 6708 个真实扇区可作解码验证向量，但 Huffman 仅以 `0x41` 音频组合出现、无单独 `0x01` 可独立验证（完整还原音频还须 ADPCM 解码，属 B4 范畴）；收敛方式（PKWARE 用真实向量自研实现 + Huffman 与 B4 联调 / 调整 2.3 文字并重走规格门 / 仅构造样本且显式标注无真值）由用户拍板，AI 不自行放行规格解锁、不臆造。
+
 ## 停止条件（追加阶段 / 归档前）
 
 1. 承重约束 C1–C16 逐条仍有证据锚、无一条被本轮改动证伪。

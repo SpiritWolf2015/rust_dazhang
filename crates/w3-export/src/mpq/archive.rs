@@ -93,38 +93,44 @@ impl MpqArchive {
             ));
         }
         let raw = slice(&self.data, block.file_pos, block.compressed_size as usize)?;
-        let mut buf = raw.to_vec();
         let key = self.file_key(name, block);
-        if block.is_encrypted() {
-            decrypt_block(&mut buf, key);
-        }
-        if !block.is_compressed() {
-            if buf.len() < block.file_size as usize {
-                return Err(MpqError::Truncated("uncompressed file too short".into()));
-            }
-            return Ok(buf[..block.file_size as usize].to_vec());
-        }
         if block.is_single_unit() {
+            // 单块：整块用 `key` 解密（等价于第 0 扇区的 `key+0`）。
+            let mut buf = raw.to_vec();
+            if block.is_encrypted() {
+                decrypt_block(&mut buf, key);
+            }
+            if !block.is_compressed() {
+                if buf.len() < block.file_size as usize {
+                    return Err(MpqError::Truncated("uncompressed file too short".into()));
+                }
+                return Ok(buf[..block.file_size as usize].to_vec());
+            }
             let (mask, body) = buf
                 .split_first()
                 .ok_or_else(|| MpqError::Truncated("compressed single unit is empty".into()))?;
             return compress::decompress(body, block.file_size as usize, *mask);
         }
-        self.read_sectors(&buf, block, key)
+        // 多扇区：偏移表与每扇区各有独立密钥，交由 read_sectors 分段解密。
+        self.read_sectors(raw, block, key)
     }
 
-    /// 线性探测 hash 表；遇到空项即停止。
+    /// 线性探测 hash 表：起始下标由 `HASH_TABLE_INDEX` 段哈希决定，
+    /// 命中校验用 `NAME_A` / `NAME_B` 两段哈希；空项终止、已删除项跳过继续。
     fn find_file(&self, name: &str) -> Result<u32, MpqError> {
+        let len = self.hash_table.len();
+        let start = hash_string(name, HASH_TABLE_INDEX) as usize & (len - 1);
         let hash_a = hash_string(name, HASH_NAME_A);
         let hash_b = hash_string(name, HASH_NAME_B);
-        let len = self.hash_table.len();
-        let start = hash_a as usize & (len - 1);
         for step in 0..len {
             let entry = &self.hash_table[(start + step) % len];
             if entry.is_free() {
                 break;
             }
-            if entry.name_hash_a == hash_a && entry.name_hash_b == hash_b {
+            if entry.block_index != HASH_DELETED
+                && entry.name_hash_a == hash_a
+                && entry.name_hash_b == hash_b
+            {
                 return Ok(entry.block_index);
             }
         }
@@ -142,7 +148,7 @@ impl MpqArchive {
         }
     }
 
-    /// 多扇区读取：先解扇区偏移表，再逐扇区解压 / 直拷。
+    /// 多扇区读取：偏移表用 `key-1`、第 `i` 扇区用 `key+i` 解密，再逐扇区解压 / 直拷。
     fn read_sectors(&self, buf: &[u8], block: &BlockEntry, key: u32) -> Result<Vec<u8>, MpqError> {
         let sector_size = self.header.sector_size();
         let file_size = block.file_size as usize;
@@ -156,8 +162,8 @@ impl MpqArchive {
         if block.is_encrypted() {
             decrypt_block(&mut table, key.wrapping_sub(1));
         }
-        let mut offsets = Vec::with_capacity(sector_count + 1);
-        for index in 0..=sector_count {
+        let mut offsets = Vec::with_capacity(table_entries);
+        for index in 0..table_entries {
             let start = index * 4;
             offsets.push(u32::from_le_bytes(table[start..start + 4].try_into().unwrap()) as usize);
         }
@@ -169,10 +175,13 @@ impl MpqArchive {
 
         let mut out = Vec::with_capacity(file_size);
         for index in 0..sector_count {
-            let chunk = &buf[offsets[index]..offsets[index + 1]];
+            let mut chunk = buf[offsets[index]..offsets[index + 1]].to_vec();
+            if block.is_encrypted() {
+                decrypt_block(&mut chunk, key.wrapping_add(index as u32));
+            }
             let target = sector_size.min(file_size - index * sector_size);
             if chunk.len() == target {
-                out.extend_from_slice(chunk);
+                out.extend_from_slice(&chunk);
                 continue;
             }
             let (mask, body) = chunk
@@ -250,7 +259,7 @@ mod tests {
         let hash_a = hash_string(NAME, HASH_NAME_A);
         let hash_b = hash_string(NAME, HASH_NAME_B);
         let mut entries = vec![free_entry(); hash_size as usize];
-        let start = hash_a as usize & (hash_size as usize - 1);
+        let start = hash_string(NAME, HASH_TABLE_INDEX) as usize & (hash_size as usize - 1);
         entries[start] = HashEntry {
             name_hash_a: hash_a,
             name_hash_b: hash_b,
@@ -281,6 +290,49 @@ mod tests {
         data[block_pos as usize..block_pos as usize + block_bytes.len()]
             .copy_from_slice(&block_bytes);
         data
+    }
+
+    /// 用公开格式规格的硬编码 hash 真值锁死 `find_file` 的起始下标：
+    /// `(listfile)` 的 `TABLE_OFFSET` 哈希为 `0x5F3DE859`（下标 9），
+    /// `NAME_A` / `NAME_B` 为 `0xFD657910` / `0x4E9B98A7`。若起始下标
+    /// 误用 `NAME_A` 段哈希（下标 0），探测会从空项立即终止、断言必红，
+    /// 防止「常量整体偏移但合成 fixture 自洽」的缺陷再次回归。
+    #[test]
+    fn find_file_uses_table_offset_hash_as_probe_start() {
+        const LISTFILE_TABLE: u32 = 0x5F3D_E859;
+        const LISTFILE_NAME_A: u32 = 0xFD65_7910;
+        const LISTFILE_NAME_B: u32 = 0x4E9B_98A7;
+        const HASH_POS: usize = 2048; // 与 build_minimal 内的 hash 表位置一致。
+        let plain = b"(listfile) synthetic payload".to_vec();
+        let mut data = build_minimal(
+            &plain,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let mut entries = vec![free_entry(); 16];
+        let start = LISTFILE_TABLE as usize & 15;
+        entries[start] = HashEntry {
+            name_hash_a: LISTFILE_NAME_A,
+            name_hash_b: LISTFILE_NAME_B,
+            locale: 0,
+            platform: 0,
+            block_index: 0,
+        };
+        let mut hash_bytes = Vec::new();
+        for entry in &entries {
+            hash_bytes.extend_from_slice(&entry.to_bytes());
+        }
+        encrypt_block(&mut hash_bytes, KEY_HASH_TABLE);
+        data[HASH_POS..HASH_POS + hash_bytes.len()].copy_from_slice(&hash_bytes);
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(
+            archive.read_file("(listfile)").unwrap(),
+            plain,
+            "reason=real_hash_vectors_must_find_file"
+        );
     }
 
     #[test]
@@ -352,6 +404,66 @@ mod tests {
         );
         let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
         assert_eq!(archive.read_file(NAME).unwrap(), expected);
+    }
+
+    /// 多扇区 + 加密 + zlib 的合成回归：偏移表 `key-1`、扇区 `i` 用 `key+i`。
+    /// 元断言：正确态读出明文；缺陷态（第二扇区误用 `key`）必须读不出明文，
+    /// 防止「整体解密 + 偏移表二次解密」的旧缺陷再次回归。
+    #[test]
+    fn encrypted_multi_sector_uses_per_sector_keys() {
+        let sector_size = 512usize; // block_size = 0 → sector_size = 512
+        let plain: Vec<u8> = (0..900).map(|index| (index % 251) as u8).collect();
+        let base = NAME.rsplit('\\').next().unwrap_or(NAME);
+        let key = hash_string(base, HASH_FILE_KEY);
+
+        let mut sector0 = vec![compress::COMPRESSION_ZLIB];
+        sector0.extend_from_slice(&zlib_bytes(&plain[..sector_size]));
+        let mut sector1 = vec![compress::COMPRESSION_ZLIB];
+        sector1.extend_from_slice(&zlib_bytes(&plain[sector_size..]));
+        // 扇区补齐到 4 字节对齐，使流加密覆盖全部字节、不留下未加密余数。
+        while sector0.len() % 4 != 0 {
+            sector0.push(0);
+        }
+        while sector1.len() % 4 != 0 {
+            sector1.push(0);
+        }
+
+        let off1 = 12 + sector0.len();
+        let off2 = off1 + sector1.len();
+        let mut table = Vec::new();
+        for value in [12u32, off1 as u32, off2 as u32] {
+            table.extend_from_slice(&value.to_le_bytes());
+        }
+        encrypt_block(&mut table, key.wrapping_sub(1));
+        encrypt_block(&mut sector0, key);
+        encrypt_block(&mut sector1, key.wrapping_add(1));
+
+        let mut payload = table.clone();
+        payload.extend_from_slice(&sector0);
+        payload.extend_from_slice(&sector1);
+        let flags = FILE_EXISTS | FILE_COMPRESS | FILE_ENCRYPTED;
+        let data = build_minimal(&payload, plain.len(), flags, 0, false, KEY_HASH_TABLE);
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(
+            archive.read_file(NAME).unwrap(),
+            plain,
+            "reason=correct_per_sector_keys_recover_plain"
+        );
+
+        // 缺陷态：第二扇区误用 `key`（而非 `key+1`）加密，读取必须无法恢复明文。
+        let mut bad_sector1 = sector1.clone();
+        decrypt_block(&mut bad_sector1, key.wrapping_add(1));
+        encrypt_block(&mut bad_sector1, key);
+        let mut bad_payload = table;
+        bad_payload.extend_from_slice(&sector0);
+        bad_payload.extend_from_slice(&bad_sector1);
+        let bad_data = build_minimal(&bad_payload, plain.len(), flags, 0, false, KEY_HASH_TABLE);
+        let bad_archive = MpqArchive::from_bytes(&bad_data).expect("reason=archive_parsed");
+        assert_ne!(
+            bad_archive.read_file(NAME).unwrap_or_default(),
+            plain,
+            "reason=wrong_second_sector_key_must_not_recover_plain"
+        );
     }
 
     #[test]

@@ -1,12 +1,14 @@
-//! `w3-export` 命令行入口：只读本机 MPQ 归档，列出 / 提取 / 自检 / 导出表。
+//! `w3-export` 命令行入口：只读本机 MPQ 归档，列出 / 提取 / 自检 / 导出表 / 导出地图。
 //!
 //! 用法一：列举归档内文件名（传参数 `--mpq` 与 `--list`）。
 //! 用法二：提取单个归档内文件（传参数 `--mpq`、`--extract` 与 `--out`）。
 //! 用法三：自检真实归档内 PKWARE 扇区（传参数 `--mpq` 与 `--verify-pkware`）。
 //! 用法四：导出 16 张必需表（可重复 `--mpq` 指定优先级，加 `--defs-dir`）。
+//! 用法五：导出一张地图（传参数 `--map` 与 `--map-dir`）。
 //!
 //! 多归档时命令行顺序中后者优先覆盖前者；只有「文件不存在」才回退到低
-//! 优先级归档。本工具只读文件字节、不运行 war3 游戏、不调用 Windows API /
+//! 优先级归档。地图是内嵌 MPQ 的 `.w3x` / `.w3m`，归档头在 512 字节对齐
+//! 偏移处。本工具只读文件字节、不运行 war3 游戏、不调用 Windows API /
 //! DLL；错误文本一律英文且不含本机绝对路径（CODEBUDDY.md §3）。输出统一
 //! 走显式 stdout / stderr，避免在 `src/` 源码里散落 `println!`。
 
@@ -31,6 +33,8 @@ fn run() -> Result<(), String> {
     let mut extract: Option<String> = None;
     let mut out: Option<PathBuf> = None;
     let mut defs_dir: Option<PathBuf> = None;
+    let mut map: Option<PathBuf> = None;
+    let mut map_dir: Option<PathBuf> = None;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
@@ -65,15 +69,43 @@ fn run() -> Result<(), String> {
                 defs_dir = Some(PathBuf::from(value.as_str()));
                 index += 2;
             }
+            "--map" => {
+                let value = args.get(index + 1).ok_or("missing --map value")?;
+                map = Some(PathBuf::from(value.as_str()));
+                index += 2;
+            }
+            "--map-dir" => {
+                let value = args.get(index + 1).ok_or("missing --map-dir value")?;
+                map_dir = Some(PathBuf::from(value.as_str()));
+                index += 2;
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
+    let mut stdout = std::io::stdout().lock();
+
+    // 地图导出模式：内嵌 MPQ，产出地形 / 单位 / 装饰物等 YAML 到 map-dir。
+    if let Some(map_path) = map {
+        if list || verify_pkware || extract.is_some() || out.is_some() || defs_dir.is_some() {
+            return Err(
+                "conflicting arguments: --map is exclusive with --list / --extract / --verify-pkware / --defs-dir".into(),
+            );
+        }
+        let dir = map_dir.ok_or("missing --map-dir")?;
+        let report = w3_export::export::map::export_map(&map_path, &dir)
+            .map_err(|error| error.to_string())?;
+        for (name, rows) in &report {
+            writeln!(stdout, "exported map {name}: records={rows}")
+                .expect("reason=stdout_write_failed");
+        }
+        return Ok(());
+    }
+
     if mpqs.is_empty() {
         return Err("missing --mpq".into());
     }
-    let mut stdout = std::io::stdout().lock();
 
-    // 导出模式：按优先级合并多个归档，产出完整 16 张必需表到 defs-dir。
+    // 表导出模式：按优先级合并多个归档，产出完整 16 张必需表到 defs-dir。
     if let Some(dir) = defs_dir {
         let mut archives = Vec::with_capacity(mpqs.len());
         for path in &mpqs {
@@ -116,5 +148,5 @@ fn run() -> Result<(), String> {
         writeln!(stdout, "extracted {} bytes", data.len()).expect("reason=stdout_write_failed");
         return Ok(());
     }
-    Err("usage: w3-export --mpq <archive> [--mpq <patch> ...] (--list | --verify-pkware | --extract <name> --out <path> | --defs-dir <dir>)".into())
+    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir>] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
 }

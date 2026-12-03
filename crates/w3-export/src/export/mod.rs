@@ -8,6 +8,7 @@
 //! 16 张必需表的清单来自 `w3-app` 的 `load_export_definitions` 契约，
 //! 不由参考项目「42 张」的非固定说法决定（design.md 参考缺口③）。
 
+pub mod map;
 mod misc;
 mod slk;
 mod txt;

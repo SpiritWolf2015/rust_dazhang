@@ -33,9 +33,9 @@
 
 ## 4. B3 地图解析
 
-- [ ] 4.1 实现 w3i v25 / w3e v11 / doo v8 解析，按 `tilepointWidth=mapWidth+1`、`index=iy*width+ix`（`docs/architecture/MAP_DATA.md:19-21,50-72`），产出 `terrain-heightfield.yaml` / `units.yaml` / `doodads.yaml` 到 `local_data/maps/`。验证：`cargo test -p w3-export --lib` 的维度 / 索引单测通过、`cargo test -p w3-content` 的 heightfield 尺寸校验通过。
-- [ ] 4.2 `w3u` 等参考缺口② 由本项目自行定义 schema，结构模板不含真值、不臆造格式。验证：`docs/references/EXPORT-YAML-SCHEMA.md` 登记该自定义 schema、`cargo test -p w3-export` 覆盖其读写往返、`git ls-files` 无真值文件。
-- [ ] 4.3 B3 测试与文档自带 + 完成判据与本地中文提交。验证：`cargo test -p w3-export --lib` 全绿、`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed 且 golden hash 不变、`cargo fmt --all -- --check` 通过、`git log -1 --oneline` 描述为中文。
+- [x] 4.1 实现 w3i v25 / w3e v11 / doo v8 解析，按 `tilepointWidth=mapWidth+1`、`index=iy*width+ix`（`docs/architecture/MAP_DATA.md:19-21,50-72`），产出 `terrain-heightfield.yaml` / `units.yaml` / `doodads.yaml` 到 `local_data/maps/`。验证：`cargo test -p w3-export --lib` 的维度 / 索引单测通过、`cargo test -p w3-content` 的 heightfield 尺寸校验通过。
+- [x] 4.2 `w3u` 等参考缺口② 由本项目自行定义 schema，结构模板不含真值、不臆造格式。验证：`docs/references/EXPORT-YAML-SCHEMA.md` 登记该自定义 schema、`cargo test -p w3-export` 覆盖其读写往返、`git ls-files` 无真值文件。
+- [x] 4.3 B3 测试与文档自带 + 完成判据与本地中文提交。验证：`cargo test -p w3-export --lib` 全绿、`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed 且 golden hash 不变、`cargo fmt --all -- --check` 通过、`git log -1 --oneline` 描述为中文。
 
 ## 5. B4 BLP→PNG / MDX→glTF / 音效
 

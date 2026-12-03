@@ -104,6 +104,25 @@
   - **R-B2-5**（`tasks.md` 3.8 勾 `[x]` 时提交尚未发生）：按 `CODEBUDDY.md §9` commit 本在代码门之后，本批提交后闭环，非虚假验收。
   - **R-B2-6**（沿用 B1 已登记残留 R-1 / R-4、`ca296a5` 提交 body 措辞、2.3 / 2.6 未勾 Huffman 留 B4）：保持如实登记，不冒充已解决。
 
+## B3 实施与证据（2026-12-03，本机实测登记）
+
+- **范围与流程**：按已批准且规格锁定的 `tasks.md` 4.1–4.3 实施 B3（地图解析）。本批**只改 `crates/w3-export/`、格式规范 / 配置模板 / 本纪要，不改四件套 `proposal.md` / `specs/**` / `design.md` 正文，不触发规格解锁**；`tasks.md` 4.1–4.3 勾选复选框（`spec_artifact_fingerprint()` 对复选框归一化，指纹 `b88f0960…` 不变）。`w3-core` 零改动、三版本号 17 不变、零新增运行时依赖（`Cargo.toml` / `Cargo.lock` / `NOTICE.md` 未改）。
+- **实现**：`mpq/archive.rs` 新增 `open_embedded`（按 512 对齐扫描 `MPQ\x1A`、取切片复用 v1 解析）；新增 `crates/w3-export/src/export/map/`：`reader.rs` 小端二进制读取器（越界显式报错）、`w3e.rs`（v11 地形、7 字节/顶点、`tilepointWidth=mapWidth+1`、`index=iy*width+ix`、高度公式）、`w3i.rs`（v25 最小子集，自定义 `map-info.yaml`）、`doo.rs`（v8 units/doodads，完整跳过可变长字段）、`yaml.rs`（零依赖 typed YAML 写出器）、`w3u.rs`（参考缺口② 自定义 structure-only schema + 读写往返）；`main.rs` 加 `--map` / `--map-dir`。
+- **实测口径（与规格一致）**：真实 1.27a `FrozenThrone/*.w3x` 的 `war3map.w3i` 为 v25、`war3map.w3e` 为 v11、`war3mapUnits.doo` / `war3map.doo` 为 v8 / subversion 11，与 `tasks.md` 4.1 口径一致，无需改四件套。
+- **已知限制（如实登记、不冒充已支持）**：ROC 时代 `.w3m`（`w3i v18` / `doo v7` / subversion 9）的单位记录布局与 TFT v8 不同、只读参考项目亦未覆盖；导出器**显式报 `UnsupportedVersion`、不静默产出错位数据**（本机对一张 ROC 地图实测如此，已删去该失败半成品产物）。`war3map.w3i` 的字符串可能是 `TRIGSTR_xxx` 引用，本批原样保留、不解析 wts；`war3map.doo` 末尾 specialDoodads 块不由内容读取层消费、忽略剩余字节。`map-info.yaml` 与 `custom-units.yaml` 是**本项目自定义 schema**（参考缺口②），前者不进 `w3-content` 读取契约，后者恒为空结构模板、不臆造 WC3 原生 w3u 二进制行字段。
+- **本机真值端到端证据（不入库、不含真值）**：用两张真实 TFT 地图导出，Amazonia 得 `terrain-heightfield` 9409 顶点（97×97）/ 98 单位 / 2452 装饰物，EchoIsles 得 12513 顶点（129×97）/ 97 单位 / 2491 装饰物；`cargo run -p w3-content --example load_export -- local_data/maps/<slug>` 两者均加载成功、所有平行数组长度与顶点数一致；`cargo run -p w3-app --example inject_export -- local_data/maps/amazonia local_data/tables` 用**真实地图 + 真实 16 张表**闭环成功（`spawns=98`、`definitions=1998`、`content_hash` 非零）。`git status --short` 无任何 `local_data/` 资产被跟踪。本节只登记聚合计数 / 版本号 / 格式类型，不贴出任何单元格值或坐标。
+- **CI 可复现回归**：`w3-export` 106 个 lib 单测（B3 新增 42 个，含内嵌 MPQ 偏移、二进制读取器边界、w3e 维度/索引/高度公式与缺陷态验红、w3i 版本校验、doo 可变长跳过与 v7 显式拒绝、typed YAML 引号 / 小数点 / 空清单、w3u 自定义 schema 往返、错误文本英文且不泄露本机路径；缺陷态反例均带基线元断言防恒真，`w3e` 行主序扁平顺序为正向断言、二维索引公式由 `w3-content::heightfield.rs::height_at` 单测与本机端到端共同锁定，不冒充在导出器单测内独立验证）。
+- **证据边界（如实登记，不冒充）**：地图导出与「内容层消费产物」的端到端证据来自本机真实 `.w3x` / `local_data/`（仓库不含地图、CI 无资产），**非 CI 可复现单测**；仓库内只有合成字节样本单测。此边界与 B2 的 R-B2-1 / B1 的 R-4 同类，登记为**非阻塞残留**。
+- **未冒充**：不把 B3 写成「ROC v7 地图已支持 / wts TRIGSTR 已解析 / 原生 w3u 二进制已实现 / 真窗口或 Ubuntu 实机已验收 / 端到端已由 CI 覆盖」；push / CI 双平台 / 两台 Ubuntu 实机验收 / 归档仍归人工、不标通过。B1 的 2.3 / 2.6 与 critic 残留 R-1 / R-4、R-B2-1～R-B2-6 仍按此前拍板保持如实登记。
+
+- **critic B3 代码门（2026-12-03）**：结论「**有条件通过（blocker 无）— 允许进入人工 push**」（先由 owner 完成 B3 本地中文提交）。非阻塞残留逐条登记：
+  - **R-B3-1**（失败留下半成品被下游静默消费）：**已修复**——`export_map` 改为「先解析全部 5 份输入并渲染、再统一写盘」，任一解析失败时 **0 个产物写盘**；本机对 ROC v7 地图复跑确认报 `UnsupportedVersion` 且产物文件数为 0。IO 写盘失败仍可能留下部分文件（非解析失败路径），如实留作边界。
+  - **R-B3-2**（`w3i` 接受 `18..=28` 宽于四件套 v25 口径）：**如实登记**——`w3i::parse` 只解析到 `mainGroundType` 边界、不消费版本相关后段（参考实现前段无版本分支），`18..=28` 仅承诺最小子集、**只承诺 v25 完整语义**；ROC v18 地图仍在 doo 层因 v7 被显式拒绝、整图导出失败，三处措辞不矛盾。已补 `18/25/28` 通过、`17/29` 拒绝的版本边界单测。**不改四件套**（规格解锁须人拍板，AI 不得自行放行）。
+  - **R-B3-3**（行主序断言名不副实 / 两处反例缺基线元断言）：**已订正**——`reader_tests.rs` 两个边界反例补齐 `baseline_must_pass` 元断言；本节「每个反例带缺陷态必红元断言」措辞已下调为「缺陷态反例均带基线元断言防恒真，`w3e` 行主序扁平顺序为正向断言、二维索引公式由 `w3-content::heightfield.rs::height_at` 单测与本机端到端共同锁定」。
+  - **R-B3-4**（`--map` 与其它参数静默忽略）：**已修复**——`main.rs` 在 `--map` 分支显式检查 `--list` / `--extract` / `--verify-pkware` / `--defs-dir` 冲突并返回英文 `conflicting arguments`，本机复跑确认。
+  - **R-B3-5**（w3e 维度 / doo 可变长跳过 / v7 拒绝 / w3u 模板无专属 `#### Scenario:`）：属**规格门批准时既有缺口、非 B3 新违规**，留交人拍板；AI 不改四件套、不触发规格解锁。
+  - **R-B3-6**（沿用 B1 的 R-1 / R-4、B2 的 R-B2-1～R-B2-6、`ca296a5` 提交 body 措辞、2.3 / 2.6 未勾 Huffman 留 B4）：保持如实登记，不冒充已解决。
+
 ## 停止条件（追加阶段 / 归档前）
 
 1. 承重约束 C1–C16 逐条仍有证据锚、无一条被本轮改动证伪。

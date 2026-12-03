@@ -110,6 +110,58 @@ cargo run -p w3-app --example inject_export -- <map-dir> local_data/tables
 
 产物是 MPQ 派生数据，只写 `local_data/`（git 排除），`git status --short` 不得出现任何资产被跟踪。
 
+## B3：地图解析与产物
+
+`w3-export --map <file.w3x> --map-dir <dir>` 从一张地图导出 5 个 YAML 到 `<dir>`（git 排除的 `local_data/maps/<slug>/`）。
+
+### 内嵌 MPQ
+
+- 经典 `.w3x` / `.w3m` 地图文件开头是 `HM3W` 头 + 512 字节前置数据，MPQ 归档从 **512 字节对齐**偏移开始；归档头内所有位置字段相对 MPQ 起点。`open_embedded` 按 512 对齐扫描 `MPQ\x1A` magic，取该偏移后的子切片复用标准 v1 解析路径。
+- 地图内按已知文件名读 `war3map.w3e` / `war3map.w3i` / `war3mapUnits.doo` / `war3map.doo`（大小写不敏感由 MPQ hash 保证），不依赖 `(listfile)` 完整性。
+
+### 版本口径与已知限制
+
+- 本批按 `tasks.md` 4.1 的 **TFT `w3i v25` / `w3e v11` / `doo v8`** 口径；真实 1.27a `FrozenThrone/*.w3x` 实测 `w3i v25`、`w3e v11`、`doo v8 / subversion 11`，与规格一致。
+- **ROC 时代 `.w3m`（`w3i v18` / `doo v7` / `subversion 9`）不在本批范围**：v7 单位记录布局与 v8 不同、只读参考项目也未覆盖，导出器显式报 `UnsupportedVersion`，绝不静默产出错位数据。登记为已知限制，需后续单独拍板。
+- `war3map.w3i` 的 `name` 等字符串可能是 `TRIGSTR_xxx` 引用（指向本机 wts）；本批原样保留、不解析 wts。
+- `war3map.doo` 末尾 specialDoodads 块不由内容读取层消费，忽略剩余字节、不臆造布局。
+
+### 产物 schema
+
+| 文件 | 来源 | schema |
+|---|---|---|
+| `terrain-heightfield.yaml` | `war3map.w3e` | typed `TerrainHeightfield`：`tilepointWidth = mapWidth + 1`、`index = iy * width + ix`、每顶点 7 字节、高度公式 `(groundRaw - 0x2000 + (layer-2)*0x0200)/4`、平行数组长度恒为顶点数 |
+| `units.yaml` | `war3mapUnits.doo` | typed `UnitsFile`：`typeId` / `variation` / `position` / `angle` / `owner` / `flags` / `creationNumber` |
+| `doodads.yaml` | `war3map.doo` | typed `DoodadsFile`：`id` / `variation` / `position` / `angle` / `flags` / `life` / `creationNumber` |
+| `map-info.yaml` | `war3map.w3i` 最小子集 | **本项目自定义 schema**：`formatVersion` / `name` / `author` / `description` / `playableWidth` / `playableHeight` / `mainGroundType`；不进 `w3-content` 读取契约 |
+| `custom-units.yaml` | 结构模板 | **本项目自定义 schema（参考缺口②）**，见下 |
+
+数值字段保持原生类型、不加引号（`f64` 输出保证含小数点，避免被推成整数标量）；字符串字段一律加双引号。`heights` 等为 flow 数组，长度恒等于 `tilepointWidth × tilepointHeight`。doo 记录中的可变长字段（掉落物品集 / 背包 / 技能 / 随机单位分支）必须完整跳过才能定位下一条，未知上游字段由内容层 serde 忽略。
+
+### `w3u` 自定义 schema（参考缺口②）
+
+只读参考项目 `tools/map-parse` 全仓无 `w3u` 解析，WC3 原生 `war3map.w3u` 二进制格式**不在本批实现范围**。本项目只定义一个**不含真值的结构模板**：
+
+```yaml
+# Custom schema for war3map.w3u (reference gap 2)
+# Structural template only: no WC3 native w3u binary is parsed.
+formatVersion: 1
+source: "war3map.w3u"
+units: []          # 自定义单位 rawcode 清单，导出时恒为空
+```
+
+`units` 允许字符串列表（合成读写往返测试覆盖），导出时恒为空、不臆造行字段。schema 由 `parse_custom_units` / `render_custom_units` 往返锁定，**不冒充解析了原生二进制**。
+
+### 闭环自检
+
+```bash
+cargo run -p w3-export -- --map <file.w3x> --map-dir local_data/maps/<slug>
+cargo run -p w3-content --example load_export -- local_data/maps/<slug>
+cargo run -p w3-app --example inject_export -- local_data/maps/<slug> local_data/tables
+```
+
+产物是 MPQ 派生数据，只写 `local_data/`（git 排除），`git status --short` 不得出现任何资产被跟踪。
+
 ## 跨设备使用
 
 导出器是跨平台纯 Rust，只读 MPQ 文件字节、不运行 war3 游戏、无 Windows 专用 API：Windows 导出后可把 `local_data/`（可不含 `mpq/`）复制到 Ubuntu 等机器，改 `config.toml` 路径即可使用；也可把 MPQ 复制到目标机后重新导出。YAML 是 UTF-8/LF 纯文本，平台无关，这正是本项目用 YAML 取代 JSON 的动机之一（可加注释、便于人工核对）。

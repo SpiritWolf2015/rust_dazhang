@@ -46,6 +46,10 @@ slk_dir = "local_data/tables"
 #   `cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3Patch.mpq> --defs-dir local_data/tables`
 #   （多归档按命令行顺序后者优先覆盖；`Misc/` 结构表由导出器自带逻辑生成、
 #   不依赖外部 Python；也可单独用 `tools/gen_misc_tables.py` 重建）。
+# - `map_dir` 指向的目录由 `w3-export` 从一张 TFT `.w3x` 地图导出：
+#   `cargo run -p w3-export -- --map <file.w3x> --map-dir local_data/maps/<slug>`
+#   （产出 terrain-heightfield.yaml / units.yaml / doodads.yaml 等；
+#   ROC 时代 `.w3m` 的 v7 doo 布局不同，导出器会显式报错、不静默产出）。
 # - `cargo run -p w3-app --example inject_export -- <map-dir> <defs-dir>`
 #   的 `<defs-dir>` 传 `local_data/tables`（与上面 `slk_dir` 同值）。
 # - 缺 map_dir 或导出数据无效时 `cargo run -p w3-client --example melee`

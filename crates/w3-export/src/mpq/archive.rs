@@ -29,12 +29,40 @@ fn slice<'a>(data: &'a [u8], pos: u32, len: usize) -> Result<&'a [u8], MpqError>
     })
 }
 
+/// 按 512 字节对齐扫描内嵌 MPQ 的 magic；只在前 1 MiB 内搜索（防御性上限）。
+fn embedded_mpq_offset(data: &[u8]) -> Option<usize> {
+    const ALIGN: usize = 512;
+    const MAX_SCAN: usize = 1 << 20;
+    let limit = data.len().min(MAX_SCAN);
+    let magic = MPQ_MAGIC.to_le_bytes();
+    let mut offset = 0;
+    while offset + 4 <= limit {
+        if data.get(offset..offset + 4) == Some(&magic[..]) {
+            return Some(offset);
+        }
+        offset += ALIGN;
+    }
+    None
+}
+
 impl MpqArchive {
     /// 从本机路径打开归档；路径不进入错误文本。
     pub fn open(path: &Path) -> Result<Self, MpqError> {
         let data =
             std::fs::read(path).map_err(|error| MpqError::Io(format!("{}", error.kind())))?;
         Self::from_bytes(&data)
+    }
+
+    /// 打开「内嵌 MPQ」文件（经典 `.w3x` / `.w3m` 地图）。
+    ///
+    /// 地图文件开头是 `HM3W` 头 + 若干前置字节，真正的 MPQ 归档从 512 字节
+    /// 对齐处开始，且归档头内所有位置字段都相对 MPQ 起点。按 512 对齐扫描
+    /// `MPQ\x1A` magic，取该偏移后的子切片即可复用标准 v1 解析路径。
+    pub fn open_embedded(path: &Path) -> Result<Self, MpqError> {
+        let data =
+            std::fs::read(path).map_err(|error| MpqError::Io(format!("{}", error.kind())))?;
+        let offset = embedded_mpq_offset(&data).ok_or(MpqError::BadMagic)?;
+        Self::from_bytes(&data[offset..])
     }
 
     /// 从字节样本解析归档头与两张表（表按固定密钥解密）。
@@ -680,5 +708,52 @@ mod tests {
             Err(MpqError::FileNotFound("missing.txt".into()))
         );
         assert!(archive.list_file_names().unwrap().is_empty());
+    }
+
+    #[test]
+    fn embedded_mpq_offset_finds_aligned_magic() {
+        let magic = MPQ_MAGIC.to_le_bytes();
+        let mut data = vec![0u8; 1024];
+        data[512..516].copy_from_slice(&magic);
+        assert_eq!(embedded_mpq_offset(&data), Some(512));
+        data[512..516].copy_from_slice(b"NOPE");
+        assert_eq!(embedded_mpq_offset(&data), None);
+    }
+
+    #[test]
+    fn embedded_mpq_offset_ignores_unaligned_magic() {
+        let magic = MPQ_MAGIC.to_le_bytes();
+        let mut data = vec![0u8; 700];
+        data[100..104].copy_from_slice(&magic);
+        assert_eq!(
+            embedded_mpq_offset(&data),
+            None,
+            "reason=unaligned_magic_must_not_match"
+        );
+    }
+
+    #[test]
+    fn open_embedded_reads_file_from_map_container() {
+        let plain = b"synthetic map payload";
+        let mpq = build_minimal(
+            plain,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let mut container = vec![0u8; 512];
+        container[0..4].copy_from_slice(b"HM3W");
+        container.extend_from_slice(&mpq);
+        let path = std::env::temp_dir().join(format!("w3_b3_embedded_{}.w3m", std::process::id()));
+        std::fs::write(&path, &container).expect("reason=container_written");
+        let archive = MpqArchive::open_embedded(&path).expect("reason=embedded_opens");
+        assert_eq!(
+            archive.read_file(NAME).expect("reason=file_read"),
+            plain.to_vec(),
+            "reason=embedded_archive_file_is_readable"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -1,12 +1,14 @@
-//! `w3-export` 命令行入口（B1）：只读本机 MPQ 归档，列出或提取归档内文件。
+//! `w3-export` 命令行入口：只读本机 MPQ 归档，列出 / 提取 / 自检 / 导出表。
 //!
 //! 用法一：列举归档内文件名（传参数 `--mpq` 与 `--list`）。
 //! 用法二：提取单个归档内文件（传参数 `--mpq`、`--extract` 与 `--out`）。
 //! 用法三：自检真实归档内 PKWARE 扇区（传参数 `--mpq` 与 `--verify-pkware`）。
+//! 用法四：导出 16 张必需表（可重复 `--mpq` 指定优先级，加 `--defs-dir`）。
 //!
-//! 本工具只读文件字节、不运行 war3 游戏、不调用 Windows API / DLL；错误文本
-//! 一律英文且不含本机绝对路径（CODEBUDDY.md §3）。输出统一走显式 stdout /
-//! stderr，避免在 `src/` 源码里散落 `println!`。
+//! 多归档时命令行顺序中后者优先覆盖前者；只有「文件不存在」才回退到低
+//! 优先级归档。本工具只读文件字节、不运行 war3 游戏、不调用 Windows API /
+//! DLL；错误文本一律英文且不含本机绝对路径（CODEBUDDY.md §3）。输出统一
+//! 走显式 stdout / stderr，避免在 `src/` 源码里散落 `println!`。
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -23,16 +25,18 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
-    let mut mpq: Option<PathBuf> = None;
+    let mut mpqs: Vec<PathBuf> = Vec::new();
     let mut list = false;
     let mut verify_pkware = false;
     let mut extract: Option<String> = None;
     let mut out: Option<PathBuf> = None;
+    let mut defs_dir: Option<PathBuf> = None;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
             "--mpq" => {
-                mpq = args.get(index + 1).map(PathBuf::from);
+                let value = args.get(index + 1).ok_or("missing --mpq value")?;
+                mpqs.push(PathBuf::from(value.as_str()));
                 index += 2;
             }
             "--list" => {
@@ -44,20 +48,47 @@ fn run() -> Result<(), String> {
                 index += 1;
             }
             "--extract" => {
-                extract = args.get(index + 1).cloned();
+                extract = Some(
+                    args.get(index + 1)
+                        .ok_or("missing --extract value")?
+                        .clone(),
+                );
                 index += 2;
             }
             "--out" => {
-                out = args.get(index + 1).map(PathBuf::from);
+                let value = args.get(index + 1).ok_or("missing --out value")?;
+                out = Some(PathBuf::from(value.as_str()));
+                index += 2;
+            }
+            "--defs-dir" => {
+                let value = args.get(index + 1).ok_or("missing --defs-dir value")?;
+                defs_dir = Some(PathBuf::from(value.as_str()));
                 index += 2;
             }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    let mpq = mpq.ok_or_else(|| "missing --mpq".to_string())?;
-    let archive = MpqArchive::open(&mpq).map_err(|error| error.to_string())?;
+    if mpqs.is_empty() {
+        return Err("missing --mpq".into());
+    }
     let mut stdout = std::io::stdout().lock();
 
+    // 导出模式：按优先级合并多个归档，产出完整 16 张必需表到 defs-dir。
+    if let Some(dir) = defs_dir {
+        let mut archives = Vec::with_capacity(mpqs.len());
+        for path in &mpqs {
+            archives.push(MpqArchive::open(path).map_err(|error| error.to_string())?);
+        }
+        let report =
+            w3_export::export::export_tables(&archives, &dir).map_err(|error| error.to_string())?;
+        for (relative, rows) in &report {
+            writeln!(stdout, "exported {relative}: records={rows}")
+                .expect("reason=stdout_write_failed");
+        }
+        return Ok(());
+    }
+
+    let archive = MpqArchive::open(&mpqs[0]).map_err(|error| error.to_string())?;
     if verify_pkware {
         let (ok, fail, hash) = archive.verify_pkware_sectors();
         writeln!(
@@ -85,5 +116,5 @@ fn run() -> Result<(), String> {
         writeln!(stdout, "extracted {} bytes", data.len()).expect("reason=stdout_write_failed");
         return Ok(());
     }
-    Err("usage: w3-export --mpq <archive> (--list | --verify-pkware | --extract <name> --out <path>)".into())
+    Err("usage: w3-export --mpq <archive> [--mpq <patch> ...] (--list | --verify-pkware | --extract <name> --out <path> | --defs-dir <dir>)".into())
 }

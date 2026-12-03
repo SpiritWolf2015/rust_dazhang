@@ -42,9 +42,10 @@ slk_dir = "local_data/tables"
 # - 以上路径全部由自研导出器在玩家本机从合法获得的经典客户端导出；
 #   仓库零资产、绝不入库（ADR 0001）。
 # - `slk_dir` 下 8 张 `Units/*.yaml` 与 8 张 `Misc/*.yaml` 为运行时必需表
-#   （缺表即显式报错）；Misc 结构表由本机真实 SLK 导出投射生成、不入库：
-#   `python tools/gen_misc_tables.py --slk-dir local_data/tables`
-#   （产物写 `local_data/tables/Misc/`）。
+#   （缺表即显式报错）；由 `w3-export` 一次导出完整 16 张：
+#   `cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3Patch.mpq> --defs-dir local_data/tables`
+#   （多归档按命令行顺序后者优先覆盖；`Misc/` 结构表由导出器自带逻辑生成、
+#   不依赖外部 Python；也可单独用 `tools/gen_misc_tables.py` 重建）。
 # - `cargo run -p w3-app --example inject_export -- <map-dir> <defs-dir>`
 #   的 `<defs-dir>` 传 `local_data/tables`（与上面 `slk_dir` 同值）。
 # - 缺 map_dir 或导出数据无效时 `cargo run -p w3-client --example melee`

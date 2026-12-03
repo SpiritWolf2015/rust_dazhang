@@ -86,6 +86,24 @@
 - **critic 代码门订正与残留登记**：`critic` 首轮报告结论「有条件通过」，阻塞项 B-1（MPQ 派生正文片段入库）/ B-2（计数口径矛盾）已按上条订正；复审结论「有条件通过、无阻塞、允许人工 push」。非阻塞残留订正状态：**R-2**（参考锚）已闭环（`explode.rs:5-11` 改用 `StormLib.h:277-285` 格式常量锚）、**R-3**（码表元断言 / `expected_length` 注释）已闭环（`explode_tests.rs:36-40,87-110` 按 `step=1<<width` 逐槽校验、补耗尽返错断言、注释修正）；**R-1**（`verify_pkware_sectors` 与 `read_sectors` 平行维护）/ **R-4**（FNV-1a 聚合无扇区边界、证明力依赖「独立实现同口径」本机条件）如实保留、待后续批次收口，不冒充已解决。已提交历史 `ca296a5` 的提交信息 body 曾含「扇区内容为合法 JASS 脚本」（内容类型描述、非正文片段），工作区订正覆盖不到；按 `CODEBUDDY.md §4` 历史重写 + force push 归人工，AI 不代劳，如实登记为已知残留。
 - **未冒充**：不把本批写成「2.3 全部完成 / Huffman 已实现 / 全程合规」；`tasks.md` 2.3 / 2.6 保持未勾，PKWARE 已实现但 Huffman 收敛仍需用户后续拍板；push / CI 双平台、两台 Ubuntu 实机验收仍归人工、不标通过。
 
+## B2 实施与证据（2026-12-03，本机实测登记）
+
+- **范围与流程**：按已批准且规格锁定的 `tasks.md` 3.1–3.8 实施 B2（SLK/txt 16 张表 + CLI 最小闭环）。本批**只改 `crates/w3-export/`、内容层 / app 层测试、格式规范 / 配置模板 / 本纪要，不改四件套 `proposal.md` / `specs/**` / `design.md` 正文，不触发规格解锁**；`tasks.md` 3.1–3.8 勾选复选框（`verify_all.py::spec_artifact_fingerprint()` 对复选框归一化，指纹 `b88f0960…` 不变）。`w3-core` 零改动、三版本号 17 不变。
+- **实现**：新增 `crates/w3-export/src/export/`（`mod.rs` 编排 / `slk.rs` SYLK 子集 / `txt.rs` txt 自定义 schema / `yaml.rs` 零依赖写出器 / `misc.rs` 8 张结构表），`main.rs` 支持可重复 `--mpq` 与 `--defs-dir`；**零新增运行时依赖**（`Cargo.toml` 未改、`NOTICE.md` 无新条目，`serde_yml` 未引入 `w3-export`）。SYLK 不做数值 / 布尔类型推断、所有单元格统一保留字符串并加双引号写出。
+- **多 MPQ 合并实测依据**：8 张必需 SLK 中 `Units\AbilityBuffData.slk` 只存在于补丁归档，其余 7 张补丁归档也有覆盖版；故 CLI 按命令行顺序后者优先、仅 `FileNotFound` 回退低优先级、其它解码错误立即失败。该发现来自本机四个真实 MPQ 的 `--list` 探测与只读参考项目 `detect.js:5-10` 优先级序列，非臆造。
+- **规格措辞与实测差异（诚实边界）**：`specs/native-asset-export/spec.md`「单元格未加引号导致 `yes`→布尔」在 `serde_yml 0.0.13` 实测**不成立**——裸 `yes` / `no` 仍解析为 String；真实会漂移的是裸 `true`→Bool、`1e3`→Number(1000.0)、`0x10`→Number(16)。B2 反例①改用 `true` 作缺陷态（`de_i64` 遇 Bool 必报错、加引号后走 String 分支返回 0），并在 `EXPORT-YAML-SCHEMA.md`「标量约定实测口径」如实登记；**未改四件套文字、未重走规格门、未冒充规格已修订**。一律加引号的约定仍必要。
+- **本机真值端到端证据（不入库、不含真值）**：`w3-export` 用 `war3.mpq` + `War3Patch.mpq` 导出 16 张表，记录数为 UnitData 836 / UnitBalance 836 / UnitWeapons 837 / UnitAbilities 836 / AbilityData 803 / ItemData 273 / UpgradeData 89 / AbilityBuffData 237（补丁归档）/ ShopShelves 273，其余结构表 0 或 1；`cargo run -p w3-content --example load_export -- <合成 map> local_data/tables/Units/UnitBalance.yaml` 读得 `headers=61 rows=836 recordCount=836`；`cargo run -p w3-app --example inject_export -- <合成 map> local_data/tables` 加载完整 16 张表成功、`definitions=1998`、`content_hash` 非零。`git status --short` 无任何 `local_data/` 资产被跟踪。本节只登记计数与聚合结果、不贴出任何单元格值或归档内路径清单。
+- **CI 可复现回归**：`w3-export` 64 个 lib 单测（新增 27 个，含 SYLK sticky / 引号内分号 / 列名去重 / 坐标越界 / 引号未闭合、txt、YAML 引号与转义、Misc 派生、排除规则，均带缺陷态必红元断言）；`w3-content` 新增三类形态①反向验证（不加引号破坏整数解析、String/Number 表示一致、`content_hash()` 字段顺序锁定，各含缺陷态元断言）+ 旧 `.json` 不回退 + 渲染产物样本被引擎解析且值保持 String；`w3-app` 新增缺表精确路径与旧 `.json` 不回退负例。
+- **证据边界（如实登记，不冒充）**：多 MPQ 优先级合并的**真值覆盖**（AbilityBuffData 来自补丁归档）由本机真机端到端验证，**非 CI 可复现单测**——仓库不含 MPQ、CI 无资产。`crates/w3-content/tests/legacy_json_no_fallback.rs` 的 `rendered_export_table_keeps_all_cells_as_strings` 用的是**手抄的内联 YAML 样本**（`concat!`），并未调用 `w3_export::render_table`；`w3-export::yaml_tests` 也只做字符串断言。故「真实产物被引擎解析」的端到端证据**仅来自本机 `inject_export`（非 CI 可复现）**，手抄样本单测只锁定格式约定，二者之间**无机器绑定**——若 `render_table` 改缩进 / 去引号而手抄样本未同步，两 crate 仍可能全绿。此边界与 B1 的 R-4（FNV-1a 聚合依赖本机独立实现）同类，登记为**非阻塞残留 R-B2-1**，由 B5 评估是否通过 dev 依赖真正绑定，不写作「CI 已验收」。
+- **未冒充**：不把 B2 写成「多 MPQ 合并已有 CI 单测 / 渲染产物已被 CI 端到端验证 / 规格措辞已修订 / 16 张表已入库 / 真窗口或 Ubuntu 实机已验收」；push / CI 双平台 / 两台 Ubuntu 实机验收 / 归档仍归人工、不标通过。B1 的 2.3 / 2.6 与 critic 残留 R-1 / R-4 仍按此前拍板保持未勾、未冒充已解决。
+- **critic B2 代码门（2026-12-03）**：结论「**有条件通过（blocker 无）— 允许进入人工 push**」（先由 owner 完成 B2 本地中文提交）。非阻塞残留逐条登记：
+  - **R-B2-1**（渲染产物与引擎解析未机器绑定）：已按上条下调措辞、如实登记；B5 评估是否用 dev 依赖真正绑定，不冒充已解决。
+  - **R-B2-2**（`spec.md` / `tasks.md` 3.6 的「`yes`→布尔」举例与实测不符）：已在 `EXPORT-YAML-SCHEMA.md`「标量约定实测口径」与本纪要如实登记；订正四件套文字属**规格解锁、须人拍板重走规格门**，AI 不自行修改；B5(6.2) / 归档前由人拍板。
+  - **R-B2-3**（`misc.rs` 注释 `R7.4 已核 0.50` 与「不引用 `R\d+`」措辞张力）：系平移 `tools/gen_misc_tables.py:256-257` 既有工具脚本注释、产物不入库、`w3-core` 零改动、非规则实现变更，见「规则文档同步」小节补充说明；Rust `/` 与 Python `//` 对负 gold 取整差异属非法输入、不另设分支。
+  - **R-B2-4**（`should_export` 在固定 8 表下恒 true、排除行为生产路径不可达；`EXPORT-YAML-SCHEMA.md` 的 `cli.js` 锚未在 `design.md` G3 登记）：排除规则有 `export/mod_tests.rs` 单测覆盖；B3/B4 若遍历全归档 slk MUST 复用该函数、不绕过；锚登记留 B5。
+  - **R-B2-5**（`tasks.md` 3.8 勾 `[x]` 时提交尚未发生）：按 `CODEBUDDY.md §9` commit 本在代码门之后，本批提交后闭环，非虚假验收。
+  - **R-B2-6**（沿用 B1 已登记残留 R-1 / R-4、`ca296a5` 提交 body 措辞、2.3 / 2.6 未勾 Huffman 留 B4）：保持如实登记，不冒充已解决。
+
 ## 停止条件（追加阶段 / 归档前）
 
 1. 承重约束 C1–C16 逐条仍有证据锚、无一条被本轮改动证伪。
@@ -99,6 +117,7 @@
 - 结论：**不适用（无需同步）**。依据：本 change 为**离线导出管线与内容读取格式**（自研 MPQ/SLK/BLP/MDX 解析、YAML 化、`local_data/` 目录约定），**不触及** `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 玩法规则实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量（仍五个）；四件套 `design.md` / `specs/**` / `proposal.md` 不引用 `R\d+` 规则编号作需求依据，不新增 / 重排规则编号，不改附录「规则 → 实现覆盖对照」。
 - 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change 已 `approved` 但非玩法（`design.md` 不含 `R\d+`），仍豁免。本小节仍给出明确「不适用 + 依据」结论并保持非空（C14 / `openspec/decision-memo.template.md:48-53`）。收尾核对任务见 `tasks.md` 6.1（验证 `git diff -- docs/references/WC3-MELEE-RULES.md` 为空）。
 - 诚实边界：MUST NOT 把「不引用 `R-x.y`」写成「已核对玩法规则 / 已同步覆盖对照」；语义真实性由 `critic` 清单第 13 项复核。
+- 补充说明（B2 critic 代码门 R-B2-3）：`crates/w3-export/src/export/misc.rs` 的 `R7.4 已核 PawnItemRate=0.50` 注释系平移 `tools/gen_misc_tables.py:256-257` 既有工具脚本注释，用于说明派生字段取值，属**离线工具代码注释**而非玩法规则实现、也非规则编号需求依据；产物写 gitignored `local_data/`、`w3-core` 零改动，不改变本节「无需同步」结论。MUST NOT 借该注释把本 change 说成「引用 `R-x.y` 作需求源」。
 
 ## 规格门
 

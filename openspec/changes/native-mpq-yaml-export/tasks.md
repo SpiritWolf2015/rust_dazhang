@@ -22,14 +22,14 @@
 
 ## 3. B2 SLK/txt 16 张表 + CLI + 最小闭环
 
-- [ ] 3.1 实现 SYLK 子集解析（`ID/B/C/E`、`C;X;Y;K` sticky 列、引号内 `;` 不切分）、txt 表解析，输出 `source/headers/recordCount/records` YAML；排除 `File*.slk` / `NotUsed_*` / `Custom_V*` / `Melee_V0`。验证：`cargo test -p w3-export --lib` 的 sticky 列 / 引号反例单测通过、`grep -rn "index.json\|csv" crates/w3-export/` 无已弃用路径。
-- [ ] 3.2 导出 16 张必需表到 `local_data/tables/`（8 张 `Units/*` + 8 张 `Misc/*`），`records` 单元格全带引号字符串、顶层 typed 字段原生类型；结构模板不含真值。验证：`cargo test -p w3-export` 产出表经 `serde_yml` 解析、`crates/w3-app/tests/required_export_tables.rs` 与 `cargo test -p w3-content` 通过、`git status --short` 无资产被跟踪。
-- [ ] 3.3 CLI 最小闭环与路径对齐：`--defs-dir` 与 `slk_dir` 目前只在路径值上对齐为 `local_data/tables`，**代码层统一在本批收口**（`design.md` Migration Plan）。验证：`w3-export --defs-dir local_data/tables` 与 `load_export_definitions` 读到同一 16 张表、`cargo run -p w3-content --example load_export -- <map-dir> <table.yaml>` 打印统计。
-- [ ] 3.4 缺表显式失败回归：删掉 `Units/UnitData.yaml` 后 `load_export_definitions` 返回 `missing required export table: Units/UnitData.yaml`，不静默回退合成默认。验证：`cargo test -p w3-app --test required_export_tables` 增加该负例并通过、不打印导出真值。
-- [ ] 3.5 旧 `.json` 文件存在时不回退的负例单测（对应 `content-import` delta「仅提供旧 JSON 不回退」Scenario）：目录只放旧 `terrain-heightfield.json` / `Units/UnitData.json` 而无对应 `.yaml` 时，读取器 MUST NOT 静默回退读 JSON、仍按缺表 / 解析失败显式报错。验证：`cargo test -p w3-content` 与 `cargo test -p w3-app --test required_export_tables` 增加该负例并通过、断言错误信息含缺表相对路径且无「已加载」日志、`git status --short` 无 `.json` 产物入库。
-- [ ] 3.6 新增回归测试反向验证（改坏验红，`CODEBUDDY.md §5` 形态①）：测试内构造「单元格未加引号致 `yes`→布尔」「`de_*` String/Number 分支不一致」「`content_hash()` 字段顺序被调换」三类反例并加元断言防退化，证明缺陷态失败、修复态通过。验证：`cargo test -p w3-content` 缺陷态输出留档（反例元断言必红）、修复态全绿；仅「全绿」不冒充验证。
-- [ ] 3.7 B2 确定性门禁与文档自带：`docs/references/EXPORT-YAML-SCHEMA.md` 补 16 张表 schema 与标量约定复核、`config.toml.example` 注释同步；写完后 `cargo fmt --all`、提交前 `cargo fmt --all -- --check`。验证：两条 fmt 通过、`python tools/check_encoding.py` 通过。
-- [ ] 3.8 B2 完成判据与本地中文提交。验证：`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed、`cargo run -p w3-core --example golden_hash` 输出 `final_hash=0xdefcd1bb1abd39b1`、三版本号断言仍 17、`git log -1 --oneline` 描述为中文。
+- [x] 3.1 实现 SYLK 子集解析（`ID/B/C/E`、`C;X;Y;K` sticky 列、引号内 `;` 不切分）、txt 表解析，输出 `source/headers/recordCount/records` YAML；排除 `File*.slk` / `NotUsed_*` / `Custom_V*` / `Melee_V0`。验证：`cargo test -p w3-export --lib` 的 sticky 列 / 引号反例单测通过、`grep -rn "index.json\|csv" crates/w3-export/` 无已弃用路径。
+- [x] 3.2 导出 16 张必需表到 `local_data/tables/`（8 张 `Units/*` + 8 张 `Misc/*`），`records` 单元格全带引号字符串、顶层 typed 字段原生类型；结构模板不含真值。验证：`cargo test -p w3-export` 产出表经 `serde_yml` 解析、`crates/w3-app/tests/required_export_tables.rs` 与 `cargo test -p w3-content` 通过、`git status --short` 无资产被跟踪。
+- [x] 3.3 CLI 最小闭环与路径对齐：`--defs-dir` 与 `slk_dir` 目前只在路径值上对齐为 `local_data/tables`，**代码层统一在本批收口**（`design.md` Migration Plan）。验证：`w3-export --defs-dir local_data/tables` 与 `load_export_definitions` 读到同一 16 张表、`cargo run -p w3-content --example load_export -- <map-dir> <table.yaml>` 打印统计。
+- [x] 3.4 缺表显式失败回归：删掉 `Units/UnitData.yaml` 后 `load_export_definitions` 返回 `missing required export table: Units/UnitData.yaml`，不静默回退合成默认。验证：`cargo test -p w3-app --test required_export_tables` 增加该负例并通过、不打印导出真值。
+- [x] 3.5 旧 `.json` 文件存在时不回退的负例单测（对应 `content-import` delta「仅提供旧 JSON 不回退」Scenario）：目录只放旧 `terrain-heightfield.json` / `Units/UnitData.json` 而无对应 `.yaml` 时，读取器 MUST NOT 静默回退读 JSON、仍按缺表 / 解析失败显式报错。验证：`cargo test -p w3-content` 与 `cargo test -p w3-app --test required_export_tables` 增加该负例并通过、断言错误信息含缺表相对路径且无「已加载」日志、`git status --short` 无 `.json` 产物入库。
+- [x] 3.6 新增回归测试反向验证（改坏验红，`CODEBUDDY.md §5` 形态①）：测试内构造「单元格未加引号致 `yes`→布尔」「`de_*` String/Number 分支不一致」「`content_hash()` 字段顺序被调换」三类反例并加元断言防退化，证明缺陷态失败、修复态通过。验证：`cargo test -p w3-content` 缺陷态输出留档（反例元断言必红）、修复态全绿；仅「全绿」不冒充验证。
+- [x] 3.7 B2 确定性门禁与文档自带：`docs/references/EXPORT-YAML-SCHEMA.md` 补 16 张表 schema 与标量约定复核、`config.toml.example` 注释同步；写完后 `cargo fmt --all`、提交前 `cargo fmt --all -- --check`。验证：两条 fmt 通过、`python tools/check_encoding.py` 通过。
+- [x] 3.8 B2 完成判据与本地中文提交。验证：`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed、`cargo run -p w3-core --example golden_hash` 输出 `final_hash=0xdefcd1bb1abd39b1`、三版本号断言仍 17、`git log -1 --oneline` 描述为中文。
 
 ## 4. B3 地图解析
 

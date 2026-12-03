@@ -177,3 +177,40 @@ fn slk_item_effect_reaches_core_without_misc_shelves() {
     assert_eq!(effect.amount, 42, "reason=ability_data_column_is_truth");
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// B2：缺表显式失败与旧 .json 文件不回退（tasks.md 3.4 / 3.5）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn missing_unit_data_reports_exact_path() {
+    let dir = temp_dir("missing_unitdata");
+    write_all_except(&dir, Some("Units/UnitData.yaml"));
+    let error = w3_app::load_export_definitions(&dir).expect_err("reason=must_fail");
+    assert!(
+        error.contains("missing required export table: Units/UnitData.yaml"),
+        "reason=exact_path: {error}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_json_files_are_not_a_fallback() {
+    let dir = temp_dir("legacy_json");
+    // 只放旧 .json 文件名，不放任何 .yaml；读取器 MUST NOT 回退读 JSON。
+    for &relative in REQUIRED {
+        let legacy = relative.replace(".yaml", ".json");
+        write_empty_table(&dir, &legacy);
+    }
+    assert!(
+        !dir.join("Units/UnitData.yaml").exists(),
+        "reason=no_yaml_present"
+    );
+    let error = w3_app::load_export_definitions(&dir).expect_err("reason=must_fail");
+    assert!(
+        error.contains("missing required export table: Units/UnitData.yaml"),
+        "reason=no_json_fallback: {error}"
+    );
+    assert!(!error.contains("loaded"), "reason=no_success_log: {error}");
+    let _ = fs::remove_dir_all(&dir);
+}

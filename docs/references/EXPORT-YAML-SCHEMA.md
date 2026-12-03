@@ -59,6 +59,57 @@ records:
 - `--verify-pkware` 为本机自检：遍历归档内所有符合条件的多压缩扇区，对 `0x08` 扇区解码并核对输出长度，打印成功/失败数与内容聚合哈希，用于与独立参考实现逐字节比对；产物不入库、不含真值。
 - 错误文本英文、不含本机绝对路径；导出器不运行游戏、不调用 Windows API / DLL，Linux 上只要能读到 MPQ 文件即可运行。
 
+## B2：SLK/txt 表解析与 16 张必需表导出
+
+`w3-export --mpq <base> [--mpq <patch> ...] --defs-dir <dir>` 一次产出完整 16 张必需表，目录结构与 `w3-app::load_export_definitions` 的 `<defs-dir>` 契约一致。
+
+### 多 MPQ 优先级
+
+- 命令行顺序中**后者优先级更高**（patch 覆盖 base）；只有「文件不存在」才回退到低优先级归档，其它解码错误立即失败、不静默降级。
+- 经典 1.27a 优先级序列按只读参考项目 `tools/mpq-extract/src/detect.js:5-10`：`War3.mpq` → `War3x.mpq` → `War3xLocal.mpq` → `War3Patch.mpq`。
+- 实测依据：8 张必需 SLK 中 `Units\AbilityBuffData.slk` 只存在于补丁归档，其余 7 张在补丁归档中也有覆盖版，故必须支持多归档合并，不能只读单个 MPQ。
+- 排除规则（对齐 `tools/slk-export/src/cli.js`）：`File*.slk`、`NotUsed_*`、`Custom_V*`、`Melee_V0`；大小写不敏感，`/` 与 `\` 等价。
+
+### SYLK（`.slk`）子集
+
+- 记录类型 `ID` / `B` / `C` / `E`；`C;X;Y;K` 的 X 省略时列号递增、Y 省略时沿用当前行号（sticky）。
+- 按 `;` 切分字段，**引号内的 `;` 不切分**；`K"..."` 去掉外层引号、双写引号 `""` 反转义为 `"`。
+- 首行为列名；空列名补 `col_<n>`，重名列追加 `_<n>`；全空数据行跳过。
+- **不做数值 / 布尔类型推断**：所有单元格统一保留为字符串，写出时一律加双引号。这样内容层 `de_i64` / `de_fixed_raw` 的 String 分支与 Number 分支共用 `decimal_to_i64`，解析结果确定且不漂移。
+- 畸形输入（缺 `ID`、无 `C` 记录、坐标非数字 / 为 0 / 越界、引号未闭合）显式报错，不静默产出空表。
+
+### txt 表（本项目自定义 schema）
+
+`UI/*.txt` 等是「`[Section]` 段头 + `//` / `#` 注释 + `Key=Value`」纯文本，不是 SYLK。B2 自带解析能力、统一输出 `SlkTable` 三列 `section` / `key` / `value`（均为带引号字符串），`headers: ["section", "key", "value"]`。该 schema 是本项目自定义（参考缺口②同款处置：不臆造格式、在此登记），不进 16 张必需表，供后续批次消费；无法按 `=` 切分的非空行、空键显式报错。
+
+### 16 张必需表
+
+| 目录 | 8 张 | 来源 |
+|---|---|---|
+| `Units/*.yaml` | `UnitData` / `UnitBalance` / `UnitWeapons` / `UnitAbilities` / `AbilityData` / `ItemData` / `UpgradeData` / `AbilityBuffData` | 真实 SLK 表经 SYLK 解析 |
+| `Misc/*.yaml` | `MechanismValues` / `UnitRoles` / `ShopShelves` / `CampScripts` / `DropTables` / `NeutralCategories` / `UnitCombatTypes` / `DefIdAliases` | 内容层自定义结构表，War3 客户端不导出 |
+
+- `ShopShelves.yaml` 从 `Units/ItemData.slk` 逐条派生（`itemID` / `goldcost` / `class` / `stockMax` / `uses` / `usable` / `sellable`），效果三列保持中性；`MechanismValues.yaml` 为单行空对象；其余 6 张为空结构表。`source` 明写「无对应导出源」，不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
+- 语义与 `tools/gen_misc_tables.py` 一致，但由 Rust 导出器自带，CLI 一次产出完整 16 张、不依赖外部 Python 运行时。
+- `recordCount` 恒等于 `records` 长度，由 `SlkTable::validate()` 校验。
+
+### 标量约定实测口径（重要）
+
+`serde_yml 0.0.13` 实测：裸 `yes` / `no` 仍解析为 **String**，但裸 `true` → Bool、`1e3` → Number(1000.0)、`0x10` → Number(16)。规格里「`yes`→布尔」是泛指风险，本项目实测不成立；**一律加引号的约定仍必要**，因为 `true` / `1e3` / `0x` 等确实会被推成非字符串，导致 `de_i64` 的 Bool 分支报错或 Number 分支解析出不同整数。反例①因此改用 `true` 作缺陷态，并在 `decision-memo.md` 如实登记该措辞差异——不改四件套文字、不触发规格解锁。
+
+### 闭环自检
+
+```bash
+# 导出（路径按本机实际 MPQ 位置调整，产物写 git 排除的 local_data/）
+cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3Patch.mpq> --defs-dir local_data/tables
+# 内容层读取单表
+cargo run -p w3-content --example load_export -- <map-dir> local_data/tables/Units/UnitBalance.yaml
+# app 层加载完整 16 张表并冻结定义
+cargo run -p w3-app --example inject_export -- <map-dir> local_data/tables
+```
+
+产物是 MPQ 派生数据，只写 `local_data/`（git 排除），`git status --short` 不得出现任何资产被跟踪。
+
 ## 跨设备使用
 
 导出器是跨平台纯 Rust，只读 MPQ 文件字节、不运行 war3 游戏、无 Windows 专用 API：Windows 导出后可把 `local_data/`（可不含 `mpq/`）复制到 Ubuntu 等机器，改 `config.toml` 路径即可使用；也可把 MPQ 复制到目标机后重新导出。YAML 是 UTF-8/LF 纯文本，平台无关，这正是本项目用 YAML 取代 JSON 的动机之一（可加注释、便于人工核对）。

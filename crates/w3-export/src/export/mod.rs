@@ -1,0 +1,191 @@
+//! 导出编排：把 MPQ 归档内的 SLK / txt 表转成 `local_data/tables/*.yaml`。
+//!
+//! 本模块是离线文件转换层，只负责「归档字节 → 本机 YAML」；产物是
+//! MPQ 派生数据，一律写 git 排除的 `local_data/`，绝不入库（ADR 0001）。
+//! 输出 schema 与 `w3_content::SlkTable` 对齐，字段与标量约定见
+//! `docs/references/EXPORT-YAML-SCHEMA.md`。
+//!
+//! 16 张必需表的清单来自 `w3-app` 的 `load_export_definitions` 契约，
+//! 不由参考项目「42 张」的非固定说法决定（design.md 参考缺口③）。
+
+mod misc;
+mod slk;
+mod txt;
+mod yaml;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+use crate::mpq::{MpqArchive, MpqError};
+
+pub use slk::{SlkError, parse_slk};
+pub use txt::{TxtError, parse_txt};
+pub use yaml::render_table;
+
+/// 一张导出表的中间表示；`records` 单元格一律为字符串，写出时统一加引号。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlkTableData {
+    pub source: String,
+    pub columns: usize,
+    pub rows: usize,
+    pub headers: Vec<String>,
+    pub records: Vec<BTreeMap<String, String>>,
+}
+
+impl SlkTableData {
+    pub fn empty(source: &str) -> Self {
+        Self {
+            source: source.to_string(),
+            columns: 0,
+            rows: 0,
+            headers: Vec::new(),
+            records: Vec::new(),
+        }
+    }
+}
+
+/// 8 张真实 SLK 表（归档内逻辑路径），顺序与 `load_export_definitions` 一致。
+pub const REQUIRED_UNITS: &[&str] = &[
+    "Units/UnitData.slk",
+    "Units/UnitBalance.slk",
+    "Units/UnitWeapons.slk",
+    "Units/UnitAbilities.slk",
+    "Units/AbilityData.slk",
+    "Units/ItemData.slk",
+    "Units/UpgradeData.slk",
+    "Units/AbilityBuffData.slk",
+];
+
+/// 8 张内容层结构表（相对 `defs_dir` 的输出路径），单来源给 `misc` 复用。
+pub const REQUIRED_MISC: &[&str] = &[
+    "Misc/MechanismValues.yaml",
+    "Misc/UnitRoles.yaml",
+    "Misc/ShopShelves.yaml",
+    "Misc/CampScripts.yaml",
+    "Misc/DropTables.yaml",
+    "Misc/NeutralCategories.yaml",
+    "Misc/UnitCombatTypes.yaml",
+    "Misc/DefIdAliases.yaml",
+];
+
+/// 导出编排错误；错误文本一律英文、不含本机绝对路径（CODEBUDDY.md §3）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportError {
+    NoArchives,
+    MissingTable(String),
+    ExcludedTable(String),
+    NoItemRows,
+    NonUtf8(String),
+    Slk { path: String, error: SlkError },
+    Archive { path: String, error: MpqError },
+    Io(String),
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoArchives => f.write_str("export failed: no MPQ archive provided"),
+            Self::MissingTable(path) => write!(f, "export failed: table not found: {path}"),
+            Self::ExcludedTable(path) => write!(f, "export failed: excluded table: {path}"),
+            Self::NoItemRows => {
+                f.write_str("export failed: Units/ItemData.slk has no usable itemID rows")
+            }
+            Self::NonUtf8(path) => write!(f, "export failed: non UTF-8 table: {path}"),
+            Self::Slk { path, error } => write!(f, "export failed: {path}: {error}"),
+            Self::Archive { path, error } => write!(f, "export failed: {path}: {error}"),
+            Self::Io(kind) => write!(f, "export failed: io error: {kind}"),
+        }
+    }
+}
+
+impl std::error::Error for ExportError {}
+
+/// 逻辑路径是否应导出：排除临时索引表、未使用表与旧版本 / 自定义变体目录。
+///
+/// 排除项对齐只读参考项目 `tools/slk-export/src/cli.js` 的默认规则
+/// （`File*.slk` / `NotUsed_*` / `Custom_V*` / `Melee_V0`），见 design.md G3。
+pub fn should_export(logical: &str) -> bool {
+    let normalized = logical.replace('\\', "/");
+    for segment in normalized.split('/') {
+        let lower = segment.to_ascii_lowercase();
+        if lower.starts_with("custom_v")
+            || lower.starts_with("melee_v")
+            || lower.starts_with("notused_")
+        {
+            return false;
+        }
+        if lower.starts_with("file") && lower.ends_with(".slk") {
+            return false;
+        }
+    }
+    true
+}
+
+/// 按优先级从多个归档读取同一逻辑路径。
+///
+/// 命令行顺序中后者优先级更高；只有「文件不存在」才回退到低优先级归档，
+/// 其它任何解码错误立即返回，绝不静默降级或拿旧版本掩盖失败。
+fn read_from_archives(archives: &[MpqArchive], logical: &str) -> Result<Vec<u8>, ExportError> {
+    for archive in archives.iter().rev() {
+        match archive.read_file(logical) {
+            Ok(bytes) => return Ok(bytes),
+            Err(MpqError::FileNotFound(_)) => continue,
+            Err(error) => {
+                return Err(ExportError::Archive {
+                    path: logical.to_string(),
+                    error,
+                });
+            }
+        }
+    }
+    Err(ExportError::MissingTable(logical.to_string()))
+}
+
+/// 导出完整 16 张必需表到 `defs_dir`，返回「相对路径 → 记录数」报告。
+///
+/// 8 张 `Units/*.slk` 由 MPQ 解出后经 SYLK 解析；8 张 `Misc/*.yaml` 是
+/// 内容层自定义结构表，由本模块自带逻辑生成，不依赖外部 Python 运行时。
+pub fn export_tables(
+    archives: &[MpqArchive],
+    defs_dir: &Path,
+) -> Result<Vec<(String, usize)>, ExportError> {
+    if archives.is_empty() {
+        return Err(ExportError::NoArchives);
+    }
+    let mut report = Vec::new();
+    let mut item_data: Option<SlkTableData> = None;
+
+    for &logical in REQUIRED_UNITS {
+        if !should_export(logical) {
+            return Err(ExportError::ExcludedTable(logical.to_string()));
+        }
+        let bytes = read_from_archives(archives, logical)?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| ExportError::NonUtf8(logical.to_string()))?;
+        let mut table = parse_slk(&text).map_err(|error| ExportError::Slk {
+            path: logical.to_string(),
+            error,
+        })?;
+        table.source = logical.to_string();
+        if logical.ends_with("ItemData.slk") {
+            item_data = Some(table.clone());
+        }
+        let relative = logical.replace(".slk", ".yaml");
+        yaml::write_table(&defs_dir.join(&relative), &table)?;
+        report.push((relative, table.records.len()));
+    }
+
+    let item_data =
+        item_data.ok_or_else(|| ExportError::MissingTable("Units/ItemData.slk".into()))?;
+    for (name, table) in misc::build_misc_tables(&item_data)? {
+        let relative = format!("Misc/{name}");
+        yaml::write_table(&defs_dir.join(&relative), &table)?;
+        report.push((relative, table.records.len()));
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

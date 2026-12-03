@@ -551,3 +551,93 @@ fn frozen_definitions_equality_distinguishes_creep_camp_tables() {
         "reason=creep_camp_tables_enter_struct_equality"
     );
 }
+
+// ---------------------------------------------------------------------------
+// B2 形态① 反向验证：导出表 YAML 标量约定与 content_hash 字段顺序
+// （tasks.md 3.6 / specs/native-asset-export「回归测试反向验证」）。
+// 每个反例都在测试内构造「缺陷态」并加元断言，证明测试能捕获缺陷、
+// 修复态通过；仅「全绿」不冒充验证。
+// ---------------------------------------------------------------------------
+
+/// 单元格未加引号时，`serde_yml` 0.0.13 实测把 `true` 推成 Bool、
+/// `1e3` 推成 Number(1000.0)、`0x10` 推成 Number(16)；`de_i64` 的
+/// Bool 分支会直接报错，而加引号后走 String 分支得到确定的整数值。
+#[test]
+fn unquoted_non_string_scalar_breaks_integer_parse() {
+    let unquoted: Value = serde_yml::from_str("v: true").expect("reason=probe_parses");
+    let bool_value = unquoted.get("v").cloned().expect("reason=key_present");
+    // 元断言：确认缺陷态确实是非字符串，否则「验红」会退化成恒真。
+    assert!(bool_value.is_boolean(), "reason=meta_unquoted_true_is_bool");
+    assert!(de_i64(bool_value).is_err(), "reason=defect_state_must_fail");
+
+    let quoted: Value = serde_yml::from_str("v: \"true\"").expect("reason=probe_parses");
+    let string_value = quoted.get("v").cloned().expect("reason=key_present");
+    assert!(string_value.is_string(), "reason=meta_quoted_is_string");
+    assert_eq!(
+        de_i64(string_value).expect("reason=fixed_state_ok"),
+        0,
+        "reason=non_numeric_string_falls_back_to_zero"
+    );
+
+    // 事实登记：`yes` / `no` 在本项目解析器下仍是 String，不构成布尔漂移；
+    // 但一律加引号的约定仍必要（true / 1e3 / 0x 会漂移）。
+    let yes: Value = serde_yml::from_str("v: yes").expect("reason=probe_parses");
+    assert!(
+        yes.get("v").is_some_and(Value::is_string),
+        "reason=yes_is_string_in_serde_yml_0_0_13"
+    );
+}
+
+/// 字符串与数字两种表示 MUST 解析出相同整数；缺陷态解析器只认整数字面量，
+/// 元断言证明该缺陷会被本测试捕获。
+#[test]
+fn string_and_number_forms_parse_to_same_integer() {
+    let from_string = de_i64(Value::String("250.5".into())).expect("reason=string_form_ok");
+    let from_number = de_i64(serde_json::json!(250.5)).expect("reason=number_form_ok");
+    assert_eq!(from_string, from_number, "reason=forms_agree");
+    assert_eq!(from_string, 251, "reason=rounding_is_real");
+
+    let defective = |text: &str| text.parse::<i64>().unwrap_or(0);
+    assert_eq!(defective("250.5"), 0, "reason=defect_state_diverges");
+    assert_ne!(
+        defective("250.5"),
+        from_number,
+        "reason=defect_would_be_caught"
+    );
+}
+
+/// `content_hash()` 按 `id` 升序编码、与存储顺序无关；缺陷态哈希按 Vec
+/// 顺序拼接，元断言证明「字段顺序被调换」在该缺陷下必改变哈希。
+#[test]
+fn content_hash_field_order_is_locked() {
+    let defs = definitions(&full_tables()).expect("reason=baseline_defs");
+    let before = defs.content_hash();
+    let mut reversed = defs.clone();
+    reversed.units.reverse();
+    reversed.upgrades.reverse();
+    assert_eq!(reversed.content_hash(), before, "reason=order_independent");
+
+    fn defective_order_hash(units: &[UnitDef]) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for def in units {
+            for byte in def.id.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        hash
+    }
+    assert_ne!(
+        defective_order_hash(&defs.units),
+        defective_order_hash(&reversed.units),
+        "reason=defect_state_would_change_hash"
+    );
+    // 元断言：内容变化必变，防「哈希恒为常数」让上面两条断言假通过。
+    let mut changed = defs.clone();
+    changed.units[0].max_hp += 1;
+    assert_ne!(
+        changed.content_hash(),
+        before,
+        "reason=meta_hash_not_constant"
+    );
+}

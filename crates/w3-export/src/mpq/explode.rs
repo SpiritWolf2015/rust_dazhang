@@ -2,10 +2,13 @@
 //!
 //! 这是 StormLib pklib 风格的 LSB-first 位流 + 固定码长表算法，与 ZIP
 //! `method 6`（三张动态 Huffman 树）不是同一格式。位流格式与下列数值常量
-//! 取自公开的 PKWARE DCL 格式规格（`wowdev.wiki/MPQ`、PKWARE DCL 参考、
-//! `implode-decoder` 等公开资料）；它们是**格式规定的码长表 / 长度基值 / 距离
-//! 码值**，与 MPQ header magic、`StormBuffer` 种子同类，本模块按规格自行实现
-//! 解码器，不复制任何第三方实现代码（ADR 0001）。
+//! 取自公开的 PKWARE DCL 格式规格：只读参考项目
+//! `godot_warcraft3/tools/mpq-extract/vendor/stormlib/include/StormLib.h:277-285`
+//! 给出 `MPQ_COMPRESSION_PKWARE=0x08` 等掩码常量（格式常量规格索引，见
+//! `design.md` G2）；码长 / 长度 / 距离表与位流语义为 PKWARE DCL 公开格式
+//! 规定的固定数值（与 MPQ header magic、`StormBuffer` 种子同类）。本模块按
+//! 规格自行实现解码器，**不复制任何第三方实现代码**（ADR 0001）；规格门
+//! 阶段的公开资料只读对照见 `decision-memo.md` 参考缺口①。
 //!
 //! 支持 binary 模式（`cmpType=0`），经典 1.27a 四个 MPQ 的 `0x08` 扇区实测全部
 //! 为该模式；ASCII 模式（`cmpType=1`）在真实档未出现，显式返回错误、不臆造解码

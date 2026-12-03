@@ -2338,6 +2338,14 @@ name = "w3-core"
 version = "0.1.0"
 
 [[package]]
+name = "w3-export"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+]
+
+[[package]]
 name = "w3-net"
 version = "0.1.0"
 dependencies = [

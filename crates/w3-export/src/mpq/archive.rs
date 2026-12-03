@@ -1,0 +1,475 @@
+//! MPQ 归档读取：打开、hash 表查找、扇区解压、加密文件解密。
+//!
+//! `open` 把整个归档读进内存（离线工具，简单且跨平台）；`from_bytes` 便于用
+//! 合成字节样本做反向验证。`read_file` 按 block 标志分流：未压缩、单块压缩、
+//! 多扇区压缩，并处理 `MPQ_FILE_ENCRYPTED` / `MPQ_FILE_FIX_KEY` 的文件密钥。
+
+use std::path::Path;
+
+use super::*;
+
+/// 已解析的 MPQ v1 归档。
+pub struct MpqArchive {
+    data: Vec<u8>,
+    header: MpqHeader,
+    hash_table: Vec<HashEntry>,
+    block_table: Vec<BlockEntry>,
+}
+
+fn slice<'a>(data: &'a [u8], pos: u32, len: usize) -> Result<&'a [u8], MpqError> {
+    let start = pos as usize;
+    let end = start
+        .checked_add(len)
+        .ok_or_else(|| MpqError::TableOutOfRange("position overflow".into()))?;
+    data.get(start..end).ok_or_else(|| {
+        MpqError::Truncated(format!(
+            "range {start}..{end} exceeds archive length {}",
+            data.len()
+        ))
+    })
+}
+
+impl MpqArchive {
+    /// 从本机路径打开归档；路径不进入错误文本。
+    pub fn open(path: &Path) -> Result<Self, MpqError> {
+        let data =
+            std::fs::read(path).map_err(|error| MpqError::Io(format!("{}", error.kind())))?;
+        Self::from_bytes(&data)
+    }
+
+    /// 从字节样本解析归档头与两张表（表按固定密钥解密）。
+    pub fn from_bytes(data: &[u8]) -> Result<Self, MpqError> {
+        let header = MpqHeader::parse(data)?;
+        let hash_len = header.hash_table_size as usize * HASH_ENTRY_SIZE;
+        let block_len = header.block_table_size as usize * BLOCK_ENTRY_SIZE;
+        let hash_raw = slice(data, header.hash_table_pos, hash_len)?;
+        let block_raw = slice(data, header.block_table_pos, block_len)?;
+
+        let mut hash_buf = hash_raw.to_vec();
+        decrypt_block(&mut hash_buf, KEY_HASH_TABLE);
+        let mut block_buf = block_raw.to_vec();
+        decrypt_block(&mut block_buf, KEY_BLOCK_TABLE);
+
+        Ok(Self {
+            data: data.to_vec(),
+            header,
+            hash_table: parse_hash_table(&hash_buf)?,
+            block_table: parse_block_table(&block_buf)?,
+        })
+    }
+
+    pub fn header(&self) -> &MpqHeader {
+        &self.header
+    }
+
+    /// 列出 `(listfile)` 内的归档内文件名；归档无 listfile 时返回空列表。
+    pub fn list_file_names(&self) -> Result<Vec<String>, MpqError> {
+        let data = match self.read_file("(listfile)") {
+            Ok(data) => data,
+            Err(MpqError::FileNotFound(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        Ok(String::from_utf8_lossy(&data)
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect())
+    }
+
+    /// 按归档内名字读取文件完整内容。
+    pub fn read_file(&self, name: &str) -> Result<Vec<u8>, MpqError> {
+        let index = self.find_file(name)?;
+        let block = self
+            .block_table
+            .get(index as usize)
+            .ok_or(MpqError::BlockIndexOutOfRange(index))?;
+        if !block.is_present() {
+            return Err(MpqError::FileNotPresent);
+        }
+        // 本批次对 PKWARE implode 与 patch 文件显式失败，绝不静默按未压缩读取。
+        if block.flags & (FILE_IMPLODE | FILE_PATCH_FILE) != 0 {
+            return Err(MpqError::UnsupportedCompression(
+                compress::COMPRESSION_PKWARE,
+            ));
+        }
+        let raw = slice(&self.data, block.file_pos, block.compressed_size as usize)?;
+        let mut buf = raw.to_vec();
+        let key = self.file_key(name, block);
+        if block.is_encrypted() {
+            decrypt_block(&mut buf, key);
+        }
+        if !block.is_compressed() {
+            if buf.len() < block.file_size as usize {
+                return Err(MpqError::Truncated("uncompressed file too short".into()));
+            }
+            return Ok(buf[..block.file_size as usize].to_vec());
+        }
+        if block.is_single_unit() {
+            let (mask, body) = buf
+                .split_first()
+                .ok_or_else(|| MpqError::Truncated("compressed single unit is empty".into()))?;
+            return compress::decompress(body, block.file_size as usize, *mask);
+        }
+        self.read_sectors(&buf, block, key)
+    }
+
+    /// 线性探测 hash 表；遇到空项即停止。
+    fn find_file(&self, name: &str) -> Result<u32, MpqError> {
+        let hash_a = hash_string(name, HASH_NAME_A);
+        let hash_b = hash_string(name, HASH_NAME_B);
+        let len = self.hash_table.len();
+        let start = hash_a as usize & (len - 1);
+        for step in 0..len {
+            let entry = &self.hash_table[(start + step) % len];
+            if entry.is_free() {
+                break;
+            }
+            if entry.name_hash_a == hash_a && entry.name_hash_b == hash_b {
+                return Ok(entry.block_index);
+            }
+        }
+        Err(MpqError::FileNotFound(name.to_string()))
+    }
+
+    /// 文件密钥由归档内文件名的 basename 派生；`FIX_KEY` 时按位置与大小修正。
+    fn file_key(&self, name: &str, block: &BlockEntry) -> u32 {
+        let base = name.rsplit(['\\', '/']).next().unwrap_or(name);
+        let key = hash_string(base, HASH_FILE_KEY);
+        if block.flags & FILE_FIX_KEY != 0 {
+            (key.wrapping_add(block.file_pos)) ^ block.file_size
+        } else {
+            key
+        }
+    }
+
+    /// 多扇区读取：先解扇区偏移表，再逐扇区解压 / 直拷。
+    fn read_sectors(&self, buf: &[u8], block: &BlockEntry, key: u32) -> Result<Vec<u8>, MpqError> {
+        let sector_size = self.header.sector_size();
+        let file_size = block.file_size as usize;
+        let sector_count = file_size.div_ceil(sector_size);
+        let table_entries = sector_count + 1 + usize::from(block.flags & FILE_SECTOR_CRC != 0);
+        let table_len = table_entries * 4;
+        if buf.len() < table_len {
+            return Err(MpqError::SectorTable("offset table is truncated".into()));
+        }
+        let mut table = buf[..table_len].to_vec();
+        if block.is_encrypted() {
+            decrypt_block(&mut table, key.wrapping_sub(1));
+        }
+        let mut offsets = Vec::with_capacity(sector_count + 1);
+        for index in 0..=sector_count {
+            let start = index * 4;
+            offsets.push(u32::from_le_bytes(table[start..start + 4].try_into().unwrap()) as usize);
+        }
+        for pair in offsets.windows(2) {
+            if pair[0] > pair[1] || pair[1] > buf.len() {
+                return Err(MpqError::SectorTable("offsets are not monotonic".into()));
+            }
+        }
+
+        let mut out = Vec::with_capacity(file_size);
+        for index in 0..sector_count {
+            let chunk = &buf[offsets[index]..offsets[index + 1]];
+            let target = sector_size.min(file_size - index * sector_size);
+            if chunk.len() == target {
+                out.extend_from_slice(chunk);
+                continue;
+            }
+            let (mask, body) = chunk
+                .split_first()
+                .ok_or_else(|| MpqError::SectorTable("empty compressed sector".into()))?;
+            let decoded = compress::decompress(body, target, *mask)?;
+            if decoded.len() != target {
+                return Err(MpqError::SectorTable("sector length mismatch".into()));
+            }
+            out.extend_from_slice(&decoded);
+        }
+        if out.len() != file_size {
+            return Err(MpqError::SectorTable("reassembled length mismatch".into()));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write;
+
+    const NAME: &str = "Units\\UnitBalance.slk";
+
+    fn free_entry() -> HashEntry {
+        HashEntry {
+            name_hash_a: HASH_FREE,
+            name_hash_b: HASH_FREE,
+            locale: 0xFFFF,
+            platform: 0xFFFF,
+            block_index: HASH_FREE,
+        }
+    }
+
+    fn zlib_bytes(plain: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(plain).expect("reason=zlib_write_ok");
+        encoder.finish().expect("reason=zlib_finish_ok")
+    }
+
+    /// 构造最小 MPQ v1 归档：头(32) / 文件(512) / hash 表(1024) / block 表(1280)。
+    fn build_minimal(
+        payload: &[u8],
+        file_size: usize,
+        flags: u32,
+        block_size: u16,
+        encrypt_payload: bool,
+        hash_key: u32,
+    ) -> Vec<u8> {
+        let hash_size = 16u32;
+        let file_pos = 512u32;
+        // 文件区与两张表之间留出足够空隙，避免合成 fixture 互相覆盖。
+        let hash_pos = 2048u32;
+        let block_pos = 2304u32;
+        let header = MpqHeader {
+            header_size: 32,
+            archive_size: block_pos + BLOCK_ENTRY_SIZE as u32,
+            format_version: 0,
+            block_size,
+            hash_table_pos: hash_pos,
+            block_table_pos: block_pos,
+            hash_table_size: hash_size,
+            block_table_size: 1,
+        };
+
+        let mut payload_bytes = payload.to_vec();
+        let base = NAME.rsplit('\\').next().unwrap_or(NAME);
+        if encrypt_payload {
+            encrypt_block(&mut payload_bytes, hash_string(base, HASH_FILE_KEY));
+        }
+
+        let hash_a = hash_string(NAME, HASH_NAME_A);
+        let hash_b = hash_string(NAME, HASH_NAME_B);
+        let mut entries = vec![free_entry(); hash_size as usize];
+        let start = hash_a as usize & (hash_size as usize - 1);
+        entries[start] = HashEntry {
+            name_hash_a: hash_a,
+            name_hash_b: hash_b,
+            locale: 0,
+            platform: 0,
+            block_index: 0,
+        };
+        let mut hash_bytes = Vec::new();
+        for entry in &entries {
+            hash_bytes.extend_from_slice(&entry.to_bytes());
+        }
+        encrypt_block(&mut hash_bytes, hash_key);
+
+        let block = BlockEntry {
+            file_pos,
+            compressed_size: payload_bytes.len() as u32,
+            file_size: file_size as u32,
+            flags,
+        };
+        let mut block_bytes = block.to_bytes().to_vec();
+        encrypt_block(&mut block_bytes, KEY_BLOCK_TABLE);
+
+        let mut data = vec![0u8; (block_pos + BLOCK_ENTRY_SIZE as u32) as usize];
+        data[..32].copy_from_slice(&header.to_bytes());
+        data[file_pos as usize..file_pos as usize + payload_bytes.len()]
+            .copy_from_slice(&payload_bytes);
+        data[hash_pos as usize..hash_pos as usize + hash_bytes.len()].copy_from_slice(&hash_bytes);
+        data[block_pos as usize..block_pos as usize + block_bytes.len()]
+            .copy_from_slice(&block_bytes);
+        data
+    }
+
+    #[test]
+    fn uncompressed_single_unit_roundtrip() {
+        let plain = b"classical MPQ payload without compression".to_vec();
+        let data = build_minimal(
+            &plain,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(archive.read_file(NAME).unwrap(), plain);
+        assert_eq!(archive.header().sector_size(), 4096);
+    }
+
+    #[test]
+    fn zlib_single_unit_roundtrip() {
+        let plain = vec![0x5Au8; 300];
+        let mut payload = vec![compress::COMPRESSION_ZLIB];
+        payload.extend_from_slice(&zlib_bytes(&plain));
+        let data = build_minimal(
+            &payload,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT | FILE_COMPRESS,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(archive.read_file(NAME).unwrap(), plain);
+    }
+
+    #[test]
+    fn encrypted_file_roundtrip() {
+        let plain = b"encrypted sector data must be a multiple friendly payload".to_vec();
+        let data = build_minimal(
+            &plain,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT | FILE_ENCRYPTED,
+            3,
+            true,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(archive.read_file(NAME).unwrap(), plain);
+    }
+
+    #[test]
+    fn multi_sector_offsets_roundtrip() {
+        // block_size = 0 → sectorSize = 512；600 字节文件分 2 扇区。
+        let mut payload = vec![0u8; 12 + 600];
+        payload[0..4].copy_from_slice(&12u32.to_le_bytes());
+        payload[4..8].copy_from_slice(&524u32.to_le_bytes());
+        payload[8..12].copy_from_slice(&612u32.to_le_bytes());
+        for (index, byte) in payload[12..].iter_mut().enumerate() {
+            *byte = (index % 251) as u8;
+        }
+        let expected = payload[12..].to_vec();
+        let data = build_minimal(
+            &payload,
+            expected.len(),
+            FILE_EXISTS | FILE_COMPRESS,
+            0,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(archive.read_file(NAME).unwrap(), expected);
+    }
+
+    #[test]
+    fn bad_magic_is_rejected() {
+        let mut data = build_minimal(
+            b"x",
+            1,
+            FILE_EXISTS | FILE_SINGLE_UNIT,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        data[0] = 0;
+        assert_eq!(
+            MpqArchive::from_bytes(&data).err(),
+            Some(MpqError::BadMagic),
+            "reason=defect_state_must_fail"
+        );
+    }
+
+    #[test]
+    fn wrong_hash_table_key_cannot_find_file() {
+        let plain = b"plain".to_vec();
+        let flags = FILE_EXISTS | FILE_SINGLE_UNIT;
+        let good = build_minimal(&plain, plain.len(), flags, 3, false, KEY_HASH_TABLE);
+        let bad = build_minimal(&plain, plain.len(), flags, 3, false, 0x1234_5678);
+        // 元断言：正确密钥确实能读出明文，防止下面的断言恒真。
+        assert_eq!(
+            MpqArchive::from_bytes(&good)
+                .unwrap()
+                .read_file(NAME)
+                .unwrap(),
+            plain
+        );
+        // 缺陷态：hash 表用错密钥加密后不能恢复明文。
+        assert_ne!(
+            MpqArchive::from_bytes(&bad)
+                .unwrap()
+                .read_file(NAME)
+                .unwrap_or_default(),
+            plain,
+            "reason=wrong_hash_key_must_not_recover_plain"
+        );
+    }
+
+    #[test]
+    fn wrong_file_key_does_not_recover_plaintext() {
+        let plain = b"secret payload for wrong key check".to_vec();
+        let mut payload = plain.clone();
+        encrypt_block(&mut payload, 0xDEAD_BEEF);
+        let data = build_minimal(
+            &payload,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT | FILE_ENCRYPTED,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        // 元断言：正确密钥确实能读出明文，防止下面的断言恒真。
+        let good = build_minimal(
+            &plain,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT | FILE_ENCRYPTED,
+            3,
+            true,
+            KEY_HASH_TABLE,
+        );
+        assert_eq!(
+            MpqArchive::from_bytes(&good)
+                .unwrap()
+                .read_file(NAME)
+                .unwrap(),
+            plain,
+            "reason=meta_assertion_good_key_recovers"
+        );
+        assert_ne!(
+            archive.read_file(NAME).unwrap(),
+            plain,
+            "reason=wrong_key_must_not_silently_recover"
+        );
+    }
+
+    #[test]
+    fn implode_file_is_rejected_not_silently_read() {
+        let data = build_minimal(
+            b"imploded",
+            8,
+            FILE_EXISTS | FILE_SINGLE_UNIT | FILE_IMPLODE,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(
+            archive.read_file(NAME),
+            Err(MpqError::UnsupportedCompression(
+                compress::COMPRESSION_PKWARE
+            )),
+            "reason=defect_state_must_fail"
+        );
+    }
+
+    #[test]
+    fn missing_file_is_explicit() {
+        let data = build_minimal(
+            b"plain",
+            5,
+            FILE_EXISTS | FILE_SINGLE_UNIT,
+            3,
+            false,
+            KEY_HASH_TABLE,
+        );
+        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+        assert_eq!(
+            archive.read_file("missing.txt"),
+            Err(MpqError::FileNotFound("missing.txt".into()))
+        );
+        assert!(archive.list_file_names().unwrap().is_empty());
+    }
+}

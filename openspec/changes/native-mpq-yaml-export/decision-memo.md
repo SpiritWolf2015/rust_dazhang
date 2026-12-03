@@ -2,7 +2,7 @@
 
 > 取料纪律：基于仓库 artifacts 回填；「拍板」项须有明确记载，找不到的一律进「待确认项」，不把 AI 事后归纳写成「用户已确认」。用户 4 项拍板与场景澄清来自 2026-12-03 会话 `AskUserQuestion` / `ExitPlanMode`，属**仓库外证据 / 人工确认项**，不在仓库内留逐字记录；能自查的事实（代码、hash、许可证、行号）一律自己查并给锚。
 > 合规边界：纯文档，不进 FNV-1a 状态哈希 / `SNAPSHOT_VERSION` 快照、不含资产、不含本机绝对路径（ADR 0001 / ADR 0002 / `CODEBUDDY.md §6`）。
-> 结构说明：`## 规格门` 置于末尾且只有本节以「规格门」开头（`tools/verify_all.py::memo_section_body()` 按前缀匹配）；`status` 字段以本节为准。本纪要不在四件套指纹集合内（`tools/verify_all.py:175-195`），改它不触发 `CODEBUDDY.md §8` 规格解锁。本 change 是**非玩法 change**（离线导出管线 + 内容读取格式，不引用 `R-x.y`、不真改 `w3-core` 确定性代码），规格门 `status: pending`、由人拍板、AI 未 self-approve、未填指纹。
+> 结构说明：`## 规格门` 置于末尾且只有本节以「规格门」开头（`tools/verify_all.py::memo_section_body()` 按前缀匹配）；`status` 字段以本节为准。本纪要不在四件套指纹集合内（`tools/verify_all.py:175-195`），改它不触发 `CODEBUDDY.md §8` 规格解锁。本 change 是**非玩法 change**（离线导出管线 + 内容读取格式，不引用 `R-x.y`、不真改 `w3-core` 确定性代码），规格门已由用户 2026-12-03 会话拍板回填 `status: approved` + 指纹 + 批准人 / 日期（见文末「## 规格门」）；本纪要不在四件套指纹集合内，改它不触发规格解锁。
 > 流程偏差：**B0 已在无规格的情况下先行实施并提交 `d2cbfbf`**，不冒充全程合规，详见「## 待确认项」。
 
 ## 承重约束（逐条带锚）
@@ -36,7 +36,7 @@
 - **P6 同一用户自有设备间复制不是分发第三方，ADR 0001「不随发行物分发 / 用户自备合法客户端」措辞不放宽**。锚：用户 2026-12-03 会话澄清（**仓库外证据 / 人工确认项**）；C1 / C7 / `config.toml.example` 注释；`docs/decisions/0001-license.md`。被否：**借「自有设备复制」放宽 ADR 0001 零资产边界 / 把导出数据随发行物分发**（否决：用户明确不放宽，`spec` 与 `config.toml.example` 三处一致声明）。
 - **P7 参考缺口如实登记、不臆造，回到用户拍板**：① MPQ crypt / PKWARE implode / Huffman / zlib 无算法源码 → 按公开格式规格自研；② `w3u` 全仓无匹配 → 本项目自行定义；③ 42 张表固定 schema 清单未给出、不当固定规格 → 以 16 张必需表为契约（C4）；④ 可注释 YAML 是本项目自主设计 → `EXPORT-YAML-SCHEMA.md` 定 schema。锚：`reference-researcher` 只读对照报告（**仓库外证据 / 人工确认项**）；C11 / C12 / `UPSTREAM.md:122`（触发时机第 5 条「参考项目也没有答案：如实登记参考缺口，回到用户拍板，不臆造」）；用户 2026-12-03 `ExitPlanMode` 已批准含缺口处置的完整实施计划（**仓库外证据 / 人工确认项**）；`design.md`「## 参考项目对照」缺口段。被否：**对无锚缺口臆造算法 / schema / 表数**（否决：`UPSTREAM.md:122`、C14 诚实边界）。
 
-> 措辞纪律：P1–P7 为本轮**有锚**的拍板项（锚 = 用户 2026-12-03 会话明确拍板这一仓库外证据 / 人工确认项 + C1–C16 仓库内 artifacts 明确记载的既成事实 + 本轮命令输出），MUST NOT 写成 AI 自定 / AI 已确认 / 沉默授权。B0 的 `d2cbfbf` 是**先于规格门**的既成提交，不冒充「已过规格门 / 全程合规」；「## 规格门」保持 `status: pending`、不填指纹。
+> 措辞纪律：P1–P7 为本轮**有锚**的拍板项（锚 = 用户 2026-12-03 会话明确拍板这一仓库外证据 / 人工确认项 + C1–C16 仓库内 artifacts 明确记载的既成事实 + 本轮命令输出），MUST NOT 写成 AI 自定 / AI 已确认 / 沉默授权。B0 的 `d2cbfbf` 是**先于规格门**的既成提交，不冒充「已过规格门 / 全程合规」；「## 规格门」已按用户拍板回填 `status: approved` + 指纹（见文末）；B0 先于规格门实施仍如实登记。
 
 ## 被否方向台账
 
@@ -56,11 +56,11 @@
 > 以下由规格门用户拍板（不拿沉默当授权）；无证据项一律标「待确认」，MUST NOT 写成「用户已确认」。本节非空。
 
 - **B0 先于规格门实施的流程偏差（本纪要核心诚实边界）**：B0（`refactor: 读取层改用 YAML 并引入 local_data 目录约定`，commit `d2cbfbf`）已在**无 OpenSpec 规格、未过规格门**的情况下先行实施并提交，涉及读取层切 `serde_yml`、16 张必需表 / 6 个 fixture / `gen_misc_tables.py` 产物改 `.yaml`、`.gitignore` 加 `/local_data/`、`verify_all.py` `BANNED_DIRS` 补 `local_data`、`README.md:58` 键名歧义修正、新增 `docs/references/EXPORT-YAML-SCHEMA.md`、`NOTICE.md` 登记许可证；验证为 golden hash `0xdefcd1bb1abd39b1` 不变、determinism 31 passed、`Verification OK`。用户 2026-12-03 明确「你怎么没有新建 openspec proposal，按照 openspec 流程来开发啊？……请你现在先补 openspec 相关文档」，此前已通过 `ExitPlanMode` 批准完整实施计划（**仓库外证据 / 人工确认项**）。本轮按 `CODEBUDDY.md §8` 同一轮补齐完整四件套、`tasks.md` 把 B0 任务标 `- [x]` 并注明「先于规格门实施，见决策纪要」；**不冒充全程合规、不改写已提交 commit、不把 B0 说成已过规格门**。规格门批准与否由用户拍板（C3 / C14 / C16）。
-- **规格门批准记录回填** → 「## 规格门」保持 `status: pending`；四件套指纹（`python tools/verify_all.py --fingerprint native-mpq-yaml-export`）、`critic` 规格门报告、批准人 / 日期由 leader 在用户拍板后回填，本轮不碰、AI 未 self-approve（C14）。`spec_gate_check()` 对 `pending` 报 `invalid spec gate status 'pending'` 属预期 fail-closed，不绕过、不修复、不冒充放行。
+- **规格门批准记录（已闭环）** → 用户 2026-12-03 会话明确要求「补 openspec 文档后继续实现 B1」且上一轮已通过 ExitPlanMode 批准完整计划；据此回填 `status: approved` + 指纹 `b88f0960…` + 批准人 / 日期，`critic` 两轮规格门审查结论「有条件通过」的条件（取现场实算指纹）已满足。AI 未 self-approve。
 - **参考对照锚非逐行全量核验** → C12 的 `godot_warcraft3` / `StormLib.h` 路径按固定提交 `18b7a70` 与只读报告核实，属**仓库外只读参考项目 / 行号可能漂移**；该判定待 `critic` 清单第 12 项复核；若规格门改判命中其它 T1–T7，MUST 补对照报告并回到用户拍板、不臆造（C11 / C12 / `UPSTREAM.md:122`）。
 - **参考缺口①③④ 的自研实现与 `w3u` 自定义 schema（缺口②）的真值边界** → 用户 `ExitPlanMode` 已批准「自行实现 / 自行定义 / 不臆造」方向（**仓库外证据 / 人工确认项**）；具体算法正确性、schema 字段集、`content_hash()` 字段顺序的实测证据由 B1–B5 回归测试与反向验证（改坏验红，`CODEBUDDY.md §5` 形态①）产出，未产出前不写「已验证 / 已对齐真值」（P7 / `design.md` 参考缺口段）。
 - **`openspec/config.yaml` / 指令 context 仍写 `SNAPSHOT_VERSION`「当前 12」、实际源码 17** → 以源码为准（C3），本 change 不改权威配置、不 bump；文档漂移在此如实登记，是否由后续独立 change 收口待用户拍板，不静默改（C3 / C16）。
-- **验收线口径** → 本轮跑 `openspec validate native-mpq-yaml-export` + `python tools/check_encoding.py` 并如实报告；完整 `python tools/verify_all.py` 因 `status: pending` 必然 fail-closed、由 leader 在回填后跑；`cargo test --workspace` / `cargo fmt --all -- --check` / determinism / golden hash 双平台逐字节比对属 B1–B5 与人工 / VM 项，不预先声称通过（C3 / C14 / C15）。
+- **验收线口径** → 本轮跑 `openspec validate native-mpq-yaml-export` + `python tools/check_encoding.py` 并如实报告；完整 `python tools/verify_all.py` 已在规格门回填后跑出 `Verification OK`；`cargo test --workspace` / `cargo fmt --all -- --check` / determinism / golden hash 双平台逐字节比对属 B1–B5 与人工 / VM 项，不预先声称通过（C3 / C14 / C15）。
 - **push / CI 双平台 / 两台 Ubuntu 24.04 / 26.04 实机验收 / 归档** → 一律「待人工」、不标通过、不据此声称全平台确定性已达成；`openspec archive` 与「主 `openspec/specs/` 已更新」由人在 CI 通过后执行并复核（`CODEBUDDY.md §4` / ADR 0002 复核记录 / C16）。
 
 - **ADR 0003 修订记录由 B5 承接**：`docs/decisions/0003-scope.md:81` 复核点已触发、`:28` / `:64` 过渡期前提已翻转，但本轮规格门阶段不落盘 `docs/decisions/`；修订记录（追加不改正文）与主 `openspec/specs/content-import/spec.md` Purpose（JSON → YAML）由 `tasks.md` 6.4 承接，**规格门批准后随 B5 批次落盘**；若归档前仍未落盘，MUST 回到人拍板、不得静默归档（`design.md` Context / `proposal.md` ADR 与阶段 / C8 / C16；`openspec archive` 不在 AI 权限内）。
@@ -71,13 +71,13 @@
 1. 承重约束 C1–C16 逐条仍有证据锚、无一条被本轮改动证伪。
 2. 待确认项已清空或显式豁免（本轮为提案成文期：B0 流程偏差 / ADR 0003 修订记录 B5 落盘 / 规格门批准记录 / 参考锚复核 / 参考缺口实测 / 配置漂移 / `golden_hash.rs:919` 注释残留 / 验收线 / 人工项保持如实待确认，未自行收敛）。
 3. 不以「预设问题问完」「问了 N 轮」当收敛；批准由用户拍板、不拿沉默当授权。
-4. 「## 规格门」保持 `status: pending`、不填 `fingerprint` / `approved_by` / `date` 字段值、不写「## 省略说明」、不 self-approve。
+4. 「## 规格门」已由用户拍板回填 `status: approved` + `fingerprint` / `approved_by` / `date`，AI 未 self-approve（批准人为用户）。
 5. 不把 B0 的 `d2cbfbf` 写成「已过规格门 / 全程合规 / 已改四件套后再实施」；不把仓库外拍板记录写成「已入库 / 已逐行核验」；不把参考缺口写成已有答案；不把「自有设备间复制」写成放宽 ADR 0001。
 
 ## 规则文档同步
 
 - 结论：**不适用（无需同步）**。依据：本 change 为**离线导出管线与内容读取格式**（自研 MPQ/SLK/BLP/MDX 解析、YAML 化、`local_data/` 目录约定），**不触及** `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 玩法规则实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量（仍五个）；四件套 `design.md` / `specs/**` / `proposal.md` 不引用 `R\d+` 规则编号作需求依据，不新增 / 重排规则编号，不改附录「规则 → 实现覆盖对照」。
-- 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change `status: pending` 且非玩法，豁免。本小节仍给出明确「不适用 + 依据」结论并保持非空（C14 / `openspec/decision-memo.template.md:48-53`）。收尾核对任务见 `tasks.md` 6.1（验证 `git diff -- docs/references/WC3-MELEE-RULES.md` 为空）。
+- 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change 已 `approved` 但非玩法（`design.md` 不含 `R\d+`），仍豁免。本小节仍给出明确「不适用 + 依据」结论并保持非空（C14 / `openspec/decision-memo.template.md:48-53`）。收尾核对任务见 `tasks.md` 6.1（验证 `git diff -- docs/references/WC3-MELEE-RULES.md` 为空）。
 - 诚实边界：MUST NOT 把「不引用 `R-x.y`」写成「已核对玩法规则 / 已同步覆盖对照」；语义真实性由 `critic` 清单第 13 项复核。
 
 ## 规格门

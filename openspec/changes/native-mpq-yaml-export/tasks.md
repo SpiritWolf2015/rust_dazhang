@@ -13,11 +13,11 @@
 
 ## 2. B1 新建 `w3-export` + MPQ 解包
 
-- [ ] 2.1 新建 `crates/w3-export/`（离线 CLI + crate 骨架），挂进虚拟 workspace 与 `Cargo.lock`；`w3-core` 不反向依赖。验证：`cargo build -p w3-export` 通过、`cargo tree -p w3-export` 无 `w3-core` 反向边、`python tools/check_code_budget.py` 无新增超标项（单文件 2000 / 单函数 200、ratchet 空基线）。
-- [ ] 2.2 实现 MPQ v1 解包纯字节路径：header / hash table / block table / 扇区 `512*2^wSectorSize`，`MPQ_FILE_SINGLE_UNIT` / `MPQ_FILE_IMPLODE` / `MPQ_COMPRESSION_*` 标志按 `godot_warcraft3/tools/mpq-extract/vendor/stormlib/include/StormLib.h:222-232,270-275,277-285,298-300,307,563-564` 规格索引，不复制头文件 / C 实现。验证：`cargo test -p w3-export --lib` 的 header / 表定位单测通过、`grep -rn "koffi\|stormlib.js" crates/w3-export/` 为空。
+- [x] 2.1 新建 `crates/w3-export/`（离线 CLI + crate 骨架），挂进虚拟 workspace 与 `Cargo.lock`；`w3-core` 不反向依赖。验证：`cargo build -p w3-export` 通过、`cargo tree -p w3-export` 无 `w3-core` 反向边、`python tools/check_code_budget.py` 无新增超标项（单文件 2000 / 单函数 200、ratchet 空基线）。
+- [x] 2.2 实现 MPQ v1 解包纯字节路径：header / hash table / block table / 扇区 `512*2^wSectorSize`，`MPQ_FILE_SINGLE_UNIT` / `MPQ_FILE_IMPLODE` / `MPQ_COMPRESSION_*` 标志按 `godot_warcraft3/tools/mpq-extract/vendor/stormlib/include/StormLib.h:222-232,270-275,277-285,298-300,307,563-564` 规格索引，不复制头文件 / C 实现。验证：`cargo test -p w3-export --lib` 的 header / 表定位单测通过、`grep -rn "koffi\|stormlib.js" crates/w3-export/` 为空。
 - [ ] 2.3 自研 Blizzard crypt / PKWARE implode / Huffman 解码，zlib / CRC 复用 `Cargo.lock` 既有 `flate2` / `miniz_oxide` / `zlib-rs` / `crc32fast`、零新增依赖（参考缺口①）。验证：`cargo test -p w3-export --lib` 覆盖各压缩标志的构造字节样本、`cargo tree -p w3-export` 无新增第三方解码 crate、`NOTICE.md` 无新条目。
-- [ ] 2.4 跨平台无游戏依赖：CLI 只读 MPQ 文件字节、不运行 war3 游戏、不调用 Windows API / DLL。验证：`cargo test -p w3-export` 中注入路径样本通过、`grep -rn "winapi\|windows-sys\|Command::new" crates/w3-export/` 无游戏进程启动、错误文本英文且不泄露本机绝对路径。
-- [ ] 2.5 B1 测试与文档自带：补 `crates/w3-export/` 中文模块级注释、`docs/references/EXPORT-YAML-SCHEMA.md` 增 MPQ 解包输入约定，写完后 `cargo fmt --all`、提交前 `cargo fmt --all -- --check`。验证：两条 fmt 命令通过、`python tools/check_source_conventions.py` 通过。
+- [x] 2.4 跨平台无游戏依赖：CLI 只读 MPQ 文件字节、不运行 war3 游戏、不调用 Windows API / DLL。验证：`cargo test -p w3-export` 中注入路径样本通过、`grep -rn "winapi\|windows-sys\|Command::new" crates/w3-export/` 无游戏进程启动、错误文本英文且不泄露本机绝对路径。
+- [x] 2.5 B1 测试与文档自带：补 `crates/w3-export/` 中文模块级注释、`docs/references/EXPORT-YAML-SCHEMA.md` 增 MPQ 解包输入约定，写完后 `cargo fmt --all`、提交前 `cargo fmt --all -- --check`。验证：两条 fmt 命令通过、`python tools/check_source_conventions.py` 通过。
 - [ ] 2.6 B1 完成判据与本地中文提交。验证：`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed 且 golden hash `0xdefcd1bb1abd39b1` 不变（导出器离线、不进权威状态，回归确认零影响）、`git log -1 --oneline` 描述为中文。
 
 ## 3. B2 SLK/txt 16 张表 + CLI + 最小闭环

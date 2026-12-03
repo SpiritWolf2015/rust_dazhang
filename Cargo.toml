@@ -11,5 +11,6 @@ members = [
     "crates/w3-net",
     "crates/w3-relay",
     "crates/w3-client",
+    "crates/w3-export",
 ]
 resolver = "3"

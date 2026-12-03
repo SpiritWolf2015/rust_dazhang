@@ -1,0 +1,19 @@
+[package]
+name = "w3-export"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline WC3 MPQ/SLK/BLP/MDX export pipeline (local data only, no game assets in repo)"
+
+[lib]
+name = "w3_export"
+path = "src/lib.rs"
+
+[[bin]]
+name = "w3-export"
+path = "src/main.rs"
+
+[dependencies]
+# DEFLATE / zlib 解压与 CRC32 校验；均为 Cargo.lock 既有 crate，许可证见 NOTICE.md。
+flate2 = "1"
+crc32fast = "1"

@@ -45,6 +45,18 @@ records:
 - 编码 UTF-8 无 BOM、LF、文件末尾换行、无行尾空格（`tools/check_encoding.py`）。源码注释中文、错误文本英文（CODEBUDDY.md §3）。
 - glTF 模型交换格式本身是 JSON 标准，不在此 YAML 化范围内；`serde_json` 仅作为内存 `Value` 类型与 glTF 读取器保留。
 
+
+## MPQ 解包输入约定（B1）
+
+`w3-export` 只读 MPQ v1 归档字节，输入由 `--mpq` 指向本机单个归档（后续批次扩展为目录）。
+
+- 只接受 magic `MPQ\x1A`、格式版本 0（MPQ v1）；hash 表大小 MUST 为 2 的幂。
+- 归档内路径大小写不敏感、`/` 与 `\` 等价（名字哈希归一化）。
+- hash / block 表按 `MPQ_KEY_HASH_TABLE` / `MPQ_KEY_BLOCK_TABLE` 解密；文件密钥由归档内文件名 basename 派生，`MPQ_FILE_FIX_KEY` 时按位置与大小修正。
+- 扇区大小 `512 * 2^blockSize`；单块（`MPQ_FILE_SINGLE_UNIT`）与多扇区偏移表两种布局都要支持。
+- 当前批次支持未压缩、zlib（DEFLATE）与加密文件；PKWARE implode / Blizzard Huffman / ADPCM 等压缩标志因只读参考项目未提供算法源码，MUST 显式报 `UnsupportedCompression`、不静默降级（参考缺口①，见 `design.md`）。
+- 错误文本英文、不含本机绝对路径；导出器不运行游戏、不调用 Windows API / DLL，Linux 上只要能读到 MPQ 文件即可运行。
+
 ## 跨设备使用
 
 导出器是跨平台纯 Rust，只读 MPQ 文件字节、不运行 war3 游戏、无 Windows 专用 API：Windows 导出后可把 `local_data/`（可不含 `mpq/`）复制到 Ubuntu 等机器，改 `config.toml` 路径即可使用；也可把 MPQ 复制到目标机后重新导出。YAML 是 UTF-8/LF 纯文本，平台无关，这正是本项目用 YAML 取代 JSON 的动机之一（可加注释、便于人工核对）。

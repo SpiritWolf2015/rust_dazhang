@@ -17,11 +17,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use w3_content::RgbaImage;
 use w3_core::{
-    BAG_SLOTS, DefId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE, Snapshot, TownHallTier,
-    WorldView,
+    BAG_SLOTS, DefId, EntityId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE, Snapshot,
+    TownHallTier, WorldView,
 };
 use w3_render::{display_hints, team_color};
 
+use crate::ability_hud::AbilityHudModel;
 use crate::faction::FactionSelection;
 use crate::fog::{FogCounts, FogGrid, FogNeutralCategory, FogNeutralMarker, overlay_opacity};
 use crate::i18n::Texts;
@@ -875,6 +876,12 @@ pub struct HudModel {
     /// 是否绘制开局前选族 overlay（由 [`ClientApp::with_faction_selection`]
     /// 注入；`playable.rs` 冒烟窗口不注入、保持既有 HUD 行为，Q1 / design D8）。
     pub faction_overlay: bool,
+    /// 选中施法者的技能等级 / 冷却 / 大招解锁只读 HUD 投影（P13 技能全量 / 1.0
+    /// 完整 HUD）。只消费 `Snapshot.ability_roster` 与冻结技能目录，纯表现层
+    /// 派生，MUST NOT 反写权威状态、进状态哈希 / 快照 / `first_difference()`
+    /// （ADR 0002 §5 / R10.5）。真窗口技能特效 / HUD 绘制仍属 p13 8.1–8.2
+    /// 人工验收项，本字段只提供可 CPU 验证的只读数据层，不冒充人工验收。
+    pub ability: AbilityHudModel,
 }
 
 /// 把世界坐标归一化到小地图 `[0, 1]` 区间。
@@ -1158,6 +1165,26 @@ impl HudModel {
             Some(grid) => FogHudModel::derive(snapshot, events, grid),
             None => FogHudModel::default(),
         };
+        // 技能面板只读派生：选中集合取稳定最小 `EntityId` 为施法者，英雄
+        // 等级从只读快照 `PositionRecord.gameplay.hero` 读取；空选中回落
+        // `empty()`。全部只读，不写回权威状态（ADR 0002 §5 / R10.5）。
+        let ability = match selection.iter().next().and_then(|&id| EntityId::new(id)) {
+            Some(caster) => {
+                let hero_level = snapshot
+                    .positions
+                    .iter()
+                    .find(|position| position.entity == caster.value())
+                    .and_then(|position| position.gameplay.hero.as_ref())
+                    .map_or(1, |hero| hero.level);
+                AbilityHudModel::derive(
+                    &snapshot.ability_roster,
+                    &w3_core::SYNTHETIC_ABILITY_CATALOG,
+                    caster,
+                    hero_level,
+                )
+            }
+            None => AbilityHudModel::empty(),
+        };
 
         Self {
             tick: view.tick,
@@ -1190,6 +1217,7 @@ impl HudModel {
             winner: snapshot.gameplay.victory.winner,
             faction: FactionSelection::default(),
             faction_overlay: false,
+            ability,
             kinds,
         }
     }

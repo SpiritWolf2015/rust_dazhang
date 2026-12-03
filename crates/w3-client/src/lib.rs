@@ -40,6 +40,7 @@
 //! P8.4 / Q2：命令卡按本地族只读查表分派训练 / 建造目标，键位 / 格位 /
 //! 子菜单栈等既有契约原样保留（design D2）。
 
+pub mod ability_hud;
 pub mod accumulator;
 pub mod app;
 pub mod camera;
@@ -58,6 +59,7 @@ pub mod rejoin;
 pub mod runtime_models;
 pub mod viewing;
 
+pub use ability_hud::{AbilityHudModel, AbilitySlotHud};
 pub use accumulator::{
     FrameAccumulator, FrameAdvance, LOGIC_FPS, MAX_CATCHUP_STEPS, TICKS_PER_LOGIC_FRAME,
     TICKS_PER_SECOND,

@@ -5,7 +5,7 @@
 
 ## 1. 规格门前置与规则文档细化（Q-A 类，pending）
 
-- [ ] 1.1 规格门处置：批准状态以 `decision-memo.md`「## 规格门」为准（`approved`）；重审期不 self-approve、不提前回填新指纹、不写「## 省略说明」；待确认项（是否新增权威状态、是否 bump 9→10、清单实际条目数、验收线）由规格门用户拍板，独立 `reference-researcher` 对照报告已产出、锚已逐条核实、状态文字本批回填，四件套指纹 / `critic` 规格门报告 / 批准记录由 leader / 用户回填、AI 未 self-approve。验证：`spec_gate_check()` 报 `spec gate fingerprint mismatch` 属预期解锁信号，不绕过。
+- [x] 1.1 规格门处置：批准状态以 `decision-memo.md`「## 规格门」为准（`approved`）；重审期不 self-approve、不提前回填新指纹、不写「## 省略说明」；待确认项（是否新增权威状态、是否 bump 9→10、清单实际条目数、验收线）由规格门用户拍板，独立 `reference-researcher` 对照报告已产出、锚已逐条核实、状态文字本批回填，四件套指纹 / `critic` 规格门报告 / 批准记录由 leader / 用户回填、AI 未 self-approve。验证：`spec_gate_check()` 报 `spec gate fingerprint mismatch` 属预期解锁信号，不绕过。
 - [x] 1.2 验锚：按 `critic.md` 清单第 12 项逐条核对 `design.md`「## 参考项目对照」的 T1 承重锚一律为 `vera20k@305ea3a75:<path>:<line>` 双标、未退化成工作树 HEAD 行号；确认未把 Warsmash AGPLv3 代码 / `double` 路线 / 原创三族 / RA2-YR 设定 / `ConcordRTS` README 自述带进来。验证：T3 / T4 / T1 命中均落在对照小节、锚可打开、无 blocker（`UPSTREAM.md:106,108,109,114`）。
 - [x] 1.3 **规则文档细化（Q-A 类，与 P11 同批、but 按已拍板顺序在规格门批准记录回填后的 apply 阶段由 `docs-owner` 落定；本期 `docs/references/WC3-MELEE-RULES.md` 正文零改动）**：按 `§14` 第 5 条核对是否需同步附录「规则 → 实现覆盖对照」R6 技能独立行（`:405`）与 §15 变更记录（`:437`），需同步则只追加、不新增 S / R 编号、不改既有 `R-x.y` 条文与状态标记、按 §14 第 2 条注明日期与依据、不静默改规则。验证：本期 `git diff -- docs/references/WC3-MELEE-RULES.md` 为空；apply 阶段该文档附录 / §15 两处出现且仅追加。
 
@@ -40,7 +40,7 @@
 
 ## 7. 验收线、人工清单边界与编码（D5 / §9）
 
-- [ ] 7.1 全量门禁：`cargo test --workspace`、`cargo fmt --all -- --check`、`python tools/verify_all.py`、`python tools/check_encoding.py`、`openspec validate p13-ability-full-roster --strict`。验证：对应命令输出成功（>500 字 requirement 类 WARNING 如实标注、不冒充无告警；重审批准前 `spec_gate_check()` 报 `spec gate fingerprint mismatch`（预期解锁信号、不绕过）；用户重新批准并回填新指纹后恢复 `[check] spec gate OK`；CI 双平台 `verify_all.py` 由人工 push 后跑、本会话不预先声称通过）。
+- [x] 7.1 全量门禁：`cargo test --workspace`、`cargo fmt --all -- --check`、`python tools/verify_all.py`、`python tools/check_encoding.py`、`openspec validate p13-ability-full-roster --strict`。验证：对应命令输出成功（>500 字 requirement 类 WARNING 如实标注、不冒充无告警；重审批准前 `spec_gate_check()` 报 `spec gate fingerprint mismatch`（预期解锁信号、不绕过）；用户重新批准并回填新指纹后恢复 `[check] spec gate OK`；CI 双平台 `verify_all.py` 由人工 push 后跑、本会话不预先声称通过）。
 - [x] 7.2 **规则文档同步核对**（玩法 change 收尾必填）：在 `decision-memo.md`「## 规则文档同步」小节回答「本次实现是否需同步 `WC3-MELEE-RULES.md`」——按 §14 第 5 条给出结论，需同步则确认附录「规则 → 实现覆盖对照」R6 技能独立行与 §15 变更记录已按已拍板顺序更新、无需同步则写明依据；**MUST NOT** 把「design 引用 `R-x.y`」冒充「规则已实现」（`:393` 三态判定 / §14 第 5 条 / `critic.md:34` 第 13 项）。验证：小节非空且结论真实（提案阶段为「待 apply 阶段同步」如实结论）、真窗口 8.x 人工清单仍「未执行 / 待人工」、不标通过。
 - [x] 7.3 编码与 git 边界自证：确认所有文件 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格、正文中文；`git status --short` 改动仅落在本轮成文范围内的三个 change 目录，未改 `openspec/specs/**` / `openspec/changes/archive/**` / `docs/**` / `crates/**` / `tools/**` / 根配置 / `CODEBUDDY.md`；不 `git add` / `commit` / `push` / `fetch` / `pull` / `clone` / `archive`。验证：`python tools/check_encoding.py` 通过、`git status --short` 符合。
 - [x] 7.4 决策纪要结构自证：确认 `decision-memo.md` 三必填小节（承重约束 / 拍板决策 / 待确认项）非空、含「## 已知限制」与「## 规则文档同步」小节、「## 规格门」重审期保持 `approved` + 旧指纹不动；新 `approved` + 新指纹由 leader 在用户重新拍板后回填、AI 不 self-approve。验证：`python -c "import sys;sys.path.insert(0,'tools');import verify_all as v;print(v.decision_memo_check())"` 输出 True。

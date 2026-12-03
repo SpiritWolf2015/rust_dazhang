@@ -74,7 +74,15 @@
 - **压缩常量勘误**：`0x10` 是 BZIP2（WC3 新增）、`0x20` 才是 SPARSE（SC2 新增），原 `compress.rs` 把 `0x10` 标成 SPARSE；按 `StormLib.h:281-282` 更正并补 `COMPRESSION_BZIP2`，`UNSUPPORTED_MASK` 同步纳入。
 - **本机实测证据（不入库、不含真值）**：修复后 `--list` 对主归档输出上万条目；`Units\UnitBalance.slk` 解出字节数与 block 表 `file_size` 一致、以 `ID;PWXL;N;E` 开头；`ENCRYPTED|FIX_KEY` 的 `UI\MiscData.txt` 与 `FILE_SECTOR_CRC` 的 `(attributes)` 均成功读出。真实归档只在本机合法客户端目录 / `local_data/`，未提交进仓库（ADR 0001）。
 - **真实压缩分布（2.3 范围的实测依据，全扇区复核）**：对四个 MPQ 的**全部**压缩扇区逐扇区统计多压缩 mask（非仅首扇区）：zlib `0x02` 69548、`RAW` 未压缩扇区 27238、`0x41`（ADPCM_MONO `0x40` + HUFFMANN `0x01` 音频组合压缩）10408、PKWARE `0x08` 6708（全在 `War3xLocal.mpq`，头字节样本为 `cmpType=0` / `dsizeBits=4,5,6`）、`0x40`（ADPCM_MONO 单独）1；**单独 `0x01` 纯 Huffman、`0x10` BZIP2、`0x20` SPARSE 未出现**；`MPQ_FILE_IMPLODE` block 标志在四个 MPQ 仍均为 0（6708 个 `0x08` 是多压缩扇区 mask，非 block flag）。本节前版据「首扇区统计」写的「Huffman / ADPCM 未出现、PKWARE 仅 753」经全扇区复核后订正为上述分布——首扇区抽样不足以代表整档。该分布是 `tasks.md` 2.3（自研 PKWARE implode / Huffman 解码）如何收敛的实测依据，**未据此静默改四件套**。
-- **诚实边界**：以上为**修复 B1 第一批已提交代码的缺陷**，不冒充 B1 已完整完成；`tasks.md` 2.3 / 2.6 仍未勾选，PKWARE implode / Huffman 仍按「显式失败、不静默降级」处理。真值边界须回到用户拍板：PKWARE `0x08` 有 6708 个真实扇区可作解码验证向量，但 Huffman 仅以 `0x41` 音频组合出现、无单独 `0x01` 可独立验证（完整还原音频还须 ADPCM 解码，属 B4 范畴）；收敛方式（PKWARE 用真实向量自研实现 + Huffman 与 B4 联调 / 调整 2.3 文字并重走规格门 / 仅构造样本且显式标注无真值）由用户拍板，AI 不自行放行规格解锁、不臆造。
+- **诚实边界（本批已推进）**：以上为**修复 B1 第一批已提交代码的缺陷**，不冒充 B1 已完整完成。`tasks.md` 2.3 / 2.6 仍未勾选：用户 2026-12-03 拍板「PKWARE 自研 + Huffman 留 B4（推荐）」——PKWARE `0x08` 用真实扇区验证并自研实现、Huffman 保持显式失败并登记为 B4 音效联调前提、不改四件套文字、不触发规格解锁、2.3 暂不勾完。AI 未自行改 spec、未 self-approve。
+
+## B1 2.3 部分实施：PKWARE implode 自研（用户 2026-12-03 拍板路线）
+
+- **拍板记录**：用户就「B1 的 2.3（自研 PKWARE implode / Huffman 解码）按哪条路线收敛」选择「**PKWARE 自研 + Huffman 留 B4（推荐）**」（**仓库外证据 / 人工确认项**，AskUserQuestion 2026-12-03 会话）。据该拍板，本批只实现 PKWARE、不动四件套文字、不重走规格门；Huffman 的规格收敛留 B4 或后续单独拍板。
+- **实现**：新增 `crates/w3-export/src/mpq/explode.rs`（+ 外置单测 `explode_tests.rs`），按公开 PKWARE DCL 格式规格自研 LSB-first 位流解码器：2 字节头 `cmpType/dictBits`、固定码长/长度基值/距离码表、长度码 + 额外长度位 + 距离码 + 距离低位 + 滑动窗口回拷、输出长度由扇区 `target` 终止。这些数值常量是**格式规定**（与 header magic / `StormBuffer` 种子同类），解码器自行实现、**不复制任何第三方实现代码**（ADR 0001、G2）。`compress.rs` 的 `decompress` 把多压缩字节 `0x08` 单独掩码分流到 `explode`，`0x08` 从 `UNSUPPORTED_MASK` 移除；含 PKWARE 的组合掩码仍显式失败、不臆造解码顺序。
+- **诚实边界（未支持部分）**：binary 模式（`cmpType=0`）已实现并经真值验证；ASCII 模式（`cmpType=1`）在真实档未出现、显式报 `DecompressFailed`；老式整文件 implode（`MPQ_FILE_IMPLODE` block 标志）与 patch 文件是与「多压缩字节 `0x08`」不同的存储布局，真实档该标志全为 0，守卫由误导性的 `UnsupportedCompression(0x08)` 更正为 `UnsupportedFileFlags` 并补 `FILE_PATCH_FILE` 反向验红；Blizzard Huffman / BZIP2 / SPARSE / ADPCM 仍显式失败、留 B4。零新增依赖（`NOTICE.md` 无新条目）、`w3-core` 零改动。
+- **真实 MPQ 端到端验证（不入库、不含真值）**：`w3-export --verify-pkware` 对经典 1.27a 四个 MPQ 遍历所有符合条件的多压缩扇区——`War3xLocal.mpq` 的 **6786 个 `0x08` 扇区全部解码成功、0 失败**，其余三个归档无 `0x08` 扇区。用**独立的 Python 参考实现**按相同遍历口径复现所有成功扇区解码字节的 FNV-1a 64 聚合哈希，与 Rust 交付物**逐字节一致**（`ok=6786 failed=0 fnv1a=0x2eb3f0ce03c478a5`）；Python 原型另解出的扇区内容为合法 JASS 脚本（`function PreloadFiles takes nothing returns nothing...`），排除「长度对但内容错 / 仅自洽」的可能。合成单测另含 literal / match / dictBits=4 样本与截断、ASCII、非法字典位数、组合掩码等反向验红。
+- **未冒充**：不把本批写成「2.3 全部完成 / Huffman 已实现 / 已过代码门」；`tasks.md` 2.3 / 2.6 保持未勾，PKWARE 已实现但 Huffman 收敛仍需用户后续拍板；`critic` 代码门、push / CI 双平台、两台 Ubuntu 实机验收仍归人工、不标通过。
 
 ## 停止条件（追加阶段 / 归档前）
 

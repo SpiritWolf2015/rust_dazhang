@@ -86,10 +86,13 @@ impl MpqArchive {
         if !block.is_present() {
             return Err(MpqError::FileNotPresent);
         }
-        // 本批次对 PKWARE implode 与 patch 文件显式失败，绝不静默按未压缩读取。
+        // 老式整文件 implode（MPQ_FILE_IMPLODE block 标志）与 patch 文件是
+        // 不同于「多压缩字节 0x08」的独立存储布局：无掩码字节 / 扇区表。
+        // 真实 1.27a 四个 MPQ 中这些 block 标志全为 0（见 decision-memo）；
+        // 本批次不臆造其解码，显式失败、绝不静默按未压缩读取。
         if block.flags & (FILE_IMPLODE | FILE_PATCH_FILE) != 0 {
-            return Err(MpqError::UnsupportedCompression(
-                compress::COMPRESSION_PKWARE,
+            return Err(MpqError::UnsupportedFileFlags(
+                block.flags & (FILE_IMPLODE | FILE_PATCH_FILE),
             ));
         }
         let raw = slice(&self.data, block.file_pos, block.compressed_size as usize)?;
@@ -197,6 +200,81 @@ impl MpqArchive {
             return Err(MpqError::SectorTable("reassembled length mismatch".into()));
         }
         Ok(out)
+    }
+
+    /// 离线自检：遍历「存在 / 压缩 / 多扇区 / 非加密 / 非老式标志」的文件块，
+    /// 对每个多压缩字节恰为 PKWARE `0x08` 的扇区调用自研 explode 解码，核对
+    /// 输出长度 == 扇区 `target`。返回 `(成功扇区数, 失败扇区数, 内容聚合哈希)`，
+    /// 聚合哈希为所有成功扇区解码字节按块表 / 扇区顺序喂入 FNV-1a 64 的结果，
+    /// 供与独立参考实现逐字节比对（长度对不等于内容对）。
+    ///
+    /// 仅供本机端到端验证真实 MPQ（经典 1.27a），不把任何真值写进仓库；加密块
+    /// 需文件名派生密钥、自检跳过（见 `decision-memo.md`）。CLI 的
+    /// `--verify-pkware` 调用本方法并打印统计。
+    pub fn verify_pkware_sectors(&self) -> (usize, usize, u64) {
+        let sector_size = self.header.sector_size();
+        let (mut ok, mut fail) = (0usize, 0usize);
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for block in &self.block_table {
+            if !block.is_present() || !block.is_compressed() || block.is_single_unit() {
+                continue;
+            }
+            if block.is_encrypted() || block.flags & (FILE_IMPLODE | FILE_PATCH_FILE) != 0 {
+                continue;
+            }
+            let raw = match slice(&self.data, block.file_pos, block.compressed_size as usize) {
+                Ok(value) => value,
+                Err(_) => {
+                    fail += 1;
+                    continue;
+                }
+            };
+            let file_size = block.file_size as usize;
+            let sector_count = file_size.div_ceil(sector_size);
+            let entries = sector_count + 1 + usize::from(block.flags & FILE_SECTOR_CRC != 0);
+            let table_len = entries * 4;
+            if raw.len() < table_len {
+                fail += 1;
+                continue;
+            }
+            let mut offsets = Vec::with_capacity(entries);
+            for index in 0..entries {
+                let start = index * 4;
+                offsets
+                    .push(u32::from_le_bytes(raw[start..start + 4].try_into().unwrap()) as usize);
+            }
+            for index in 0..sector_count {
+                if offsets[index + 1] <= offsets[index] || offsets[index + 1] > raw.len() {
+                    continue;
+                }
+                let chunk = &raw[offsets[index]..offsets[index + 1]];
+                let target = sector_size.min(file_size - index * sector_size);
+                if chunk.len() == target {
+                    continue;
+                }
+                let (mask, body) = match chunk.split_first() {
+                    Some(value) => value,
+                    None => {
+                        fail += 1;
+                        continue;
+                    }
+                };
+                if *mask != compress::COMPRESSION_PKWARE {
+                    continue;
+                }
+                match compress::decompress(body, target, *mask) {
+                    Ok(out) if out.len() == target => {
+                        ok += 1;
+                        for byte in &out {
+                            hash ^= u64::from(*byte);
+                            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                        }
+                    }
+                    _ => fail += 1,
+                }
+            }
+        }
+        (ok, fail, hash)
     }
 }
 
@@ -548,23 +626,42 @@ mod tests {
     }
 
     #[test]
-    fn implode_file_is_rejected_not_silently_read() {
-        let data = build_minimal(
-            b"imploded",
-            8,
-            FILE_EXISTS | FILE_SINGLE_UNIT | FILE_IMPLODE,
+    fn legacy_implode_and_patch_flags_are_rejected() {
+        // 元断言：不带老式标志的普通单块文件确实能读出明文，防止下面的断言恒真。
+        let plain = b"plain single unit";
+        let good = build_minimal(
+            plain,
+            plain.len(),
+            FILE_EXISTS | FILE_SINGLE_UNIT,
             3,
             false,
             KEY_HASH_TABLE,
         );
-        let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
         assert_eq!(
-            archive.read_file(NAME),
-            Err(MpqError::UnsupportedCompression(
-                compress::COMPRESSION_PKWARE
-            )),
-            "reason=defect_state_must_fail"
+            MpqArchive::from_bytes(&good)
+                .unwrap()
+                .read_file(NAME)
+                .unwrap(),
+            plain,
+            "reason=meta_assertion_plain_file_reads"
         );
+        // 缺陷态：老式整文件 implode / patch 标志必须显式失败，绝不静默按未压缩读取。
+        for flag in [FILE_IMPLODE, FILE_PATCH_FILE] {
+            let data = build_minimal(
+                b"imploded",
+                8,
+                FILE_EXISTS | FILE_SINGLE_UNIT | flag,
+                3,
+                false,
+                KEY_HASH_TABLE,
+            );
+            let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
+            assert_eq!(
+                archive.read_file(NAME),
+                Err(MpqError::UnsupportedFileFlags(flag)),
+                "reason=legacy_flag_must_fail flag=0x{flag:08x}"
+            );
+        }
     }
 
     #[test]

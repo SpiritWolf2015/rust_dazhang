@@ -1,7 +1,7 @@
 //! MPQ 扇区 / 单块数据的压缩解码。
 //!
-//! 当前批次实现 zlib（DEFLATE）；PKWARE implode 与 Blizzard Huffman 的解码器
-//! 需要只读参考项目未提供的固定权重表与 DCL 位流规格细节，属已登记的参考缺口，
+//! 当前批次实现 zlib（DEFLATE）与 PKWARE DCL implode（多压缩字节 `0x08`，见
+//! `explode`）；Blizzard Huffman / BZIP2 / SPARSE / ADPCM 仍属已登记的参考缺口，
 //! 对相关标志显式返回 `MpqError::UnsupportedCompression`，绝不静默降级。
 
 use std::io::Read;
@@ -19,8 +19,8 @@ pub const COMPRESSION_ADPCM_MONO: u8 = 0x40;
 pub const COMPRESSION_ADPCM_STEREO: u8 = 0x80;
 
 /// 本批次尚未实现、且遇到时必须显式失败的压缩位。
+/// PKWARE 单独掩码已由 `explode` 支持，故不在此列；其组合掩码另行显式失败。
 const UNSUPPORTED_MASK: u8 = COMPRESSION_HUFFMANN
-    | COMPRESSION_PKWARE
     | COMPRESSION_BZIP2
     | COMPRESSION_SPARSE
     | COMPRESSION_ADPCM_MONO
@@ -28,7 +28,12 @@ const UNSUPPORTED_MASK: u8 = COMPRESSION_HUFFMANN
 
 /// 按多压缩字节 `mask` 把 `data` 解成恰好 `expected` 字节。
 pub fn decompress(data: &[u8], expected: usize, mask: u8) -> Result<Vec<u8>, MpqError> {
-    if mask & UNSUPPORTED_MASK != 0 {
+    // PKWARE 单独掩码交给自研 explode；与其它压缩位组合本批次不臆造解码顺序，
+    // 仍显式失败（真实档 0x08 均为单独掩码，见 decision-memo 全扇区统计）。
+    if mask == COMPRESSION_PKWARE {
+        return super::explode::decompress(data, expected);
+    }
+    if mask & COMPRESSION_PKWARE != 0 || mask & UNSUPPORTED_MASK != 0 {
         return Err(MpqError::UnsupportedCompression(mask));
     }
     if mask == 0 {
@@ -109,7 +114,6 @@ mod tests {
     fn unsupported_compression_is_explicit_not_silent() {
         for mask in [
             COMPRESSION_HUFFMANN,
-            COMPRESSION_PKWARE,
             COMPRESSION_BZIP2,
             COMPRESSION_SPARSE,
             COMPRESSION_ADPCM_MONO,
@@ -119,6 +123,33 @@ mod tests {
                 decompress(b"anything", 8, mask),
                 Err(MpqError::UnsupportedCompression(mask)),
                 "reason=defect_state_must_fail mask=0x{mask:02x}"
+            );
+        }
+    }
+
+    #[test]
+    fn pkware_single_mask_dispatches_to_explode() {
+        // 合成 implode 流（binary / dictBits=6，解码为 "AAAAA"）；0x08 单独掩码
+        // 必须真正分流到 explode 解码，而不是显式失败或静默降级。
+        let body: &[u8] = &[0x00, 0x06, 0x82, 0x66, 0x00];
+        assert_eq!(
+            decompress(body, 5, COMPRESSION_PKWARE).unwrap(),
+            b"AAAAA",
+            "reason=pkware_mask_decodes"
+        );
+    }
+
+    #[test]
+    fn pkware_combined_mask_is_explicit_not_silent() {
+        // 组合掩码（PKWARE|ZLIB）本批次不臆造解码顺序，必须显式失败。
+        for mask in [
+            COMPRESSION_PKWARE | COMPRESSION_ZLIB,
+            COMPRESSION_PKWARE | COMPRESSION_HUFFMANN,
+        ] {
+            assert_eq!(
+                decompress(b"anything", 8, mask),
+                Err(MpqError::UnsupportedCompression(mask)),
+                "reason=combined_mask_must_fail mask=0x{mask:02x}"
             );
         }
     }

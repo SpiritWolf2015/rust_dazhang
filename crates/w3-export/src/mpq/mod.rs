@@ -4,13 +4,16 @@
 //! `tools/mpq-extract/vendor/stormlib/include/StormLib.h` 常量定义；本模块按公开
 //! 格式规格自行实现，**不复制任何上游代码或头文件**。加密与哈希原语见 `crypt`。
 //!
-//! 参考缺口（如实登记）：StormLib 的固定 Huffman 权重表与 PKWARE DCL 位流细节
-//! 在只读参考项目中没有算法源码；本批次对这两类压缩标志显式返回
-//! `MpqError::UnsupportedCompression`，绝不静默降级或臆造解码结果。
+//! 压缩解码状态（如实登记）：zlib（DEFLATE，复用 `flate2`）与 PKWARE DCL
+//! （多压缩字节 `0x08`，`explode` 按公开格式规格自研）已实现；Huffman
+//! `0x01` / BZIP2 `0x10` / SPARSE `0x20` / ADPCM `0x40|0x80` 及含 PKWARE 的
+//! 组合掩码本批次仍显式返回 `MpqError::UnsupportedCompression`，绝不静默降级或
+//! 臆造解码顺序（`design.md` 参考缺口①、`decision-memo.md` 全扇区统计）。
 
 mod archive;
 mod compress;
 mod crypt;
+mod explode;
 mod header;
 mod tables;
 
@@ -56,6 +59,8 @@ pub enum MpqError {
     DecompressFailed(String),
     /// 扇区偏移表非法。
     SectorTable(String),
+    /// 老式整文件 implode / patch 文件的 block 标志（非多压缩掩码）。
+    UnsupportedFileFlags(u32),
 }
 
 impl fmt::Display for MpqError {
@@ -79,6 +84,9 @@ impl fmt::Display for MpqError {
             }
             Self::DecompressFailed(message) => write!(f, "mpq decompress failed: {message}"),
             Self::SectorTable(message) => write!(f, "mpq invalid sector table: {message}"),
+            Self::UnsupportedFileFlags(flags) => {
+                write!(f, "mpq unsupported file flags: 0x{flags:08x}")
+            }
         }
     }
 }

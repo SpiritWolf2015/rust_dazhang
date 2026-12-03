@@ -53,8 +53,10 @@ records:
 - 只接受 magic `MPQ\x1A`、格式版本 0（MPQ v1）；hash 表大小 MUST 为 2 的幂。
 - 归档内路径大小写不敏感、`/` 与 `\` 等价（名字哈希归一化）。
 - hash / block 表按 `MPQ_KEY_HASH_TABLE` / `MPQ_KEY_BLOCK_TABLE` 解密；文件密钥由归档内文件名 basename 派生，`MPQ_FILE_FIX_KEY` 时按位置与大小修正。
-- 扇区大小 `512 * 2^blockSize`；单块（`MPQ_FILE_SINGLE_UNIT`）与多扇区偏移表两种布局都要支持。
-- 当前批次支持未压缩、zlib（DEFLATE）与加密文件；PKWARE implode / Blizzard Huffman / ADPCM 等压缩标志因只读参考项目未提供算法源码，MUST 显式报 `UnsupportedCompression`、不静默降级（参考缺口①，见 `design.md`）。
+- 扇区大小 `512 * 2^blockSize`；单块（`MPQ_FILE_SINGLE_UNIT`）与多扇区偏移表两种布局都要支持。加密多扇区文件用「扇区偏移表 `key-1`、第 `i` 扇区 `key+i`」的分段密钥解密。
+- 当前批次支持未压缩、zlib（DEFLATE）、PKWARE DCL implode（多压缩字节 `0x08`）与加密文件。PKWARE 解码器按公开格式规格自研：LSB-first 位流、固定码长/长度/距离表、binary 模式（`cmpType=0`）、输出长度由扇区 `target` 决定；经典 1.27a 四个 MPQ 的 `0x08` 扇区实测全为 binary 模式。ASCII 模式（`cmpType=1`）、含 PKWARE 的组合掩码、以及 Blizzard Huffman `0x01` / BZIP2 `0x10` / SPARSE `0x20` / ADPCM `0x40|0x80` 仍 MUST 显式报不支持、不静默降级（参考缺口①，见 `design.md`；Huffman 仅在音频组合掩码 `0x41` 出现、无独立真值向量，收敛留 B4 音效联调）。
+- 老式整文件 implode（`MPQ_FILE_IMPLODE` block 标志）与 patch 文件是独立于「多压缩字节 `0x08`」的存储布局，真实 1.27a 四个 MPQ 中这些标志全为 0，本批次显式报 `UnsupportedFileFlags`、不臆造解码。
+- `--verify-pkware` 为本机自检：遍历归档内所有符合条件的多压缩扇区，对 `0x08` 扇区解码并核对输出长度，打印成功/失败数与内容聚合哈希，用于与独立参考实现逐字节比对；产物不入库、不含真值。
 - 错误文本英文、不含本机绝对路径；导出器不运行游戏、不调用 Windows API / DLL，Linux 上只要能读到 MPQ 文件即可运行。
 
 ## 跨设备使用

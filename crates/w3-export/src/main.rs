@@ -2,6 +2,7 @@
 //!
 //! 用法一：列举归档内文件名（传参数 `--mpq` 与 `--list`）。
 //! 用法二：提取单个归档内文件（传参数 `--mpq`、`--extract` 与 `--out`）。
+//! 用法三：自检真实归档内 PKWARE 扇区（传参数 `--mpq` 与 `--verify-pkware`）。
 //!
 //! 本工具只读文件字节、不运行 war3 游戏、不调用 Windows API / DLL；错误文本
 //! 一律英文且不含本机绝对路径（CODEBUDDY.md §3）。输出统一走显式 stdout /
@@ -24,6 +25,7 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let mut mpq: Option<PathBuf> = None;
     let mut list = false;
+    let mut verify_pkware = false;
     let mut extract: Option<String> = None;
     let mut out: Option<PathBuf> = None;
     let mut index = 1;
@@ -35,6 +37,10 @@ fn run() -> Result<(), String> {
             }
             "--list" => {
                 list = true;
+                index += 1;
+            }
+            "--verify-pkware" => {
+                verify_pkware = true;
                 index += 1;
             }
             "--extract" => {
@@ -52,6 +58,15 @@ fn run() -> Result<(), String> {
     let archive = MpqArchive::open(&mpq).map_err(|error| error.to_string())?;
     let mut stdout = std::io::stdout().lock();
 
+    if verify_pkware {
+        let (ok, fail, hash) = archive.verify_pkware_sectors();
+        writeln!(
+            stdout,
+            "pkware sectors: ok={ok} failed={fail} fnv1a=0x{hash:016x}"
+        )
+        .expect("reason=stdout_write_failed");
+        return Ok(());
+    }
     if list {
         for name in archive
             .list_file_names()
@@ -70,5 +85,5 @@ fn run() -> Result<(), String> {
         writeln!(stdout, "extracted {} bytes", data.len()).expect("reason=stdout_write_failed");
         return Ok(());
     }
-    Err("usage: w3-export --mpq <archive> (--list | --extract <name> --out <path>)".into())
+    Err("usage: w3-export --mpq <archive> (--list | --verify-pkware | --extract <name> --out <path>)".into())
 }

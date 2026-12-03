@@ -1078,6 +1078,13 @@ impl RtsMatch {
     /// （ADR 0002 §5-6）。fog 可见性 MUST 表现层只读派生，本方法
     /// MUST NOT 把 fog 可见性写进 `faction_mechanics`（R10.5 / §0.3 T3）。
     pub(super) fn advance_faction_mechanics(&mut self, frame: Frame) {
+        self.advance_faction_mechanics_frame(frame);
+        self.advance_faction_mechanics_auras();
+        self.advance_faction_mechanics_abilities();
+        self.advance_faction_mechanics_moon_wells();
+    }
+
+    pub(super) fn advance_faction_mechanics_frame(&mut self, frame: Frame) {
         let before = self.faction_mechanics.next_fact_seq;
         let constants = *self.defs.faction_mechanics();
         self.faction_mechanics.settle(frame.value(), &constants);
@@ -1132,6 +1139,9 @@ impl RtsMatch {
                 }
             }
         }
+    }
+
+    pub(super) fn advance_faction_mechanics_auras(&mut self) {
         // 块十三 R7.1 / R6：光环受益集 `aura_beneficiaries` 此前只由施法
         // 登记进权威状态 / 哈希 / 快照、从未被结算消费。注入开启后按稳定
         // `EntityId` 顺序给受益单位每帧写既有 `UnitState.hp` 与
@@ -1204,6 +1214,10 @@ impl RtsMatch {
                 }
             }
         }
+    }
+
+    pub(super) fn advance_faction_mechanics_abilities(&mut self) {
+        let combat = self.defs.melee_mechanisms().combat.clone();
         // 块二十三 R5 / R6：链式弹跳 `chains` 与点 / 范围 / 方向目标
         // `point_targets` 此前只由施法登记进权威状态 / 哈希 / 快照、逐帧
         // 仅做过期移除，从未对单位产生效果。注入开启后分别解析成稳定
@@ -1400,7 +1414,9 @@ impl RtsMatch {
                 }
             }
         }
+    }
 
+    pub(super) fn advance_faction_mechanics_moon_wells(&mut self) {
         // 块三十一 R10.3：月亮井存量消耗生命周期。开关 `moon_well_charges > 0`
         // 时，既有 `moon_wells` 值语义为「该井剩余存量份数」；按稳定
         // `EntityId` 序遍历每口井，逐帧消耗一份给井 owner 受伤存活友方恢复

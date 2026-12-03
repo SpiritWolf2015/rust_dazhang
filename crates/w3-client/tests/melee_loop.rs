@@ -771,8 +771,6 @@ fn orc_catalog(setup: &MeleeSetup) -> BTreeMap<u64, DefId> {
 /// `Leave` 在 302 帧，本闭环在 216 帧内不会借 AI 离席提前结算；胜负仍由
 /// `MeleeDriver` 检测敌方主城消失后提交 `Leave` 触发既有 `resolve_victory`。
 fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
-    let defs = synthetic_definitions();
-    let catalog = human_catalog(setup);
     let mut driver = build_driver(setup, 300);
     let mut trace = FullMatchTrace {
         hashes: Vec::new(),
@@ -780,14 +778,40 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         final_snapshot: driver.snapshot(),
         victory_frame: 0,
     };
-    let mut sequence = 100u32;
+    let sequence = 100u32;
     record_steps(&mut driver, &mut trace, 1);
+    let sequence = human_stage_gather_build(setup, &mut driver, &mut trace, sequence);
+    let (sequence, ranged_id, siege_id, hero_id) =
+        human_stage_train_cast(setup, &mut driver, &mut trace, sequence);
+    let sequence = human_stage_research(setup, &mut driver, &mut trace, sequence, siege_id);
+    let (final_snapshot, victory_frame) = human_stage_combat(
+        setup,
+        &mut driver,
+        &mut trace,
+        sequence,
+        siege_id,
+        ranged_id,
+        hero_id,
+    );
+    human_stage_restart(setup);
+    trace.final_snapshot = final_snapshot;
+    trace.victory_frame = victory_frame;
+    trace
+}
 
+fn human_stage_gather_build(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+) -> u32 {
+    let defs = synthetic_definitions();
+    let catalog = human_catalog(setup);
     // 1) 采集：多条 `Gather` 让本地黄金确定增长。
     let mut frame = driver.view().tick + 1;
     for _ in 0..5 {
         submit_gameplay(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame,
@@ -799,7 +823,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         sequence += 1;
         frame += 1;
     }
-    record_steps(&mut driver, &mut trace, 6);
+    record_steps(driver, trace, 6);
     assert!(
         driver.snapshot().gameplay.players[&LOCAL_PLAYER].gold > 1,
         "reason=gather_grows_local_gold"
@@ -821,7 +845,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
     frame = driver.view().tick + 1;
     for (offset, &unit_def) in build_defs.iter().enumerate() {
         submit_gameplay(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame + offset as u64,
@@ -833,7 +857,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         );
         sequence += 1;
     }
-    record_steps(&mut driver, &mut trace, 5);
+    record_steps(driver, trace, 5);
     {
         let snapshot = driver.snapshot();
         let queue = &snapshot_position(&snapshot, setup.local_hall)
@@ -852,7 +876,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             "reason=building_queue_remaining_frames_positive"
         );
     }
-    record_steps(&mut driver, &mut trace, 55);
+    record_steps(driver, trace, 55);
     let snapshot = driver.snapshot();
     assert_eq!(
         production_defs(&snapshot, setup.local_hall),
@@ -878,7 +902,17 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             "reason=new_building_runtime_speed_zero"
         );
     }
+    sequence
+}
 
+fn human_stage_train_cast(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+) -> (u32, EntityId, EntityId, EntityId) {
+    let defs = synthetic_definitions();
+    let catalog = human_catalog(setup);
     // 3) 训练：远程单位 / 反重甲单位 / 英雄，逐帧推进至生产队列清空。
     let before_train: BTreeSet<u64> = driver
         .view()
@@ -891,10 +925,10 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         catalog[&CATEGORY_SIEGE],
         catalog[&CATEGORY_HERO],
     ];
-    frame = driver.view().tick + 1;
+    let mut frame = driver.view().tick + 1;
     for (offset, &unit_def) in train_defs.iter().enumerate() {
         submit_gameplay(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame + offset as u64,
@@ -906,7 +940,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         );
         sequence += 1;
     }
-    record_steps(&mut driver, &mut trace, 4);
+    record_steps(driver, trace, 4);
     {
         let snapshot = driver.snapshot();
         assert_eq!(
@@ -915,7 +949,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             "reason=unit_training_queue_visible"
         );
     }
-    record_steps(&mut driver, &mut trace, 61);
+    record_steps(driver, trace, 61);
     let snapshot = driver.snapshot();
     assert_eq!(
         production_defs(&snapshot, setup.local_hall),
@@ -945,7 +979,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
     let target_hp_before = snapshot_position(&snapshot, setup.ai_hall).hp;
     frame = driver.view().tick + 1;
     submit_gameplay(
-        &mut driver,
+        driver,
         LOCAL_PLAYER,
         sequence,
         frame,
@@ -956,7 +990,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         },
     );
     sequence += 1;
-    record_steps(&mut driver, &mut trace, 4);
+    record_steps(driver, trace, 4);
     let ability = defs
         .abilities()
         .get(&HERO_ABILITY)
@@ -1001,11 +1035,21 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             .any(|buff| matches!(buff.kind, EffectKind::BuffStat)),
         "reason=hero_ability_stat_buff_resolved"
     );
+    (sequence, ranged_id, siege_id, hero_id)
+}
 
+fn human_stage_research(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+    siege_id: EntityId,
+) -> u32 {
+    let defs = synthetic_definitions();
     // 5) 研发：攻击升级与护甲升级分别经既有 `Research` 完成并作用到存活单位。
-    frame = driver.view().tick + 1;
+    let mut frame = driver.view().tick + 1;
     submit_gameplay(
-        &mut driver,
+        driver,
         LOCAL_PLAYER,
         sequence,
         frame,
@@ -1014,7 +1058,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         },
     );
     sequence += 1;
-    record_steps(&mut driver, &mut trace, 25);
+    record_steps(driver, trace, 25);
     let weapons = defs
         .upgrades()
         .get(&UPGRADE_WEAPONS)
@@ -1042,7 +1086,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
 
     frame = driver.view().tick + 1;
     submit_gameplay(
-        &mut driver,
+        driver,
         LOCAL_PLAYER,
         sequence,
         frame,
@@ -1051,7 +1095,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         },
     );
     sequence += 1;
-    record_steps(&mut driver, &mut trace, 25);
+    record_steps(driver, trace, 25);
     let armor = defs
         .upgrades()
         .get(&UPGRADE_ARMOR)
@@ -1074,15 +1118,26 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         siege.gameplay.stat_mods.damage >= weapons.damage_mod,
         "reason=weapons_upgrade_persists_after_armor"
     );
+    sequence
+}
 
+fn human_stage_combat(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+    siege_id: EntityId,
+    ranged_id: EntityId,
+    hero_id: EntityId,
+) -> (Snapshot, u64) {
     // 6) 战斗：三名新单位轮转攻击敌方主城；合成开局 AI 侧 frame-0 唯一建筑
     // 就是主城，摧毁它即满足本一局「摧毁全部建筑」判据。
     let attackers = [siege_id, ranged_id, hero_id];
-    frame = driver.view().tick + 1;
+    let frame = driver.view().tick + 1;
     for offset in 0..8u64 {
         let attacker = attackers[(offset as usize) % attackers.len()];
         submit_simulation(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame + offset,
@@ -1093,7 +1148,7 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         );
         sequence += 1;
     }
-    record_steps(&mut driver, &mut trace, 20);
+    record_steps(driver, trace, 20);
     let view = driver.view();
     assert!(
         !view
@@ -1110,13 +1165,16 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         "reason=local_player_wins"
     );
     assert!(victory.resolved_frame > 0, "reason=victory_frame_recorded");
-    record_steps(&mut driver, &mut trace, 10);
+    record_steps(driver, trace, 10);
     let final_snapshot = driver.snapshot();
     assert_eq!(
         final_snapshot.gameplay.victory, victory,
         "reason=victory_must_resolve_once"
     );
+    (final_snapshot, victory.resolved_frame)
+}
 
+fn human_stage_restart(setup: &MeleeSetup) {
     // 7) 重开：相同冻结定义与开局脚本构造新一局，不残留上一局权威状态。
     let fresh = build_driver(setup, 300);
     assert!(
@@ -1144,10 +1202,6 @@ fn play_human_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         fresh_snapshot.version, SNAPSHOT_VERSION,
         "reason=restart_snapshot_version_unchanged"
     );
-
-    trace.final_snapshot = final_snapshot;
-    trace.victory_frame = victory.resolved_frame;
-    trace
 }
 
 /// 人族 P8.1 完整一局与基线一致：逐帧状态哈希与 `capture_snapshot()`
@@ -1225,9 +1279,6 @@ fn human_full_match_matches_baseline_and_restart_is_clean() {
 /// `MeleeDriver` 检测敌方主城消失后提交 `Leave` 触发既有 `resolve_victory`。
 /// 技能 / 升级 ID 经 `setup.race` 只读分派取用（design D3 / D5）。
 fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
-    let defs = synthetic_definitions();
-    let catalog = orc_catalog(setup);
-    // 按族只读分派取技能 / 升级 ID，同时核对其确为兽族新增 ID。
     let hero_ability = setup.race.hero_ability();
     let weapons_upgrade = setup.race.weapons_upgrade();
     let armor_upgrade = setup.race.armor_upgrade();
@@ -1241,14 +1292,40 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         final_snapshot: driver.snapshot(),
         victory_frame: 0,
     };
-    let mut sequence = 100u32;
+    let sequence = 100u32;
     record_steps(&mut driver, &mut trace, 1);
+    let sequence = orc_stage_gather_build(setup, &mut driver, &mut trace, sequence);
+    let (sequence, ranged_id, siege_id, hero_id) =
+        orc_stage_train_cast(setup, &mut driver, &mut trace, sequence);
+    let sequence = orc_stage_research(setup, &mut driver, &mut trace, sequence, siege_id);
+    let (final_snapshot, victory_frame) = orc_stage_combat(
+        setup,
+        &mut driver,
+        &mut trace,
+        sequence,
+        siege_id,
+        ranged_id,
+        hero_id,
+    );
+    orc_stage_restart(setup);
+    trace.final_snapshot = final_snapshot;
+    trace.victory_frame = victory_frame;
+    trace
+}
 
+fn orc_stage_gather_build(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+) -> u32 {
+    let defs = synthetic_definitions();
+    let catalog = orc_catalog(setup);
     // 1) 采集：多条 `Gather` 让本地黄金确定增长（R3.1 / R1.5）。
     let mut frame = driver.view().tick + 1;
     for _ in 0..5 {
         submit_gameplay(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame,
@@ -1260,7 +1337,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         sequence += 1;
         frame += 1;
     }
-    record_steps(&mut driver, &mut trace, 6);
+    record_steps(driver, trace, 6);
     assert!(
         driver.snapshot().gameplay.players[&LOCAL_PLAYER].gold > 1,
         "reason=orc_gather_grows_local_gold"
@@ -1284,7 +1361,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
     frame = driver.view().tick + 1;
     for (offset, &unit_def) in build_defs.iter().enumerate() {
         submit_gameplay(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame + offset as u64,
@@ -1296,7 +1373,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         );
         sequence += 1;
     }
-    record_steps(&mut driver, &mut trace, 5);
+    record_steps(driver, trace, 5);
     {
         let snapshot = driver.snapshot();
         let queue = &snapshot_position(&snapshot, setup.local_hall)
@@ -1315,7 +1392,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             "reason=orc_building_queue_remaining_frames_positive"
         );
     }
-    record_steps(&mut driver, &mut trace, 55);
+    record_steps(driver, trace, 55);
     let snapshot = driver.snapshot();
     assert_eq!(
         production_defs(&snapshot, setup.local_hall),
@@ -1341,7 +1418,18 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             "reason=orc_new_building_runtime_speed_zero"
         );
     }
+    sequence
+}
 
+fn orc_stage_train_cast(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+) -> (u32, EntityId, EntityId, EntityId) {
+    let defs = synthetic_definitions();
+    let catalog = orc_catalog(setup);
+    let hero_ability = setup.race.hero_ability();
     // 3) 训练：远程 / 反重甲 / 英雄，逐帧推进至队列清空；英雄带 mana。
     let before_train: BTreeSet<u64> = driver
         .view()
@@ -1354,10 +1442,10 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         catalog[&CATEGORY_SIEGE],
         catalog[&CATEGORY_HERO],
     ];
-    frame = driver.view().tick + 1;
+    let mut frame = driver.view().tick + 1;
     for (offset, &unit_def) in train_defs.iter().enumerate() {
         submit_gameplay(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame + offset as u64,
@@ -1369,7 +1457,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         );
         sequence += 1;
     }
-    record_steps(&mut driver, &mut trace, 4);
+    record_steps(driver, trace, 4);
     {
         let snapshot = driver.snapshot();
         assert_eq!(
@@ -1378,7 +1466,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             "reason=orc_unit_training_queue_visible"
         );
     }
-    record_steps(&mut driver, &mut trace, 61);
+    record_steps(driver, trace, 61);
     let snapshot = driver.snapshot();
     assert_eq!(
         production_defs(&snapshot, setup.local_hall),
@@ -1408,7 +1496,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
     let target_hp_before = snapshot_position(&snapshot, setup.ai_hall).hp;
     frame = driver.view().tick + 1;
     submit_gameplay(
-        &mut driver,
+        driver,
         LOCAL_PLAYER,
         sequence,
         frame,
@@ -1419,7 +1507,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         },
     );
     sequence += 1;
-    record_steps(&mut driver, &mut trace, 4);
+    record_steps(driver, trace, 4);
     let ability = defs
         .abilities()
         .get(&hero_ability)
@@ -1467,11 +1555,23 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
             .any(|buff| matches!(buff.kind, EffectKind::BuffStat)),
         "reason=orc_hero_ability_stat_buff_resolved"
     );
+    (sequence, ranged_id, siege_id, hero_id)
+}
 
+fn orc_stage_research(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+    siege_id: EntityId,
+) -> u32 {
+    let defs = synthetic_definitions();
+    let weapons_upgrade = setup.race.weapons_upgrade();
+    let armor_upgrade = setup.race.armor_upgrade();
     // 5) 研发：兽族攻击升级与护甲升级分别经既有 `Research` 完成并作用到单位。
-    frame = driver.view().tick + 1;
+    let mut frame = driver.view().tick + 1;
     submit_gameplay(
-        &mut driver,
+        driver,
         LOCAL_PLAYER,
         sequence,
         frame,
@@ -1480,7 +1580,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         },
     );
     sequence += 1;
-    record_steps(&mut driver, &mut trace, 25);
+    record_steps(driver, trace, 25);
     let weapons = defs
         .upgrades()
         .get(&weapons_upgrade)
@@ -1511,7 +1611,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
 
     frame = driver.view().tick + 1;
     submit_gameplay(
-        &mut driver,
+        driver,
         LOCAL_PLAYER,
         sequence,
         frame,
@@ -1520,7 +1620,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         },
     );
     sequence += 1;
-    record_steps(&mut driver, &mut trace, 25);
+    record_steps(driver, trace, 25);
     let armor = defs
         .upgrades()
         .get(&armor_upgrade)
@@ -1543,15 +1643,26 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         siege.gameplay.stat_mods.damage >= weapons.damage_mod,
         "reason=orc_weapons_upgrade_persists_after_armor"
     );
+    sequence
+}
 
+fn orc_stage_combat(
+    setup: &MeleeSetup,
+    driver: &mut MeleeDriver,
+    trace: &mut FullMatchTrace,
+    mut sequence: u32,
+    siege_id: EntityId,
+    ranged_id: EntityId,
+    hero_id: EntityId,
+) -> (Snapshot, u64) {
     // 6) 战斗：三名兽族新单位轮转攻击敌方主城；合成开局 AI 侧 frame-0
     // 唯一建筑就是主城，摧毁它即满足本一局「摧毁全部建筑」判据。
     let attackers = [siege_id, ranged_id, hero_id];
-    frame = driver.view().tick + 1;
+    let frame = driver.view().tick + 1;
     for offset in 0..8u64 {
         let attacker = attackers[(offset as usize) % attackers.len()];
         submit_simulation(
-            &mut driver,
+            driver,
             LOCAL_PLAYER,
             sequence,
             frame + offset,
@@ -1562,7 +1673,7 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         );
         sequence += 1;
     }
-    record_steps(&mut driver, &mut trace, 20);
+    record_steps(driver, trace, 20);
     let view = driver.view();
     assert!(
         !view
@@ -1582,13 +1693,16 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         victory.resolved_frame > 0,
         "reason=orc_victory_frame_recorded"
     );
-    record_steps(&mut driver, &mut trace, 10);
+    record_steps(driver, trace, 10);
     let final_snapshot = driver.snapshot();
     assert_eq!(
         final_snapshot.gameplay.victory, victory,
         "reason=orc_victory_must_resolve_once"
     );
+    (final_snapshot, victory.resolved_frame)
+}
 
+fn orc_stage_restart(setup: &MeleeSetup) {
     // 7) 重开：相同冻结定义与开局脚本构造新一局，不残留上一局权威状态。
     let fresh = build_driver(setup, 300);
     assert!(
@@ -1616,10 +1730,6 @@ fn play_orc_full_match(setup: &MeleeSetup) -> FullMatchTrace {
         fresh_snapshot.version, SNAPSHOT_VERSION,
         "reason=orc_restart_snapshot_version_unchanged"
     );
-
-    trace.final_snapshot = final_snapshot;
-    trace.victory_frame = victory.resolved_frame;
-    trace
 }
 
 /// P8.2 兽族完整一局与基线一致：同一兽族脚本两实例逐帧状态哈希与

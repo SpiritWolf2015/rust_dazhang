@@ -1,12 +1,5 @@
 {
   "files": {},
-  "functions": {
-    "crates/w3-client/tests/melee_loop.rs::play_human_full_match": 362,
-    "crates/w3-client/tests/melee_loop.rs::play_orc_full_match": 377,
-    "crates/w3-client/tests/melee_loop_stages.rs::play_full_match_all_stages": 444,
-    "crates/w3-core/src/sim_match_items_faction.rs::advance_faction_mechanics": 297,
-    "crates/w3-core/src/sim_match_world.rs::settle_creep_deaths": 302,
-    "crates/w3-relay/tests/ai_lockstep_match.rs::online_ai_seat_full_match_is_deterministic_replays_and_restarts_clean": 260
-  },
+  "functions": {},
   "schema": "code-budget-baseline/1"
 }

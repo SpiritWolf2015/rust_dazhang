@@ -1695,7 +1695,6 @@ impl RtsMatch {
                 self.push_event(frame, id, EventKind::CreepDied);
             }
         }
-
         // 按稳定 `EntityId` 顺序消费（BTreeMap 键序）。
         let pending: Vec<(EntityId, CreepDeathNotice)> = self
             .creep_camps
@@ -1704,294 +1703,8 @@ impl RtsMatch {
             .map(|(&id, &notice)| (id, notice))
             .collect();
         for (creep, notice) in pending {
-            if self.creep_camps.death_processed.contains(&creep) {
-                self.creep_camps.pending_deaths.remove(&creep);
-                continue;
-            }
-            self.creep_camps.death_processed.insert(creep);
-
-            let Some(state) = self.creep_camps.creeps.get(&creep).cloned() else {
-                self.creep_camps.pending_deaths.remove(&creep);
-                continue;
-            };
-            let Some(camp) = self.creep_camps.camps.get(&state.camp).cloned() else {
-                self.creep_camps.pending_deaths.remove(&creep);
-                continue;
-            };
-            let Some(script) = self.defs.camp_script(camp.script).cloned() else {
-                self.creep_camps.pending_deaths.remove(&creep);
-                continue;
-            };
-            let constants = *self.defs.creep_constants();
-            let table = self.defs.drop_table(script.drop_table).cloned();
-            let (death_x, death_y) = self
-                .units
-                .get(&creep)
-                .map(|unit| (unit.x.raw(), unit.y.raw()))
-                .unwrap_or((camp.home_x, camp.home_y));
-
-            // R6.5 第一环节：进入分摊集合（范围 + 存活 + 己方英雄，稳定顺序）。
-            let mut xp_candidates = BTreeSet::new();
-            for (&id, unit) in &self.units {
-                if !unit.alive || unit.owner != notice.killer_owner || unit.gameplay.hero.is_none()
-                {
-                    continue;
-                }
-                let dx = unit.x.raw().saturating_sub(death_x) as i128;
-                let dy = unit.y.raw().saturating_sub(death_y) as i128;
-                if isqrt(dx * dx + dy * dy) <= constants.xp_share_radius_raw as i128 {
-                    xp_candidates.insert(id);
-                }
-            }
-            // 机制常量取自冻结定义注入值（未注入回落 SYNTHETIC_* 合成占位）。
-            // 克隆一份避免与后续 &mut self 的借用冲突；全为纯整数、无浮点。
-            let mechanisms = self.defs.melee_mechanisms().clone();
-            // R8.2 营地分级收益：按冻结营地档位缩放经验 / 金币（默认 0%
-            // 中性时 `script.xp` / `script.gold` 原值逐字节不变）；缩放同时
-            // 落到登记与入账两端，注入生效时确实改变权威状态（不新增字段、
-            // 不改快照形状，ADR 0002）。
-            let (scaled_xp, scaled_gold) =
-                mechanisms
-                    .combat
-                    .tier_reward(script.tier, script.xp, script.gold);
-            // P18 三类经验机制（R6.1 / R6.5）生产结算路径消费者：
-            // 建筑击杀布尔开关、召唤物击杀折减因子、按英雄等级分档递减的
-            // 经验因子查表（注入优先）。「集合内均分入账」的数值语义由
-            // p17 锁定（`verified_mechanisms.rs`）：分档因子以集合统一因子
-            // 乘入每个英雄的 share，不破坏均分、但注入首档因子非 100 时
-            // 结算结果确实变化（真值参与结算而非只登记）。
-            let killer_is_building = notice.killer != EntityId::NONE
-                && self
-                    .units
-                    .get(&notice.killer)
-                    .is_some_and(|unit| unit.speed.raw() == 0);
-            let killer_is_summon = notice.killer != EntityId::NONE
-                && self.gameplay.abilities.summons.contains_key(&notice.killer);
-            // 查漏补缺 R6.5：此前两项取编译期合成常量、本机导出真值
-            // 进不来；改由 `ConstantsPatch` 注入的冻结常量读取（缺省时
-            // 回落合成中性值、既有行为逐字节不变），让真值参与结算。
-            let building_switch = mechanisms.combat.building_kill_xp_switch;
-            let summon_factor_percent = if killer_is_summon {
-                mechanisms.combat.summon_kill_xp_factor
-            } else {
-                100
-            };
-            // 「进入分摊集合」与「经验入账」两环节分离：按稳定 EntityId
-            // 顺序对候选集合查等级分档递减因子（不改集合、不改均分数值）。
-            let mut tier_factors = BTreeMap::new();
-            for &hero in &xp_candidates {
-                let level = self
-                    .units
-                    .get(&hero)
-                    .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
-                    .unwrap_or(0);
-                tier_factors.insert(hero, mechanisms.hero_level_xp_factor(level));
-            }
-            // 机制调整后经验池：先由建筑击杀布尔开关门控，再按召唤物折减
-            // 因子缩放；`i128` 中间量、整数截断、无浮点（ADR 0002 §1）。
-            let base_total = i128::from(scaled_xp.max(0))
-                * i128::from(constants.hero_level_xp_factor.max(0))
-                / 100;
-            let gated_total = if building_switch == 0 && killer_is_building {
-                0
-            } else {
-                base_total
-            };
-            let adjusted_xp_total = (gated_total * i128::from(summon_factor_percent.max(0)) / 100)
-                .clamp(0, i128::from(i64::MAX)) as i64;
-
-            // R6.5 第二环节：实际入账（整数分摊，不反写表现层）。
-            // 2026-11-26 按 `WC3-MELEE-RULES.md §14` 核对：满级英雄参与分摊
-            // （见 §15）；默认中性保持集合内统一均分入账（p17 锁定语义）。
-            // 块十二：注入 `xp_settlement_gate` 后改用 `xp_settlements` 登记的
-            // `adjusted_xp_total`（R6.1 建筑门控 + 召唤物折减）作入账基数；
-            // 注入 `xp_per_hero_tier_factor` 后按每个英雄自身等级的
-            // `tier_factors` 乘入各自 share（不再是均分）。两开关默认关闭时
-            // 既有 `total` / 统一首档因子路径逐字节不变（ADR 0002）。
-            let mut xp_credited = BTreeMap::new();
-            let count = xp_candidates.len() as i64;
-            if count > 0 {
-                let total = scaled_xp.saturating_mul(constants.hero_level_xp_factor) / 100;
-                let credit_base = if mechanisms.combat.xp_settlement_gate {
-                    adjusted_xp_total
-                } else {
-                    total
-                };
-                let even_share = credit_base / count;
-                for &hero in &xp_candidates {
-                    let factor = if mechanisms.combat.xp_per_hero_tier_factor {
-                        tier_factors.get(&hero).copied().unwrap_or(100)
-                    } else {
-                        mechanisms.hero_level_xp_factor(1)
-                    };
-                    let share = (i128::from(even_share) * i128::from(factor.max(0)) / 100)
-                        .clamp(0, i128::from(i64::MAX)) as i64;
-                    if let Some(unit) = self.units.get_mut(&hero) {
-                        if let Some(state) = unit.gameplay.hero.as_mut() {
-                            state.xp = state.xp.saturating_add(share);
-                        }
-                    }
-                    xp_credited.insert(hero, share);
-                }
-            }
-            // R6.1 经验阈值分档：按注入阈值（未注入回落 SYNTHETIC_*）从入账
-            // 后的累计经验确定档位，按稳定 EntityId 顺序登记。默认阈值下档位
-            // 与既有 `synthetic_level_tier` 一致；注入不同阈值时档位确实变化。
-            // 升级触发（把 `HeroState.level` 抬到该档位）在整轮结算结束后统一
-            // 应用，避免逐野怪结算中途改等级影响 `tier_factors` 查表口径。
-            for &hero in &xp_candidates {
-                let tier = self
-                    .units
-                    .get(&hero)
-                    .and_then(|unit| {
-                        unit.gameplay
-                            .hero
-                            .map(|state| mechanisms.level_tier(state.xp))
-                    })
-                    .unwrap_or(1);
-                self.melee_mechanisms.hero_tiers.insert(hero, tier);
-            }
-            // 三类机制结算登记（按稳定 EntityId = 被击杀野怪，确定性幂等：
-            // `death_processed` 保证每只野怪只结算一次）。
-            self.melee_mechanisms.xp_settlements.insert(
-                creep,
-                XpSettlementRecord {
-                    // 查漏补缺：注入开关是 i64 域，登记记录沿用既有 u8，
-                    // 越界钳到 0 / 255（无效注入不产生异常分支）。
-                    building_switch: building_switch.clamp(0, i64::from(u8::MAX)) as u8,
-                    summon_factor_percent,
-                    tier_factors,
-                    adjusted_xp_total,
-                },
-            );
-
-            // R8.3 金币给击杀方（MUST NOT 由表现层反写 `PlayerEconomy.gold`）。
-            let gold = if notice.killer_owner == NEUTRAL_OWNER {
-                0
-            } else {
-                scaled_gold
-            };
-            if gold != 0 {
-                let economy = self
-                    .gameplay
-                    .players
-                    .entry(notice.killer_owner)
-                    .or_default();
-                economy.gold = economy.gold.saturating_add(gold);
-            }
-
-            // R7.2 / R8.6 掉落：每个互斥 set 恰好一次随机码消费、至多一件。
-            // 块十七 R8.2 掉落梯度：注入 `tier_drop_unlock_step` 开启后按冻结
-            // 营地脚本的 `tier` 只取 `set_id` 稳定键序最前的 `tier × step`
-            // 个互斥组，低档营地跳过高梯度组（不消费其随机码、不登记
-            // `RngDraw`、不掉落）；默认 0 中性时 `tier_drop_set_limit` 返回
-            // `None`、`is_some_and` 恒 false、所有 set 照常抽取，既有行为
-            // 逐字节不变。数值 `[待核]`、运行时读本机合法导出数据、不入库
-            // （ADR 0001 / 0004）；属颜色 / 分级掉落梯度的 `[取舍]` 近似。
-            let mut drops = Vec::new();
-            let drop_limit = mechanisms.combat.tier_drop_set_limit(script.tier);
-            if let Some(table) = table {
-                for (set_index, (&set_id, set)) in table.sets.iter().enumerate() {
-                    if drop_limit.is_some_and(|limit| set_index >= limit) {
-                        break;
-                    }
-                    let total_weight = set.total_weight();
-                    let rng_before = self.creep_camps.rng_state;
-                    let rng_after = next_rng(rng_before);
-                    self.creep_camps.rng_state = rng_after;
-                    let roll = if total_weight == 0 {
-                        0
-                    } else {
-                        rng_after % total_weight
-                    };
-                    let mut picked = None;
-                    let mut cumulative = 0u64;
-                    for (&item_def, &weight) in &set.entries {
-                        cumulative = cumulative.saturating_add(u64::from(weight));
-                        if roll < cumulative && self.defs.is_ground_item(item_def) {
-                            picked = Some(item_def);
-                            break;
-                        }
-                    }
-                    let seq = self.creep_camps.next_rng_seq;
-                    self.creep_camps.next_rng_seq = seq.saturating_add(1);
-                    if let Some(item_def) = picked {
-                        let ground_id = self.creep_camps.next_ground_item_id;
-                        self.creep_camps.next_ground_item_id = ground_id.saturating_add(1);
-                        let instance = EntityId::new(ground_id).unwrap_or(EntityId::NONE);
-                        let effect = table.effects.get(&item_def).copied().unwrap_or(EffectDef {
-                            kind: EffectKind::BuffStat,
-                            amount: 0,
-                            duration_frames: 0,
-                        });
-                        self.creep_camps.ground_items.insert(
-                            instance,
-                            GroundItemState {
-                                item_def,
-                                camp: state.camp,
-                                x: death_x,
-                                y: death_y,
-                                instance,
-                            },
-                        );
-                        // R7.5：同名道具每个实例独立充能 / 冷却；R7.6：效果
-                        // 走既有 `EffectDef`，MUST NOT 引入 JASS VM。
-                        self.creep_camps.item_instances.insert(
-                            instance,
-                            ItemInstanceState {
-                                item_def,
-                                charges: constants.item_charges,
-                                cooldown_frames: constants
-                                    .item_cooldown_frames
-                                    .saturating_add((roll % 4) as u32),
-                                effect,
-                                // P8.5d：掉落实例初始无主、无槽位（R1.1 / Q7）。
-                                holder: None,
-                                slot: None,
-                                applied_damage_mod: 0,
-                                applied_hp_mod: 0,
-                            },
-                        );
-                        self.creep_camps
-                            .neutral
-                            .insert(instance, NeutralCategory::GroundItemOwnerless);
-                        self.push_event_raw(frame, ground_id, EventKind::ItemDropped);
-                        drops.push(instance);
-                    }
-                    self.creep_camps.rng_draws.insert(
-                        seq,
-                        RngDraw {
-                            seq,
-                            frame: frame.value(),
-                            creep,
-                            table: script.drop_table,
-                            set: set_id,
-                            rng_before,
-                            rng_after,
-                            roll,
-                            picked,
-                        },
-                    );
-                }
-            }
-
-            self.creep_camps.kill_rewards.insert(
-                creep,
-                KillReward {
-                    creep,
-                    camp: state.camp,
-                    frame: frame.value(),
-                    killer: notice.killer,
-                    killer_owner: notice.killer_owner,
-                    xp_candidates,
-                    xp_credited,
-                    gold,
-                    drops,
-                },
-            );
-            self.creep_camps.pending_deaths.remove(&creep);
+            self.settle_pending_creep_death(frame, creep, notice);
         }
-
         // R6.1 升级触发：整轮结算按注入阈值得到的最终档位**门控升级**，
         // 把 `HeroState.level` 抬到该档位（不降级、不跳过既有 `LevelUpHero`
         // 命令面）。按稳定 EntityId 顺序遍历，纯整数、进权威状态哈希。
@@ -2047,6 +1760,320 @@ impl RtsMatch {
                 camp.cleared = all_dead;
             }
         }
+    }
+
+    pub(super) fn settle_pending_creep_death(
+        &mut self,
+        frame: Frame,
+        creep: EntityId,
+        notice: CreepDeathNotice,
+    ) {
+        if self.creep_camps.death_processed.contains(&creep) {
+            self.creep_camps.pending_deaths.remove(&creep);
+            return;
+        }
+        self.creep_camps.death_processed.insert(creep);
+
+        let Some(state) = self.creep_camps.creeps.get(&creep).cloned() else {
+            self.creep_camps.pending_deaths.remove(&creep);
+            return;
+        };
+        let Some(camp) = self.creep_camps.camps.get(&state.camp).cloned() else {
+            self.creep_camps.pending_deaths.remove(&creep);
+            return;
+        };
+        let Some(script) = self.defs.camp_script(camp.script).cloned() else {
+            self.creep_camps.pending_deaths.remove(&creep);
+            return;
+        };
+        let constants = *self.defs.creep_constants();
+        let (death_x, death_y) = self
+            .units
+            .get(&creep)
+            .map(|unit| (unit.x.raw(), unit.y.raw()))
+            .unwrap_or((camp.home_x, camp.home_y));
+
+        // R6.5 第一环节：进入分摊集合（范围 + 存活 + 己方英雄，稳定顺序）。
+        let mut xp_candidates = BTreeSet::new();
+        for (&id, unit) in &self.units {
+            if !unit.alive || unit.owner != notice.killer_owner || unit.gameplay.hero.is_none() {
+                continue;
+            }
+            let dx = unit.x.raw().saturating_sub(death_x) as i128;
+            let dy = unit.y.raw().saturating_sub(death_y) as i128;
+            if isqrt(dx * dx + dy * dy) <= constants.xp_share_radius_raw as i128 {
+                xp_candidates.insert(id);
+            }
+        }
+        // 机制常量取自冻结定义注入值（未注入回落 SYNTHETIC_* 合成占位）。
+        // 克隆一份避免与后续 &mut self 的借用冲突；全为纯整数、无浮点。
+        let mechanisms = self.defs.melee_mechanisms().clone();
+        // R8.2 营地分级收益：按冻结营地档位缩放经验 / 金币（默认 0%
+        // 中性时 `script.xp` / `script.gold` 原值逐字节不变）；缩放同时
+        // 落到登记与入账两端，注入生效时确实改变权威状态（不新增字段、
+        // 不改快照形状，ADR 0002）。
+        let (scaled_xp, scaled_gold) =
+            mechanisms
+                .combat
+                .tier_reward(script.tier, script.xp, script.gold);
+        // P18 三类经验机制（R6.1 / R6.5）生产结算路径消费者：
+        // 建筑击杀布尔开关、召唤物击杀折减因子、按英雄等级分档递减的
+        // 经验因子查表（注入优先）。「集合内均分入账」的数值语义由
+        // p17 锁定（`verified_mechanisms.rs`）：分档因子以集合统一因子
+        // 乘入每个英雄的 share，不破坏均分、但注入首档因子非 100 时
+        // 结算结果确实变化（真值参与结算而非只登记）。
+        let killer_is_building = notice.killer != EntityId::NONE
+            && self
+                .units
+                .get(&notice.killer)
+                .is_some_and(|unit| unit.speed.raw() == 0);
+        let killer_is_summon = notice.killer != EntityId::NONE
+            && self.gameplay.abilities.summons.contains_key(&notice.killer);
+        // 查漏补缺 R6.5：此前两项取编译期合成常量、本机导出真值
+        // 进不来；改由 `ConstantsPatch` 注入的冻结常量读取（缺省时
+        // 回落合成中性值、既有行为逐字节不变），让真值参与结算。
+        let building_switch = mechanisms.combat.building_kill_xp_switch;
+        let summon_factor_percent = if killer_is_summon {
+            mechanisms.combat.summon_kill_xp_factor
+        } else {
+            100
+        };
+        // 「进入分摊集合」与「经验入账」两环节分离：按稳定 EntityId
+        // 顺序对候选集合查等级分档递减因子（不改集合、不改均分数值）。
+        let mut tier_factors = BTreeMap::new();
+        for &hero in &xp_candidates {
+            let level = self
+                .units
+                .get(&hero)
+                .and_then(|unit| unit.gameplay.hero.map(|state| state.level))
+                .unwrap_or(0);
+            tier_factors.insert(hero, mechanisms.hero_level_xp_factor(level));
+        }
+        // 机制调整后经验池：先由建筑击杀布尔开关门控，再按召唤物折减
+        // 因子缩放；`i128` 中间量、整数截断、无浮点（ADR 0002 §1）。
+        let base_total =
+            i128::from(scaled_xp.max(0)) * i128::from(constants.hero_level_xp_factor.max(0)) / 100;
+        let gated_total = if building_switch == 0 && killer_is_building {
+            0
+        } else {
+            base_total
+        };
+        let adjusted_xp_total = (gated_total * i128::from(summon_factor_percent.max(0)) / 100)
+            .clamp(0, i128::from(i64::MAX)) as i64;
+
+        // R6.5 第二环节：实际入账（整数分摊，不反写表现层）。
+        // 2026-11-26 按 `WC3-MELEE-RULES.md §14` 核对：满级英雄参与分摊
+        // （见 §15）；默认中性保持集合内统一均分入账（p17 锁定语义）。
+        // 块十二：注入 `xp_settlement_gate` 后改用 `xp_settlements` 登记的
+        // `adjusted_xp_total`（R6.1 建筑门控 + 召唤物折减）作入账基数；
+        // 注入 `xp_per_hero_tier_factor` 后按每个英雄自身等级的
+        // `tier_factors` 乘入各自 share（不再是均分）。两开关默认关闭时
+        // 既有 `total` / 统一首档因子路径逐字节不变（ADR 0002）。
+        let mut xp_credited = BTreeMap::new();
+        let count = xp_candidates.len() as i64;
+        if count > 0 {
+            let total = scaled_xp.saturating_mul(constants.hero_level_xp_factor) / 100;
+            let credit_base = if mechanisms.combat.xp_settlement_gate {
+                adjusted_xp_total
+            } else {
+                total
+            };
+            let even_share = credit_base / count;
+            for &hero in &xp_candidates {
+                let factor = if mechanisms.combat.xp_per_hero_tier_factor {
+                    tier_factors.get(&hero).copied().unwrap_or(100)
+                } else {
+                    mechanisms.hero_level_xp_factor(1)
+                };
+                let share = (i128::from(even_share) * i128::from(factor.max(0)) / 100)
+                    .clamp(0, i128::from(i64::MAX)) as i64;
+                if let Some(unit) = self.units.get_mut(&hero) {
+                    if let Some(state) = unit.gameplay.hero.as_mut() {
+                        state.xp = state.xp.saturating_add(share);
+                    }
+                }
+                xp_credited.insert(hero, share);
+            }
+        }
+        // R6.1 经验阈值分档：按注入阈值（未注入回落 SYNTHETIC_*）从入账
+        // 后的累计经验确定档位，按稳定 EntityId 顺序登记。默认阈值下档位
+        // 与既有 `synthetic_level_tier` 一致；注入不同阈值时档位确实变化。
+        // 升级触发（把 `HeroState.level` 抬到该档位）在整轮结算结束后统一
+        // 应用，避免逐野怪结算中途改等级影响 `tier_factors` 查表口径。
+        for &hero in &xp_candidates {
+            let tier = self
+                .units
+                .get(&hero)
+                .and_then(|unit| {
+                    unit.gameplay
+                        .hero
+                        .map(|state| mechanisms.level_tier(state.xp))
+                })
+                .unwrap_or(1);
+            self.melee_mechanisms.hero_tiers.insert(hero, tier);
+        }
+        // 三类机制结算登记（按稳定 EntityId = 被击杀野怪，确定性幂等：
+        // `death_processed` 保证每只野怪只结算一次）。
+        self.melee_mechanisms.xp_settlements.insert(
+            creep,
+            XpSettlementRecord {
+                // 查漏补缺：注入开关是 i64 域，登记记录沿用既有 u8，
+                // 越界钳到 0 / 255（无效注入不产生异常分支）。
+                building_switch: building_switch.clamp(0, i64::from(u8::MAX)) as u8,
+                summon_factor_percent,
+                tier_factors,
+                adjusted_xp_total,
+            },
+        );
+
+        // R8.3 金币给击杀方（MUST NOT 由表现层反写 `PlayerEconomy.gold`）。
+        let gold = if notice.killer_owner == NEUTRAL_OWNER {
+            0
+        } else {
+            scaled_gold
+        };
+        if gold != 0 {
+            let economy = self
+                .gameplay
+                .players
+                .entry(notice.killer_owner)
+                .or_default();
+            economy.gold = economy.gold.saturating_add(gold);
+        }
+
+        // R7.2 / R8.6 掉落：每个互斥 set 恰好一次随机码消费、至多一件。
+        // 块十七 R8.2 掉落梯度：注入 `tier_drop_unlock_step` 开启后按冻结
+        // 营地脚本的 `tier` 只取 `set_id` 稳定键序最前的 `tier × step`
+        // 个互斥组，低档营地跳过高梯度组（不消费其随机码、不登记
+        // `RngDraw`、不掉落）；默认 0 中性时 `tier_drop_set_limit` 返回
+        // `None`、`is_some_and` 恒 false、所有 set 照常抽取，既有行为
+        // 逐字节不变。数值 `[待核]`、运行时读本机合法导出数据、不入库
+        // （ADR 0001 / 0004）；属颜色 / 分级掉落梯度的 `[取舍]` 近似。
+        let drops = self.roll_creep_drops(frame, creep, death_x, death_y);
+
+        self.creep_camps.kill_rewards.insert(
+            creep,
+            KillReward {
+                creep,
+                camp: state.camp,
+                frame: frame.value(),
+                killer: notice.killer,
+                killer_owner: notice.killer_owner,
+                xp_candidates,
+                xp_credited,
+                gold,
+                drops,
+            },
+        );
+        self.creep_camps.pending_deaths.remove(&creep);
+    }
+
+    pub(super) fn roll_creep_drops(
+        &mut self,
+        frame: Frame,
+        creep: EntityId,
+        death_x: i64,
+        death_y: i64,
+    ) -> Vec<EntityId> {
+        let Some(state) = self.creep_camps.creeps.get(&creep).cloned() else {
+            return Vec::new();
+        };
+        let Some(camp) = self.creep_camps.camps.get(&state.camp).cloned() else {
+            return Vec::new();
+        };
+        let Some(script) = self.defs.camp_script(camp.script).cloned() else {
+            return Vec::new();
+        };
+        let constants = *self.defs.creep_constants();
+        let table = self.defs.drop_table(script.drop_table).cloned();
+        let mechanisms = self.defs.melee_mechanisms().clone();
+        let mut drops = Vec::new();
+        let drop_limit = mechanisms.combat.tier_drop_set_limit(script.tier);
+        if let Some(table) = table {
+            for (set_index, (&set_id, set)) in table.sets.iter().enumerate() {
+                if drop_limit.is_some_and(|limit| set_index >= limit) {
+                    break;
+                }
+                let total_weight = set.total_weight();
+                let rng_before = self.creep_camps.rng_state;
+                let rng_after = next_rng(rng_before);
+                self.creep_camps.rng_state = rng_after;
+                let roll = if total_weight == 0 {
+                    0
+                } else {
+                    rng_after % total_weight
+                };
+                let mut picked = None;
+                let mut cumulative = 0u64;
+                for (&item_def, &weight) in &set.entries {
+                    cumulative = cumulative.saturating_add(u64::from(weight));
+                    if roll < cumulative && self.defs.is_ground_item(item_def) {
+                        picked = Some(item_def);
+                        break;
+                    }
+                }
+                let seq = self.creep_camps.next_rng_seq;
+                self.creep_camps.next_rng_seq = seq.saturating_add(1);
+                if let Some(item_def) = picked {
+                    let ground_id = self.creep_camps.next_ground_item_id;
+                    self.creep_camps.next_ground_item_id = ground_id.saturating_add(1);
+                    let instance = EntityId::new(ground_id).unwrap_or(EntityId::NONE);
+                    let effect = table.effects.get(&item_def).copied().unwrap_or(EffectDef {
+                        kind: EffectKind::BuffStat,
+                        amount: 0,
+                        duration_frames: 0,
+                    });
+                    self.creep_camps.ground_items.insert(
+                        instance,
+                        GroundItemState {
+                            item_def,
+                            camp: state.camp,
+                            x: death_x,
+                            y: death_y,
+                            instance,
+                        },
+                    );
+                    // R7.5：同名道具每个实例独立充能 / 冷却；R7.6：效果
+                    // 走既有 `EffectDef`，MUST NOT 引入 JASS VM。
+                    self.creep_camps.item_instances.insert(
+                        instance,
+                        ItemInstanceState {
+                            item_def,
+                            charges: constants.item_charges,
+                            cooldown_frames: constants
+                                .item_cooldown_frames
+                                .saturating_add((roll % 4) as u32),
+                            effect,
+                            // P8.5d：掉落实例初始无主、无槽位（R1.1 / Q7）。
+                            holder: None,
+                            slot: None,
+                            applied_damage_mod: 0,
+                            applied_hp_mod: 0,
+                        },
+                    );
+                    self.creep_camps
+                        .neutral
+                        .insert(instance, NeutralCategory::GroundItemOwnerless);
+                    self.push_event_raw(frame, ground_id, EventKind::ItemDropped);
+                    drops.push(instance);
+                }
+                self.creep_camps.rng_draws.insert(
+                    seq,
+                    RngDraw {
+                        seq,
+                        frame: frame.value(),
+                        creep,
+                        table: script.drop_table,
+                        set: set_id,
+                        rng_before,
+                        rng_after,
+                        roll,
+                        picked,
+                    },
+                );
+            }
+        }
+        drops
     }
 
     /// 物品实例共享冷却按稳定 `EntityId` 顺序逐帧推进（R7.5 独立状态）。

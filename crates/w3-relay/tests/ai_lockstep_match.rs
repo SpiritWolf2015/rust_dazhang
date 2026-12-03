@@ -634,13 +634,119 @@ fn run_frame(harness: &mut Harness, frame: u64, attacker: Option<EntityId>) -> F
 #[test]
 fn online_ai_seat_full_match_is_deterministic_replays_and_restarts_clean() {
     let mut harness = setup();
+    let (hashes, trace_frames) = run_and_verify_frames(&mut harness);
+
+    assert_eq!(
+        harness.relay.log().len() as u64,
+        FINAL_FRAME + 1,
+        "reason=relay_log_len_mismatch"
+    );
+    assert_eq!(
+        harness.sim1.read_view().tick,
+        FINAL_FRAME + 1,
+        "reason=step_count_mismatch_final"
+    );
+    assert_eq!(
+        harness.bus.borrow().faults.dropped,
+        0,
+        "reason=unexpected_bus_faults"
+    );
+
+    let original_snapshot = harness.sim1.capture_snapshot();
+    let logged_frames = harness.relay.log().from_frame(0);
+    assert_eq!(
+        trace_frames, logged_frames,
+        "reason=endpoint_log_frames_mismatch"
+    );
+    assert_eq!(
+        logged_frames.len(),
+        hashes.len(),
+        "reason=frame_hash_count_mismatch"
+    );
+    let replay_packet = resync_replay_packet(0, &logged_frames)
+        .expect("ai_lockstep: reason=resync_replay_packet_failed");
+    assert_eq!(
+        replay_packet.kind,
+        PacketKind::ResyncReplay,
+        "reason=resync_replay_packet_kind_mismatch"
+    );
+    let decoded = parse_resync_replay(&replay_packet.payload)
+        .expect("ai_lockstep: reason=parse_resync_replay_failed");
+    assert_eq!(
+        decoded, logged_frames,
+        "reason=resync_replay_order_mismatch"
+    );
+
+    let mut replay1 = new_match();
+    let mut replay2 = new_match();
+    for (index, frame_commands) in decoded.iter().enumerate() {
+        let replay_hash1 = apply_frame(
+            &mut replay1,
+            &frame_commands.commands,
+            &frame_commands.gameplay,
+        )
+        .expect("ai_lockstep: reason=replay_apply_frame_failed client=1");
+        let replay_hash2 = apply_frame(
+            &mut replay2,
+            &frame_commands.commands,
+            &frame_commands.gameplay,
+        )
+        .expect("ai_lockstep: reason=replay_apply_frame_failed client=2");
+        assert_eq!(
+            replay_hash1, replay_hash2,
+            "reason=replay_hash_diverged frame={}",
+            frame_commands.frame
+        );
+        assert_eq!(
+            replay_hash1, hashes[index],
+            "reason=replay_hash_mismatch frame={}",
+            frame_commands.frame
+        );
+        assert_eq!(
+            replay1.first_difference(&replay2),
+            None,
+            "reason=replay_first_difference_not_none frame={}",
+            frame_commands.frame
+        );
+    }
+    assert_eq!(
+        replay1.capture_snapshot(),
+        original_snapshot,
+        "reason=replay_final_snapshot_mismatch"
+    );
+
+    let fresh = new_match();
+    let fresh_snapshot = fresh.capture_snapshot();
+    assert!(
+        !fresh_snapshot.gameplay.victory.resolved,
+        "reason=restart_victory_resolved"
+    );
+    assert_eq!(
+        fresh_snapshot.gameplay.victory.resolved_frame, 0,
+        "reason=restart_victory_frame_not_clear"
+    );
+    assert!(
+        fresh.read_view().entities.is_empty(),
+        "reason=restart_view_not_empty"
+    );
+    assert!(
+        fresh_snapshot.gameplay.players.is_empty(),
+        "reason=restart_players_not_empty"
+    );
+    assert_eq!(
+        fresh_snapshot.version, SNAPSHOT_VERSION,
+        "reason=restart_snapshot_version_changed"
+    );
+}
+
+fn run_and_verify_frames(harness: &mut Harness) -> (Vec<u64>, Vec<FrameCommands>) {
     let mut hashes = Vec::new();
     let mut trace_frames = Vec::new();
     let mut attacker: Option<EntityId> = None;
     let mut before_train: Option<BTreeSet<u64>> = None;
 
     for frame in 0..=FINAL_FRAME {
-        let trace = run_frame(&mut harness, frame, attacker);
+        let trace = run_frame(harness, frame, attacker);
         hashes.push(trace.hash);
         trace_frames.push(trace.frame_commands);
 
@@ -796,106 +902,5 @@ fn online_ai_seat_full_match_is_deterministic_replays_and_restarts_clean() {
             );
         }
     }
-
-    assert_eq!(
-        harness.relay.log().len() as u64,
-        FINAL_FRAME + 1,
-        "reason=relay_log_len_mismatch"
-    );
-    assert_eq!(
-        harness.sim1.read_view().tick,
-        FINAL_FRAME + 1,
-        "reason=step_count_mismatch_final"
-    );
-    assert_eq!(
-        harness.bus.borrow().faults.dropped,
-        0,
-        "reason=unexpected_bus_faults"
-    );
-
-    let original_snapshot = harness.sim1.capture_snapshot();
-    let logged_frames = harness.relay.log().from_frame(0);
-    assert_eq!(
-        trace_frames, logged_frames,
-        "reason=endpoint_log_frames_mismatch"
-    );
-    assert_eq!(
-        logged_frames.len(),
-        hashes.len(),
-        "reason=frame_hash_count_mismatch"
-    );
-    let replay_packet = resync_replay_packet(0, &logged_frames)
-        .expect("ai_lockstep: reason=resync_replay_packet_failed");
-    assert_eq!(
-        replay_packet.kind,
-        PacketKind::ResyncReplay,
-        "reason=resync_replay_packet_kind_mismatch"
-    );
-    let decoded = parse_resync_replay(&replay_packet.payload)
-        .expect("ai_lockstep: reason=parse_resync_replay_failed");
-    assert_eq!(
-        decoded, logged_frames,
-        "reason=resync_replay_order_mismatch"
-    );
-
-    let mut replay1 = new_match();
-    let mut replay2 = new_match();
-    for (index, frame_commands) in decoded.iter().enumerate() {
-        let replay_hash1 = apply_frame(
-            &mut replay1,
-            &frame_commands.commands,
-            &frame_commands.gameplay,
-        )
-        .expect("ai_lockstep: reason=replay_apply_frame_failed client=1");
-        let replay_hash2 = apply_frame(
-            &mut replay2,
-            &frame_commands.commands,
-            &frame_commands.gameplay,
-        )
-        .expect("ai_lockstep: reason=replay_apply_frame_failed client=2");
-        assert_eq!(
-            replay_hash1, replay_hash2,
-            "reason=replay_hash_diverged frame={}",
-            frame_commands.frame
-        );
-        assert_eq!(
-            replay_hash1, hashes[index],
-            "reason=replay_hash_mismatch frame={}",
-            frame_commands.frame
-        );
-        assert_eq!(
-            replay1.first_difference(&replay2),
-            None,
-            "reason=replay_first_difference_not_none frame={}",
-            frame_commands.frame
-        );
-    }
-    assert_eq!(
-        replay1.capture_snapshot(),
-        original_snapshot,
-        "reason=replay_final_snapshot_mismatch"
-    );
-
-    let fresh = new_match();
-    let fresh_snapshot = fresh.capture_snapshot();
-    assert!(
-        !fresh_snapshot.gameplay.victory.resolved,
-        "reason=restart_victory_resolved"
-    );
-    assert_eq!(
-        fresh_snapshot.gameplay.victory.resolved_frame, 0,
-        "reason=restart_victory_frame_not_clear"
-    );
-    assert!(
-        fresh.read_view().entities.is_empty(),
-        "reason=restart_view_not_empty"
-    );
-    assert!(
-        fresh_snapshot.gameplay.players.is_empty(),
-        "reason=restart_players_not_empty"
-    );
-    assert_eq!(
-        fresh_snapshot.version, SNAPSHOT_VERSION,
-        "reason=restart_snapshot_version_changed"
-    );
+    (hashes, trace_frames)
 }

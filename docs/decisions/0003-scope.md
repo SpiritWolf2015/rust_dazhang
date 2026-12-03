@@ -161,3 +161,17 @@
 - **红线不变（承 ADR 0001 / ADR 0002）**：零资产入库、MPQ 及派生文件不入库、不复制上游代码、不绕 EULA / DRM / 登录 / 反作弊；技能清单常量表席位为合成结构占位、不冒充经典具名技能、不含导出真值 / 四字符 rawcode / 数值，数值一律 `[待核]` 合成占位、不冻结原版真值。`SimFixed` Q47.16、30 Hz 整数帧、稳定命令排序、FNV-1a 状态哈希、由 `SNAPSHOT_VERSION` 定义的 v11 快照四处同步、单 LCG、表现层只读派生不反写全部不变；不因 bump 声称跨平台 / 双平台确定性已达成（Debian 12 / macOS / ARM64 / 其它 rustc 逐字节比对仍待 VM / 人工）。
 - **流程说明**：本修订属纯文档 / 规则改动、目标与方向已清楚，按 **`CODEBUDDY.md` §9**「目标与方向已清楚的小改动、纯文档 / 规则改动可显式声明省略规格门」显式声明省略 OpenSpec 规格门，如实声明、不冒充已过规格门；该省略条款出处是 §9（Subagent 工作流 / 规格门串联）、不是 §8（OpenSpec 四件套成文顺序与一致性），沿用第四次修订 `:152` 的订正。批准依据为用户 2026-11-28 `AskUserQuestion` 明确拍板，非 AI self-approve、非沉默授权。本修订本身不新建 change、不成文四件套、不 archive、不写 `status: approved` / 指纹到任何 decision-memo；`verify_all.py` 门禁不可省。
 - **未变**：30 Hz 整数帧、10 玩家 / 300 单位验证规模、零资产边界、自建 lobby / relay、P0–P6 分期状态、其余复核点。
+
+### 2026-12-03（第六次修订）：自研原生 MPQ / SLK / BLP / MDX 导出管线承接复核点（用户拍板）
+
+- **触发**：正文「## 复核点」`:81`「`godot_warcraft3` 导出格式变化，或决定自研解析器」由 change `native-mpq-yaml-export` 触发；分期表 `:28`「P1 过渡期不写 Rust 原生 MPQ / SLK / MDX 解析器」与备选方案 `:64`「先写全套 Rust 原生格式解析器：暂缓」两条过渡期前提随之翻转。按惯例**只追加修订记录、不改正文**：`:28` / `:64` 原文、文件头「状态」行与前五次修订原文一字不改、保留以存决策历史。
+- **决议**：
+  - 新建离线 crate `crates/w3-export/`（B1–B4 已实施）：纯读玩家本机经典客户端 MPQ 字节，自研 MPQ v1 解包、SYLK / txt 表、地图、BLP1→PNG、MDX→glTF、音效与 Huffman / IMA ADPCM / baseline JPEG 解码，零新增运行时依赖、不依赖 `w3-core`、不运行 war3 游戏、不调用 Windows API / DLL；Linux 只要能读到 MPQ 即可导出。
+  - 读取层磁盘表与 16 张必需表 / fixture / 生成脚本产物切可注释 YAML（`serde_yml`），派生 PNG / glTF / 音效与地图产物一律落 git 排除的 `local_data/`；彻底不依赖上游 Node 导出工具链。B5 为文档收口与归档前置。
+  - ADR 记「为什么决定」、OpenSpec 记「系统该做什么」（`CODEBUDDY.md §8`）；本修订只记前提翻转与承接关系，不代替 `native-mpq-yaml-export` 的四件套与 delta spec。
+- **红线不变（承 ADR 0001 / ADR 0002）**：
+  - [ADR 0001](0001-license.md)：仓库不含暴雪资产、不含 MPQ 派生 JSON / PNG / GLB / 音效；导出数据留玩家本机、由 gitignored `config.toml` 提供路径；五个只读参考项目只作格式规格与方法论参考、不复制代码；同一用户自有设备间复制不是对第三方分发、不放宽零资产边界。
+  - [ADR 0002](0002-determinism.md)：导出器属离线工具，`w3-core` 零改动、不新增权威状态字段；`SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 保持 17、golden hash `0xdefcd1bb1abd39b1` 不重取；表现层只读派生不反写、证据不进状态哈希 / 快照 / determinism 验收 / CI 门禁。
+  - 1.0 范围 S1–S6 / N1–N6、「明确不做（第一版）」清单、业务规则单一权威 `docs/references/WC3-MELEE-RULES.md §0`、五个只读参考项目矩阵、长期目标「像素级复刻 War3」且 1.0 为短期目标的口径全部不变。
+- **流程说明**：本修订**不**属「纯文档改动省略规格门」的小改动——它由已过规格门的 change `native-mpq-yaml-export` 的 `tasks.md` 6.4 承接，规格门已由用户 2026-12-03 会话拍板回填 `status: approved` + 指纹 `b88f0960…`（见该 change 的 `decision-memo.md`「## 规格门」）；批准依据为用户本会话明确授权执行 B5（仓库外人工确认项），非 AI self-approve、非沉默授权。本修订只追加修订记录、不新建 change、不成文四件套、不 archive、不 push；`python tools/verify_all.py` 门禁不可省。主 `openspec/specs/content-import/spec.md` 的 Purpose 同步（JSON → YAML）同批落盘，其 Requirements 的 `.json` 措辞由归档时 `specs/content-import/spec.md` 的 `## MODIFIED Requirements` 合并覆盖，本批不手动改。
+- **未变**：30 Hz 整数帧、10 玩家 / 300 单位验证规模、零资产边界、自建 lobby / relay、P0–P6 分期状态、其余复核点。

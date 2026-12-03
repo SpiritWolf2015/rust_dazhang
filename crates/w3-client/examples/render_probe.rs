@@ -45,29 +45,7 @@ fn synthetic_library(setup: &MeleeSetup) -> ModelLibrary {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let out = args
-        .get(1)
-        .cloned()
-        .unwrap_or_else(|| "target/render_probe.png".to_string());
-    // 可选 zoom / pan_x / pan_y（argv[2..4]），用于离线批量挑相机参数；
-    // 缺省与可玩入口 `melee` 的初始视角一致（`zoom=7`、`pan=[-72,34]`），
-    // 保证离屏自证用的就是真窗口开局参数。
-    let zoom = args
-        .get(2)
-        .and_then(|s| s.parse::<f32>().ok())
-        .unwrap_or(7.0);
-    let pan = [
-        args.get(3)
-            .and_then(|s| s.parse::<f32>().ok())
-            .unwrap_or(-72.0),
-        args.get(4)
-            .and_then(|s| s.parse::<f32>().ok())
-            .unwrap_or(34.0),
-    ];
-    // 与真窗口一致：16:9 宽高比，1280×720 离屏。
-    let width: u32 = 1280;
-    let height: u32 = 720;
-    let aspect = width as f32 / height as f32;
+    let (out, zoom, pan, width, height, aspect) = parse_probe_args(&args);
 
     let (map, _paths) = w3_client::real_map::assemble(Path::new("config.toml"))
         .expect("render_probe: reason=real_map_unavailable");
@@ -81,18 +59,7 @@ fn main() {
     };
     let mut sim =
         RtsMatch::create_with_definitions(config, synthetic_world(), synthetic_definitions());
-    for command in &setup.commands {
-        sim.submit_command(*command)
-            .expect("spawn command rejected");
-    }
-    for command in &setup.gameplay_commands {
-        sim.submit_gameplay_command(*command)
-            .expect("gameplay command rejected");
-    }
-    // 与真窗口首帧一致：推进一帧让 frame 0 的 `Spawn` 命令生效，否则
-    // `read_view()` 返回空实体、动态单位（主城 / 农民）不会上屏。此前探针漏
-    // 了这一步，导致所有离屏图只含静态摆放，无法自证开局可玩性。
-    sim.step();
+    spawn_probe_units(&mut sim, &setup);
     let view = sim.read_view();
     let library = synthetic_library(&setup);
 
@@ -300,4 +267,46 @@ fn main() {
         zoom,
         pan,
     );
+}
+
+fn spawn_probe_units(sim: &mut RtsMatch, setup: &MeleeSetup) {
+    for command in &setup.commands {
+        sim.submit_command(*command)
+            .expect("spawn command rejected");
+    }
+    for command in &setup.gameplay_commands {
+        sim.submit_gameplay_command(*command)
+            .expect("gameplay command rejected");
+    }
+    // 与真窗口首帧一致：推进一帧让 frame 0 的 `Spawn` 命令生效，否则
+    // `read_view()` 返回空实体、动态单位（主城 / 农民）不会上屏。此前探针漏
+    // 了这一步，导致所有离屏图只含静态摆放，无法自证开局可玩性。
+    sim.step();
+}
+
+fn parse_probe_args(args: &[String]) -> (String, f32, [f32; 2], u32, u32, f32) {
+    let out = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| "target/render_probe.png".to_string());
+    // 可选 zoom / pan_x / pan_y（argv[2..4]），用于离线批量挑相机参数；
+    // 缺省与可玩入口 `melee` 的初始视角一致（`zoom=7`、`pan=[-72,34]`），
+    // 保证离屏自证用的就是真窗口开局参数。
+    let zoom = args
+        .get(2)
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(7.0);
+    let pan = [
+        args.get(3)
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(-72.0),
+        args.get(4)
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(34.0),
+    ];
+    // 与真窗口一致：16:9 宽高比，1280×720 离屏。
+    let width: u32 = 1280;
+    let height: u32 = 720;
+    let aspect = width as f32 / height as f32;
+    (out, zoom, pan, width, height, aspect)
 }

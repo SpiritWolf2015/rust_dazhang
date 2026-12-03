@@ -1347,421 +1347,9 @@ pub fn draw_with_minimap(
 
     let mut interaction = HudInteraction::default();
     egui::Window::new(texts.hud_title).show(ctx, |ui| {
-        ui.label(format!("{}: {}", texts.tick, model.tick));
-        if let Some(winner) = model.winner {
-            ui.heading(format!("{}: {} {}", texts.victory, texts.winner, winner));
-        }
-        ui.separator();
-
-        ui.label(texts.resources);
-        ui.label(format!("{}: {}", texts.gold, model.gold));
-        ui.label(format!("{}: {}", texts.lumber, model.lumber));
-        ui.label(format!(
-            "{}: {}/{}",
-            texts.supply, model.supply_used, model.supply_cap
-        ));
-        ui.separator();
-
-        // 选择面板。
-        ui.label(texts.selection_panel);
-        if let Some(panel) = &model.selection_panel {
-            ui.label(format!("{} #{}", panel.label, panel.id));
-            ui.label(format!("{}: {}/{}", texts.hp, panel.hp, panel.max_hp));
-        } else {
-            ui.label(texts.no_selection);
-        }
-        ui.separator();
-
-        // 命令卡：4 列 × 3 行 = 12 格，由定义表按选中集合类型只读派生
-        // （含空格位）。点击格与按该格绑定的经典键等效，二者都归一化成
-        // 同一个 `InputAction::Hotkey` 汇入同一 `apply`（R13.1 / R13.6）。
-        ui.label(texts.commands);
-        match &model.command_card {
-            None => {
-                ui.label(texts.no_selection);
-            }
-            Some(card) => {
-                for y in 0..GRID_HEIGHT {
-                    ui.horizontal(|ui| {
-                        for x in 0..GRID_WIDTH {
-                            let position = slot(x, y);
-                            match card.at(position) {
-                                Some(button) => {
-                                    // 标签走 i18n 边界：静态 ASCII 文案，
-                                    // MUST NOT 进日志 / 权威状态 / 哈希。
-                                    let text = format!("[{}] {}", button.hotkey, button.label);
-                                    if ui.button(text).clicked() {
-                                        interaction.command_hotkey = Some(button.hotkey);
-                                        interaction.command_action =
-                                            Some(compat_action(button.command));
-                                    }
-                                }
-                                None => {
-                                    // 空格位：占位，不响应点击（12 格含空格）。
-                                    ui.add_enabled(false, egui::Button::new(" - "));
-                                }
-                            }
-                        }
-                    });
-                }
-            }
-        }
-        ui.separator();
-
-        // 生产队列：剩余帧数随逻辑帧递减，完成 / 取消后条目立即刷新。
-        ui.label(texts.production);
-        if model.queue.is_empty() {
-            ui.label(texts.empty_queue);
-        } else {
-            for item in &model.queue {
-                ui.label(format!(
-                    "{} #{}: {} {}",
-                    texts.production, item.unit_def, item.remaining_frames, texts.tick
-                ));
-            }
-        }
-        ui.separator();
-
-        // 祭坛复活队列：只读投影的进度 / 费用 / 剩余帧（P8.5a / tasks 6.1）。
-        // 文案全部走 i18n，MUST NOT 进日志 / 权威状态 / 状态哈希（ADR 0002 §5）。
-        ui.label(texts.revive_queue);
-        if model.revive.queue.is_empty() {
-            ui.label(texts.revive_empty);
-        } else {
-            for item in &model.revive.queue {
-                ui.label(format!(
-                    "{} #{}: {} {}/{} | {} {} {}",
-                    texts.revive_hero,
-                    item.hero,
-                    texts.revive_remaining,
-                    item.remaining_frames,
-                    item.total_frames,
-                    texts.revive_cost,
-                    item.gold,
-                    item.lumber,
-                ));
-            }
-        }
-        ui.label(format!(
-            "{}: {} | {}: {} | {}: {} | {}: {}",
-            texts.revive_deaths,
-            model.revive.deaths,
-            texts.revive_charges,
-            model.revive.charges,
-            texts.hero_died,
-            model.revive.hero_died_events,
-            texts.hero_revived,
-            model.revive.revived_events,
-        ));
-        ui.separator();
-
-        // 主城升级队列：只读投影的当前 tier、进度 / 剩余帧 / 费用
-        // （P8.5b / tasks 6.1-6.2）。文案全部走 i18n，MUST NOT 进日志 /
-        // 权威状态 / 状态哈希（ADR 0002 §5 / D6）。
-        ui.label(texts.town_hall_queue);
-        if model.town_hall.queue.is_empty() {
-            ui.label(texts.town_hall_empty);
-        } else {
-            for item in &model.town_hall.queue {
-                ui.label(format!(
-                    "{} #{}: T{} -> T{} | {} {}/{} | {} {} {}",
-                    texts.town_hall,
-                    item.town_hall,
-                    item.from_tier.code(),
-                    item.target_tier.code(),
-                    texts.town_hall_remaining,
-                    item.remaining_frames,
-                    item.total_frames,
-                    texts.town_hall_cost,
-                    item.gold,
-                    item.lumber,
-                ));
-            }
-        }
-        for (entity, tier) in &model.town_hall.tiers {
-            ui.label(format!(
-                "{} #{}: {} T{}",
-                texts.town_hall,
-                entity,
-                texts.town_hall_tier,
-                tier.code(),
-            ));
-        }
-        ui.label(format!(
-            "{}: {} | {}: {} | {}: {} | {}: {} | {}: {}",
-            texts.town_hall_charges,
-            model.town_hall.charges,
-            texts.town_hall_started,
-            model.town_hall.started_events,
-            texts.town_hall_completed,
-            model.town_hall.completed_events,
-            texts.town_hall_cancelled,
-            model.town_hall.cancelled_events,
-            texts.town_hall_tier_count,
-            model.town_hall.tiers.len(),
-        ));
-        ui.separator();
-
-        // 野怪营地 HUD：血条 / 掉落标记 / 击杀收益 / 事实事件计数全部来自
-        // `CreepCampHudModel` 只读投影；文案全部走 i18n，MUST NOT 进日志 /
-        // 权威状态 / 状态哈希（ADR 0002 §5 / D7）。
-        ui.label(texts.creep_camps);
-        if model.creep.camp_count == 0
-            && model.creep.creep_bars.is_empty()
-            && model.creep.drop_markers.is_empty()
-        {
-            ui.label(texts.creep_empty);
-        } else {
-            ui.label(format!(
-                "{}: {} | {}: {} | {}: {}/{}",
-                texts.creep_camps,
-                model.creep.camp_count,
-                texts.creep_cleared,
-                model.creep.cleared_camps,
-                texts.creep_alive,
-                model.creep.alive_creeps,
-                model.creep.total_creeps,
-            ));
-            for bar in model.creep.creep_bars.values().take(4) {
-                ui.label(format!(
-                    "{} #{}: {} {}/{} | {} {}",
-                    texts.creep_hp,
-                    bar.entity,
-                    texts.hp,
-                    bar.hp,
-                    bar.max_hp,
-                    texts.creep_phase,
-                    bar.phase.code(),
-                ));
-            }
-            ui.label(format!(
-                "{}: {} | {}: {} {} / {} {} | {}: {}",
-                texts.creep_drops,
-                model.creep.drop_markers.len(),
-                texts.creep_rewards,
-                model.creep.reward_xp,
-                texts.creep_xp,
-                model.creep.reward_gold,
-                texts.creep_gold,
-                texts.creep_events,
-                model.creep.rng_draws,
-            ));
-            ui.label(format!(
-                "{}: {} | {}: {} | {}: {} | {}: {} | {}: {} | {}: {}",
-                texts.creep_seeded,
-                model.creep.seeded_events,
-                texts.creep_engaged,
-                model.creep.engaged_events,
-                texts.creep_leash_returning,
-                model.creep.leash_returning_events,
-                texts.creep_leash_returned,
-                model.creep.leash_returned_events,
-                texts.creep_died,
-                model.creep.creep_died_events,
-                texts.item_dropped,
-                model.creep.item_dropped_events,
-            ));
-        }
-        ui.separator();
-
-        // 物品 / 商店 / 回城 HUD：六格背包 / 库存 / 施法条 / 事实计数全部来自
-        // `ItemShopHudModel` 只读投影；文案全部走 i18n，MUST NOT 进日志 /
-        // 权威状态 / 状态哈希（ADR 0002 §5 / R10.5 / R13.5）。
-        ui.label(texts.item_shop);
-        if model.item_shop.bags.is_empty()
-            && model.item_shop.stock.is_empty()
-            && model.item_shop.casts.is_empty()
-            && model.item_shop.facts.is_empty()
-        {
-            ui.label(texts.item_shop_empty);
-        } else {
-            for bag in model.item_shop.bags.iter().take(2) {
-                let slots: Vec<String> = bag
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, instance)| match instance {
-                        Some(instance) => {
-                            format!("{}#{}:{}", texts.item_shop_slot, slot, instance)
-                        }
-                        None => format!("{}#{}:-", texts.item_shop_slot, slot),
-                    })
-                    .collect();
-                ui.label(format!(
-                    "{} #{}: {}",
-                    texts.item_shop_bag,
-                    bag.hero,
-                    slots.join(" ")
-                ));
-            }
-            for (&shelf, &remaining) in model.item_shop.stock.iter().take(3) {
-                ui.label(format!(
-                    "{} #{}: {}",
-                    texts.item_shop_stock, shelf, remaining
-                ));
-            }
-            for cast in model.item_shop.casts.iter().take(2) {
-                ui.label(format!(
-                    "{} #{} -> #{}: {}/{}",
-                    texts.item_shop_casts,
-                    cast.caster,
-                    cast.target,
-                    cast.remaining_frames,
-                    cast.total_frames
-                ));
-            }
-            ui.label(format!(
-                "{}: {} | {}: {}",
-                texts.item_shop_facts,
-                model.item_shop.facts.len(),
-                texts.item_shop_events,
-                model.item_shop.event_count
-            ));
-            ui.label(format!(
-                "{} {} | {} {} | {} {} | {} {} | {} {} | {} {}",
-                texts.item_shop_picked_up,
-                model.item_shop.picked_up_events,
-                texts.item_shop_purchased,
-                model.item_shop.purchased_events,
-                texts.item_shop_used,
-                model.item_shop.used_events,
-                texts.item_shop_discarded,
-                model.item_shop.discarded_events,
-                texts.item_shop_transferred,
-                model.item_shop.transferred_events,
-                texts.item_shop_sold,
-                model.item_shop.sold_events,
-            ));
-            ui.label(format!(
-                "{} {} | {} {} | {} {} | {} {} | {} {}",
-                texts.item_shop_portal_started,
-                model.item_shop.portal_started_events,
-                texts.item_shop_portal_completed,
-                model.item_shop.portal_completed_events,
-                texts.item_shop_portal_cancelled,
-                model.item_shop.portal_cancelled_events,
-                texts.item_shop_refreshed,
-                model.item_shop.market_refreshed_events,
-                texts.item_shop_rejected,
-                model.item_shop.rejected_events,
-            ));
-        }
-        ui.separator();
-
-        // 战争迷雾 HUD：三态计数 / 昼夜相位 / 中立标记都只来自 `FogHudModel`
-        // 的 owned 值拷贝；文案走 i18n，不进日志 / 权威状态 / 状态哈希。
-        if model.fog.last_tick.is_some() {
-            let phase = if model.fog.phase_code == 0 {
-                texts.fog_day
-            } else {
-                texts.fog_night
-            };
-            ui.label(texts.fog_of_war);
-            ui.label(format!(
-                "{} {} | {} {} | {} {} | {} {}",
-                texts.fog_masked,
-                model.fog.counts.masked,
-                texts.fog_fogged,
-                model.fog.counts.fogged,
-                texts.fog_visible,
-                model.fog.counts.visible,
-                texts.fog_explored,
-                model.fog.counts.explored,
-            ));
-            ui.label(format!(
-                "{}: {} {}: {} | {}: {} | {}: {}",
-                texts.tick,
-                model.fog.last_tick.unwrap_or(0),
-                texts.fog_phase,
-                phase,
-                texts.fog_markers,
-                model.fog.visible_markers.len(),
-                texts.item_shop_events,
-                model.fog.event_count,
-            ));
-            ui.separator();
-        }
-
-        // 小地图：只读实体点 + 相机视口框；点击只返回归一化坐标。
-        ui.label(texts.minimap);
-        let size = egui::vec2(160.0, 160.0);
-        let (response, painter) = ui.allocate_painter(size, egui::Sense::click());
-        let rect = response.rect;
-        if let Some(backdrop) = &model.minimap.backdrop {
-            if !backdrop.colors.is_empty() && backdrop.grid > 0 {
-                let cell_w = rect.width() / backdrop.grid as f32;
-                let cell_h = rect.height() / backdrop.grid as f32;
-                for (index, color) in backdrop.colors.iter().enumerate() {
-                    let gx = (index % backdrop.grid) as f32;
-                    let gy = (index / backdrop.grid) as f32;
-                    let cell = egui::Rect::from_min_size(
-                        egui::pos2(rect.min.x + gx * cell_w, rect.min.y + gy * cell_h),
-                        egui::vec2(cell_w.ceil(), cell_h.ceil()),
-                    );
-                    painter.rect_filled(cell, egui::CornerRadius::ZERO, to_color(*color));
-                }
-            } else {
-                painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_gray(24));
-            }
-        } else {
-            painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_gray(24));
-        }
-        // 雾遮罩叠在底图之上、单位点之下；相机视口框在后面单独绘制，
-        // 与遮罩互不影响。遮罩网格缺失时显式报告并跳过对应元素。
-        if let Some(fog) = &model.minimap.fog {
-            if fog.grid > 0 && fog.opacities.len() == fog.grid * fog.grid {
-                let cell_w = rect.width() / fog.grid as f32;
-                let cell_h = rect.height() / fog.grid as f32;
-                for (index, opacity) in fog.opacities.iter().enumerate() {
-                    if *opacity == 0 {
-                        continue;
-                    }
-                    let gx = (index % fog.grid) as f32;
-                    let gy = (index / fog.grid) as f32;
-                    let cell = egui::Rect::from_min_size(
-                        egui::pos2(rect.min.x + gx * cell_w, rect.min.y + gy * cell_h),
-                        egui::vec2(cell_w.ceil(), cell_h.ceil()),
-                    );
-                    painter.rect_filled(
-                        cell,
-                        egui::CornerRadius::ZERO,
-                        egui::Color32::from_black_alpha(*opacity),
-                    );
-                }
-            } else {
-                log::warn!(
-                    target: "w3_client",
-                    "fog overlay unavailable: reason=invalid_grid scope=presentation_only action=skip_fog_overlay grid={} cells={}",
-                    fog.grid,
-                    fog.opacities.len()
-                );
-            }
-        }
-        for point in &model.minimap.points {
-            let center = egui::pos2(
-                rect.min.x + point.nx * rect.width(),
-                rect.min.y + point.ny * rect.height(),
-            );
-            // 与几何层统一使用 `w3-render` 的 12 色队伍色表。
-            let color = to_color(team_color(point.owner));
-            let radius = if point.selected { 3.5 } else { 2.0 };
-            painter.circle_filled(center, radius, color);
-        }
-        painter.rect_stroke(
-            rect.shrink(24.0),
-            egui::CornerRadius::ZERO,
-            egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
-            egui::StrokeKind::Outside,
-        );
-        if response.clicked() {
-            let position = response.interact_pointer_pos().unwrap_or(rect.center());
-            interaction.minimap_click = Some([
-                ((position.x - rect.min.x) / rect.width()).clamp(0.0, 1.0),
-                ((position.y - rect.min.y) / rect.height()).clamp(0.0, 1.0),
-            ]);
-        }
-        ui.separator();
-        ui.label(texts.action_hint);
+        draw_hud_section_1(ui, model, texts, &mut interaction);
+        draw_hud_section_2(ui, model, texts);
+        draw_hud_section_3(ui, model, texts, &mut interaction);
     });
 
     draw_faction_overlay(
@@ -1772,6 +1360,438 @@ pub fn draw_with_minimap(
         &mut interaction,
     );
     interaction
+}
+
+fn draw_hud_section_1(
+    ui: &mut egui::Ui,
+    model: &HudModel,
+    texts: &Texts,
+    interaction: &mut HudInteraction,
+) {
+    ui.label(format!("{}: {}", texts.tick, model.tick));
+    if let Some(winner) = model.winner {
+        ui.heading(format!("{}: {} {}", texts.victory, texts.winner, winner));
+    }
+    ui.separator();
+
+    ui.label(texts.resources);
+    ui.label(format!("{}: {}", texts.gold, model.gold));
+    ui.label(format!("{}: {}", texts.lumber, model.lumber));
+    ui.label(format!(
+        "{}: {}/{}",
+        texts.supply, model.supply_used, model.supply_cap
+    ));
+    ui.separator();
+
+    // 选择面板。
+    ui.label(texts.selection_panel);
+    if let Some(panel) = &model.selection_panel {
+        ui.label(format!("{} #{}", panel.label, panel.id));
+        ui.label(format!("{}: {}/{}", texts.hp, panel.hp, panel.max_hp));
+    } else {
+        ui.label(texts.no_selection);
+    }
+    ui.separator();
+
+    // 命令卡：4 列 × 3 行 = 12 格，由定义表按选中集合类型只读派生
+    // （含空格位）。点击格与按该格绑定的经典键等效，二者都归一化成
+    // 同一个 `InputAction::Hotkey` 汇入同一 `apply`（R13.1 / R13.6）。
+    ui.label(texts.commands);
+    match &model.command_card {
+        None => {
+            ui.label(texts.no_selection);
+        }
+        Some(card) => {
+            for y in 0..GRID_HEIGHT {
+                ui.horizontal(|ui| {
+                    for x in 0..GRID_WIDTH {
+                        let position = slot(x, y);
+                        match card.at(position) {
+                            Some(button) => {
+                                // 标签走 i18n 边界：静态 ASCII 文案，
+                                // MUST NOT 进日志 / 权威状态 / 哈希。
+                                let text = format!("[{}] {}", button.hotkey, button.label);
+                                if ui.button(text).clicked() {
+                                    interaction.command_hotkey = Some(button.hotkey);
+                                    interaction.command_action =
+                                        Some(compat_action(button.command));
+                                }
+                            }
+                            None => {
+                                // 空格位：占位，不响应点击（12 格含空格）。
+                                ui.add_enabled(false, egui::Button::new(" - "));
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+    ui.separator();
+
+    // 生产队列：剩余帧数随逻辑帧递减，完成 / 取消后条目立即刷新。
+    ui.label(texts.production);
+    if model.queue.is_empty() {
+        ui.label(texts.empty_queue);
+    } else {
+        for item in &model.queue {
+            ui.label(format!(
+                "{} #{}: {} {}",
+                texts.production, item.unit_def, item.remaining_frames, texts.tick
+            ));
+        }
+    }
+    ui.separator();
+
+    // 祭坛复活队列：只读投影的进度 / 费用 / 剩余帧（P8.5a / tasks 6.1）。
+    // 文案全部走 i18n，MUST NOT 进日志 / 权威状态 / 状态哈希（ADR 0002 §5）。
+    ui.label(texts.revive_queue);
+    if model.revive.queue.is_empty() {
+        ui.label(texts.revive_empty);
+    } else {
+        for item in &model.revive.queue {
+            ui.label(format!(
+                "{} #{}: {} {}/{} | {} {} {}",
+                texts.revive_hero,
+                item.hero,
+                texts.revive_remaining,
+                item.remaining_frames,
+                item.total_frames,
+                texts.revive_cost,
+                item.gold,
+                item.lumber,
+            ));
+        }
+    }
+    ui.label(format!(
+        "{}: {} | {}: {} | {}: {} | {}: {}",
+        texts.revive_deaths,
+        model.revive.deaths,
+        texts.revive_charges,
+        model.revive.charges,
+        texts.hero_died,
+        model.revive.hero_died_events,
+        texts.hero_revived,
+        model.revive.revived_events,
+    ));
+    ui.separator();
+
+    // 主城升级队列：只读投影的当前 tier、进度 / 剩余帧 / 费用
+    // （P8.5b / tasks 6.1-6.2）。文案全部走 i18n，MUST NOT 进日志 /
+    // 权威状态 / 状态哈希（ADR 0002 §5 / D6）。
+    ui.label(texts.town_hall_queue);
+    if model.town_hall.queue.is_empty() {
+        ui.label(texts.town_hall_empty);
+    } else {
+        for item in &model.town_hall.queue {
+            ui.label(format!(
+                "{} #{}: T{} -> T{} | {} {}/{} | {} {} {}",
+                texts.town_hall,
+                item.town_hall,
+                item.from_tier.code(),
+                item.target_tier.code(),
+                texts.town_hall_remaining,
+                item.remaining_frames,
+                item.total_frames,
+                texts.town_hall_cost,
+                item.gold,
+                item.lumber,
+            ));
+        }
+    }
+    for (entity, tier) in &model.town_hall.tiers {
+        ui.label(format!(
+            "{} #{}: {} T{}",
+            texts.town_hall,
+            entity,
+            texts.town_hall_tier,
+            tier.code(),
+        ));
+    }
+    ui.label(format!(
+        "{}: {} | {}: {} | {}: {} | {}: {} | {}: {}",
+        texts.town_hall_charges,
+        model.town_hall.charges,
+        texts.town_hall_started,
+        model.town_hall.started_events,
+        texts.town_hall_completed,
+        model.town_hall.completed_events,
+        texts.town_hall_cancelled,
+        model.town_hall.cancelled_events,
+        texts.town_hall_tier_count,
+        model.town_hall.tiers.len(),
+    ));
+}
+fn draw_hud_section_2(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
+    ui.separator();
+
+    // 野怪营地 HUD：血条 / 掉落标记 / 击杀收益 / 事实事件计数全部来自
+    // `CreepCampHudModel` 只读投影；文案全部走 i18n，MUST NOT 进日志 /
+    // 权威状态 / 状态哈希（ADR 0002 §5 / D7）。
+    ui.label(texts.creep_camps);
+    if model.creep.camp_count == 0
+        && model.creep.creep_bars.is_empty()
+        && model.creep.drop_markers.is_empty()
+    {
+        ui.label(texts.creep_empty);
+    } else {
+        ui.label(format!(
+            "{}: {} | {}: {} | {}: {}/{}",
+            texts.creep_camps,
+            model.creep.camp_count,
+            texts.creep_cleared,
+            model.creep.cleared_camps,
+            texts.creep_alive,
+            model.creep.alive_creeps,
+            model.creep.total_creeps,
+        ));
+        for bar in model.creep.creep_bars.values().take(4) {
+            ui.label(format!(
+                "{} #{}: {} {}/{} | {} {}",
+                texts.creep_hp,
+                bar.entity,
+                texts.hp,
+                bar.hp,
+                bar.max_hp,
+                texts.creep_phase,
+                bar.phase.code(),
+            ));
+        }
+        ui.label(format!(
+            "{}: {} | {}: {} {} / {} {} | {}: {}",
+            texts.creep_drops,
+            model.creep.drop_markers.len(),
+            texts.creep_rewards,
+            model.creep.reward_xp,
+            texts.creep_xp,
+            model.creep.reward_gold,
+            texts.creep_gold,
+            texts.creep_events,
+            model.creep.rng_draws,
+        ));
+        ui.label(format!(
+            "{}: {} | {}: {} | {}: {} | {}: {} | {}: {} | {}: {}",
+            texts.creep_seeded,
+            model.creep.seeded_events,
+            texts.creep_engaged,
+            model.creep.engaged_events,
+            texts.creep_leash_returning,
+            model.creep.leash_returning_events,
+            texts.creep_leash_returned,
+            model.creep.leash_returned_events,
+            texts.creep_died,
+            model.creep.creep_died_events,
+            texts.item_dropped,
+            model.creep.item_dropped_events,
+        ));
+    }
+    ui.separator();
+
+    // 物品 / 商店 / 回城 HUD：六格背包 / 库存 / 施法条 / 事实计数全部来自
+    // `ItemShopHudModel` 只读投影；文案全部走 i18n，MUST NOT 进日志 /
+    // 权威状态 / 状态哈希（ADR 0002 §5 / R10.5 / R13.5）。
+    ui.label(texts.item_shop);
+    if model.item_shop.bags.is_empty()
+        && model.item_shop.stock.is_empty()
+        && model.item_shop.casts.is_empty()
+        && model.item_shop.facts.is_empty()
+    {
+        ui.label(texts.item_shop_empty);
+    } else {
+        for bag in model.item_shop.bags.iter().take(2) {
+            let slots: Vec<String> = bag
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(slot, instance)| match instance {
+                    Some(instance) => {
+                        format!("{}#{}:{}", texts.item_shop_slot, slot, instance)
+                    }
+                    None => format!("{}#{}:-", texts.item_shop_slot, slot),
+                })
+                .collect();
+            ui.label(format!(
+                "{} #{}: {}",
+                texts.item_shop_bag,
+                bag.hero,
+                slots.join(" ")
+            ));
+        }
+        for (&shelf, &remaining) in model.item_shop.stock.iter().take(3) {
+            ui.label(format!(
+                "{} #{}: {}",
+                texts.item_shop_stock, shelf, remaining
+            ));
+        }
+        for cast in model.item_shop.casts.iter().take(2) {
+            ui.label(format!(
+                "{} #{} -> #{}: {}/{}",
+                texts.item_shop_casts,
+                cast.caster,
+                cast.target,
+                cast.remaining_frames,
+                cast.total_frames
+            ));
+        }
+        ui.label(format!(
+            "{}: {} | {}: {}",
+            texts.item_shop_facts,
+            model.item_shop.facts.len(),
+            texts.item_shop_events,
+            model.item_shop.event_count
+        ));
+        ui.label(format!(
+            "{} {} | {} {} | {} {} | {} {} | {} {} | {} {}",
+            texts.item_shop_picked_up,
+            model.item_shop.picked_up_events,
+            texts.item_shop_purchased,
+            model.item_shop.purchased_events,
+            texts.item_shop_used,
+            model.item_shop.used_events,
+            texts.item_shop_discarded,
+            model.item_shop.discarded_events,
+            texts.item_shop_transferred,
+            model.item_shop.transferred_events,
+            texts.item_shop_sold,
+            model.item_shop.sold_events,
+        ));
+        ui.label(format!(
+            "{} {} | {} {} | {} {} | {} {} | {} {}",
+            texts.item_shop_portal_started,
+            model.item_shop.portal_started_events,
+            texts.item_shop_portal_completed,
+            model.item_shop.portal_completed_events,
+            texts.item_shop_portal_cancelled,
+            model.item_shop.portal_cancelled_events,
+            texts.item_shop_refreshed,
+            model.item_shop.market_refreshed_events,
+            texts.item_shop_rejected,
+            model.item_shop.rejected_events,
+        ));
+    }
+}
+fn draw_hud_section_3(
+    ui: &mut egui::Ui,
+    model: &HudModel,
+    texts: &Texts,
+    interaction: &mut HudInteraction,
+) {
+    ui.separator();
+
+    // 战争迷雾 HUD：三态计数 / 昼夜相位 / 中立标记都只来自 `FogHudModel`
+    // 的 owned 值拷贝；文案走 i18n，不进日志 / 权威状态 / 状态哈希。
+    if model.fog.last_tick.is_some() {
+        let phase = if model.fog.phase_code == 0 {
+            texts.fog_day
+        } else {
+            texts.fog_night
+        };
+        ui.label(texts.fog_of_war);
+        ui.label(format!(
+            "{} {} | {} {} | {} {} | {} {}",
+            texts.fog_masked,
+            model.fog.counts.masked,
+            texts.fog_fogged,
+            model.fog.counts.fogged,
+            texts.fog_visible,
+            model.fog.counts.visible,
+            texts.fog_explored,
+            model.fog.counts.explored,
+        ));
+        ui.label(format!(
+            "{}: {} {}: {} | {}: {} | {}: {}",
+            texts.tick,
+            model.fog.last_tick.unwrap_or(0),
+            texts.fog_phase,
+            phase,
+            texts.fog_markers,
+            model.fog.visible_markers.len(),
+            texts.item_shop_events,
+            model.fog.event_count,
+        ));
+        ui.separator();
+    }
+
+    // 小地图：只读实体点 + 相机视口框；点击只返回归一化坐标。
+    ui.label(texts.minimap);
+    let size = egui::vec2(160.0, 160.0);
+    let (response, painter) = ui.allocate_painter(size, egui::Sense::click());
+    let rect = response.rect;
+    if let Some(backdrop) = &model.minimap.backdrop {
+        if !backdrop.colors.is_empty() && backdrop.grid > 0 {
+            let cell_w = rect.width() / backdrop.grid as f32;
+            let cell_h = rect.height() / backdrop.grid as f32;
+            for (index, color) in backdrop.colors.iter().enumerate() {
+                let gx = (index % backdrop.grid) as f32;
+                let gy = (index / backdrop.grid) as f32;
+                let cell = egui::Rect::from_min_size(
+                    egui::pos2(rect.min.x + gx * cell_w, rect.min.y + gy * cell_h),
+                    egui::vec2(cell_w.ceil(), cell_h.ceil()),
+                );
+                painter.rect_filled(cell, egui::CornerRadius::ZERO, to_color(*color));
+            }
+        } else {
+            painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_gray(24));
+        }
+    } else {
+        painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_gray(24));
+    }
+    // 雾遮罩叠在底图之上、单位点之下；相机视口框在后面单独绘制，
+    // 与遮罩互不影响。遮罩网格缺失时显式报告并跳过对应元素。
+    if let Some(fog) = &model.minimap.fog {
+        if fog.grid > 0 && fog.opacities.len() == fog.grid * fog.grid {
+            let cell_w = rect.width() / fog.grid as f32;
+            let cell_h = rect.height() / fog.grid as f32;
+            for (index, opacity) in fog.opacities.iter().enumerate() {
+                if *opacity == 0 {
+                    continue;
+                }
+                let gx = (index % fog.grid) as f32;
+                let gy = (index / fog.grid) as f32;
+                let cell = egui::Rect::from_min_size(
+                    egui::pos2(rect.min.x + gx * cell_w, rect.min.y + gy * cell_h),
+                    egui::vec2(cell_w.ceil(), cell_h.ceil()),
+                );
+                painter.rect_filled(
+                    cell,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(*opacity),
+                );
+            }
+        } else {
+            log::warn!(
+                target: "w3_client",
+                "fog overlay unavailable: reason=invalid_grid scope=presentation_only action=skip_fog_overlay grid={} cells={}",
+                fog.grid,
+                fog.opacities.len()
+            );
+        }
+    }
+    for point in &model.minimap.points {
+        let center = egui::pos2(
+            rect.min.x + point.nx * rect.width(),
+            rect.min.y + point.ny * rect.height(),
+        );
+        // 与几何层统一使用 `w3-render` 的 12 色队伍色表。
+        let color = to_color(team_color(point.owner));
+        let radius = if point.selected { 3.5 } else { 2.0 };
+        painter.circle_filled(center, radius, color);
+    }
+    painter.rect_stroke(
+        rect.shrink(24.0),
+        egui::CornerRadius::ZERO,
+        egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
+        egui::StrokeKind::Outside,
+    );
+    if response.clicked() {
+        let position = response.interact_pointer_pos().unwrap_or(rect.center());
+        interaction.minimap_click = Some([
+            ((position.x - rect.min.x) / rect.width()).clamp(0.0, 1.0),
+            ((position.y - rect.min.y) / rect.height()).clamp(0.0, 1.0),
+        ]);
+    }
+    ui.separator();
+    ui.label(texts.action_hint);
 }
 
 /// 绘制开局前可见的选族 overlay（窗口内 egui，Q1 用户 2026-11-18 拍板）。

@@ -1,8 +1,6 @@
 {
   "files": {},
   "functions": {
-    "crates/w3-client/examples/render_probe.rs::main": 223,
-    "crates/w3-client/src/hud.rs::draw_with_minimap": 435,
     "crates/w3-client/tests/melee_loop.rs::play_human_full_match": 362,
     "crates/w3-client/tests/melee_loop.rs::play_orc_full_match": 377,
     "crates/w3-client/tests/melee_loop_stages.rs::play_full_match_all_stages": 444,

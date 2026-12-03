@@ -123,6 +123,23 @@
   - **R-B3-5**（w3e 维度 / doo 可变长跳过 / v7 拒绝 / w3u 模板无专属 `#### Scenario:`）：属**规格门批准时既有缺口、非 B3 新违规**，留交人拍板；AI 不改四件套、不触发规格解锁。
   - **R-B3-6**（沿用 B1 的 R-1 / R-4、B2 的 R-B2-1～R-B2-6、`ca296a5` 提交 body 措辞、2.3 / 2.6 未勾 Huffman 留 B4）：保持如实登记，不冒充已解决。
 
+## B4 实施与证据（2026-12-03，本机实测登记）
+
+- **范围与流程**：按已批准且规格锁定的 `tasks.md` 5.1–5.4 实施 B4（BLP→PNG / MDX→glTF / 音效）。本批只改 `crates/w3-export/**`、`docs/references/EXPORT-YAML-SCHEMA.md`、本纪要；**不改四件套 `proposal.md` / `specs/**` / `design.md` 正文**，`tasks.md` 仅勾 5.1–5.4 复选框（`spec_artifact_fingerprint()` 对复选框归一化，指纹 `b88f0960…` 不变）。`w3-core` 零改动、三版本号 17 不变、**零新增运行时依赖**（`Cargo.toml` / `Cargo.lock` / `NOTICE.md` 未改）。B1 的 2.3 / 2.6 与 B5 文档收口按用户本轮拍板保持未勾、不动；Huffman 在 B4 音效路径收敛，但**不追溯勾 B1 批次完成判据**。
+- **实现**：
+  - `mpq/archive.rs` 修复 B1 遗留缺陷：未设置 `FILE_COMPRESS` / `FILE_IMPLODE` 且非单块的文件**没有扇区偏移表**，整段原始字节即内容（真实 1.27a 的 BLP / MDX / MP3 多为这种存储）；旧实现误按扇区表解析报 `offsets are not monotonic`。补「误加 COMPRESS 标志必红」反向验红单测。
+  - `mpq/huffman.rs` 自研 Blizzard 自适应 Huffman（FGK，9 张公开初始权重表、`DataType` 低 4 位选表、LSB-first 位流、NYT / 结束符、权重重平衡）；`mpq/adpcm.rs` 自研 IMA ADPCM mono / stereo（公开步长表 / 索引表）；`compress.rs` 支持 `0x01` / `0x40` / `0x80` 与组合掩码 `0x41` / `0x81`（公开格式规格规定先 Huffman 再 ADPCM），BZIP2 `0x10` / SPARSE `0x20` / 含 PKWARE 的其它组合仍显式失败。
+  - `export/jpeg.rs` 自研 baseline JPEG 解码器（4 分量 1×1 采样、DHT 规范 Huffman、公开 AAN 定点 IDCT、DRI 与 `0xFF00` 字节填充，显式拒绝渐进式 / 子采样 / 非 4 分量）；`export/blp.rs` 解析 BLP1 容器（JPEG 共享头 + Direct 调色板）；`export/png.rs` 零依赖 RGBA8 PNG 写出。
+  - `export/mdx.rs` 解析 `MDLX` chunk（VERS / MODL / SEQS / TEXS / MTLS / GEOS / BONE / ATCH / PIVT 等）；`export/gltf.rs` 写 glTF 2.0 JSON + 外链小端 `.bin`；`export/assets.rs` 编排三类产物，`main.rs` 加 `--assets-dir` 与可重复 `--include`。
+- **本机真值端到端证据（不入库、不含真值正文）**：
+  - **音频**：7 个真实 WAV（跨 war3 / War3x / War3xLocal / War3Patch 四档、含 `0x41` 组合掩码）与**独立只读参考实现**（本机 StormLib DLL 的 `SFileReadFile`）**逐字节一致**：Avatar 141176B sha256 `b2d8e820…`、RainOfFireLoop1 176444B `6217a9b6…`、BlizzardLoop1 176444B `53ed0af5…`、BanishCaster 106618B `7aacf969…`、CloudOfFogLoop1 89978B `c258966f…`、ArachnathidWhat1 51834B `69c0f2d9…`、Incinerate1 119928B `3d59ee47…`。真实 `0x41` 扇区 `DataType` 实测以 7 为主（见本机全扇区统计）。
+  - **贴图**：10 张真实 BLP1 转出的 PNG 与上游只读参考项目 `asset-converted` 同名 PNG **逐像素一致**（Footman 256×256、ensnare 64×128、Arthas1 512×512、Acolyte / Albatross / AncientGateA / AnyHandleRedWrapped / AshenNatural / AshenStructures / AuraRune8 等）。一次表面差异系验证脚本按 basename 命中同名的另一张 BLP（`Doodads/Cinematic/ArthasIllidanFight/Arthas1.blp` 256×256 与 `Textures/Arthas1.blp` 512×512），改用正确源 BLP 后同样逐像素一致，**非解码缺陷**。
+  - **模型**：真实 `Units/Human/Footman/Footman.mdx`（105022B）经 `--assets-dir` 导出 `Footman.gltf` 5991B + `Footman.bin` 23088B；JSON 为合法 glTF 2.0，含 5 个 mesh（对应 5 个 GEOS）、3 个 material、13 条 animation（对应 13 个 SEQS）、15 个 node，`buffers[0].uri` 与 `.bin` 实际长度一致、全部 accessor 的 `byteOffset + count×分量×宽度` 不越 `bufferView.byteLength`，材质带 `extras.wc3FilterMode`，贴图 URI 为相对回指 `../../../../textures/…`。
+  - `--assets-dir` CLI 端到端（BLP + 音频 + MDX 三类产物）本机复跑成功，PNG 与上游参考逐像素一致，`git status --short` 无资产被跟踪。
+- **B4 实测发现的真实格式差异（与 B1 同类教训，诚实登记）**：MDX 初始实现按「子块 u32 = 字节长度」「MTLS = numMaterials + LAYS chunk」的合成布局编写，CI 单测全绿但真实 1.27a MDX 导出报 `truncated input` / `VRTX size is not a multiple of 12`。本机转储真实 Footman.mdx 后确认：GEOS 每条记录以 `inclusiveSize` 开头，子块是 `[tag][元素个数][数据]`（VRTX count=447 表示 447 个 f32×3 顶点、共 5364 字节）；MTLS 每条材质以 `inclusiveSize` 开头、LAYS 后是 numLayers 与首层字段；PTYP 沿用 OpenGL 常量 `4 = GL_TRIANGLES`。已按真实布局重写解析与合成样本单测，并补 inclusiveSize 越界、PCNT / PVTX 不一致等改坏验红断言。**仅全绿不构成验证**再次成立。
+- **CI 可复现回归**：`w3-export` 库单测 156 passed（B4 新增 Huffman 已知答案向量 3 组、ADPCM / 组合掩码 1 组、BLP1 Direct / JPEG 2 组、PNG 结构 2 组、JPEG 4 组、MDX 真实布局 12 组、glTF 结构 1 批、assets 3 组、MPQ 未压缩文件 1 组）。Huffman / ADPCM 的已知答案向量由**独立只读参考实现**（本机 StormLib DLL 的 `SCompCompress` / `SCompDecompress`）生成合成字节，仅用于测试向量、不入库、不复制其代码；BLP / JPEG / MDX / glTF 的合成样本期望值由公开格式规格独立推导。每组正向断言配「改坏必红」元断言（CODEBUDDY.md §5 形态①）。
+- **证据边界 / 已知限制（如实登记，不冒充）**：真值端到端证据来自本机合法客户端 MPQ 与上游只读参考 PNG / DLL，**非 CI 可复现**（仓库不含 MPQ、CI 无资产）；仓库内只有合成字节样本单测。BZIP2 / SPARSE / 含 PKWARE 的组合掩码仍显式失败；`.mdl` 文本模型不在本批转换范围；渐进式 / 非 4 分量 / 子采样 JPEG BLP 显式拒绝；单扇区输出短于 `target` 按公开格式规格补零。stereo ADPCM（`0x80` / `0x81`）按公开格式规格实现，真实四档未找到独立真值向量、仅合成向量覆盖。MDX 的 BONE / HELP 节点含 `KG*` 动画轨且首节点布局与合成样本不同，本批**未解析骨骼 / 挂点几何细节**（glTF 的 `skins` 为空、动画通道为空数组，结构合法但未烘焙逐帧骨骼蒙皮）；贴图相对 URI 的运行时解析、真窗口 / Ubuntu 实机验收归人工，不标通过。glTF 产物仅做结构校验，未由 `w3_content::gltf::load_gltf` 端到端加载验证。
+
 ## 停止条件（追加阶段 / 归档前）
 
 1. 承重约束 C1–C16 逐条仍有证据锚、无一条被本轮改动证伪。

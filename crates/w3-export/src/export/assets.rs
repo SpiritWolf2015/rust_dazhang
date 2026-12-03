@@ -1,0 +1,137 @@
+//! 派生资产导出编排：把 MPQ 内的 BLP / MDX / 音频写到 `local_data/` 子目录。
+//!
+//! 多归档优先级与 `export_tables` 一致（命令行后者优先、仅文件不存在时回退）；
+//! 按各归档 `(listfile)` 枚举逻辑名，过滤扩展名并去重，逐个读字节后转换：
+//! `*.blp` → `textures/*.png`、`*.mdx` → `models/*.gltf` + `*.bin`、
+//! `*.wav` / `*.mp3` → `audio/*` 原样落盘（MPQ 扇区解码已完成）。
+//! 产物是 MPQ 派生数据，只写 git 排除的 `local_data/`，绝不入库（ADR 0001）。
+//! 可用 `--include` 子串限定导出范围，便于本机验收与分批导出。
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::mpq::MpqArchive;
+
+use super::{ExportError, blp, gltf, mdx, png, read_from_archives};
+
+/// 资产类别（决定输出子目录与转换方式）。
+#[derive(Clone, Copy)]
+enum AssetKind {
+    Texture,
+    Model,
+    Audio,
+}
+
+fn classify(normalized: &str) -> Option<AssetKind> {
+    if normalized.ends_with(".blp") {
+        Some(AssetKind::Texture)
+    } else if normalized.ends_with(".mdx") {
+        Some(AssetKind::Model)
+    } else if normalized.ends_with(".wav") || normalized.ends_with(".mp3") {
+        Some(AssetKind::Audio)
+    } else {
+        None
+    }
+}
+
+fn matches_include(normalized: &str, includes: &[String]) -> bool {
+    includes.is_empty()
+        || includes
+            .iter()
+            .any(|include| normalized.contains(&include.replace('\\', "/").to_ascii_lowercase()))
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| ExportError::Io(format!("{}", error.kind())))?;
+    }
+    std::fs::write(path, bytes).map_err(|error| ExportError::Io(format!("{}", error.kind())))
+}
+
+fn logical_to_path(root: &Path, logical: &str) -> PathBuf {
+    root.join(logical.replace('\\', "/"))
+}
+
+/// 大小写无关地替换扩展名（归档内逻辑名大小写不统一）。
+fn with_suffix(logical: &str, suffix: &str) -> String {
+    let stem = logical
+        .rfind('.')
+        .map(|dot| &logical[..dot])
+        .unwrap_or(logical);
+    format!("{stem}{suffix}")
+}
+
+/// 导出全部（或 `--include` 命中的）派生资产，返回「相对路径 → 字节数」报告。
+pub fn export_assets(
+    archives: &[MpqArchive],
+    out_dir: &Path,
+    includes: &[String],
+) -> Result<Vec<(String, usize)>, ExportError> {
+    if archives.is_empty() {
+        return Err(ExportError::NoArchives);
+    }
+    let mut selected: BTreeMap<String, (String, AssetKind)> = BTreeMap::new();
+    for archive in archives {
+        let names = archive
+            .list_file_names()
+            .map_err(|error| ExportError::Archive {
+                path: "(listfile)".to_string(),
+                error,
+            })?;
+        for name in names {
+            let normalized = name.replace('\\', "/").to_ascii_lowercase();
+            if let Some(kind) = classify(&normalized) {
+                if matches_include(&normalized, includes) {
+                    selected.insert(normalized, (name, kind));
+                }
+            }
+        }
+    }
+
+    let textures = out_dir.join("textures");
+    let models = out_dir.join("models");
+    let audio = out_dir.join("audio");
+    for dir in [&textures, &models, &audio] {
+        std::fs::create_dir_all(dir)
+            .map_err(|error| ExportError::Io(format!("{}", error.kind())))?;
+    }
+
+    let mut report = Vec::new();
+    for (_, (logical, kind)) in selected {
+        let bytes = read_from_archives(archives, &logical)?;
+        // 输出路径保留归档内原始大小写（Linux 文件系统区分大小写，贴图 URI
+        // 必须与实际 PNG 路径一致）；归一化小写只用于去重与 include 匹配。
+        let relative = logical.replace('\\', "/");
+        match kind {
+            AssetKind::Texture => {
+                let image = blp::decode_blp(&bytes, 0, &relative)?;
+                let png_bytes = png::encode_rgba(image.width, image.height, &image.rgba);
+                let out_name = with_suffix(&relative, ".png");
+                let path = logical_to_path(&textures, &out_name);
+                write_file(&path, &png_bytes)?;
+                report.push((format!("textures/{out_name}"), png_bytes.len()));
+            }
+            AssetKind::Model => {
+                let model = mdx::parse_mdx(&bytes)?;
+                let document = gltf::render_gltf(&model, &relative)?;
+                let stem = with_suffix(&relative, "");
+                let gltf_path = logical_to_path(&models, &format!("{stem}.gltf"));
+                let bin_path = logical_to_path(&models, &format!("{stem}.bin"));
+                write_file(&gltf_path, &document.json)?;
+                write_file(&bin_path, &document.bin)?;
+                report.push((format!("models/{stem}.gltf"), document.json.len()));
+            }
+            AssetKind::Audio => {
+                let path = logical_to_path(&audio, &relative);
+                write_file(&path, &bytes)?;
+                report.push((format!("audio/{relative}"), bytes.len()));
+            }
+        }
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+#[path = "assets_tests.rs"]
+mod tests;

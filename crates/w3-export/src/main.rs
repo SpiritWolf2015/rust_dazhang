@@ -5,6 +5,8 @@
 //! 用法三：自检真实归档内 PKWARE 扇区（传参数 `--mpq` 与 `--verify-pkware`）。
 //! 用法四：导出 16 张必需表（可重复 `--mpq` 指定优先级，加 `--defs-dir`）。
 //! 用法五：导出一张地图（传参数 `--map` 与 `--map-dir`）。
+//! 用法六：导出派生资产 BLP→PNG / MDX→glTF / 音效（可重复 `--mpq`，
+//! 加 `--assets-dir`，可用重复 `--include <子串>` 限定范围）。
 //!
 //! 多归档时命令行顺序中后者优先覆盖前者；只有「文件不存在」才回退到低
 //! 优先级归档。地图是内嵌 MPQ 的 `.w3x` / `.w3m`，归档头在 512 字节对齐
@@ -35,6 +37,8 @@ fn run() -> Result<(), String> {
     let mut defs_dir: Option<PathBuf> = None;
     let mut map: Option<PathBuf> = None;
     let mut map_dir: Option<PathBuf> = None;
+    let mut assets_dir: Option<PathBuf> = None;
+    let mut includes: Vec<String> = Vec::new();
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
@@ -79,6 +83,16 @@ fn run() -> Result<(), String> {
                 map_dir = Some(PathBuf::from(value.as_str()));
                 index += 2;
             }
+            "--assets-dir" => {
+                let value = args.get(index + 1).ok_or("missing --assets-dir value")?;
+                assets_dir = Some(PathBuf::from(value.as_str()));
+                index += 2;
+            }
+            "--include" => {
+                let value = args.get(index + 1).ok_or("missing --include value")?;
+                includes.push(value.clone());
+                index += 2;
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -86,9 +100,15 @@ fn run() -> Result<(), String> {
 
     // 地图导出模式：内嵌 MPQ，产出地形 / 单位 / 装饰物等 YAML 到 map-dir。
     if let Some(map_path) = map {
-        if list || verify_pkware || extract.is_some() || out.is_some() || defs_dir.is_some() {
+        if list
+            || verify_pkware
+            || extract.is_some()
+            || out.is_some()
+            || defs_dir.is_some()
+            || assets_dir.is_some()
+        {
             return Err(
-                "conflicting arguments: --map is exclusive with --list / --extract / --verify-pkware / --defs-dir".into(),
+                "conflicting arguments: --map is exclusive with --list / --extract / --verify-pkware / --defs-dir / --assets-dir".into(),
             );
         }
         let dir = map_dir.ok_or("missing --map-dir")?;
@@ -103,6 +123,30 @@ fn run() -> Result<(), String> {
 
     if mpqs.is_empty() {
         return Err("missing --mpq".into());
+    }
+
+    // 派生资产导出模式：BLP→PNG / MDX→glTF / 音效，按优先级合并多个归档。
+    if let Some(dir) = assets_dir {
+        if list || verify_pkware || extract.is_some() || out.is_some() || defs_dir.is_some() {
+            return Err(
+                "conflicting arguments: --assets-dir is exclusive with --list / --extract / --verify-pkware / --defs-dir".into(),
+            );
+        }
+        let mut archives = Vec::with_capacity(mpqs.len());
+        for path in &mpqs {
+            archives.push(MpqArchive::open(path).map_err(|error| error.to_string())?);
+        }
+        let report = w3_export::export::assets::export_assets(&archives, &dir, &includes)
+            .map_err(|error| error.to_string())?;
+        for (relative, size) in &report {
+            writeln!(stdout, "exported {relative}: bytes={size}")
+                .expect("reason=stdout_write_failed");
+        }
+        if report.is_empty() {
+            writeln!(stdout, "exported 0 assets: no matching logical name")
+                .expect("reason=stdout_write_failed");
+        }
+        return Ok(());
     }
 
     // 表导出模式：按优先级合并多个归档，产出完整 16 张必需表到 defs-dir。
@@ -148,5 +192,5 @@ fn run() -> Result<(), String> {
         writeln!(stdout, "extracted {} bytes", data.len()).expect("reason=stdout_write_failed");
         return Ok(());
     }
-    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir>] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
+    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir> | --assets-dir <dir> [--include <substring> ...]] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
 }

@@ -1,0 +1,321 @@
+//! MDX 解析单测：合成样本按**真实 1.27a 布局**构造（GEOS 每条 geoset 以
+//! `inclusiveSize` 开头、子块是 `[tag][元素个数][数据]`；MTLS 每条材质以
+//! `inclusiveSize` 开头、`LAYS` 之后是 numLayers 与首层字段）。早期按「子块
+//! u32 = 字节长度」构造的样本不反映真实格式，已按本机真实 Footman.mdx 校验
+//! 后重写。每个正向断言配「改坏验红」元断言（CODEBUDDY.md §5 形态①）。
+
+use super::*;
+
+fn chunk(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(tag);
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// GEOS 子块：`[tag][count][count*width 字节数据]`。
+fn sub(tag: &[u8; 4], count: u32, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(tag);
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// 一条 geoset 记录：`[inclusiveSize][若干子块][4 字节填充]`。
+fn geoset(subs: &[Vec<u8>]) -> Vec<u8> {
+    let body: usize = subs.iter().map(Vec::len).sum();
+    let inclusive = 4 + body + 4;
+    let mut out = Vec::new();
+    out.extend_from_slice(&(inclusive as u32).to_le_bytes());
+    for one in subs {
+        out.extend_from_slice(one);
+    }
+    out.extend_from_slice(&[0u8; 4]);
+    out
+}
+
+fn seq_record(name: &str, start: i32, end: i32) -> Vec<u8> {
+    let mut out = vec![0u8; 132];
+    out[..name.len()].copy_from_slice(name.as_bytes());
+    out[80..84].copy_from_slice(&start.to_le_bytes());
+    out[84..88].copy_from_slice(&end.to_le_bytes());
+    out
+}
+
+fn tex_record(path: &str) -> Vec<u8> {
+    let mut out = vec![0u8; 268];
+    out[12..12 + path.len()].copy_from_slice(path.as_bytes());
+    out
+}
+
+/// 真实 MTLS 材质记录：inclusiveSize=48，LAYS 后依次是 numLayers / layerSize /
+/// filterMode / shadingFlags / textureId 与三个补齐字段。
+fn material(filter_mode: u32, shading_flags: u32, texture_id: i32) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&48u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(b"LAYS");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&28u32.to_le_bytes());
+    out.extend_from_slice(&filter_mode.to_le_bytes());
+    out.extend_from_slice(&shading_flags.to_le_bytes());
+    out.extend_from_slice(&texture_id.to_le_bytes());
+    out.extend_from_slice(&(-1i32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&1.0f32.to_le_bytes());
+    assert_eq!(out.len(), 48);
+    out
+}
+
+fn f32_bytes(values: &[[f32; 3]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for value in values {
+        for component in value {
+            out.extend_from_slice(&component.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn uv_bytes(values: &[[f32; 2]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for value in values {
+        for component in value {
+            out.extend_from_slice(&component.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn u16_bytes(values: &[u16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn u32_bytes(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn triangle_geoset() -> Vec<u8> {
+    geoset(&[
+        sub(
+            b"VRTX",
+            3,
+            &f32_bytes(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        ),
+        sub(b"NRMS", 3, &f32_bytes(&[[0.0, 1.0, 0.0]; 3])),
+        sub(b"UVAS", 3, &uv_bytes(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])),
+        sub(b"PTYP", 1, &4u32.to_le_bytes()),
+        sub(b"PCNT", 1, &3u32.to_le_bytes()),
+        sub(b"PVTX", 3, &u16_bytes(&[0, 1, 2])),
+        sub(b"GNDX", 3, &[0, 0, 0]),
+        sub(b"MTGC", 1, &1u32.to_le_bytes()),
+        sub(b"MATS", 3, &u32_bytes(&[0, 0, 0])),
+    ])
+}
+
+fn model_chunk() -> Vec<u8> {
+    let mut payload = vec![0u8; 372];
+    payload[..7].copy_from_slice(b"Footman");
+    chunk(b"MODL", &payload)
+}
+
+fn sample() -> Vec<u8> {
+    let mut out = b"MDLX".to_vec();
+    out.extend_from_slice(&chunk(b"VERS", &800u32.to_le_bytes()));
+    out.extend_from_slice(&model_chunk());
+    out.extend_from_slice(&chunk(b"SEQS", &seq_record("Stand", 0, 1000)));
+    let mut mtls = material(1, 0, 0);
+    mtls.extend_from_slice(&material(0, 16, 1));
+    out.extend_from_slice(&chunk(b"MTLS", &mtls));
+    let mut texs = tex_record("Textures/Foo.blp");
+    texs.extend_from_slice(&tex_record("Textures/Bar.blp"));
+    texs.extend_from_slice(&tex_record("Textures/Baz.tga"));
+    out.extend_from_slice(&chunk(b"TEXS", &texs));
+    out.extend_from_slice(&chunk(b"GEOS", &triangle_geoset()));
+    out.extend_from_slice(&chunk(b"PIVT", &f32_bytes(&[[0.0, 0.0, 0.0]])));
+    out
+}
+
+#[test]
+fn valid_sample_parses_all_chunks() {
+    let model = parse_mdx(&sample()).expect("reason=sample_must_parse");
+    assert_eq!(model.name, "Footman");
+    assert_eq!(model.sequences.len(), 1);
+    assert_eq!(model.sequences[0].name, "Stand");
+    assert_eq!(model.sequences[0].start, 0);
+    assert_eq!(model.sequences[0].end, 1000);
+    assert_eq!(model.textures.len(), 3);
+    assert_eq!(model.textures[0], "Textures/Foo.png");
+    assert_eq!(model.textures[2], "Textures/Baz.png");
+    assert_eq!(model.materials.len(), 2);
+    assert_eq!(model.materials[0].filter_mode, 1);
+    assert_eq!(model.materials[1].shading_flags, 16);
+    assert_eq!(model.materials[1].texture_path, "Textures/Bar.png");
+    assert_eq!(model.geosets.len(), 1);
+    let geoset = &model.geosets[0];
+    assert_eq!(geoset.positions.len(), 3);
+    assert_eq!(geoset.normals.len(), 3);
+    assert_eq!(geoset.uvs.len(), 3);
+    assert_eq!(geoset.indices, vec![0, 1, 2]);
+    assert_eq!(geoset.vertex_groups.len(), 3);
+    assert_eq!(model.pivots.len(), 1);
+}
+
+#[test]
+fn bad_magic_is_rejected() {
+    let mut broken = sample();
+    broken[0] = b'0';
+    assert!(
+        parse_mdx(&broken).is_err(),
+        "reason=defect_state_must_be_red"
+    );
+    assert!(parse_mdx(&sample()).is_ok(), "reason=baseline_must_pass");
+}
+
+#[test]
+fn truncated_chunk_header_is_rejected() {
+    let data = sample();
+    assert!(parse_mdx(&data[..6]).is_err());
+    assert!(parse_mdx(&data[..data.len() - 3]).is_err());
+    assert!(parse_mdx(&data).is_ok(), "reason=baseline_must_pass");
+}
+
+#[test]
+fn chunk_size_out_of_bounds_is_rejected() {
+    let mut broken = sample();
+    broken[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(parse_mdx(&broken).is_err());
+}
+
+#[test]
+fn real_topology_geoset_walks_by_inclusive_size() {
+    let mut geos = triangle_geoset();
+    geos.extend_from_slice(&triangle_geoset());
+    let mut rebuilt = b"MDLX".to_vec();
+    for (tag, payload) in [
+        (b"VERS", 800u32.to_le_bytes().to_vec()),
+        (b"MODL", model_chunk()[8..].to_vec()),
+        (b"SEQS", seq_record("Stand", 0, 1000)),
+        (b"MTLS", material(0, 0, 0)),
+        (b"TEXS", tex_record("Textures/Foo.blp")),
+        (b"GEOS", geos),
+        (b"PIVT", f32_bytes(&[[0.0, 0.0, 0.0]])),
+    ] {
+        rebuilt.extend_from_slice(&chunk(tag, &payload));
+    }
+    assert_eq!(parse_mdx(&rebuilt).unwrap().geosets.len(), 2);
+    // 缺陷态：把第二个 geoset 的 inclusiveSize 改坏，必须显式失败。
+    let first_len = triangle_geoset().len();
+    let geos_offset = rebuilt.windows(4).position(|w| w == b"GEOS").unwrap() + 8;
+    let mut corrupt = rebuilt.clone();
+    corrupt[geos_offset + first_len..geos_offset + first_len + 4]
+        .copy_from_slice(&3u32.to_le_bytes());
+    assert!(parse_mdx(&corrupt).is_err());
+}
+
+#[test]
+fn ptyp_gl_triangles_is_accepted_other_primitives_rejected() {
+    assert!(parse_mdx(&sample()).is_ok(), "reason=ptyp_4_is_triangles");
+    let mut broken = sample();
+    let geos_offset = broken.windows(4).position(|w| w == b"GEOS").unwrap() + 8;
+    let marker = broken[geos_offset..]
+        .windows(4)
+        .position(|w| w == b"PTYP")
+        .unwrap();
+    broken[geos_offset + marker + 8..geos_offset + marker + 12]
+        .copy_from_slice(&5u32.to_le_bytes());
+    assert!(parse_mdx(&broken).is_err(), "reason=ptyp_5_must_be_red");
+}
+
+#[test]
+fn pvtx_count_mismatch_is_rejected() {
+    let mut broken = sample();
+    let geos_offset = broken.windows(4).position(|w| w == b"GEOS").unwrap() + 8;
+    let marker = broken[geos_offset..]
+        .windows(4)
+        .position(|w| w == b"PCNT")
+        .unwrap();
+    broken[geos_offset + marker + 8..geos_offset + marker + 12]
+        .copy_from_slice(&9u32.to_le_bytes());
+    assert!(parse_mdx(&broken).is_err());
+}
+
+#[test]
+fn pvtx_index_out_of_range_is_rejected() {
+    let mut broken = sample();
+    let geos_offset = broken.windows(4).position(|w| w == b"GEOS").unwrap() + 8;
+    let marker = broken[geos_offset..]
+        .windows(4)
+        .position(|w| w == b"PVTX")
+        .unwrap();
+    broken[geos_offset + marker + 8..geos_offset + marker + 10]
+        .copy_from_slice(&99u16.to_le_bytes());
+    assert!(parse_mdx(&broken).is_err());
+}
+
+#[test]
+fn nrms_length_mismatch_is_rejected() {
+    let mut broken = sample();
+    let geos_offset = broken.windows(4).position(|w| w == b"GEOS").unwrap() + 8;
+    let marker = broken[geos_offset..]
+        .windows(4)
+        .position(|w| w == b"NRMS")
+        .unwrap();
+    broken[geos_offset + marker + 4..geos_offset + marker + 8].copy_from_slice(&2u32.to_le_bytes());
+    assert!(parse_mdx(&broken).is_err());
+    assert!(parse_mdx(&sample()).is_ok(), "reason=baseline_must_pass");
+}
+
+#[test]
+fn unknown_top_level_chunks_are_skipped_by_size() {
+    let mut data = sample();
+    data.extend_from_slice(&chunk(b"CLID", &[0u8; 32]));
+    let model = parse_mdx(&data).unwrap();
+    assert_eq!(model.geosets.len(), 1);
+}
+
+#[test]
+fn mtls_inclusive_size_layout_parses_multiple_materials() {
+    let model = parse_mdx(&sample()).unwrap();
+    assert_eq!(model.materials.len(), 2, "reason=two_48_byte_records");
+    let mut broken = sample();
+    let mtls = broken.windows(4).position(|w| w == b"MTLS").unwrap() + 8;
+    broken[mtls + 48..mtls + 52].copy_from_slice(&3u32.to_le_bytes());
+    assert!(parse_mdx(&broken).is_err());
+}
+
+#[test]
+fn uvas_is_preferred_over_uvbs() {
+    let geos = geoset(&[
+        sub(b"VRTX", 3, &f32_bytes(&[[0.0, 0.0, 0.0]; 3])),
+        sub(b"NRMS", 3, &f32_bytes(&[[0.0, 1.0, 0.0]; 3])),
+        sub(b"UVBS", 3, &uv_bytes(&[[0.5, 0.5]; 3])),
+        sub(b"UVAS", 3, &uv_bytes(&[[0.25, 0.75]; 3])),
+        sub(b"PTYP", 1, &4u32.to_le_bytes()),
+        sub(b"PCNT", 1, &3u32.to_le_bytes()),
+        sub(b"PVTX", 3, &u16_bytes(&[0, 1, 2])),
+    ]);
+    let mut rebuilt = b"MDLX".to_vec();
+    rebuilt.extend_from_slice(&chunk(b"GEOS", &geos));
+    let model = parse_mdx(&rebuilt).unwrap();
+    assert_eq!(model.geosets[0].uvs[0], [0.25, 0.75]);
+}
+
+#[test]
+fn missing_normals_and_uvs_are_padded_not_misaligned() {
+    let geos = geoset(&[
+        sub(b"VRTX", 3, &f32_bytes(&[[0.0, 0.0, 0.0]; 3])),
+        sub(b"PTYP", 1, &4u32.to_le_bytes()),
+        sub(b"PCNT", 1, &3u32.to_le_bytes()),
+        sub(b"PVTX", 3, &u16_bytes(&[0, 1, 2])),
+    ]);
+    let mut rebuilt = b"MDLX".to_vec();
+    rebuilt.extend_from_slice(&chunk(b"GEOS", &geos));
+    let model = parse_mdx(&rebuilt).unwrap();
+    assert_eq!(model.geosets[0].normals.len(), 3);
+    assert_eq!(model.geosets[0].uvs.len(), 3);
+    assert_eq!(model.geosets[0].vertex_groups.len(), 3);
+}

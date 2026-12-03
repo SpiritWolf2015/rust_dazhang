@@ -39,10 +39,10 @@
 
 ## 5. B4 BLP→PNG / MDX→glTF / 音效
 
-- [ ] 5.1 实现 BLP→PNG，产出到 `local_data/textures/`；借用 `PIPELINE.md:88-101` / `asset-convert/README.md:5-9,20,153-161` 的 BLP 语义，不借鉴 Godot `.scn` / PE2 / GDScript。验证：`cargo test -p w3-export --lib` 的 BLP 像素样本解码单测通过、`git status --short` 无 PNG 被跟踪。
-- [ ] 5.2 实现 MDX→glTF（骨骼 / 蒙皮 / 挂点语义见 `MDX_SKINNING_GODOT.md:11-19,36-43`），产出 `local_data/models/`；glTF 交换按 JSON 标准保留 `serde_json`（`gltf.rs` / `w3-render/src/model.rs`），不进磁盘表读取层。验证：`cargo test -p w3-export --lib` 的 glTF 结构单测通过、`grep -rn "serde_json" crates/w3-content/src/load.rs` 为空。
-- [ ] 5.3 实现音效导出到 `local_data/audio/`，错误文本英文、UI / 日志不含中文路径。验证：`cargo test -p w3-export --lib` 覆盖音效字节样本、`python tools/check_source_conventions.py` 通过。
-- [ ] 5.4 B4 测试与文档自带 + 完成判据与本地中文提交。验证：`docs/references/EXPORT-YAML-SCHEMA.md` 补派生资产目录约定、`cargo test -p w3-export` 全绿、`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed 且 golden hash 不变、`cargo fmt --all -- --check` 通过、`git log -1 --oneline` 描述为中文。
+- [x] 5.1 实现 BLP→PNG，产出到 `local_data/textures/`；借用 `PIPELINE.md:88-101` / `asset-convert/README.md:5-9,20,153-161` 的 BLP 语义，不借鉴 Godot `.scn` / PE2 / GDScript。验证：`cargo test -p w3-export --lib` 的 BLP 像素样本解码单测通过、`git status --short` 无 PNG 被跟踪。
+- [x] 5.2 实现 MDX→glTF（骨骼 / 蒙皮 / 挂点语义见 `MDX_SKINNING_GODOT.md:11-19,36-43`），产出 `local_data/models/`；glTF 交换按 JSON 标准保留 `serde_json`（`gltf.rs` / `w3-render/src/model.rs`），不进磁盘表读取层。验证：`cargo test -p w3-export --lib` 的 glTF 结构单测通过、`grep -rn "serde_json" crates/w3-content/src/load.rs` 为空。
+- [x] 5.3 实现音效导出到 `local_data/audio/`，错误文本英文、UI / 日志不含中文路径。验证：`cargo test -p w3-export --lib` 覆盖音效字节样本、`python tools/check_source_conventions.py` 通过。
+- [x] 5.4 B4 测试与文档自带 + 完成判据与本地中文提交。验证：`docs/references/EXPORT-YAML-SCHEMA.md` 补派生资产目录约定、`cargo test -p w3-export` 全绿、`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `Verification OK`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed 且 golden hash 不变、`cargo fmt --all -- --check` 通过、`git log -1 --oneline` 描述为中文。
 
 ## 6. B5 文档收口与规格门回填
 

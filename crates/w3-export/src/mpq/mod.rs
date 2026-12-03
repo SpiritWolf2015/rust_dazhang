@@ -4,17 +4,20 @@
 //! `tools/mpq-extract/vendor/stormlib/include/StormLib.h` 常量定义；本模块按公开
 //! 格式规格自行实现，**不复制任何上游代码或头文件**。加密与哈希原语见 `crypt`。
 //!
-//! 压缩解码状态（如实登记）：zlib（DEFLATE，复用 `flate2`）与 PKWARE DCL
-//! （多压缩字节 `0x08`，`explode` 按公开格式规格自研）已实现；Huffman
-//! `0x01` / BZIP2 `0x10` / SPARSE `0x20` / ADPCM `0x40|0x80` 及含 PKWARE 的
-//! 组合掩码本批次仍显式返回 `MpqError::UnsupportedCompression`，绝不静默降级或
-//! 臆造解码顺序（`design.md` 参考缺口①、`decision-memo.md` 全扇区统计）。
+//! 压缩解码状态（如实登记）：zlib（DEFLATE，复用 `flate2`）、PKWARE DCL
+//! （`0x08`，`explode` 自研）、Blizzard 自适应 Huffman（`0x01`，`huffman` 自研）、
+//! IMA ADPCM（`0x40` / `0x80`，`adpcm` 自研）与音频组合掩码 `0x41` / `0x81`
+//! 已实现；BZIP2 `0x10` / SPARSE `0x20` 及含 PKWARE 的其它组合掩码仍显式返回
+//! `MpqError::UnsupportedCompression`，绝不静默降级或臆造解码顺序
+//! （`design.md` 参考缺口①、`decision-memo.md` 全扇区统计）。
 
+mod adpcm;
 mod archive;
 mod compress;
 mod crypt;
 mod explode;
 mod header;
+mod huffman;
 mod tables;
 
 use std::fmt;

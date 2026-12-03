@@ -8,8 +8,14 @@
 //! 16 张必需表的清单来自 `w3-app` 的 `load_export_definitions` 契约，
 //! 不由参考项目「42 张」的非固定说法决定（design.md 参考缺口③）。
 
+pub mod assets;
+pub mod blp;
+pub mod gltf;
+mod jpeg;
 pub mod map;
+pub mod mdx;
 mod misc;
+mod png;
 mod slk;
 mod txt;
 mod yaml;
@@ -78,9 +84,20 @@ pub enum ExportError {
     ExcludedTable(String),
     NoItemRows,
     NonUtf8(String),
-    Slk { path: String, error: SlkError },
-    Archive { path: String, error: MpqError },
+    Slk {
+        path: String,
+        error: SlkError,
+    },
+    Archive {
+        path: String,
+        error: MpqError,
+    },
     Io(String),
+    /// 派生资产（BLP / MDX / 音频）格式不合法或不受支持；`reason` 为英文。
+    BadAsset {
+        logical: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for ExportError {
@@ -96,6 +113,9 @@ impl fmt::Display for ExportError {
             Self::Slk { path, error } => write!(f, "export failed: {path}: {error}"),
             Self::Archive { path, error } => write!(f, "export failed: {path}: {error}"),
             Self::Io(kind) => write!(f, "export failed: io error: {kind}"),
+            Self::BadAsset { logical, reason } => {
+                write!(f, "export failed: asset {logical}: {reason}")
+            }
         }
     }
 }
@@ -127,7 +147,10 @@ pub fn should_export(logical: &str) -> bool {
 ///
 /// 命令行顺序中后者优先级更高；只有「文件不存在」才回退到低优先级归档，
 /// 其它任何解码错误立即返回，绝不静默降级或拿旧版本掩盖失败。
-fn read_from_archives(archives: &[MpqArchive], logical: &str) -> Result<Vec<u8>, ExportError> {
+pub(crate) fn read_from_archives(
+    archives: &[MpqArchive],
+    logical: &str,
+) -> Result<Vec<u8>, ExportError> {
     for archive in archives.iter().rev() {
         match archive.read_file(logical) {
             Ok(bytes) => return Ok(bytes),

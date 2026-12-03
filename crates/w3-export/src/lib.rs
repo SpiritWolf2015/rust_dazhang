@@ -5,7 +5,8 @@
 //! `local_data/`，绝不入库、不随发行物分发（ADR 0001）。
 //!
 //! B1 实现 MPQ v1 归档解包；B2 实现 SLK/txt 表解析与 16 张必需表导出；
-//! 地图 / 贴图 / 模型 / 音效导出在后续批次。
+//! B3 实现地图解析；B4 实现 BLP→PNG / MDX→glTF / 音效导出（Huffman /
+//! ADPCM / baseline JPEG 解码全部按公开格式规格自研、零新增依赖）。
 
 pub mod export;
 pub mod mpq;

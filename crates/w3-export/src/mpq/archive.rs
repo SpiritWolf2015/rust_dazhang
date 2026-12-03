@@ -125,6 +125,20 @@ impl MpqArchive {
         }
         let raw = slice(&self.data, block.file_pos, block.compressed_size as usize)?;
         let key = self.file_key(name, block);
+        // 未设置 COMPRESS / IMPLODE 的文件没有扇区偏移表：整段原始字节就是
+        // 文件内容（真实 1.27a 的 BLP / MDX / MP3 多为这种存储）。若误按
+        // 扇区表解析，首字节会被当成偏移量并立刻触发 "offsets are not
+        // monotonic"。FILE_SINGLE_UNIT 的未压缩文件由下面的分支同样处理。
+        if !block.is_compressed() {
+            let mut buf = raw
+                .get(..block.file_size as usize)
+                .ok_or_else(|| MpqError::Truncated("uncompressed file too short".into()))?
+                .to_vec();
+            if block.is_encrypted() {
+                decrypt_block(&mut buf, key);
+            }
+            return Ok(buf);
+        }
         if block.is_single_unit() {
             // 单块：整块用 `key` 解密（等价于第 0 扇区的 `key+0`）。
             let mut buf = raw.to_vec();
@@ -455,6 +469,30 @@ mod tests {
         let archive = MpqArchive::from_bytes(&data).expect("reason=archive_parsed");
         assert_eq!(archive.read_file(NAME).unwrap(), plain);
         assert_eq!(archive.header().sector_size(), 4096);
+    }
+
+    /// 真实 1.27a 归档里的 BLP / MDX / MP3 多为「非压缩、非单块」存储：
+    /// 没有扇区偏移表，文件字节直接就是内容。缺陷态（误加 COMPRESS 标志）
+    /// 会把 BLP magic 当成偏移量并显式失败，构成改坏验红元断言
+    /// （CODEBUDDY.md §5 形态①）。
+    #[test]
+    fn uncompressed_multi_sector_has_no_offset_table() {
+        let mut plain = b"BLP1".to_vec();
+        plain.extend((0..700u32).map(|i| (i % 251) as u8));
+        let build =
+            |flags: u32| build_minimal(&plain, plain.len(), flags, 0, false, KEY_HASH_TABLE);
+        let archive = MpqArchive::from_bytes(&build(FILE_EXISTS)).expect("reason=archive_parsed");
+        assert_eq!(
+            archive.read_file(NAME).unwrap(),
+            plain,
+            "reason=uncompressed_file_is_verbatim_bytes"
+        );
+        let defect = MpqArchive::from_bytes(&build(FILE_EXISTS | FILE_COMPRESS))
+            .expect("reason=defect_archive_parsed");
+        assert!(
+            matches!(defect.read_file(NAME), Err(MpqError::SectorTable(_))),
+            "reason=offset_table_interpretation_must_fail"
+        );
     }
 
     #[test]

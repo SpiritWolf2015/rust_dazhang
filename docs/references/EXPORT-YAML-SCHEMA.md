@@ -12,8 +12,8 @@ local_data/
   tables/TerrainArt/*.yaml  # tileset 表
   maps/<slug>/*.yaml        # terrain-heightfield / units / doodads
   textures/*.png            # BLP→PNG
-  models/*.gltf|*.bin       # MDX→glTF
-  sounds/                   # 音效
+  models/*.gltf|*.bin       # MDX→glTF（glTF 交换格式本身是 JSON 标准）
+  audio/*.wav|*.mp3         # 音效
 ```
 
 `config.toml` 的 7 个键（`map_dir` / `tileset_table` / `minimap_image` / `tileset_dir` / `water_texture` / `models_dir` / `slk_dir`）指向上述目录；相对路径按进程 CWD 解析，建议从仓库根运行。`cargo run -p w3-app --example inject_export` 的 `<defs-dir>` 传 `local_data/tables`。
@@ -54,7 +54,8 @@ records:
 - 归档内路径大小写不敏感、`/` 与 `\` 等价（名字哈希归一化）。
 - hash / block 表按 `MPQ_KEY_HASH_TABLE` / `MPQ_KEY_BLOCK_TABLE` 解密；文件密钥由归档内文件名 basename 派生，`MPQ_FILE_FIX_KEY` 时按位置与大小修正。
 - 扇区大小 `512 * 2^blockSize`；单块（`MPQ_FILE_SINGLE_UNIT`）与多扇区偏移表两种布局都要支持。加密多扇区文件用「扇区偏移表 `key-1`、第 `i` 扇区 `key+i`」的分段密钥解密。
-- 当前批次支持未压缩、zlib（DEFLATE）、PKWARE DCL implode（多压缩字节 `0x08`）与加密文件。PKWARE 解码器按公开格式规格自研：LSB-first 位流、固定码长/长度/距离表、binary 模式（`cmpType=0`）、输出长度由扇区 `target` 决定；经典 1.27a 四个 MPQ 的 `0x08` 扇区实测全为 binary 模式。ASCII 模式（`cmpType=1`）、含 PKWARE 的组合掩码、以及 Blizzard Huffman `0x01` / BZIP2 `0x10` / SPARSE `0x20` / ADPCM `0x40|0x80` 仍 MUST 显式报不支持、不静默降级（参考缺口①，见 `design.md`；Huffman 仅在音频组合掩码 `0x41` 出现、无独立真值向量，收敛留 B4 音效联调）。
+- 当前支持未压缩、zlib（DEFLATE）、PKWARE DCL implode（多压缩字节 `0x08`）、Blizzard 自适应 Huffman（`0x01`）、IMA ADPCM mono/stereo（`0x40` / `0x80`）与音频组合掩码 `0x41` / `0x81`（先 Huffman 再 ADPCM），以及加密文件。PKWARE 解码器按公开格式规格自研：LSB-first 位流、固定码长/长度/距离表、binary 模式（`cmpType=0`）、输出长度由扇区 `target` 决定；经典 1.27a 四个 MPQ 的 `0x08` 扇区实测全为 binary 模式。ASCII 模式（`cmpType=1`）、含 PKWARE 的组合掩码、BZIP2 `0x10` / SPARSE `0x20` 与其它未定义组合掩码仍 MUST 显式报不支持、不静默降级（参考缺口①，见 `design.md`）。
+- **B1 遗留缺陷修复（B4 实测发现）**：未设置 `FILE_COMPRESS` / `FILE_IMPLODE` 的文件没有扇区偏移表，文件字节直接就是内容（真实 1.27a 的 BLP / MDX / MP3 多为这种存储）；旧实现误按扇区表解析会报 `offsets are not monotonic`。B4 已修复并补改坏验红单测。
 - 老式整文件 implode（`MPQ_FILE_IMPLODE` block 标志）与 patch 文件是独立于「多压缩字节 `0x08`」的存储布局，真实 1.27a 四个 MPQ 中这些标志全为 0，本批次显式报 `UnsupportedFileFlags`、不臆造解码。
 - `--verify-pkware` 为本机自检：遍历归档内所有符合条件的多压缩扇区，对 `0x08` 扇区解码并核对输出长度，打印成功/失败数与内容聚合哈希，用于与独立参考实现逐字节比对；产物不入库、不含真值。
 - 错误文本英文、不含本机绝对路径；导出器不运行游戏、不调用 Windows API / DLL，Linux 上只要能读到 MPQ 文件即可运行。
@@ -161,6 +162,27 @@ cargo run -p w3-app --example inject_export -- local_data/maps/<slug> local_data
 ```
 
 产物是 MPQ 派生数据，只写 `local_data/`（git 排除），`git status --short` 不得出现任何资产被跟踪。
+
+## B4：派生资产（BLP→PNG / MDX→glTF / 音效）
+
+```bash
+# 可重复 --mpq 指定优先级（同 B2：后者优先、仅 FileNotFound 回退）
+# 可重复 --include <子串> 限定导出范围；省略则遍历 (listfile) 全量导出
+cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3Patch.mpq> \
+  --assets-dir local_data --include "Textures/Footman"
+```
+
+| 输入（归档内逻辑路径） | 输出（相对 `--assets-dir`） | 转换 |
+|---|---|---|
+| `*.blp` | `textures/*.png` | BLP1 → RGBA8 PNG（filter 0、zlib、CRC32） |
+| `*.mdx` | `models/*.gltf` + `models/*.bin` | MDX chunk → glTF 2.0 JSON + 外链小端 `.bin` |
+| `*.wav` / `*.mp3` | `audio/*`（同名） | MPQ 扇区解码后的字节原样落盘 |
+
+- **BLP1**：头 156 字节含 magic / content（0 = JPEG，1 = Direct 调色板）/ alphaBits / 宽高 / 16 组 mip 偏移与长度。经典 1.27a 四个 MPQ 实测 BLP 全为 JPEG 型（4 分量 1×1 采样 baseline SOF0，共享 JPEG 头在 0x9C 之后，每个 mip 的熵数据接在头后构成完整 JPEG 流）；Direct 型（256 项 BGRA 调色板 + 索引 + alpha 位流）同样实现。解码器按公开格式规格自研：规范 Huffman 表、定点 IDCT、4 通道顺序 `comp[2]/comp[1]/comp[0]/comp[3]`（与上游 PNG 产物同构，不套 CMYK→RGB 变换）。显式拒绝渐进式 SOF2 / 非 4 分量 / 非 1×1 采样，不静默产出错位像素。
+- **MDX→glTF**：按 `MDLX` + 连续 `[tag][u32 size][payload]` chunk 解析 `VERS` / `MODL` / `SEQS` / `TEXS` / `MTLS` / `GEOS`（`VRTX` / `NRMS` / `UVAS` / `PTYP` / `PCNT` / `PVTX` / `GNDX` / `MTGC` / `MATS`）/ `BONE` / `ATCH` / `PIVT`，未知 chunk 按 size 跳过。坐标 `wc3ToGltfVec3(x,y,z) = [x, z, -y]`，顶点不乘 0.01，根节点 `scale=0.01`；材质带 `extras.wc3FilterMode`，贴图 URI 相对回指 `local_data/textures/`，每个 Sequence 一条 glTF Animation。产物兼容 `w3_content::gltf` 的中立子集。
+- **音效**：WAV 经 MPQ 扇区解码后即为 PCM WAV。真实 1.27a 音频扇区绝大多数为 `0x41`（Huffman + ADPCM mono，`DataType` 实测以 7 为主）；首扇区常为 zlib 压缩的 RIFF / WAVE 头。MP3 音乐本身已压缩，归档内多为未压缩或 zlib，直接落盘。Huffman（FGK 自适应、9 张公开初始权重表）与 ADPCM（公开步长表）均按公开格式规格自研、零新增依赖。
+- 产物是 MPQ 派生数据，只写 git 排除的 `local_data/`，`git status --short` 不得出现任何资产被跟踪（ADR 0001）。
+- **已知限制（如实登记，不冒充已支持）**：BZIP2 `0x10` / SPARSE `0x20` 及含 PKWARE 的组合掩码仍显式失败；`.mdl` 文本模型不在本批转换范围；渐进式 / 非 4 分量 / 子采样 JPEG BLP 显式拒绝；单扇区输出短于 `target` 时按公开格式规格补零。真窗口 / Ubuntu 实机验收归人工，不标通过。
 
 ## 跨设备使用
 

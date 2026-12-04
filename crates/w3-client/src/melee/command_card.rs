@@ -23,15 +23,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{DefId, FrozenDefinitions, TownHallTier};
 
-use super::defs::{
-    BARRACKS, GOLD_MINE, HUMAN_ALTAR, HUMAN_BARRACKS, HUMAN_FARM, HUMAN_HERO, HUMAN_PEASANT,
-    HUMAN_RANGED, HUMAN_SIEGE, HUMAN_SMITHY, HUMAN_SOLDIER, HUMAN_TOWN_HALL, NEUTRAL_GOLD_MINE,
-    NEUTRAL_TREE, NIGHT_ELF_ALTAR, NIGHT_ELF_BARRACKS, NIGHT_ELF_FARM, NIGHT_ELF_HERO,
-    NIGHT_ELF_PEASANT, NIGHT_ELF_RANGED, NIGHT_ELF_SIEGE, NIGHT_ELF_SMITHY, NIGHT_ELF_SOLDIER,
-    NIGHT_ELF_TOWN_HALL, ORC_ALTAR, ORC_BARRACKS, ORC_FARM, ORC_HERO, ORC_PEASANT, ORC_RANGED,
-    ORC_SIEGE, ORC_SMITHY, ORC_SOLDIER, ORC_TOWN_HALL, PEASANT, Race, SOLDIER, TOWN_HALL, TREE,
-    UNDEAD_ALTAR, UNDEAD_BARRACKS, UNDEAD_FARM, UNDEAD_HERO, UNDEAD_PEASANT, UNDEAD_RANGED,
-    UNDEAD_SIEGE, UNDEAD_SMITHY, UNDEAD_SOLDIER, UNDEAD_TOWN_HALL,
+use super::defs::Race;
+// 装配层目标表（`p20` 批次 C）：合成夹具的编译期定义表与 FNV 单路径取键
+// 集中在 `command_card_targets`，本模块生产段零 `defs::*` 合成段常量引用。
+// `pub use` 转出保持 A 组集成测试 `tests/p8_hud_presentation.rs` 与内联
+// 夹具的 import 路径、取值逐字节不变（C11 B 组 / `tasks.md` 3.1）。
+pub use super::command_card_targets::{
+    CardKind, DEFAULT_COMMAND_TARGETS, RACE_ROWS, RACE_TRAIN_TARGETS, RaceTargetTable,
+    TrainCategory,
+};
+use super::command_card_targets::{
+    CommandCardTargets, command_card_def_kinds, race_row, table_target,
 };
 
 /// 命令卡列数。
@@ -88,19 +90,6 @@ pub enum CardId {
     Train,
     /// 商店卡：占位（具体键位 / 购买语义 `[待核]`）。
     Shop,
-}
-
-/// 选中集合类型：由装配层 `EntityId → DefId` 关联查定义表得到，
-/// MUST NOT 用 `EntityKind` match 或建筑名字符串白名单判定（R1.2 / D2）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardKind {
-    Worker,
-    Producer,
-    Combat,
-    Hero,
-    Shop,
-    Resource,
-    Empty,
 }
 
 /// 定义表里「按钮 → 既有命令面动作」的语义标识（表现层，**不是**新的
@@ -210,166 +199,10 @@ const fn btn(
     }
 }
 
-/// 命令卡训练 / 建造目标的类别键（编译期整数 `DefId` 定义表的列索引）。
-///
-/// 纯表现层枚举，MUST NOT 进入权威状态 / 状态哈希 / 快照；键位与命令解耦，
-/// 分派只经 [`CommandCatalog::for_race_with_targets`] 的只读定义表查表，
-/// MUST NOT 散落 `if race` 分支、不判玩法规则、不用建筑名 / `H`/`O` id
-/// 前缀白名单推断（R1.2 / design D2 / godot `BUILD_SYSTEM.md:298/:348-349`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrainCategory {
-    Soldier,
-    Ranged,
-    Siege,
-    Hero,
-    Altar,
-    Farm,
-    Barracks,
-    Smithy,
-    TownHall,
-}
-
-impl TrainCategory {
-    /// 定义表列数。
-    pub const COUNT: usize = 9;
-
-    /// 该类别在定义表中的列下标（编译期常量，不引入运行时分支判断）。
-    /// 只读查询，供 CPU 回归核对定义表逐项登记（表现层，不进权威状态）。
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Soldier => 0,
-            Self::Ranged => 1,
-            Self::Siege => 2,
-            Self::Hero => 3,
-            Self::Altar => 4,
-            Self::Farm => 5,
-            Self::Barracks => 6,
-            Self::Smithy => 7,
-            Self::TownHall => 8,
-        }
-    }
-}
-
-/// 定义表行数：四族各一行（人族 `1xx` / 兽族 `2xx` / 不死 `3xx` /
-/// 暗夜 `4xx`，P9 / Q1' 双族全量）。
-pub const RACE_ROWS: usize = 4;
-
-/// 按族只读查表的编译期整数 `DefId` 定义表类型：行 = 种族段，列 = 目标类别。
-///
-/// `None` 表示该类别缺登记（由 [`table_target`] 明确回落到人族段默认并以
-/// 英文结构化日志可诊断）。全部 `Some` 表项来自 `defs.rs` 的合成原创
-/// 编译期整数常量，零文件 IO、不冻结进 `FrozenDefinitions`、不入库
-/// （ADR 0001 / ADR 0004 / Q2 拍板 `[待核]`）。
-pub type RaceTargetTable = [[Option<DefId>; TrainCategory::COUNT]; RACE_ROWS];
-
-/// 四族训练 / 建造目标定义表（编译期常量）。
-///
-/// 人族行全部落在 `1xx` 段、兽族行 `2xx`、不死行 `3xx`、暗夜行 `4xx`；
-/// Producer / Build / Train 卡的 `TrainUnit { unit_def, .. }` 一律经本表
-/// 查表得到，MUST NOT 在卡片构造处写死某一族的 `DefId`（Q2 / R2 / R4 /
-/// R13.3 / Q1'）。行序与 [`race_row`] 的查表映射一一对应。
-pub const RACE_TRAIN_TARGETS: RaceTargetTable = [
-    [
-        Some(HUMAN_SOLDIER),
-        Some(HUMAN_RANGED),
-        Some(HUMAN_SIEGE),
-        Some(HUMAN_HERO),
-        Some(HUMAN_ALTAR),
-        Some(HUMAN_FARM),
-        Some(HUMAN_BARRACKS),
-        Some(HUMAN_SMITHY),
-        Some(HUMAN_TOWN_HALL),
-    ],
-    [
-        Some(ORC_SOLDIER),
-        Some(ORC_RANGED),
-        Some(ORC_SIEGE),
-        Some(ORC_HERO),
-        Some(ORC_ALTAR),
-        Some(ORC_FARM),
-        Some(ORC_BARRACKS),
-        Some(ORC_SMITHY),
-        Some(ORC_TOWN_HALL),
-    ],
-    [
-        Some(UNDEAD_SOLDIER),
-        Some(UNDEAD_RANGED),
-        Some(UNDEAD_SIEGE),
-        Some(UNDEAD_HERO),
-        Some(UNDEAD_ALTAR),
-        Some(UNDEAD_FARM),
-        Some(UNDEAD_BARRACKS),
-        Some(UNDEAD_SMITHY),
-        Some(UNDEAD_TOWN_HALL),
-    ],
-    [
-        Some(NIGHT_ELF_SOLDIER),
-        Some(NIGHT_ELF_RANGED),
-        Some(NIGHT_ELF_SIEGE),
-        Some(NIGHT_ELF_HERO),
-        Some(NIGHT_ELF_ALTAR),
-        Some(NIGHT_ELF_FARM),
-        Some(NIGHT_ELF_BARRACKS),
-        Some(NIGHT_ELF_SMITHY),
-        Some(NIGHT_ELF_TOWN_HALL),
-    ],
-];
-
-/// 缺表项 / 未知族的明确默认回落（人族段编译期整数常量）。
-///
-/// 不以族名 / `H`/`O` id 前缀推断机制（R1.2），只按类别列取编译期常量；
-/// 回落发生时由 [`table_target`] 以英文结构化 `key=value` 日志明确报告。
-pub const DEFAULT_COMMAND_TARGETS: [DefId; TrainCategory::COUNT] = [
-    HUMAN_SOLDIER,
-    HUMAN_RANGED,
-    HUMAN_SIEGE,
-    HUMAN_HERO,
-    HUMAN_ALTAR,
-    HUMAN_FARM,
-    HUMAN_BARRACKS,
-    HUMAN_SMITHY,
-    HUMAN_TOWN_HALL,
-];
-
-/// 本地族 → 定义表行（**唯一一处 `match race`**，四族查表点）。
-///
-/// 这是表索引查表、不是玩法规则分支：卡片构造处一律通过
-/// [`table_target`] 取目标，MUST NOT 散落 `if race { HUMAN_* } else { ORC_* }`
-/// 白名单（R1.2 / R13.3 / D6）。P9 / Q1' 扩为四行，人族 / 兽族行序不变，
-/// 新增不死 / 暗夜两行只改定义表与此映射。
-const fn race_row(race: Race) -> usize {
-    match race {
-        Race::Human => 0,
-        Race::Orc => 1,
-        Race::Undead => 2,
-        Race::NightElf => 3,
-    }
-}
-
-/// 按本地族 + 类别从定义表只读查出目标 `DefId`。
-///
-/// 缺表项（行 / 列越界）SHALL 明确回落到人族段默认并以英文结构化
-/// `key=value` 日志可诊断，MUST NOT 静默产出错误族目标、不写死中文名 /
-/// 图标表（C8 / C9 / `CODEBUDDY.md §3` / godot `command_card.gd:441-445`）。
-fn table_target(table: &RaceTargetTable, row: usize, category: TrainCategory) -> DefId {
-    let fallback = DEFAULT_COMMAND_TARGETS[category.index()];
-    let resolved = table
-        .get(row)
-        .and_then(|entries| entries.get(category.index()))
-        .copied()
-        .flatten();
-    match resolved {
-        Some(def_id) => def_id,
-        None => {
-            log::warn!(
-                target: "w3_client",
-                "command card target fallback: reason=table_entry_absent row={} category={:?} fallback_def_id={}",
-                row, category, fallback
-            );
-            fallback
-        }
-    }
-}
+// `TrainCategory` / `RACE_ROWS` / `RaceTargetTable` / `RACE_TRAIN_TARGETS` /
+// `DEFAULT_COMMAND_TARGETS` / `race_row` / `table_target` / `CardKind` 与
+// `command_card_def_kinds` 已集中在装配层 `command_card_targets`（本文件顶部
+// `pub use` 转出），A 组 import 路径与取值逐字节不变。生产段零 `defs::*`。
 
 impl CommandCatalog {
     /// 合成 / 原创标准定义表（全编译期常量，零文件 IO）。
@@ -615,9 +448,25 @@ impl CommandCatalog {
         // 双族新定义（Q1' / Q2 按表补齐四族登记）；未登记 `DefId` 由
         // `kind_of` 回退通用类型，运行时动态实体也能按只读查表派生。
         // 表只读派生，MUST NOT 反写权威状态 / 进哈希 / 快照（ADR 0002）。
-        let def_kinds = Self::command_card_def_kinds();
+        let def_kinds = command_card_def_kinds();
 
         Self { cards, def_kinds }
+    }
+
+    /// FNV 单路径装配接缝（`p20` 批次 C）：命令卡 12 格由当前对局
+    /// [`FrozenDefinitions`] 按「分类登记 + 稳定序」派生格位目标，
+    /// `def_kinds` 也随注入定义派生，使选中类型切换落在同一 FNV 键集合内。
+    /// MUST NOT 使用合成整数段常量；类别不足 MUST 显式报错、不静默回退
+    /// 合成默认（R1.4 / R13.1 / R13.6 / ADR 0004）。
+    ///
+    /// 复用 [`Self::for_race_with_targets`] 的 12 格 / 键位 / chords 布局
+    /// （同一输入翻译链），只把目标表与分类登记换成装配层 FNV 派生数据；
+    /// A 组合成夹具入口 `standard()` / `for_race()` 逐字节不变。
+    pub fn from_definitions(defs: &FrozenDefinitions) -> Result<Self, String> {
+        let targets = CommandCardTargets::from_definitions(defs)?;
+        let mut catalog = Self::for_race_with_targets(Race::Human, targets.race_table());
+        catalog.def_kinds = targets.def_kinds;
+        Ok(catalog)
     }
 
     fn command_card_shop() -> CommandCard {
@@ -629,61 +478,6 @@ impl CommandCatalog {
                 btn(BTN_CANCEL, 3, 2, 'c', C::CancelTrain, "Cancel"),
             ],
         )
-    }
-
-    fn command_card_def_kinds() -> BTreeMap<DefId, CardKind> {
-        [
-            (SOLDIER, CardKind::Combat),
-            (PEASANT, CardKind::Worker),
-            (TOWN_HALL, CardKind::Producer),
-            (BARRACKS, CardKind::Producer),
-            (GOLD_MINE, CardKind::Resource),
-            (TREE, CardKind::Resource),
-            (HUMAN_PEASANT, CardKind::Worker),
-            (HUMAN_SOLDIER, CardKind::Combat),
-            (HUMAN_TOWN_HALL, CardKind::Producer),
-            (HUMAN_BARRACKS, CardKind::Producer),
-            (HUMAN_RANGED, CardKind::Combat),
-            (HUMAN_SIEGE, CardKind::Combat),
-            (HUMAN_FARM, CardKind::Producer),
-            (HUMAN_ALTAR, CardKind::Producer),
-            (HUMAN_SMITHY, CardKind::Producer),
-            (HUMAN_HERO, CardKind::Hero),
-            (ORC_PEASANT, CardKind::Worker),
-            (ORC_SOLDIER, CardKind::Combat),
-            (ORC_TOWN_HALL, CardKind::Producer),
-            (ORC_BARRACKS, CardKind::Producer),
-            (ORC_RANGED, CardKind::Combat),
-            (ORC_SIEGE, CardKind::Combat),
-            (ORC_FARM, CardKind::Producer),
-            (ORC_ALTAR, CardKind::Producer),
-            (ORC_SMITHY, CardKind::Producer),
-            (ORC_HERO, CardKind::Hero),
-            (UNDEAD_PEASANT, CardKind::Worker),
-            (UNDEAD_SOLDIER, CardKind::Combat),
-            (UNDEAD_TOWN_HALL, CardKind::Producer),
-            (UNDEAD_BARRACKS, CardKind::Producer),
-            (UNDEAD_RANGED, CardKind::Combat),
-            (UNDEAD_SIEGE, CardKind::Combat),
-            (UNDEAD_FARM, CardKind::Producer),
-            (UNDEAD_ALTAR, CardKind::Producer),
-            (UNDEAD_SMITHY, CardKind::Producer),
-            (UNDEAD_HERO, CardKind::Hero),
-            (NIGHT_ELF_PEASANT, CardKind::Worker),
-            (NIGHT_ELF_SOLDIER, CardKind::Combat),
-            (NIGHT_ELF_TOWN_HALL, CardKind::Producer),
-            (NIGHT_ELF_BARRACKS, CardKind::Producer),
-            (NIGHT_ELF_RANGED, CardKind::Combat),
-            (NIGHT_ELF_SIEGE, CardKind::Combat),
-            (NIGHT_ELF_FARM, CardKind::Producer),
-            (NIGHT_ELF_ALTAR, CardKind::Producer),
-            (NIGHT_ELF_SMITHY, CardKind::Producer),
-            (NIGHT_ELF_HERO, CardKind::Hero),
-            (NEUTRAL_GOLD_MINE, CardKind::Resource),
-            (NEUTRAL_TREE, CardKind::Resource),
-        ]
-        .into_iter()
-        .collect()
     }
 
     /// 由显式卡片与 `DefId` 分类表构造目录（装配 / 反向验证注入点）。
@@ -1081,3 +875,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "command_card_fnv_tests.rs"]
+mod fnv_tests;

@@ -18,10 +18,10 @@
 
 ## 3. 批次 C：命令卡 12 格派生与键位映射
 
-- [ ] 3.1 让 `CommandCard` / `CommandCatalog`（`crates/w3-client/src/melee/command_card.rs:156`）12 格派生全部由当前对局 `FrozenDefinitions` 驱动，FNV 路径下格位目标命中对局定义、随选中类型切换；`command_card.rs:26` 的 `use super::defs::{` 属 B 组生产引用、须清零；A 组 `tests/command_hotkeys.rs` 12 格快照不退化（R13.1）。验证：`cargo test -p w3-client --lib command_card` 全绿、A 组夹具 12 格快照对照一致。
-- [ ] 3.2 键位 → 命令路径复用同一输入翻译链，`B` 子菜单 / `M` / `A` 在 FNV 对局生成的目标 `DefId` 全部命中定义；键盘 `M` / `A` MUST 复用 R1.4 分层可移动性过滤，金矿 / 树木 / 主城 / 建筑 MUST NOT 生成 `Move`（R13.6 / R1.4）。验证：`cargo test -p w3-client --lib fnv_hotkeys` 全绿、含「框选含建筑只为可移动单位生成 Move」断言。
-- [ ] 3.3 反向验证（改坏验红）：构造「命令卡派生残留合成段常量」「绕过 R1.4 过滤全量放行」缺陷态并加元断言防退化。验证：缺陷态断言必红、修复态全绿。
-- [ ] 3.4 批次 C 门禁与本地中文提交。验证：同 1.4 全套命令 + `git log -1 --oneline` 描述为中文。
+- [x] 3.1 让 `CommandCard` / `CommandCatalog`（`crates/w3-client/src/melee/command_card.rs:156`）12 格派生全部由当前对局 `FrozenDefinitions` 驱动，FNV 路径下格位目标命中对局定义、随选中类型切换；`command_card.rs:26` 的 `use super::defs::{` 属 B 组生产引用、须清零；A 组 `tests/command_hotkeys.rs` 12 格快照不退化（R13.1）。验证：`cargo test -p w3-client --lib command_card` 全绿、A 组夹具 12 格快照对照一致。
+- [x] 3.2 键位 → 命令路径复用同一输入翻译链，`B` 子菜单 / `M` / `A` 在 FNV 对局生成的目标 `DefId` 全部命中定义；键盘 `M` / `A` MUST 复用 R1.4 分层可移动性过滤，金矿 / 树木 / 主城 / 建筑 MUST NOT 生成 `Move`（R13.6 / R1.4）。验证：`cargo test -p w3-client --lib fnv_hotkeys` 全绿、含「框选含建筑只为可移动单位生成 Move」断言。
+- [x] 3.3 反向验证（改坏验红）：构造「命令卡派生残留合成段常量」「绕过 R1.4 过滤全量放行」缺陷态并加元断言防退化。验证：缺陷态断言必红、修复态全绿。
+- [x] 3.4 批次 C 门禁与本地中文提交。验证：同 1.4 全套命令 + `git log -1 --oneline` 描述为中文。
 
 ## 4. 批次 D：HUD 只读派生、B 组清零与可玩入口单路径合并
 

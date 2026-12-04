@@ -7,6 +7,7 @@
 
 pub mod ai;
 pub mod command_card;
+pub mod command_card_targets;
 pub mod defs;
 pub mod driver;
 pub mod real_match;

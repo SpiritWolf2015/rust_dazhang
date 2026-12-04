@@ -63,9 +63,14 @@
 
 ## 规则文档同步
 
-- 结论（**规格门预置，以 `tasks.md` 5.2 收尾复核为准**）：倾向**无需同步** `docs/references/WC3-MELEE-RULES.md`。依据：本 change 是装配 / 表现层 DefId 空间统一的实现层重构，不改任何 `R-x.y` 规则的机制语义 / 状态标记 / 编号，不改 §13.7 现状补记、不新增 / 重排 S / `R-x.y` 编号、不改参考项目数量（仍五个）；四件套 `design.md` 引用 `R-x.y` 只作**需求依据**（`CODEBUDDY.md §9` / 附录三态判定），MUST NOT 冒充「规则已完整实现 / 已人工验收」。
-- 预置结论若为收尾复核推翻（判需同步）：**仅在 R1 / R12 / R13 覆盖行末列与 §15 变更记录追加「FNV 空间路径实现状态」**，MUST NOT 改任何 `R-x.y` 条文 / 状态标记 / 编号；真窗口 8.x 人工清单保持「未执行 / 待人工」、不标通过；按 `WC3-MELEE-RULES.md` §14 第 2 条回到人拍板、注明日期与依据、不静默改规则。
-- 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change 已按 C9 引用规则编号，`status` 拍板后为 `approved`，本小节保持非空。语义真实性由 `critic` 清单第 13 项复核，机械门禁只校验结构、不冒充语义验证。
+- **收尾复核结论（2026-12-04，`tasks.md` 5.2）：确认无需同步** `docs/references/WC3-MELEE-RULES.md`。规格门预置「倾向无需同步」经四批实施 + 收尾复核后落定，`git diff -- docs/references/WC3-MELEE-RULES.md` 为空、与结论一致。依据（按本文 §14 第 5 条逐项核对）：
+  1. 本 change 是「可玩对局 DefId 空间由合成整数段整包替换为 FNV 空间冻结定义」的**装配 / 表现层实现层重构**，`w3-core` 零改动、三版本号 17 与 golden hash `0xdefcd1bb1abd39b1` 不变；不改任何 `R-x.y` 规则的机制语义 / 状态标记 / 编号，不新增 / 重排 S / `R-x.y` 编号。
+  2. 不触及 §13.7「与当前实现的差距」现状补记（键位 / 命令卡布局差距未变）、§15 变更记录（无新规则拍板 / 数值核定 / 范围变更）、参考项目数量（仍五个）。
+  3. 附录「规则 → 实现覆盖对照」各行三态判定（`已落地（CPU 回归）` / `部分落地` / `仅规则引用`）与「承接 change / 主 spec」关系**均未改变**：R1.4 分层过滤仍由既有 `runtime-entity-movability` / `p9-command-hotkeys` 承接，R13.1 / R13.6 命令卡 12 格与快捷键确定性契约的既有承接 change 不变；本 change 只把格位目标 `DefId` 来源改为当前对局 `FrozenDefinitions`，不构成「某条规则由『部分落地』转『已落地』」或新增承接关系，故**无对应行需更新**（§14 第 5 条「更新对应行」在本 change 为无变更可更新，如实说明、不静默加行）。
+  4. 四件套 `design.md` 引用 `R1.4` / `R10.5` / `R11.1` / `R12.4` / `R12.7` / `R13.1` / `R13.6` 只作**需求依据**（C9 / `CODEBUDDY.md §9` / 附录三态判定），MUST NOT 冒充「规则已完整实现 / 已人工验收」；MUST NOT 把 DefId 空间装配重构冒充规则实现状态变更。
+  5. 真窗口 8.x 人工清单 / 打完一局验收保持「未执行 / 待人工」、不标通过；CPU 回归全绿不冒充规则已人工验收。
+- 预置结论的「若收尾复核推翻（判需同步）」分支未被采用（留痕）：该分支要求仅在 R1 / R12 / R13 覆盖行末列与 §15 追加「FNV 空间路径实现状态」、并按 §14 第 2 条回到人拍板注明日期与依据；本次复核未判需同步，故不动本文任何条文 / 状态标记 / 编号 / 附录行 / §15 行。
+- 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change 已按 C9 引用规则编号、`status: approved`，本小节保持非空且结论真实。语义真实性由 `critic` 清单第 13 项复核，机械门禁只校验结构、不冒充语义验证。
 
 ## 批次 A 实施与证据（2026-12-04，本机实测登记）
 
@@ -220,7 +225,7 @@
 
 ### 4.2 按 C11 A/B 组分类清零 `src/**` 生产可玩链路
 
-判据脚本按 `tasks.md` 4.2 正则逐行核对，排除 `*_tests.rs` 与各文件第一个 `#[cfg(test)]` 之后的内联测试块、`melee/mod.rs` re-export。**B 组生产可玩链路清零结果**：
+判据按 `tasks.md` 4.2 正则 `grep -rn -E "defs::|synthetic_definitions|synthetic_world|SOLDIER|HUMAN_PEASANT|TIER2_UNIT" crates/w3-client/src/ --include="*.rs"` 逐条核对。收尾复核按 `critic` 代码门 R3 补登**两种统计口径**：不带排除的 grep **原始输出 154 处**（含全部 A 组 `*_tests.rs` / 各文件 `#[cfg(test)]` 内联块 / `melee/mod.rs` re-export / 夹具本体）；按判据排除 A 组白名单（`*_tests.rs`、各文件第一个 `#[cfg(test)]` 之后的内联测试块、`melee/mod.rs` 单行 `pub use`）后的过滤脚本输出 **34 处非 cfg(test) 生产代码命中**，再逐条归属 A 组夹具本体 / 函数本体 / re-export。排除后 **B 组生产可玩链路命中数为零**；`super::defs::` 与 `crate::melee::defs::` 两种形式均已覆盖。**B 组生产可玩链路清零结果**：
 
 - `command_card_targets.rs`：删 `use super::defs::{…60+}`；A 组夹具编译期定义表（`RACE_TRAIN_TARGETS` / `DEFAULT_COMMAND_TARGETS` / `command_card_def_kinds`）改用**等价编译期整数值**（值逐字节不变、pub 路径不变，A 组集成夹具 import 路径不变），`Race` 走 `melee` re-export（`use super::Race`）；FNV 装配逻辑 `CommandCardTargets::from_definitions` / `race_table` 原样保留。注释里的合成字样改中性措辞。
 - `command_card.rs`：`use super::defs::Race` → `use super::Race`；私有按钮标识 `BTN_TRAIN_SOLDIER` → `BTN_TRAIN_MELEE`（值 `BTN_BASE + 13` 不变）；两处注释里的 `defs::*` 字样清掉。
@@ -230,15 +235,20 @@
 - `driver.rs` / `real_match.rs`：模块 / 行内注释里的 `melee::defs::*` / `crate::melee::synthetic_definitions` 字样改中性措辞。
 - `real_map.rs` / `ability_hud.rs` / `model_assembly.rs` / `faction.rs` / `app.rs` / `hud.rs`：复核零命中（`app.rs` / `hud.rs` 的 `CommandCatalog::for_race` 不命中判据正则，属 A 组回落路径，FNV 单路径不调用 `with_faction_selection`）。
 
-**判据 grep 原始输出 34 处逐条归属 A 组白名单**（排除后 B 组生产可玩链路命中数为零；`super::defs::` 与 `crate::melee::defs::` 两种形式均已覆盖）：
+**过滤脚本输出 34 处非 cfg(test) 生产代码命中，逐条归属 A 组白名单**（31 + 1 + 2 = 34；收尾复核按 `critic` R3 修正批次 D 初稿「原始输出 34 处 / `defs.rs` 32 处」的口径与数字笔误，原始 grep 为 154 处、见 4.2 抬头）：
 
-1. `melee/defs.rs`（32 处）：合成夹具**定义本体**——`SOLDIER` / `HUMAN_PEASANT` / `TIER2_UNIT` 等编译期常量定义、`synthetic_definitions()` 函数定义 / 内部调用 / 模块文档注释。C11 ③ `pub mod defs` + `pub use` 白名单的前提即该模块存在，V8 明确否决删除；批次 C 已把「`defs.rs` 定义本身」列为 A 组白名单。
+1. `melee/defs.rs`（31 处）：合成夹具**定义本体**——`SOLDIER` / `HUMAN_PEASANT` / `TIER2_UNIT` 等编译期常量定义、`synthetic_definitions()` 函数定义 / 内部调用 / 模块文档注释。C11 ③ `pub mod defs` + `pub use` 白名单的前提即该模块存在，V8 明确否决删除；批次 C 已把「`defs.rs` 定义本身」列为 A 组白名单。
 2. `melee/setup.rs:137`（1 处）：`pub fn synthetic_world()` 夹具函数定义本体，与 `defs.rs::synthetic_definitions()` 同类，经 `mod.rs` `pub use setup::{…,synthetic_world}` 供 A 组集成测试导入（C11 ③）。
 3. `melee/mod.rs`（2 处）：`pub use` re-export 续行（`synthetic_definitions` / `synthetic_world`），C11 ③ 明确豁免、不收窄可见性。
-4. `*_tests.rs` 全部 + 各文件第一个 `#[cfg(test)]` 之后的内联测试块（`ai.rs:243+` / `command_card.rs:617+` / `setup.rs:680+` / `runtime_models.rs:293+` / `defs.rs:1492+` / `hud.rs:1925+`）：C11 ①② A 组夹具。
-5. `examples/playable.rs`（3 处）：局部 `fn synthetic_world()` / `fn synthetic_defs()` 与错误串，非 `melee::` 定义、无 1v1 闭环，C11 ④ A 组窗口冒烟夹具。
 
-**「改由注入的 `FrozenDefinitions` 派生」落地**：FNV 可玩链路的 AI 目标（批次 B `AiScript::from_definitions`）、命令卡 12 格（批次 C `CommandCatalog::from_definitions`）、HUD 命令卡目录（本批 4.1 `with_catalog`）、可玩入口对局（4.4 `create_real_match`）全部由当前对局 `FrozenDefinitions` 驱动。`InputAction::Build` 是 `derive_commands` 的 `CommandAction::Build` **兼容动作**（非命令卡 FNV 路径），保留 A 组夹具默认值以保证 A 组闭环零退化，**不作为 FNV 可玩对局的目标来源**；这是 A 组兼容夹具的显式登记，不是「B 组残留登记为已知限制放行」。
+**grep 原始输出 154 处的其余 A 组命中**（已被判据排除、不计入上述 34 处，收尾复核按 `critic` R3 补登）：
+4. `*_tests.rs` 全部 + 各文件第一个 `#[cfg(test)]` 之后的内联测试块（`ai.rs:243+` / `command_card.rs:617+` / `setup.rs:680+` / `runtime_models.rs:293+` / `defs.rs:1492+` / `hud.rs:1925+`）：C11 ①② A 组夹具（过滤脚本按文件 / 块边界排除）。
+5. `examples/playable.rs`（3 处）：局部 `fn synthetic_world()` / `fn synthetic_defs()` 与错误串，非 `melee::` 定义、无 1v1 闭环（该目录不在 `crates/w3-client/src/` 判据路径内），C11 ④ A 组窗口冒烟夹具。
+
+**「改由注入的 `FrozenDefinitions` 派生」落地（收尾复核按 `critic` R1 / R2 修订）**：FNV 可玩链路的 AI 目标（批次 B `AiScript::from_definitions`）、命令卡 12 格与 `Hotkey` 键盘路径（批次 C `CommandCatalog::from_definitions` 经 `key_actions`）、HUD 命令卡目录（本批 4.1 `with_catalog`）、可玩入口对局（4.4 `create_real_match`）由当前对局 `FrozenDefinitions` 驱动。
+
+- **R2 口径（符号引用层面，如实补登）**：4.2 清零是「B 组生产代码不再 `use defs::*` / 不再引用合成段常量名、不再把 A 组夹具数值作为 FNV 可玩对局目标来源」的清零；A 组夹具编译期表改用等价整数值后**语义仍是 A 组合成段数值**（C11 白名单保留），不冒充「消灭所有合成段数值」。`COMPAT_BUILD_UNIT_DEF=4` / `R1_UNMAPPED_DEFS=[105..110,206,210]` / `soldier:1` 值与改动前逐字节等价（A 组集成夹具全绿为证）。
+- **R1 residual（行为 / 命令目标值层面，如实登记、交真窗口人工验收、非 blocker）**：`InputAction::Build` / `InputAction::Train` 是 `derive_commands` 的 `CommandAction::Build` / `Train` **兼容动作**及 `KeyB` / `KeyT` 物理键直连路径（`app.rs:923` / `:932` / `:769-770`），经 `apply_input` → `input.rs:824` / `:843` 仍产 `unit_def: DEFAULT_UNIT_DEF=1` / `COMPAT_BUILD_UNIT_DEF=4` 的合成段 `Train`，**绕过注入 catalog**（catalog 只覆盖 `key_actions` 的 `Hotkey` 路径与 HUD `refresh_command_card`）；批次 C / D 的 FNV 回归只测 `Hotkey('b')`，未测 `KeyB` / `KeyT`。批次 D 初稿「不作为 FNV 可玩对局的目标来源」与实现不符，本收尾复核**如实修订**：真窗口按 B / T 或 HUD 兼容动作触发时该路径会产合成段 `unit_def` 命令，构成 spec「键盘命令目标全命中定义」在真窗口的**遗留缺口**；归「归档 / 真窗口人工验收前须处置」的 residual，MUST NOT 据 CPU 回归全绿或字面 grep 清零声称「FNV 键盘命令已全部命中定义」或「打完一局已达成」。此 residual 不触 ADR 0002 / 0001 硬红线（`w3-core` 零改动、帧冻结入队不变）、规格门人已按 C1 接受丢闭环代价、真窗口人工验收未标通过，故 `critic` 不判 blocker；不扩范围改代码（规格已锁定、用户收尾口径），可选后续为另起 change 归一化 `KeyB` / `KeyT` 或由真窗口人工验收拍板。
 
 ### 4.3 形态①反向验证（含元断言防退化）
 
@@ -277,6 +287,46 @@
 - `render_probe` 删除动态单位探针后离屏图只含静态摆放 / 地形；动态单位真实呈现的真窗口自证归人工。
 - 4.2 的 A 组夹具本体（`defs.rs` / `synthetic_world()`）按 C11 白名单保留，非「B 组生产可玩链路残留」；判据逐条核对结果如上，不冒充「全 `src/**` 无任何合成字样」。
 - 收尾组 5.x（全量门禁复核 / 规则文档同步 / `critic` 代码门 / 归档）仍待后续批次，不在本批冒充完成。
+
+## 收尾实施与证据（5.x，2026-12-04，本机实测登记）
+
+### 5.1 全量门禁复核 + 6 个 `real_match_tests.rs` fixture 断言验红复核
+
+- 全量门禁复核：`openspec validate p20-fnv-melee-rewrite --strict` valid；`CARGO_BUILD_JOBS=1 cargo test --workspace` 全绿；`cargo fmt --all -- --check` exit 0；`check_encoding.py` 644 text files OK；`check_source_conventions.py` 250 Rust files OK；`check_code_budget.py` OK（`over_limit_files=0` / `over_limit_functions=0` / `ratchet_entries=0`）；`git ls-files` 无 `local_data/` / MPQ 派生资产被跟踪；`verify_all.py --fingerprint` = `ea3fcf56…`（与规格门记录一致）；`CARGO_BUILD_JOBS=1 python tools/verify_all.py` = `Verification OK` / `Totals: 41 passed, 0 failed` / `asset scan OK` / `decision memo OK` / `spec gate OK` / `rule doc sync OK`。`openspec validate --all` 的 >500 字 requirement 类 WARNING 为存量主 specs（非本 change 引入），如实标注、不冒充无告警。
+- 6 个 fixture：`cargo test -p w3-client --lib melee::real_match::tests` 6 passed（`real_match_assembles_with_fnv_identity_and_spawns` / `content_identity_combines_world_and_definitions` / `two_instances_with_same_inputs_are_deterministic` / `missing_required_table_fails_explicitly` / `corrupt_heightfield_fails_explicitly` / `count_mismatch_in_units_fails_explicitly`）。
+- **A-B 对照改坏验红（证明断言真能失败，`CODEBUDDY.md §5` 形态②）**：临时以 `Path.write_bytes` 字节级把 `real_match.rs` 的 `let content_hash = injection.content_hash;` 改为固定常量 `0xC0_FF_EE`（原文件备份到 git 排除的 `target/`），缺陷态 `content_identity_combines_world_and_definitions` `FAILED`（`assert_ne!` `left==right=12648430`，`defect_exit=101`），修复态通过；随后字节级恢复、`git diff --exit-code -- crates/w3-client/src/melee/real_match.rs` 为空（`restore_verified_diff_empty=OK`）。其余 3 个 fixture 以「构造缺陷态输入（删必需表 / 改坏高度场 / 改坏摆放数量）→ `.err().expect("reason=must_fail")`」形态①保证非恒真；`content_identity` 另有「改坏定义表 → `assert_ne!` / `definition_count > 0`」元断言防退化。
+
+### 5.2 规则文档同步核对结论（正式规则 §14 第 5 条）
+
+收尾复核落定「**确认无需同步** `docs/references/WC3-MELEE-RULES.md`」，与规格门预置「倾向无需同步」一致；`git diff -- docs/references/WC3-MELEE-RULES.md` 实测为空、与结论一致。依据：`w3-core` 零改动、三版本号 17 / golden hash 不变，不改任何 `R-x.y` 条文 / 状态标记 / 编号、不触及 §13.7 / §15 / 参考项目数量；附录「规则 → 实现覆盖对照」各行三态判定与承接关系均未改变（本 change 只把格位目标 `DefId` 来源改为当前对局 `FrozenDefinitions`，非「规则由部分落地转已落地」或新增承接关系），故无对应行需更新；`design.md` 引用 `R-x.y` 只作需求依据、MUST NOT 冒充已实现；真窗口 8.x 人工清单保持「未执行 / 待人工」、不标通过；`rule_doc_sync_check()` 结构门禁 OK、语义真实性由 `critic` 清单第 13 项复核通过。
+
+### 5.3 `critic` 代码门（全清单）复核
+
+只读 `critic` agent 按 `CODEBUDDY.md §9` / `critic.md` 全清单实跑复核，报告 **`blocker = 0`**（确定性 / 状态所有权 / 架构原则 / 许可证与资产合规 / 编码基线 / 日志语言 / git 权限边界 / 四件套一致性 / 参考对照第 12 项 / 规则符合性第 13 项 / §5 反向验证 / 代码规模 / 全量门禁均实跑通过）。`git diff 8865dcc~1..HEAD` 28 文件仅 `crates/w3-client/**` + change 文档；`w3-core` / `w3-net` / `w3-relay` / `w3-render` / `w3-content` / 30 Hz 累加器零改动；新增 `Option<CommandCatalog>` 字段纯表现层、不进哈希 / 快照；`Cargo.toml` / `Cargo.lock` 零改动、NOTICE 无需更新。
+
+**5 条 residual 逐条处置台账**（`blocker = 0`，均如实登记、不冒充解决）：
+
+| # | residual | 处置 |
+|---|---|---|
+| R1 | `KeyB` / `KeyT` 物理键与 `CommandAction::Build/Train` 兼容动作（`app.rs:923/932/769-770`）经 `InputAction::Build/Train` → `input.rs:824/843` 仍产合成段 `unit_def`（`DEFAULT_UNIT_DEF=1` / `COMPAT_BUILD_UNIT_DEF=4`）、绕过注入 catalog；FNV 回归只测 `Hotkey('b')`；批次 D 初稿「不作为 FNV 可玩对局的目标来源」与实现不符 | **已修订**：批次 D 4.2 该句如实改为「真窗口按 B / T 时会产合成段 `unit_def` 命令、构成 spec 在真窗口的遗留缺口」，归「归档 / 真窗口人工验收前须处置」的 residual；不据 CPU 回归全绿 / 字面 grep 清零声称「FNV 键盘命令已全部命中定义」或「打完一局已达成」；不扩范围改代码（规格锁定、`critic` 不判 blocker、C1 已接受丢闭环代价、真窗口验收未标通过），可选后续为另起 change 归一化 `KeyB` / `KeyT` 或由真窗口人工验收拍板 |
+| R2 | 清零按符号名字面达成、语义仍是合成段值 | 批次 D 4.2 补登「符号引用层面清零」口径：A 组夹具表改用等价整数值后语义仍是 A 组合成段数值（C11 白名单保留），`COMPAT_BUILD_UNIT_DEF` / `R1_UNMAPPED_DEFS` / `soldier:1` 值逐字节等价（A 组集成夹具全绿为证），不冒充「消灭所有合成段数值」 |
+| R3 | 批次 D 初稿「判据 grep 原始输出 34 处」与按 `tasks.md` 4.2 正则实跑 154 处口径不符，且 `defs.rs` 处数笔误 | 批次 D 4.2 抬头 + 归属清单补登两种口径：**原始 grep 154 处**（含 A 组 `*_tests.rs` / cfg(test) 内联块 / re-export / 夹具本体）、**过滤脚本 34 处非 cfg(test) 生产代码命中**（31 + 1 + 2 = 34），修正 `defs.rs` 为 31 处；结论（排除 A 组后 B 组零命中）不变 |
+| R4 | `design.md:67` / `:85-87` 仍写 `status: pending`「拍板前不动代码」，与规格门 approved 不一致 | 属**成文期措辞**：规格门批准后按 `CODEBUDDY.md §8` 规格锁定不改四件套正文（改则触发指纹失配 / 规格解锁重走门），当前 `status: approved` 以本纪要「## 规格门」为准；归档时由人注明、不冒充无漂移（同 B5 阶段 `tasks.md` 6.3 措辞过时的处置口径） |
+| R5 | `tasks.md` 5.1 / 5.2 未勾而结论已落地；5.1 A-B 证据未落盘；`melee.rs` 未接线 `AiScript::from_definitions` / `MeleeDriver::from_real_match` / `entity_defs` | 本收尾提交同步勾选 `tasks.md` 5.1–5.4、补登本节 5.1 A-B 证据；`melee.rs` 未接线 AI 脚本 / 精确 entity_defs / 动态模型绑定已在批次 D「已知边界」如实登记（不冒充「打完一局」闭环完成） |
+
+`critic` 明令：不据 CPU 回归全绿或字面 grep 清零声称「FNV 键盘命令已全部命中定义」或「打完一局已达成」；跨平台确定性不因本 change 声称达成（macOS / ARM64 / 其它 rustc 仍为 ADR 0002 待验证项）。
+
+### 5.4 完成判据、主 specs 变化复核
+
+- **主 specs 变化复核（归档时预期形状，非本批执行）**：`fnv-melee-assembly` 为 ADDED capability、归档时新建主 spec（3 条 ADDED Requirements）；4 个 MODIFIED capability 主 spec 已存在（`melee-match` 9 / `rts-command-hud` 8 / `command-hotkeys` 12 / `ai-player-lockstep` 7 条），4 条新增 Requirement 标题与既有 36 条逐条 `grep -F` 核对**无冲突**，并列追加为 10 / 9 / 13 / 8 条、不修改既有条（与 `design.md` Migration Plan 3 预期形状一致）。
+- **完成判据实测**：`cargo test -p w3-core --test determinism -- --nocapture` 31 passed；`cargo run -p w3-core --example golden_hash` `final_hash=0xdefcd1bb1abd39b1 schema=golden-hash/1`；`openspec validate --strict` valid；全量 `verify_all.py` `Verification OK / 41 passed, 0 failed`；指纹 `ea3fcf56…` 锁定；`git log -1 --oneline` 描述中文（英文 type 前缀）。`openspec archive p20-fnv-melee-rewrite -y` 由人在 CI 通过后执行并复核主 specs 已更新。
+
+### 已知边界 / 归档前须处置项（如实标注，不冒充完成）
+
+- **R1 遗留路径**：`KeyB` / `KeyT` / HUD 兼容 `Build/Train` 动作在真窗口仍产合成段 `unit_def` 命令；归档 / 真窗口人工验收前须由人处置或明确接受，不据 CPU 回归声称「键盘命令目标全命中定义」。
+- **成文期措辞**：`design.md` 的 `status: pending` 与 §14 文档滞后（`SNAPSHOT_VERSION`「当前 12」）按 §8 / 后续独立 change 处置，归档时由人注明，不改本 change 指纹。
+- **可玩闭环**：`melee` example 未接线 AI 对手脚本 / 精确 `EntityId → DefId` 关联 / 动态实体模型绑定（第一批边界）；真窗口观察 / 打完一局 1v1 Melee / 8.x 人工清单一律「未执行 / 待人工」、不标通过。
+- **人工独占**：push / CI 双平台 / Ubuntu 实机验收 / `openspec archive` / 主 specs 归档后复核归人工（`CODEBUDDY.md §4`）；CPU 回归与离屏截图 MUST NOT 冒充真窗口验收。
 
 ## 规格门
 

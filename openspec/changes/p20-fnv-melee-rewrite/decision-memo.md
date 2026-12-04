@@ -67,6 +67,46 @@
 - 预置结论若为收尾复核推翻（判需同步）：**仅在 R1 / R12 / R13 覆盖行末列与 §15 变更记录追加「FNV 空间路径实现状态」**，MUST NOT 改任何 `R-x.y` 条文 / 状态标记 / 编号；真窗口 8.x 人工清单保持「未执行 / 待人工」、不标通过；按 `WC3-MELEE-RULES.md` §14 第 2 条回到人拍板、注明日期与依据、不静默改规则。
 - 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change 已按 C9 引用规则编号，`status` 拍板后为 `approved`，本小节保持非空。语义真实性由 `critic` 清单第 13 项复核，机械门禁只校验结构、不冒充语义验证。
 
+## 批次 A 实施与证据（2026-12-04，本机实测登记）
+
+### 实现期决策：「`MeleeDriver::new` 接受当前对局 `FrozenDefinitions` 只读句柄」的落地口径
+
+`tasks.md` 1.1 的四件套措辞落地为 `MeleeDriver::definitions()` 只读访问器（`driver.rs`，返回 `inner.sim().definitions()`），**未给 `new` 增加 `&FrozenDefinitions` 参数、未改 `new` 签名**。理由：`FixedStepClient` 已持有 `RtsMatch`（内含 `defs` 字段，`sim_match.rs:425`），从当前对局直接读比装配期另收一个参数**保证与权威对局同源、物理上不可能混用两套定义**（正对应 `specs/fnv-melee-assembly/spec.md`「空间混用被显式拒绝」Scenario），同时避免自引用生命周期、不破坏 C11 A 组 100+ 处 `MeleeDriver::new(...)` 调用（`tests/melee_loop.rs` / `melee_loop_stages.rs`）。本项属**实现细节**而非规格要求变更，如实登记、不冒充「字面新增参数」；四件套正文一个字未改（本批只翻 `tasks.md` 复选框），**未触发 `CODEBUDDY.md §8` 规格解锁**，规格门 `status: approved` 与指纹保持锁定值。
+
+### 数据模型约束：敌方主城 `EntityId` 由装配层派生
+
+`EntityView` 无 `def_id` 字段（`sim_match.rs:390-402`），`inject_map` 的真实摆放 `Spawn` 恒为 `unit_def: 0`（`inject.rs:1286`），故主城身份不能在 `MeleeDriver` 内扫描视图硬判。批次 A 新增 `from_real_match(inner, enemy_hall: EntityId, ai_commands)`：把「敌方主城 ID」与「AI 外部命令脚本」从 `MeleeSetup` 解耦为**显式装配输入**，`driver.rs` 生产代码不硬编码 12 个合成开局 ID、不引用 `melee::defs::*` 合成段常量；`new` 委托私有 `assemble` 保持签名/行为逐字节不变（A 组夹具零退化）。
+
+### 改动文件
+
+- `crates/w3-client/src/melee/driver.rs`：新增 `assemble` 装配核心、`from_real_match` FNV 单路径接缝、`definitions()` 当前对局只读句柄、`#[cfg(test)] #[path = "driver_tests.rs"] mod tests`。
+- `crates/w3-client/src/melee/driver_tests.rs`（新增，A 组内联合成 fixture、零资产）：FNV-1a 32 散列键的 `FrozenDefinitions` + 自建摆放脚本派生 `enemy_hall`；5 个测试覆盖双实例逐帧哈希相等 / `first_difference() = None` / `definitions()` 键不含合成段常量（1 / 101 / 8101）/ 敌方主城摧毁产生唯一胜负，以及两类 `CODEBUDDY.md §5` 形态①反向验证。
+
+### 形态①反向验证（含元断言防退化）
+
+- `reverse_validation_synthetic_hall_fallback_fails_to_resolve`：以真实 `MeleeDriver` 缺陷态把 `ai_hall` 回退合成段常量 7（FNV fixture 里 id=7 是仍存活的 AI 金矿、并非主城），敌方主城被摧毁后**不得结算胜负**；修复态 `from_real_match` 用真实摆放派生的 `enemy_hall` 结算。元断言确认 id=7 仍存活且修复态已结算，证明缺陷被抓出而非断言失效。
+- `reverse_validation_wall_clock_granularity_breaks_frame_frozen_commands`：缺陷态令单条 `Leave` 提交帧号绑定 `advance_ticks` 墙钟切分（细切分 / 粗切分帧号不同 → `resolved_frame` 不同 → 状态哈希不同）；修复态帧号装配期冻结、两种切分取同一帧号 → 状态哈希一致。对应 `driver.rs::assemble` 一次性入队契约。
+
+### 门禁结果（本机实测，2026-12-04）
+
+- `cargo fmt --all` / `cargo fmt --all -- --check`：exit 0。
+- `cargo test -p w3-client --lib`：111 passed（原 106 + 新增 5）。
+- `cargo test -p w3-client --lib driver`：5 passed；`cargo test -p w3-client --lib fnv_driver`：3 passed。
+- A 组夹具：`cargo test -p w3-client --test melee_loop` 11 passed、`--test melee_loop_stages` 11 passed（`new` 签名/行为不退化）。
+- `cargo test -p w3-core --test determinism -- --nocapture`：31 passed；`cargo run -p w3-core --example golden_hash`：`final_hash=0xdefcd1bb1abd39b1`。
+- `python tools/check_encoding.py`：641 text files OK（新增 `driver_tests.rs` 后较 640 +1）。
+- `CARGO_BUILD_JOBS=1 python tools/verify_all.py`：`Verification OK` / `Totals: 41 passed, 0 failed` / `asset scan OK` / `decision memo OK` / `spec gate OK` / `rule doc sync OK` / `verify_exit=0`。`openspec validate --all` 的 >500 字 requirement 类 WARNING 为存量主 specs（非本 change 引入），如实标注、不冒充无告警。
+
+### 环境波动如实登记（非代码缺陷）
+
+首次 `cargo test -p w3-client`（默认并行）因 Windows MSVC `link.exe` 并行链接多个大型 test binary 触发 `LNK1102: 内存不足`（`link.exe exit 1102`），属本机已知链接内存波动（与会话记忆「本机 wgpu 崩溃为环境波动」同类），**不是代码错误**：`--lib driver` 同期 5 passed、`fmt --check` exit 0。改 `CARGO_BUILD_JOBS=1` 串行链接后全量集成测试与统一门禁全部通过；不冒充「首次即全绿」，也不当作代码缺陷扩范围处理。
+
+### 已知边界（如实标注，不冒充完成）
+
+- 批次 A 只建**装配接缝**：`from_real_match` 本批仅由内联 fixture CPU 回归覆盖；生产 example 单路径合并（`melee` 合并 `melee_real` / 删除 `melee_real.rs` / `render_probe` 清零）在批次 D（`tasks.md` 4.4），`AiScript` 合成段清零在批次 B（`tasks.md` 2.1）。
+- `MeleeDriver::new` 仍走 A 组合成夹具 `AiScript::new(setup, horizon)`（C11 A 组豁免、非 FNV 可玩链路）；FNV 可玩链路只经 `from_real_match` + 显式 `ai_commands`，不构成「第二条可玩入口」。
+- 真窗口人工观察 / 打完一局验收归人工、不标通过；push / CI 双平台 / 归档归人工（`CODEBUDDY.md §4`）。
+
 ## 规格门
 
 - status: approved

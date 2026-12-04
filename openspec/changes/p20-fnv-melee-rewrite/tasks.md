@@ -4,10 +4,10 @@
 
 ## 1. 批次 A：MeleeDriver 装配接缝
 
-- [ ] 1.1 让 `MeleeDriver::new`（`crates/w3-client/src/melee/driver.rs:35`）接受「当前对局 `FrozenDefinitions`」只读句柄，胜负检测 / `Leave` 提交与 A 组夹具断言一致；FNV 路径下敌方主城判定按对局真实摆放的 `EntityId` 派生，MUST NOT 硬编码 12 个合成开局 ID；本批涉及的 `src/**` 生产可玩链路不再引用 `melee::defs::*` 合成段常量。验证：`cargo test -p w3-client --lib driver` 全绿、既有 `tests/melee_loop.rs` 夹具回归全绿。
-- [ ] 1.2 新增 FNV 路径 `MeleeDriver` 回归：相同种子 / 同一份导出表 fixture 装配两台对局，推进若干帧后逐帧哈希相等、`first_difference()` 为 `None`、敌方主城消失产生唯一胜负结果（R11.1 / R12.4 / R12.7）。验证：`cargo test -p w3-client --lib fnv_driver` 全绿。
-- [ ] 1.3 反向验证（改坏验红，`CODEBUDDY.md §5` 形态①）：测试内构造「主城判定回退合成 ID」「命令提交依赖墙钟粒度」两类缺陷态并加元断言防退化，证明缺陷态失败、修复态通过。验证：缺陷态断言必红、修复态全绿的命令输出留档。
-- [ ] 1.4 批次 A 门禁与本地中文提交。验证：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed、`cargo run -p w3-core --example golden_hash` 输出 `0xdefcd1bb1abd39b1`、`python tools/verify_all.py` `Verification OK`、`git log -1 --oneline` 描述为中文。
+- [x] 1.1 让 `MeleeDriver::new`（`crates/w3-client/src/melee/driver.rs:35`）接受「当前对局 `FrozenDefinitions`」只读句柄，胜负检测 / `Leave` 提交与 A 组夹具断言一致；FNV 路径下敌方主城判定按对局真实摆放的 `EntityId` 派生，MUST NOT 硬编码 12 个合成开局 ID；本批涉及的 `src/**` 生产可玩链路不再引用 `melee::defs::*` 合成段常量。验证：`cargo test -p w3-client --lib driver` 全绿、既有 `tests/melee_loop.rs` 夹具回归全绿。
+- [x] 1.2 新增 FNV 路径 `MeleeDriver` 回归：相同种子 / 同一份导出表 fixture 装配两台对局，推进若干帧后逐帧哈希相等、`first_difference()` 为 `None`、敌方主城消失产生唯一胜负结果（R11.1 / R12.4 / R12.7）。验证：`cargo test -p w3-client --lib fnv_driver` 全绿。
+- [x] 1.3 反向验证（改坏验红，`CODEBUDDY.md §5` 形态①）：测试内构造「主城判定回退合成 ID」「命令提交依赖墙钟粒度」两类缺陷态并加元断言防退化，证明缺陷态失败、修复态通过。验证：缺陷态断言必红、修复态全绿的命令输出留档。
+- [x] 1.4 批次 A 门禁与本地中文提交。验证：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`cargo test -p w3-core --test determinism -- --nocapture` 31 passed、`cargo run -p w3-core --example golden_hash` 输出 `0xdefcd1bb1abd39b1`、`python tools/verify_all.py` `Verification OK`、`git log -1 --oneline` 描述为中文。
 
 ## 2. 批次 B：AiScript 训练 / 施法 / 研发目标
 

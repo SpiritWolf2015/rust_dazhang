@@ -766,8 +766,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         } else {
             interaction.command_action.map(|action| match action {
                 hud::CommandAction::Gather => InputAction::Gather,
-                hud::CommandAction::Build => InputAction::Build,
-                hud::CommandAction::Train => InputAction::Train,
+                // p21：HUD 兼容回退与物理键同构，归一到 `Hotkey` 键表，
+                // 经 `key_actions` → `apply_card_command` 取当前对局定义目标。
+                hud::CommandAction::Build => InputAction::Hotkey('b'),
+                hud::CommandAction::Train => InputAction::Hotkey('t'),
                 hud::CommandAction::Cancel => InputAction::CancelTrain,
                 hud::CommandAction::Stop => InputAction::Stop,
                 // P19 / R13.2：`H` 保持位置即时生效、`P` 巡逻进瞄准态。
@@ -921,7 +923,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
                         self.report_input(InputAction::Cast(self.cursor));
                     }
                     PhysicalKey::Code(KeyCode::KeyT) => {
-                        self.report_input(InputAction::Train);
+                        self.report_input(InputAction::Hotkey('t'));
                     }
                     PhysicalKey::Code(KeyCode::KeyC) => {
                         self.report_input(InputAction::CancelTrain);
@@ -930,7 +932,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
                         self.report_input(InputAction::Gather);
                     }
                     PhysicalKey::Code(KeyCode::KeyB) => {
-                        self.report_input(InputAction::Build);
+                        self.report_input(InputAction::Hotkey('b'));
                     }
                     PhysicalKey::Code(KeyCode::KeyH) => {
                         self.report_input(InputAction::Stop);
@@ -1114,3 +1116,7 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "keybt_fnv_tests.rs"]
+mod keybt_fnv_tests;

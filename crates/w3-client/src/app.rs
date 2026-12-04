@@ -215,6 +215,10 @@ pub struct ClientApp<P: StepDriver> {
     /// 装配层注入的 `EntityId → DefId` 只读关联（表现层专属，供 HUD
     /// 命令卡按定义表派生；MUST NOT 进权威状态 / 状态哈希 / 快照，tasks 1.4）。
     entity_defs: BTreeMap<u64, DefId>,
+    /// 当前对局注入的命令卡目录（FNV 单路径装配接缝）。`None` 时输入翻译层
+    /// 保持 `CommandCatalog::standard()` 与按族 A 组夹具目录；纯表现层只读
+    /// 状态，MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
+    command_catalog: Option<CommandCatalog>,
     /// 开局前选族（表现层本地只读状态，Q1）。确认后由装配层用同一份
     /// `FactionSelection` 经 `MeleeSetup::with_races` 派生开局；本字段
     /// MUST NOT 进权威状态 / 状态哈希 / 快照 / `first_difference()`（ADR 0002）。
@@ -273,6 +277,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             // 装配期定义可经 `with_movability` 注入，未注入时由兜底覆盖。
             movability: MovabilityMap::new(),
             entity_defs: BTreeMap::new(),
+            command_catalog: None,
             faction: FactionSelection::default(),
             faction_overlay: false,
             pending_input_action: None,
@@ -323,6 +328,16 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self
     }
 
+    /// 注入当前对局命令卡目录（FNV 单路径装配接缝）。同时把同一份目录灌入
+    /// 输入翻译层，使 HUD 显示卡与「键 → 命令」翻译**同源**（B1 接线 /
+    /// R13.1）；纯表现层只读状态，MUST NOT 进权威状态 / 哈希 / 快照。
+    /// 不改动 `new` 签名，A 组未注入入口保持既有行为逐字节不变。
+    pub fn with_command_catalog(mut self, catalog: CommandCatalog) -> Self {
+        self.input.set_catalog(catalog.clone());
+        self.command_catalog = Some(catalog);
+        self
+    }
+
     /// 注入本地席位金矿实体（装配期只读数据，块二十二 R3.3 / R1.5）。
     /// 转发到 [`InputState::set_local_mine`]，使交互 `Gather` 的 `mine` 指向
     /// frame-0 已 `Spawn` 的真实矿、单矿上限 / 储量耗尽在真人交互路径生效；
@@ -343,8 +358,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     pub fn with_faction_selection(mut self, faction: FactionSelection) -> Self {
         self.faction = faction;
         self.faction_overlay = true;
-        self.input
-            .set_catalog(CommandCatalog::for_race(faction.local_race));
+        // 已注入 FNV 单路径目录时不被 A 组按族夹具目录覆盖。
+        if self.command_catalog.is_none() {
+            self.input
+                .set_catalog(CommandCatalog::for_race(faction.local_race));
+        }
         // Q3：按选族把 14 个真实模型键占位 + 两席位段绑定注入 `library`，
         // 使运行时新实体按 owner 席位段命中真实 glTF 网格。纯表现层只读。
         RuntimeModelPlan::from_faction(faction).bind_seats(&mut self.library);
@@ -369,8 +387,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         let defs = faction.assemble_setup().def_ids().clone();
         self.input.set_entity_defs(defs.clone());
         self.entity_defs = defs;
-        self.input
-            .set_catalog(CommandCatalog::for_race(faction.local_race));
+        // 已注入 FNV 单路径目录时不被 A 组按族夹具目录覆盖。
+        if self.command_catalog.is_none() {
+            self.input
+                .set_catalog(CommandCatalog::for_race(faction.local_race));
+        }
         // Q3：改选族后段绑定同步刷新（幂等），保持 Q1 / Q2 / Q3 表现层只读
         // 状态同源；MUST NOT 触碰 driver / 权威状态 / 哈希 / 快照。
         RuntimeModelPlan::from_faction(faction).bind_seats(&mut self.library);
@@ -507,7 +528,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         let fog = self.observe_fog(&view, &snapshot, &self.last_events);
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);
-        HudModel::collect_with_fog(
+        let mut model = HudModel::collect_with_fog(
             &view,
             &snapshot,
             self.input.selection(),
@@ -521,7 +542,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_active_card(self.input.current_card())
         .with_minimap_backdrop(self.minimap_backdrop.clone())
         .with_faction(self.faction)
-        .with_faction_overlay(self.faction_overlay)
+        .with_faction_overlay(self.faction_overlay);
+        if let Some(catalog) = &self.command_catalog {
+            model = model.with_catalog(catalog.clone());
+        }
+        model
     }
 
     /// 最近一次显式错误（输入 / 命令提交失败），供验收读取。
@@ -691,7 +716,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);
-        let hud_model = HudModel::collect_with_fog(
+        let mut hud_model = HudModel::collect_with_fog(
             &view,
             &snapshot,
             self.input.selection(),
@@ -706,6 +731,9 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_minimap_backdrop(self.minimap_backdrop.clone())
         .with_faction(self.faction)
         .with_faction_overlay(self.faction_overlay);
+        if let Some(catalog) = &self.command_catalog {
+            hud_model = hud_model.with_catalog(catalog.clone());
+        }
         self.last_events = events.clone();
 
         let texts = self.texts;

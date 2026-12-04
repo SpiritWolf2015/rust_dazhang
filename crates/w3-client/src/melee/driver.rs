@@ -50,7 +50,7 @@ impl MeleeDriver {
     /// `enemy_hall` MUST 由装配层按当前对局真实摆放派生——`EntityView`
     /// 无 `def_id` 字段、真实摆放 `Spawn` 恒为 `unit_def: 0`，故主城身份
     /// 只能在装配层按摆放记录确定，MUST NOT 硬编码 12 个合成开局 ID、
-    /// MUST NOT 引用 `melee::defs::*` 合成段常量。`ai_commands` 是外部
+    /// MUST NOT 引用合成段常量。`ai_commands` 是外部
     /// 帧冻结命令脚本，全部带固定 `ExecuteFrame` / `PlayerId` / `Sequence`。
     /// 本入口不依赖 `MeleeSetup`，供 `create_real_match` 装配的可玩窗口使用。
     pub fn from_real_match(

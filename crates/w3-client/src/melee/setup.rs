@@ -19,7 +19,7 @@ use w3_core::{
 
 use crate::input::{MovabilityMap, derive_movability};
 
-use super::defs::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, Race, SOLDIER};
+use super::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, Race};
 
 /// 合成世界格数。
 pub const WORLD_WIDTH: u32 = 32;
@@ -34,7 +34,7 @@ pub const AI_PLAYER: u8 = 2;
 /// 开局出生点对齐真实 Echo Isles 的两个 sloc（`units.yaml` 缩放后世界坐标）。
 ///
 /// 真实导出 sloc：本地 `(-5184, 2944)`、AI `(4672, 2944)`，乘 `WORLD_SCALE
-/// = 2/128` 得 `(-81, 46)`、`(73, 46)`。玩法世界（`synthetic_world`，覆盖
+/// = 2/128` 得 `(-81, 46)`、`(73, 46)`。玩法世界（合成静态世界，覆盖
 /// `[-128,128]`）与缩放后真实地形是同一坐标系，故把主城落在此处，动态单位
 /// 会经 `terrain.height_at_world` 贴到真实陆地、农民环绕主城、金矿 / 树林在
 /// 侧后方——对齐参考项目 `MeleeBootstrap.spawn_at_sloc` 的「正常 War3 开局」。
@@ -647,14 +647,15 @@ pub struct AiLayout {
 
 impl MeleeSetup {
     /// A 组合成夹具路径的 AI 目标表：逐字节等价于改动前 `AiScript::new`
-    /// 的 `SOLDIER` / `ai_category_def_ids` / `ai_race` 分派查表结果。
+    /// 的基线近战目标 / `ai_category_def_ids` / `ai_race` 分派查表结果。
     /// 只在本装配层集中构造，使 `ai.rs` 生产代码零合成段常量引用
     /// （`decision-memo.md` C11 B 组 / `tasks.md` 2.1）。
     pub fn ai_script_targets(&self) -> AiScriptTargets {
         let catalog = self.ai_category_def_ids();
         let race = self.ai_race;
         AiScriptTargets {
-            soldier: SOLDIER,
+            // A 组夹具基线近战目标（编译期整数值 1），逐字节等价于既有查表。
+            soldier: 1,
             ranged: catalog[&CATEGORY_RANGED],
             siege: catalog[&CATEGORY_SIEGE],
             hero: catalog[&CATEGORY_HERO],

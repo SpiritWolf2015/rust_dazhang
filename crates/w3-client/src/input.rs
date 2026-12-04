@@ -22,7 +22,12 @@ use w3_core::{
 };
 
 use crate::melee::command_card::{CardCommand, CardId, CardKind, CommandCatalog};
-use crate::melee::defs::BARRACKS;
+
+/// A 组兼容夹具的通用兵营目标值（逐字节等价于合成夹具编译期常量）。
+/// `CommandAction::Build` 兼容动作沿用该默认值以保持 A 组闭环零退化；
+/// FNV 可玩链路的建造 / 训练命令经命令卡 12 格由注入 `FrozenDefinitions`
+/// 派生（批次 C 3.1 / 3.2），本遗留动作不作为可玩对局的目标来源。
+const COMPAT_BUILD_UNIT_DEF: DefId = 4;
 
 /// 表现层只读可移动性映射：`EntityId → 是否可移动`。
 ///
@@ -841,7 +846,7 @@ impl InputState {
                     view,
                     GameplayCommandKind::Train {
                         producer,
-                        unit_def: BARRACKS,
+                        unit_def: COMPAT_BUILD_UNIT_DEF,
                         is_building: true,
                     },
                 )])

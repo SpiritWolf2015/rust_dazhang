@@ -1,9 +1,13 @@
 //! 离屏整图探针：用真实 `melee` example 的相机参数渲染一帧并写 PNG。
 //!
 //! 纯本地诊断工具，供 `ViewImage` 离线自证「真实地图 + 真实模型贴图 + GPU
-//! 纹理管线」的画面，避免每轮都开真窗口人工观察。它复用与可玩入口完全
-//! 相同的装配（`real_map::assemble`）、冻结定义、开局实体与 `CameraState`
-//! 初始视角，并上传真实 `texture_2d_array`。
+//! 纹理管线」的画面，避免每轮都开真窗口人工观察。它复用与可玩入口相同的
+//! 静态装配（`real_map::assemble`）与 `CameraState` 初始视角，并上传真实
+//! `texture_2d_array`。
+//!
+//! 批次 D 4.4 起**删除动态单位探针**：本工具只渲真实静态摆放 / 地形，
+//! 不再构造对局 / 动态实体，故不消费任何合成定义或合成世界；动态单位
+//! 的真窗口观察归人工，不以离屏截图冒充。
 //!
 //! 用法（仓库根目录执行）：
 //!   `cargo run -p w3-client --example render_probe -- target/probe.png`
@@ -12,34 +16,16 @@
 
 use std::path::Path;
 
-use w3_client::melee::{MeleeSetup, synthetic_definitions, synthetic_world};
 use w3_client::{CameraAction, CameraState};
-use w3_core::{MatchConfig, RtsMatch};
+use w3_core::WorldView;
 use w3_render::{
     Camera, FrameInput, Model, ModelLibrary, Scene, render_headless_rgba_with_textures,
 };
 
-const SEED: u64 = 0x5eed;
-const CONTENT_HASH: u64 = 0xC0FFEE;
-const LOGIC_FPS: u32 = 30;
-
-/// 与可玩入口一致的纯内存模型库：按开局实体 ID 绑定类型键。
-fn synthetic_library(setup: &MeleeSetup) -> ModelLibrary {
+/// 离屏静态地图诊断的最小模型库：只含 default 键，动态单位探针已移除。
+fn static_library() -> ModelLibrary {
     let mut library = ModelLibrary::default();
-    for key in [
-        "default",
-        "peasant",
-        "soldier",
-        "town-hall",
-        "barracks",
-        "gold-mine",
-        "tree",
-    ] {
-        library.insert(key, Model::default());
-    }
-    for (id, key) in setup.model_keys() {
-        library.bind_entity(id, key);
-    }
+    library.insert("default", Model::default());
     library
 }
 
@@ -50,18 +36,15 @@ fn main() {
     let (map, _paths) = w3_client::real_map::assemble(Path::new("config.toml"))
         .expect("render_probe: reason=real_map_unavailable");
 
-    // 与 melee 相同的开局冻结定义 / 命令，令动态单位（主城 / 农民）上屏。
-    let setup = MeleeSetup::new();
-    let config = MatchConfig {
-        seed: SEED,
-        logic_fps: LOGIC_FPS,
-        content_hash: CONTENT_HASH,
+    // 批次 D 4.4：离屏只渲静态摆放 / 地形，不构造对局与动态单位。
+    // `picks` / `boxes` 诊断模式的实体循环因此为空，仅保留地形 / 静态摆放
+    // 投影诊断；动态单位真窗口观察归人工。
+    let view = WorldView {
+        tick: 0,
+        rng: 0,
+        entities: Vec::new(),
     };
-    let mut sim =
-        RtsMatch::create_with_definitions(config, synthetic_world(), synthetic_definitions());
-    spawn_probe_units(&mut sim, &setup);
-    let view = sim.read_view();
-    let library = synthetic_library(&setup);
+    let library = static_library();
 
     let mode = args.get(5).map(String::as_str).unwrap_or("");
 
@@ -269,20 +252,8 @@ fn main() {
     );
 }
 
-fn spawn_probe_units(sim: &mut RtsMatch, setup: &MeleeSetup) {
-    for command in &setup.commands {
-        sim.submit_command(*command)
-            .expect("spawn command rejected");
-    }
-    for command in &setup.gameplay_commands {
-        sim.submit_gameplay_command(*command)
-            .expect("gameplay command rejected");
-    }
-    // 与真窗口首帧一致：推进一帧让 frame 0 的 `Spawn` 命令生效，否则
-    // `read_view()` 返回空实体、动态单位（主城 / 农民）不会上屏。此前探针漏
-    // 了这一步，导致所有离屏图只含静态摆放，无法自证开局可玩性。
-    sim.step();
-}
+// 批次 D 4.4 起不再构造对局 / 动态单位，故无需 spawn 探针函数；
+// 动态单位的真窗口观察归人工，不以离屏截图冒充。
 
 fn parse_probe_args(args: &[String]) -> (String, f32, [f32; 2], u32, u32, f32) {
     let out = args

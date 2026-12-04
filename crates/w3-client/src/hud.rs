@@ -858,6 +858,9 @@ pub struct HudModel {
     /// `None` 表示空选中、不显示命令卡（R13.1）。纯表现层只读派生，
     /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
     pub command_card: Option<CommandCard>,
+    /// 当前对局注入的命令卡目录（FNV 单路径装配接缝）。`None` 时按本地族
+    /// 回落 A 组夹具目录；纯表现层只读，MUST NOT 进权威状态 / 哈希 / 快照。
+    pub catalog: Option<CommandCatalog>,
     /// 装配层注入的 `EntityId → DefId` 只读关联，供命令卡按定义表派生
     /// 当前卡（Risks / tasks 1.4）。表现层只读，不进权威状态。
     pub entity_defs: BTreeMap<u64, DefId>,
@@ -989,7 +992,7 @@ fn derive_command_card(
     units: &[HudUnit],
     entity_defs: &BTreeMap<u64, DefId>,
     active_card: CardId,
-    local_race: Race,
+    catalog: &CommandCatalog,
 ) -> Option<CommandCard> {
     let selected: Vec<&HudUnit> = units
         .iter()
@@ -998,9 +1001,8 @@ fn derive_command_card(
     if selected.is_empty() {
         return None;
     }
-    // 按本地族只读查表构造命令卡目录：人族 `1xx` / 兽族 `2xx`（Q2）。
-    // 默认人族与既有 `standard()` 逐字节一致，既有入口行为不变。
-    let catalog = CommandCatalog::for_race(local_race);
+    // 目录由装配层注入：FNV 单路径用当前对局 `FrozenDefinitions` 派生，
+    // 未注入时 `refresh_command_card` 回落 A 组按族夹具目录（行为不退化）。
     let card_id = match active_card {
         // 子卡来自输入层注入的子菜单栈顶（建造 / 训练 / 商店）。
         CardId::Build | CardId::Train | CardId::Shop => active_card,
@@ -1210,6 +1212,7 @@ impl HudModel {
             local_player,
             command_actions: Vec::new(),
             command_card: None,
+            catalog: None,
             entity_defs: BTreeMap::new(),
             active_card: CardId::Main,
             selection_panel: None,
@@ -1240,6 +1243,16 @@ impl HudModel {
         self
     }
 
+    /// 注入当前对局命令卡目录（FNV 单路径装配接缝）。由装配层经
+    /// [`CommandCatalog::from_definitions`] 从当前对局 `FrozenDefinitions`
+    /// 构造后注入，使 12 格命令卡目标全部命中对局定义（R13.1）；纯表现层
+    /// 只读派生，MUST NOT 进权威状态 / 状态哈希 / 快照（R10.5 / ADR 0002）。
+    pub fn with_catalog(mut self, catalog: CommandCatalog) -> Self {
+        self.catalog = Some(catalog);
+        self.refresh_command_card();
+        self
+    }
+
     /// 注入当前卡 ID（子菜单栈顶或按选中类型定的主卡）并重派生命令卡
     /// （R13.3 子菜单换卡）。表现层只读。
     pub fn with_active_card(mut self, card: CardId) -> Self {
@@ -1264,15 +1277,16 @@ impl HudModel {
         self
     }
 
-    /// 由当前 `entity_defs` / `active_card` / 选中集合 / 本地族按定义表
-    /// 重派生 12 格。纯只读派生，不触碰任何权威状态。
+    /// 由当前 `entity_defs` / `active_card` / 选中集合 / 命令卡目录重派生
+    /// 12 格。目录由装配层注入时走 FNV 单路径，未注入时按本地族回落 A 组
+    /// 夹具目录（既有入口行为逐字节不变）。纯只读派生，不触碰权威状态。
     fn refresh_command_card(&mut self) {
-        self.command_card = derive_command_card(
-            &self.units,
-            &self.entity_defs,
-            self.active_card,
-            self.faction.local_race,
-        );
+        let catalog = self
+            .catalog
+            .clone()
+            .unwrap_or_else(|| CommandCatalog::for_race(self.faction.local_race));
+        self.command_card =
+            derive_command_card(&self.units, &self.entity_defs, self.active_card, &catalog);
     }
 
     /// 注入真实小地图底图（纯表现层 CPU 降采样数据）；不改变任何权威状态。
@@ -1911,3 +1925,7 @@ fn race_label(race: Race, texts: &Texts) -> &'static str {
 #[cfg(test)]
 #[path = "hud_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hud_fnv_tests.rs"]
+mod fnv_tests;

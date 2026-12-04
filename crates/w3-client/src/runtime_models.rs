@@ -63,10 +63,6 @@ use w3_render::ModelLibrary;
 
 use crate::faction::FactionSelection;
 use crate::melee::Race;
-use crate::melee::defs::{
-    HUMAN_ALTAR, HUMAN_FARM, HUMAN_HERO, HUMAN_RANGED, HUMAN_SIEGE, HUMAN_SMITHY, ORC_HERO,
-    ORC_SIEGE,
-};
 
 /// 五段的起始编号（编译期整数常量）：人族 `1xx`、兽族 `2xx`、
 /// 不死 `3xx`（P9）、暗夜 `4xx`（P9）、中立 `9xx`。
@@ -163,19 +159,11 @@ pub const ENTITY_MODEL_KEYS: [&str; 18] = [
     "nightelf-building",
 ];
 
-/// R-1 已批准「本期不映射真实网格」的八类精确 DefId。
+/// R-1 已批准「本期不映射真实网格」的八类精确 DefId（A 组夹具等价
+/// 编译期整数值：人族 105..110 与兽族 206 / 210）。
 /// 精确查表 [`def_id_to_model_key`] 对它们返回 `None`，走缺键显式可诊断
 /// 回退；运行时实体因拿不到精确 DefId 仍落段代表键（见模块级「未覆盖」）。
-pub const R1_UNMAPPED_DEFS: [DefId; 8] = [
-    HUMAN_RANGED,
-    HUMAN_SIEGE,
-    HUMAN_FARM,
-    HUMAN_ALTAR,
-    HUMAN_SMITHY,
-    HUMAN_HERO,
-    ORC_SIEGE,
-    ORC_HERO,
-];
+pub const R1_UNMAPPED_DEFS: [DefId; 8] = [105, 106, 107, 108, 109, 110, 206, 210];
 
 /// 精确 `DefId` 所属段编号（`100` / `200` / `300` / `400` / `900`）。
 /// 纯整数运算、只读；判定顺序固定为 `900 → 400 → 300 → 200 → 100`

@@ -18,7 +18,9 @@ pub use command_card::{
     ButtonDef, CARD_SLOTS, CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT,
     GRID_WIDTH, slot,
 };
-pub use defs::{ExportSource, Race, synthetic_definitions};
+pub use defs::{
+    CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, ExportSource, Race, synthetic_definitions,
+};
 pub use driver::MeleeDriver;
 pub use real_match::{RealMatch, create_real_match};
 pub use setup::{

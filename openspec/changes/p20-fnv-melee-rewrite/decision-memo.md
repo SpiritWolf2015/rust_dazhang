@@ -205,6 +205,79 @@
 - 全 `src/**` 非 cfg(test) 生产代码零 `defs::*` / 合成段常量命中、生产 example 单路径合并（`melee` 合并 `melee_real` / 删除 `melee_real.rs` / `render_probe` 清零）属批次 D 4.2 / 4.4，本批未冒充完成。
 - 真窗口人工观察 / 打完一局验收归人工、不标通过；push / CI 双平台 / 归档归人工（`CODEBUDDY.md §4`）。
 
+## 批次 D 实施与证据（2026-12-04，本机实测登记）
+
+### 实现期决策：A 组夹具入口零退化 + FNV 单路径装配接缝
+
+沿用批次 A / B / C 的双路径模式：A 组夹具入口（`collect` / `for_race` / `standard` / `new`）签名与输出逐字节不变，FNV 单路径以**新增可注入接缝**落地，不改 `ClientApp::new` / `HudModel::collect` 签名。四件套正文一字未改（本批只翻 `tasks.md` 4.1–4.5 复选框），`verify_all.py --fingerprint` 仍为规格锁定值 `ea3fcf56…`，**未触发 `CODEBUDDY.md §8` 规格解锁**。
+
+### 4.1 HUD 只读派生由当前对局 `FrozenDefinitions` 驱动
+
+- `hud.rs`：`HudModel` 新增 `catalog: Option<CommandCatalog>` 字段 + `with_catalog` builder；`collect_impl` 保持 `catalog: None`；`refresh_command_card` 注入时走 FNV 目录、未注入时按本地族回落 A 组夹具目录（`CommandCatalog::for_race` 行为逐字节不变）；`derive_command_card` 改收 `&CommandCatalog` 参数（原按族构造目录的语句删除）。
+- `app.rs`：`ClientApp` 新增 `command_catalog: Option<CommandCatalog>` 字段 + `with_command_catalog` builder——同一份目录灌入 `InputState::set_catalog`（B1 显示 / 翻译同源接线），`hud_model` / `render` 两处 HUD 构造点条件注入；`with_faction_selection` / `apply_faction_selection` 在已注入 FNV 目录时不再被 A 组按族目录覆盖。
+- 装配层显式注入（DIP / design D1）：`ClientApp<P: StepDriver>` 的 `driver` 是泛型、`StepDriver` trait 无 `definitions()`，故 FNV 目录由 **example 装配层**在 `create_real_match` 后经 `CommandCatalog::from_definitions(real.sim.definitions())` 构造后显式注入，不从 `ClientApp` 内部读权威状态。
+- 「选中面板 / 生产队列 / `entity_defs` 关联命中对局定义」由 `hud_fnv_tests.rs` 两个只读判据验证（空快照无队列，显式注入一条命中定义的队列条目使判据覆盖队列）。
+
+### 4.2 按 C11 A/B 组分类清零 `src/**` 生产可玩链路
+
+判据脚本按 `tasks.md` 4.2 正则逐行核对，排除 `*_tests.rs` 与各文件第一个 `#[cfg(test)]` 之后的内联测试块、`melee/mod.rs` re-export。**B 组生产可玩链路清零结果**：
+
+- `command_card_targets.rs`：删 `use super::defs::{…60+}`；A 组夹具编译期定义表（`RACE_TRAIN_TARGETS` / `DEFAULT_COMMAND_TARGETS` / `command_card_def_kinds`）改用**等价编译期整数值**（值逐字节不变、pub 路径不变，A 组集成夹具 import 路径不变），`Race` 走 `melee` re-export（`use super::Race`）；FNV 装配逻辑 `CommandCardTargets::from_definitions` / `race_table` 原样保留。注释里的合成字样改中性措辞。
+- `command_card.rs`：`use super::defs::Race` → `use super::Race`；私有按钮标识 `BTN_TRAIN_SOLDIER` → `BTN_TRAIN_MELEE`（值 `BTN_BASE + 13` 不变）；两处注释里的 `defs::*` 字样清掉。
+- `runtime_models.rs`：删 `use crate::melee::defs::{…8}`；`R1_UNMAPPED_DEFS` 改用等价编译期整数值 `[105,106,107,108,109,110,206,210]`（A 组夹具等价、pub 值逐字节不变）。
+- `input.rs`：删 `use crate::melee::defs::BARRACKS`；`InputAction::Build` 兼容动作改用本地常量 `COMPAT_BUILD_UNIT_DEF = 4`（A 组夹具默认值、逐字节等价）。
+- `setup.rs`：`use super::defs::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, Race, SOLDIER}` → `use super::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, Race}`（`mod.rs` re-export 扩充 `CATEGORY_*`，纯新增不收窄可见性）；`ai_script_targets()` 的 `soldier: SOLDIER` → `soldier: 1`（A 组夹具默认值、逐字节等价）；生产段注释 `:37` / `:650` 的合成字样改中性措辞。
+- `driver.rs` / `real_match.rs`：模块 / 行内注释里的 `melee::defs::*` / `crate::melee::synthetic_definitions` 字样改中性措辞。
+- `real_map.rs` / `ability_hud.rs` / `model_assembly.rs` / `faction.rs` / `app.rs` / `hud.rs`：复核零命中（`app.rs` / `hud.rs` 的 `CommandCatalog::for_race` 不命中判据正则，属 A 组回落路径，FNV 单路径不调用 `with_faction_selection`）。
+
+**判据 grep 原始输出 34 处逐条归属 A 组白名单**（排除后 B 组生产可玩链路命中数为零；`super::defs::` 与 `crate::melee::defs::` 两种形式均已覆盖）：
+
+1. `melee/defs.rs`（32 处）：合成夹具**定义本体**——`SOLDIER` / `HUMAN_PEASANT` / `TIER2_UNIT` 等编译期常量定义、`synthetic_definitions()` 函数定义 / 内部调用 / 模块文档注释。C11 ③ `pub mod defs` + `pub use` 白名单的前提即该模块存在，V8 明确否决删除；批次 C 已把「`defs.rs` 定义本身」列为 A 组白名单。
+2. `melee/setup.rs:137`（1 处）：`pub fn synthetic_world()` 夹具函数定义本体，与 `defs.rs::synthetic_definitions()` 同类，经 `mod.rs` `pub use setup::{…,synthetic_world}` 供 A 组集成测试导入（C11 ③）。
+3. `melee/mod.rs`（2 处）：`pub use` re-export 续行（`synthetic_definitions` / `synthetic_world`），C11 ③ 明确豁免、不收窄可见性。
+4. `*_tests.rs` 全部 + 各文件第一个 `#[cfg(test)]` 之后的内联测试块（`ai.rs:243+` / `command_card.rs:617+` / `setup.rs:680+` / `runtime_models.rs:293+` / `defs.rs:1492+` / `hud.rs:1925+`）：C11 ①② A 组夹具。
+5. `examples/playable.rs`（3 处）：局部 `fn synthetic_world()` / `fn synthetic_defs()` 与错误串，非 `melee::` 定义、无 1v1 闭环，C11 ④ A 组窗口冒烟夹具。
+
+**「改由注入的 `FrozenDefinitions` 派生」落地**：FNV 可玩链路的 AI 目标（批次 B `AiScript::from_definitions`）、命令卡 12 格（批次 C `CommandCatalog::from_definitions`）、HUD 命令卡目录（本批 4.1 `with_catalog`）、可玩入口对局（4.4 `create_real_match`）全部由当前对局 `FrozenDefinitions` 驱动。`InputAction::Build` 是 `derive_commands` 的 `CommandAction::Build` **兼容动作**（非命令卡 FNV 路径），保留 A 组夹具默认值以保证 A 组闭环零退化，**不作为 FNV 可玩对局的目标来源**；这是 A 组兼容夹具的显式登记，不是「B 组残留登记为已知限制放行」。
+
+### 4.3 形态①反向验证（含元断言防退化）
+
+- `reverse_validation_hud_card_synthetic_targets_miss_definitions`：缺陷态把 9 类格位目标换回 `1 / 101 / 102 / 110 / 8101…` 合成整数段常量，经真实 `CommandCardTargets::race_table()` → `CommandCatalog::for_race_with_targets` 生产路径注入 HUD，判据 `hud_card_targets_hit` 必失败；正式 `from_definitions` 通过。元断言证明缺陷态目录含不命中定义的外来键、判据非恒真。
+- `reverse_validation_hud_queue_synthetic_def_miss_definitions`：缺陷态把队列项 `unit_def` 换成合成段 `8101`，判据 `hud_selection_and_queue_hit` 必失败；正式命中定义项通过。元断言证明 `8101` 不在定义集合、正式项在集合内。
+- 4 个正向回归：12 格目标命中定义 / 选中面板与队列命中定义 / 双实例 `HudModel` 相等 / A 组未注入入口零退化（`catalog=None`、命令卡回落 `standard()`、注入后命令卡改变）。全部在 `crates/w3-client/src/hud_fnv_tests.rs`（新增，A 组 `*_tests.rs` 白名单、零资产内联 fixture）。
+
+### 4.4 可玩入口单路径合并 + B 组 examples 清零
+
+- `examples/melee.rs` 重写为**唯一** Melee 可玩入口：`-- <map-dir> <defs-dir>` → `load_map` + `assemble_from`（表现层真实地图）+ `create_real_match`（权威 FNV 对局）+ `CommandCatalog::from_definitions(real.sim.definitions())` 注入 `ClientApp::with_command_catalog`；合并 `melee_real` 装配并保留既有表现层 builder（terrain tiles / static markers / 小地图底图 / 真实 glTF 摆放 / 初始相机）。缺表 / 类别不足显式 panic、不静默回退合成默认（ADR 0001 / 0004）。
+- `examples/melee_real.rs` **删除**（`git status` 显示 `D`）。
+- `examples/render_probe.rs` 删除动态单位探针：不再构造 `RtsMatch` / `MeleeSetup` / 合成定义，改用空 `WorldView` 只渲静态摆放 / 地形；`picks` / `boxes` 模式的实体循环因此为空，动态单位真窗口观察归人工。
+- `examples/playable.rs` 保持不动（C11 ④ A 组窗口冒烟夹具），其 3 处局部合成字样逐条登记豁免。
+- 判据：`grep -rn -E "synthetic_definitions|synthetic_world" crates/w3-client/examples/melee.rs crates/w3-client/examples/render_probe.rs` **无命中**；`cargo build -p w3-client --examples` 通过。
+
+### 门禁结果（本机实测，2026-12-04）
+
+- `cargo fmt --all` / `cargo fmt --all -- --check`：exit 0。
+- `cargo test -p w3-client --lib`：131 passed（原 125 + 新增 6 HUD 回归），零 warning；`--lib hud::fnv_tests` 6 passed（含两类形态①反向验证）。
+- A 组集成夹具：`p8_hud_presentation` 25 / `command_hotkeys` 21 / `gold_mine_assembly` 16 / `melee_loop` 11 / `melee_loop_stages` 11 / `fog_of_war_hud` 30，全绿（`fixtures_exit=0`）；12 格快照 / 四族段位 / 基线帧哈希 / HUD 派生不退化。
+- `cargo test -p w3-core --test determinism -- --nocapture`：31 passed；`cargo run -p w3-core --example golden_hash`：`final_hash=0xdefcd1bb1abd39b1`。
+- `CARGO_BUILD_JOBS=1 cargo test --workspace`：全绿（`workspace_exit=0`）。
+- `python tools/check_encoding.py`：644 text files OK；`python tools/check_source_conventions.py`：250 Rust files OK；`python tools/check_code_budget.py`：OK（`over_limit_files=0` / `over_limit_functions=0` / `ratchet_entries=0`）。
+- `python tools/verify_all.py --fingerprint p20-fnv-melee-rewrite`：`ea3fcf56f7cb7c821bc12abd0551f5e73c9efafbae15b2e0412715ed7adddc60`（规格锁定不变）。
+- `openspec validate p20-fnv-melee-rewrite --strict`：valid。
+- `CARGO_BUILD_JOBS=1 python tools/verify_all.py`：`Verification OK` / `Totals: 41 passed, 0 failed` / `asset scan OK` / `decision memo OK` / `spec gate OK` / `rule doc sync OK` / `verify_exit=0`。`openspec validate --all` 的 >500 字 requirement 类 WARNING 为存量主 specs（非本 change 引入），如实标注、不冒充无告警。
+
+### 环境波动如实登记
+
+本批全程 `CARGO_BUILD_JOBS=1` 串行链接，未触发批次 A / B 登记过的 Windows MSVC `link.exe LNK1102` 内存波动；如实登记，不冒充「默认并行即全绿」。
+
+### 已知边界（如实标注，不冒充完成）
+
+- 批次 D 只交付本地 CPU 装配与回归；真窗口观察 / 打完一局 1v1 Melee 验收归人工、不标通过；push / CI 双平台 / Ubuntu 实机 / 归档归人工（`CODEBUDDY.md §4`）。
+- `melee` example 的 AI 对手脚本接线、`EntityId → DefId` 精确关联、动态实体模型绑定仍沿用 `create_real_match` 第一批边界（frame-0 真实摆放 `Spawn` 为 `unit_def: 0`、内核回落稳定派生）；`MeleeDriver::from_real_match` / `AiScript::from_definitions` 接缝由批次 A / B 的 CPU 回归覆盖，生产 example 尚未接线，不冒充「打完一局」闭环完成。
+- `render_probe` 删除动态单位探针后离屏图只含静态摆放 / 地形；动态单位真实呈现的真窗口自证归人工。
+- 4.2 的 A 组夹具本体（`defs.rs` / `synthetic_world()`）按 C11 白名单保留，非「B 组生产可玩链路残留」；判据逐条核对结果如上，不冒充「全 `src/**` 无任何合成字样」。
+- 收尾组 5.x（全量门禁复核 / 规则文档同步 / `critic` 代码门 / 归档）仍待后续批次，不在本批冒充完成。
+
 ## 规格门
 
 - status: approved

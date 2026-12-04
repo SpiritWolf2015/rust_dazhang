@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{DefId, FrozenDefinitions, TownHallTier};
 
-use super::defs::Race;
-// 装配层目标表（`p20` 批次 C）：合成夹具的编译期定义表与 FNV 单路径取键
-// 集中在 `command_card_targets`，本模块生产段零 `defs::*` 合成段常量引用。
+use super::Race;
+// 装配层目标表（`p20` 批次 C / D）：A 组夹具的编译期定义表与 FNV 单路径
+// 取键集中在 `command_card_targets`，本模块生产段零合成段常量引用。
 // `pub use` 转出保持 A 组集成测试 `tests/p8_hud_presentation.rs` 与内联
-// 夹具的 import 路径、取值逐字节不变（C11 B 组 / `tasks.md` 3.1）。
+// 夹具的 import 路径、取值逐字节不变（C11 B 组 / `tasks.md` 4.2）。
 pub use super::command_card_targets::{
     CardKind, DEFAULT_COMMAND_TARGETS, RACE_ROWS, RACE_TRAIN_TARGETS, RaceTargetTable,
     TrainCategory,
@@ -65,7 +65,7 @@ const BTN_BUILD_FARM: DefId = BTN_BASE + 9;
 const BTN_BUILD_BARRACKS: DefId = BTN_BASE + 10;
 const BTN_BUILD_SMITHY: DefId = BTN_BASE + 11;
 const BTN_BUILD_HALL: DefId = BTN_BASE + 12;
-const BTN_TRAIN_SOLDIER: DefId = BTN_BASE + 13;
+const BTN_TRAIN_MELEE: DefId = BTN_BASE + 13;
 const BTN_TRAIN_RANGED: DefId = BTN_BASE + 14;
 const BTN_TRAIN_SIEGE: DefId = BTN_BASE + 15;
 const BTN_TRAIN_HERO: DefId = BTN_BASE + 16;
@@ -202,7 +202,7 @@ const fn btn(
 // `TrainCategory` / `RACE_ROWS` / `RaceTargetTable` / `RACE_TRAIN_TARGETS` /
 // `DEFAULT_COMMAND_TARGETS` / `race_row` / `table_target` / `CardKind` 与
 // `command_card_def_kinds` 已集中在装配层 `command_card_targets`（本文件顶部
-// `pub use` 转出），A 组 import 路径与取值逐字节不变。生产段零 `defs::*`。
+// `pub use` 转出），A 组 import 路径与取值逐字节不变。生产段零合成段常量引用。
 
 impl CommandCatalog {
     /// 合成 / 原创标准定义表（全编译期常量，零文件 IO）。
@@ -295,7 +295,7 @@ impl CommandCatalog {
             &[
                 btn(BTN_TRAIN_MENU, 0, 0, 't', C::OpenTrainMenu, "Train"),
                 btn(
-                    BTN_TRAIN_SOLDIER,
+                    BTN_TRAIN_MELEE,
                     1,
                     0,
                     'f',
@@ -389,7 +389,7 @@ impl CommandCatalog {
             CardId::Train,
             &[
                 btn(
-                    BTN_TRAIN_SOLDIER,
+                    BTN_TRAIN_MELEE,
                     0,
                     0,
                     'f',

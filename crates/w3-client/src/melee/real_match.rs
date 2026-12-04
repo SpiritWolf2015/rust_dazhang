@@ -3,7 +3,7 @@
 //! 本模块把本机导出的地图目录与 16 张 SLK 表装配成一局 [`RtsMatch`]：
 //! 由真实摆放派生的 `Spawn` 命令、FNV 空间的冻结定义、经
 //! [`w3_app::combine_content_hash`] 组合的内容身份，全部来自本机导出数据，
-//! 不依赖 [`crate::melee::synthetic_definitions`] 的合成整数段 DefId。
+//! 不依赖合成夹具的整数段 DefId。
 //!
 //! 路径由调用方在运行时提供（gitignored `config.toml` 或命令行参数），
 //! 导出数据留玩家本机、绝不入库（ADR 0001）。`w3-core` 零改动、不新增

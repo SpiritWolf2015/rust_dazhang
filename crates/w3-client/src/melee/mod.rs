@@ -9,6 +9,7 @@ pub mod ai;
 pub mod command_card;
 pub mod defs;
 pub mod driver;
+pub mod real_match;
 pub mod setup;
 
 pub use ai::AiScript;
@@ -18,4 +19,5 @@ pub use command_card::{
 };
 pub use defs::{ExportSource, Race, synthetic_definitions};
 pub use driver::MeleeDriver;
+pub use real_match::{RealMatch, create_real_match};
 pub use setup::{AI_PLAYER, EntityKind, LOCAL_PLAYER, MeleeSetup, synthetic_world};

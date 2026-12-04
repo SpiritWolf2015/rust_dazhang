@@ -19,7 +19,7 @@ use w3_core::{
 
 use crate::input::{MovabilityMap, derive_movability};
 
-use super::defs::Race;
+use super::defs::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, Race, SOLDIER};
 
 /// 合成世界格数。
 pub const WORLD_WIDTH: u32 = 32;
@@ -555,6 +555,125 @@ impl MeleeSetup {
 impl Default for MeleeSetup {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// AI 脚本的 8 类目标 `DefId`（装配层只读派生，MUST NOT 进权威状态）。
+///
+/// A 组合成夹具路径由 [`MeleeSetup::ai_script_targets`] 从既有装配绑定
+/// 派生（逐字节等价于 `p20` 改动前 `AiScript::new` 的查表结果）；FNV 单
+/// 路径由 [`AiScriptTargets::from_definitions`] 从当前对局
+/// [`FrozenDefinitions`] 按「分类登记 + 稳定序」取键，MUST NOT 混入合成
+/// 整数段常量（`WC3-MELEE-RULES.md` R12.7 / R13.1 / ADR 0004）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AiScriptTargets {
+    /// 基线士兵训练目标。
+    pub soldier: DefId,
+    /// 远程 / 攻城 / 英雄三类周期轮转训练目标。
+    pub ranged: DefId,
+    pub siege: DefId,
+    pub hero: DefId,
+    /// 骚扰技能 / 英雄主动技能。
+    pub harass_ability: DefId,
+    pub hero_ability: DefId,
+    /// 攻 / 防升级。
+    pub weapons_upgrade: DefId,
+    pub armor_upgrade: DefId,
+}
+
+impl AiScriptTargets {
+    /// FNV 单路径：从当前对局冻结定义按「分类登记 + 稳定序」取键。
+    ///
+    /// 分类登记：单位目标只取 `units()` 类中 `speed_raw > 0` 的可移动战斗
+    /// 单位（R1.4 / D5 数据驱动，金矿 / 树木 / 主城等 `speed_raw == 0`
+    /// 的建筑与资源点 MUST NOT 命中）；技能目标只取 `abilities()` 类、升级
+    /// 目标只取 `upgrades()` 类。各类内按 `BTreeMap<DefId, _>` 键的稳定升序
+    /// 取前若干个，MUST NOT 把不同类别的键混在一起按裸散列数值盲取
+    /// （design D1 Risks / D5）。任一类别数量不足 MUST 显式报错、不静默
+    /// 回退合成默认（ADR 0001 / 0004 / R12.7）。
+    pub fn from_definitions(defs: &FrozenDefinitions) -> Result<Self, String> {
+        let units: Vec<DefId> = defs
+            .units()
+            .iter()
+            .filter(|(_, unit)| unit.speed_raw > 0)
+            .map(|(&def_id, _)| def_id)
+            .collect();
+        if units.len() < 4 {
+            return Err(format!(
+                "ai targets: reason=insufficient_trainable_units count={}",
+                units.len()
+            ));
+        }
+        let abilities: Vec<DefId> = defs.abilities().keys().copied().collect();
+        if abilities.len() < 2 {
+            return Err(format!(
+                "ai targets: reason=insufficient_abilities count={}",
+                abilities.len()
+            ));
+        }
+        let upgrades: Vec<DefId> = defs.upgrades().keys().copied().collect();
+        if upgrades.len() < 2 {
+            return Err(format!(
+                "ai targets: reason=insufficient_upgrades count={}",
+                upgrades.len()
+            ));
+        }
+        Ok(Self {
+            soldier: units[0],
+            ranged: units[1],
+            siege: units[2],
+            hero: units[3],
+            harass_ability: abilities[0],
+            hero_ability: abilities[1],
+            weapons_upgrade: upgrades[0],
+            armor_upgrade: upgrades[1],
+        })
+    }
+}
+
+/// AI 脚本引用的实体 `EntityId`（装配层按对局真实摆放派生，MUST NOT
+/// 硬编码 12 个合成开局 ID；`p20-fnv-melee-rewrite` 批次 B）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiLayout {
+    /// AI 席位主城（训练 / 施法施法者）。
+    pub ai_hall: EntityId,
+    /// AI 席位农民（采集命令主体）。
+    pub ai_peasants: Vec<EntityId>,
+    /// AI 席位金矿（采集目标）。
+    pub ai_mine: EntityId,
+    /// 本地席位主城（骚扰 / 技能目标）。
+    pub local_hall: EntityId,
+}
+
+impl MeleeSetup {
+    /// A 组合成夹具路径的 AI 目标表：逐字节等价于改动前 `AiScript::new`
+    /// 的 `SOLDIER` / `ai_category_def_ids` / `ai_race` 分派查表结果。
+    /// 只在本装配层集中构造，使 `ai.rs` 生产代码零合成段常量引用
+    /// （`decision-memo.md` C11 B 组 / `tasks.md` 2.1）。
+    pub fn ai_script_targets(&self) -> AiScriptTargets {
+        let catalog = self.ai_category_def_ids();
+        let race = self.ai_race;
+        AiScriptTargets {
+            soldier: SOLDIER,
+            ranged: catalog[&CATEGORY_RANGED],
+            siege: catalog[&CATEGORY_SIEGE],
+            hero: catalog[&CATEGORY_HERO],
+            harass_ability: race.harass_ability(),
+            hero_ability: race.hero_ability(),
+            weapons_upgrade: race.weapons_upgrade(),
+            armor_upgrade: race.armor_upgrade(),
+        }
+    }
+
+    /// A 组合成夹具路径的实体布局（等价于 `AiScript::new` 既有 `setup.*`
+    /// 引用，逐字节不变）。
+    pub fn ai_layout(&self) -> AiLayout {
+        AiLayout {
+            ai_hall: self.ai_hall,
+            ai_peasants: self.ai_peasants.clone(),
+            ai_mine: self.ai_mine,
+            local_hall: self.local_hall,
+        }
     }
 }
 

@@ -11,10 +11,10 @@
 
 ## 2. 批次 B：AiScript 训练 / 施法 / 研发目标
 
-- [ ] 2.1 让 `AiScript::new`（`crates/w3-client/src/melee/ai.rs:78`）的目标 `DefId` 从「当前对局 `FrozenDefinitions`」按分类登记 + 稳定序取键，MUST NOT 引用 `defs.rs` 合成整数段常量（`ai.rs:43` 的 `use crate::melee::defs::{...,SOLDIER}` 属 B 组生产引用，须清零）；未命中定义的命令 MUST 显式拒绝入队而非静默丢弃（R12.7 / R13.1）。验证：`grep -rn "HUMAN_PEASANT\|SOLDIER" crates/w3-client/src/melee/ai.rs` 非 cfg(test) 生产代码无残留、`cargo test -p w3-client --lib ai` 全绿、既有 `tests/gold_mine_assembly.rs` 夹具回归全绿。
-- [ ] 2.2 新增 FNV 路径 `AiScript` 回归：训练 / 施法 / 研发目标全部命中对局定义、命令序列按 `ExecuteFrame → PlayerId → Sequence` 稳定冻结、双实例哈希一致（R12.4 / ADR 0002 §2 §6）。验证：`cargo test -p w3-client --lib fnv_ai` 全绿。
-- [ ] 2.3 反向验证（改坏验红）：构造「目标改回合成段常量」「按裸散列序盲取而非分类过滤」缺陷态并加元断言防退化。验证：缺陷态断言必红、修复态全绿。
-- [ ] 2.4 批次 B 门禁与本地中文提交。验证：同 1.4 全套命令 + `git log -1 --oneline` 描述为中文。
+- [x] 2.1 让 `AiScript::new`（`crates/w3-client/src/melee/ai.rs:78`）的目标 `DefId` 从「当前对局 `FrozenDefinitions`」按分类登记 + 稳定序取键，MUST NOT 引用 `defs.rs` 合成整数段常量（`ai.rs:43` 的 `use crate::melee::defs::{...,SOLDIER}` 属 B 组生产引用，须清零）；未命中定义的命令 MUST 显式拒绝入队而非静默丢弃（R12.7 / R13.1）。验证：`grep -rn "HUMAN_PEASANT\|SOLDIER" crates/w3-client/src/melee/ai.rs` 非 cfg(test) 生产代码无残留、`cargo test -p w3-client --lib ai` 全绿、既有 `tests/gold_mine_assembly.rs` 夹具回归全绿。
+- [x] 2.2 新增 FNV 路径 `AiScript` 回归：训练 / 施法 / 研发目标全部命中对局定义、命令序列按 `ExecuteFrame → PlayerId → Sequence` 稳定冻结、双实例哈希一致（R12.4 / ADR 0002 §2 §6）。验证：`cargo test -p w3-client --lib fnv_ai` 全绿。
+- [x] 2.3 反向验证（改坏验红）：构造「目标改回合成段常量」「按裸散列序盲取而非分类过滤」缺陷态并加元断言防退化。验证：缺陷态断言必红、修复态全绿。
+- [x] 2.4 批次 B 门禁与本地中文提交。验证：同 1.4 全套命令 + `git log -1 --oneline` 描述为中文。
 
 ## 3. 批次 C：命令卡 12 格派生与键位映射
 

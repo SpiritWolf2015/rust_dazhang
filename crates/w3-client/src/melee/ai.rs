@@ -37,11 +37,17 @@
 //! （kind 码 37 起），但本期不含 AI 自主施法、不改本只读夹具取
 //! `Cast` 目标 ID 的方式，`SetAi { enabled: false }` 仍关闭内核
 //! `run_ai`；本模块仍只提交既有命令面（design 结论 4 / D7）。
+//!
+//! P20 批次 B（change `p20-fnv-melee-rewrite`）：目标 `DefId` 与实体布局
+//! 抽成装配层只读数据 [`AiScriptTargets`] / [`AiLayout`]（定义于
+//! `setup.rs`），`new` 作为 A 组合成夹具兼容入口逐字节不变、委托
+//! `assemble`，新增 `from_definitions` 从当前对局 `FrozenDefinitions` 按
+//! 「分类登记 + 稳定序」取键作为 FNV 单路径接缝。本模块生产代码 MUST NOT
+//! 引用任何合成整数段常量（`decision-memo.md` C11 B 组 / `tasks.md` 2.1）。
 
-use w3_core::{Frame, GameplayCommand, GameplayCommandKind};
+use w3_core::{Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind};
 
-use crate::melee::defs::{CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, SOLDIER};
-use crate::melee::setup::{AI_PLAYER, MeleeSetup};
+use crate::melee::setup::{AI_PLAYER, AiLayout, AiScriptTargets, MeleeSetup};
 
 /// AI 决策周期（整数逻辑帧）。
 const DECISION_PERIOD: u64 = 60;
@@ -60,81 +66,91 @@ pub struct AiScript {
 }
 
 impl AiScript {
-    /// 预生成对手命令直到 `horizon_frames`。
+    /// A 组合成夹具兼容入口（`p20` 批次 B / `decision-memo.md` C11 A 组）。
     ///
-    /// 每个决策周期：既有采集 / 训练士兵 / 周期性骚扰，叠加 P8.1 三类新命令
-    /// （训练新单位、施放英雄主动技能、研发攻防升级）；`SetAi` 显式声明该
-    /// 席位由外部帧冻结脚本接管（`enabled: false`，不启用内核内部 `run_ai`，
-    /// 保持 design D5 的单一外部命令源）；`Leave` 落在规划窗口末尾作为确定性
-    /// 结算命令（R11.3 / R12.7）。全部 ID 来自开局布置或装配层新类别绑定，
-    /// 均为固定值；`horizon_frames < DECISION_PERIOD` 时脚本为空，便于隔离。
-    ///
-    /// P8.3（design D2）：训练目标 `DefId` 经
-    /// [`MeleeSetup::ai_category_def_ids`] 取 **AI 份**绑定、技能 / 升级 ID
-    /// 经 `setup.ai_race` 的只读分派取用，使 `AI_PLAYER` 命令落在 AI 族段；
-    /// 本地份 [`MeleeSetup::category_def_ids`] 与本地族 `setup.race` 仅供
-    /// 本地验收，MUST NOT 串用到 AI 命令源（C3）。`horizon_frames <
-    /// DECISION_PERIOD` 时脚本为空的既有隔离行为不变。
+    /// 签名与命令字节逐字节不变：`tests/melee_loop.rs` /
+    /// `tests/melee_loop_stages.rs` / `tests/gold_mine_assembly.rs` 与
+    /// 本文件 `#[cfg(test)]` 内联测试都按既有 `DefId` / 帧 / 序列断言。
+    /// 目标 `DefId` 与实体布局由装配层 [`MeleeSetup`] 派生后交给
+    /// [`Self::assemble`]；本入口不引用任何合成整数段常量。
     pub fn new(setup: &MeleeSetup, horizon_frames: u64) -> Self {
+        Self::assemble(setup.ai_script_targets(), setup.ai_layout(), horizon_frames)
+    }
+
+    /// FNV 单路径装配接缝（`p20` 批次 B）：目标 `DefId` 从当前对局
+    /// [`FrozenDefinitions`] 按「分类登记 + 稳定序」取键，实体布局由装配层
+    /// 按对局真实摆放派生。MUST NOT 引用合成整数段常量；未命中定义 MUST
+    /// 显式报错、不静默回退合成默认（ADR 0001 / 0004 / R12.7 / R13.1）。
+    ///
+    /// 返回的 `commands` 供 `MeleeDriver::from_real_match` 的 `ai_commands`
+    /// 参数使用，使 FNV 空间可玩对局的 AI 命令目标全部落在同一
+    /// `FrozenDefinitions` 键集合内（`specs/fnv-melee-assembly/spec.md`
+    /// 「FNV 空间装配全链路同源」Scenario）。
+    pub fn from_definitions(
+        defs: &FrozenDefinitions,
+        layout: AiLayout,
+        horizon_frames: u64,
+    ) -> Result<Self, String> {
+        let targets = AiScriptTargets::from_definitions(defs)?;
+        Ok(Self::assemble(targets, layout, horizon_frames))
+    }
+
+    /// 帧冻结外部命令生成核心（两条路径共用，逐字节等价于改动前
+    /// `AiScript::new`）。
+    ///
+    /// 全部 AI 外部命令在开局**一次性入队**，带固定的 `ExecuteFrame` /
+    /// `PlayerId` / `Sequence`，由内核按帧冻结执行（ADR 0002）；命令面、
+    /// `SetAi` / `Leave`、排序键、`horizon_frames < DECISION_PERIOD` 为空
+    /// 的隔离行为全部不变。两条路径唯一差别是目标 `DefId` 与实体布局的
+    /// 来源：A 组为合成夹具装配绑定，FNV 为当前对局冻结定义 + 真实摆放。
+    fn assemble(targets: AiScriptTargets, layout: AiLayout, horizon_frames: u64) -> Self {
         let mut commands = Vec::new();
         // 序列 1 已由开局 `Gather` 占用。
         let mut sequence = 2u32;
         let mut frame = DECISION_PERIOD;
         let mut period_index = 0u64;
-        // 新类别装配绑定（槽位 → DefId）：取 AI 份，定义层 / 装配层查表，
-        // 不进权威状态；MUST NOT 用本地份，否则异族组合会训练本地族单位。
-        let catalog = setup.ai_category_def_ids();
-        // 技能 / 升级 ID 按 AI 自身种族只读分派，与按 ai_race 段装配的
-        // AI 实体对齐（design D2 / D3 / D5）。
-        let ai_race = setup.ai_race;
-        let hero_ability = ai_race.hero_ability();
-        let harass_ability = ai_race.harass_ability();
-        let weapons_upgrade = ai_race.weapons_upgrade();
-        let armor_upgrade = ai_race.armor_upgrade();
 
         while frame <= horizon_frames {
-            // 既有：AI 农民采集。`mine` 指向 AI 席位 frame-0 已 `Spawn` 的
-            // 真实金矿实体 `setup.ai_mine`，使块二十一的单矿上限 / 储量耗尽
-            // 在 AI 脚本里生效；注入金矿真值前默认中性仍回落既有全局近似。
-            for &unit in &setup.ai_peasants {
+            // 既有：AI 农民采集。`mine` 由装配层按对局真实摆放派生，
+            // 使块二十一的单矿上限 / 储量耗尽在 AI 脚本里生效。
+            for &unit in &layout.ai_peasants {
                 commands.push(GameplayCommand::new(
                     Frame::new(frame),
                     AI_PLAYER,
                     sequence,
                     GameplayCommandKind::Gather {
                         unit,
-                        mine: setup.ai_mine,
+                        mine: layout.ai_mine,
                     },
                 ));
                 sequence += 1;
             }
-            // 既有：主城训练士兵。
+            // 既有：主城训练基线士兵目标。
             commands.push(GameplayCommand::new(
                 Frame::new(frame + 1),
                 AI_PLAYER,
                 sequence,
                 GameplayCommandKind::Train {
-                    producer: setup.ai_hall,
-                    unit_def: SOLDIER,
+                    producer: layout.ai_hall,
+                    unit_def: targets.soldier,
                     is_building: false,
                 },
             ));
             sequence += 1;
 
-            // 按 AI 族新类别绑定训练（远程 / 反重甲 / 英雄按周期轮转），
-            // `unit_def` 取自 AI 份绑定，落在 AI 族段，走既有 `Train`
-            // 命令面（R4.3 / design D2）。
+            // 按三类目标周期轮转训练（远程 / 反重甲 / 英雄），走既有
+            // `Train` 命令面（R4.3 / design D2）。
             let new_unit = match period_index % 3 {
-                0 => catalog[&CATEGORY_RANGED],
-                1 => catalog[&CATEGORY_SIEGE],
-                _ => catalog[&CATEGORY_HERO],
+                0 => targets.ranged,
+                1 => targets.siege,
+                _ => targets.hero,
             };
             commands.push(GameplayCommand::new(
                 Frame::new(frame + 1),
                 AI_PLAYER,
                 sequence,
                 GameplayCommandKind::Train {
-                    producer: setup.ai_hall,
+                    producer: layout.ai_hall,
                     unit_def: new_unit,
                     is_building: false,
                 },
@@ -142,13 +158,11 @@ impl AiScript {
             sequence += 1;
 
             // 研发攻 / 防升级（交替），走既有 `Research` 路径（R4.4）。
-            // `upgrade` 经 `Race::weapons_upgrade` / `armor_upgrade` 按
-            // `ai_race` 查表，落在 AI 族对应的类别内唯一 ID（design D2）。
             if period_index % RESEARCH_PERIOD == 0 {
                 let upgrade = if (period_index / RESEARCH_PERIOD) % 2 == 0 {
-                    weapons_upgrade
+                    targets.weapons_upgrade
                 } else {
-                    armor_upgrade
+                    targets.armor_upgrade
                 };
                 commands.push(GameplayCommand::new(
                     Frame::new(frame + 1),
@@ -159,35 +173,31 @@ impl AiScript {
                 sequence += 1;
             }
 
-            // 既有：周期性以既有技能骚扰玩家主城。`ABILITY`（10）两族共用、
-            // 不占种族段，经 `harass_ability` 查表返回（design D5）。
+            // 既有：周期性以骚扰技能骚扰玩家主城（design D5）。
             if period_index > 0 && period_index % HARASS_PERIOD == 0 {
                 commands.push(GameplayCommand::new(
                     Frame::new(frame + 2),
                     AI_PLAYER,
                     sequence,
                     GameplayCommandKind::Cast {
-                        caster: setup.ai_hall,
-                        ability: harass_ability,
-                        target: setup.local_hall,
+                        caster: layout.ai_hall,
+                        ability: targets.harass_ability,
+                        target: layout.local_hall,
                     },
                 ));
                 sequence += 1;
             }
 
-            // 周期性施放 AI 族英雄主动技能（`ability` 指向该族 `AbilityDef`），
-            // 走既有 `Cast` 命令面（R6 / R7.6）；施法者用 frame-0 固定实体 ID，
-            // 运行时训练出的英雄实体在端到端一局中另行施放（design D5）。
-            // `hero_ability` 按 `ai_race` 查表，落在 AI 族技能 ID。
+            // 周期性施放英雄主动技能，走既有 `Cast` 命令面（R6 / R7.6）。
             if period_index > 0 && period_index % HERO_CAST_PERIOD == 0 {
                 commands.push(GameplayCommand::new(
                     Frame::new(frame + 2),
                     AI_PLAYER,
                     sequence,
                     GameplayCommandKind::Cast {
-                        caster: setup.ai_hall,
-                        ability: hero_ability,
-                        target: setup.local_hall,
+                        caster: layout.ai_hall,
+                        ability: targets.hero_ability,
+                        target: layout.local_hall,
                     },
                 ));
                 sequence += 1;
@@ -237,13 +247,16 @@ mod tests {
     use w3_core::DefId;
 
     use super::*;
+    // A 组合成夹具白名单（`decision-memo.md` C11）：内联回归经 `use super::*`
+    // 取用 `AiScript` 与常量；批次 B 把生产段的 `CATEGORY_*` / `SOLDIER`
+    // 引用清零后，这些夹具所需的合成段常量在本模块内显式导入、行为不变。
     use crate::melee::defs::{
-        ABILITY, CATEGORY_ALTAR, CATEGORY_FARM, CATEGORY_SMITHY, HERO_ABILITY, HUMAN_HERO,
-        HUMAN_RANGED, HUMAN_SIEGE, NIGHT_ELF_HERO_ABILITY, NIGHT_ELF_UPGRADE_ARMOR,
-        NIGHT_ELF_UPGRADE_WEAPONS, ORC_ALTAR, ORC_BARRACKS, ORC_FARM, ORC_HERO, ORC_HERO_ABILITY,
-        ORC_RANGED, ORC_SIEGE, ORC_SMITHY, ORC_SOLDIER, ORC_UPGRADE_ARMOR, ORC_UPGRADE_WEAPONS,
-        Race, UNDEAD_HERO_ABILITY, UNDEAD_UPGRADE_ARMOR, UNDEAD_UPGRADE_WEAPONS, UPGRADE_ARMOR,
-        UPGRADE_WEAPONS,
+        ABILITY, CATEGORY_ALTAR, CATEGORY_FARM, CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE,
+        CATEGORY_SMITHY, HERO_ABILITY, HUMAN_HERO, HUMAN_RANGED, HUMAN_SIEGE,
+        NIGHT_ELF_HERO_ABILITY, NIGHT_ELF_UPGRADE_ARMOR, NIGHT_ELF_UPGRADE_WEAPONS, ORC_ALTAR,
+        ORC_BARRACKS, ORC_FARM, ORC_HERO, ORC_HERO_ABILITY, ORC_RANGED, ORC_SIEGE, ORC_SMITHY,
+        ORC_SOLDIER, ORC_UPGRADE_ARMOR, ORC_UPGRADE_WEAPONS, Race, SOLDIER, UNDEAD_HERO_ABILITY,
+        UNDEAD_UPGRADE_ARMOR, UNDEAD_UPGRADE_WEAPONS, UPGRADE_ARMOR, UPGRADE_WEAPONS,
     };
 
     /// P9 / Q1' 十六组合（本地族, AI 族）：四族 4×4 笛卡尔积，含同族组合。
@@ -773,3 +786,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ai_fnv_tests.rs"]
+mod fnv_tests;

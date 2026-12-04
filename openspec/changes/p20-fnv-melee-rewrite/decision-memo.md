@@ -107,6 +107,52 @@
 - `MeleeDriver::new` 仍走 A 组合成夹具 `AiScript::new(setup, horizon)`（C11 A 组豁免、非 FNV 可玩链路）；FNV 可玩链路只经 `from_real_match` + 显式 `ai_commands`，不构成「第二条可玩入口」。
 - 真窗口人工观察 / 打完一局验收归人工、不标通过；push / CI 双平台 / 归档归人工（`CODEBUDDY.md §4`）。
 
+## 批次 B 实施与证据（2026-12-04，本机实测登记）
+
+### 实现期决策：A 组合成夹具入口零退化 + FNV 单路径接缝
+
+`tasks.md` 2.1 要求 `AiScript::new` 目标 `DefId` 从「当前对局 `FrozenDefinitions`」按分类登记 + 稳定序取键、`ai.rs` 生产代码清零合成段常量。但 `AiScript::new(setup, horizon)` 被 A 组夹具大量调用并断言**合成段具体 `DefId` 与基线帧哈希**：`ai.rs` 的 `#[cfg(test)] mod tests`（16 组合 / 四族段位 / 反向验证）、`tests/gold_mine_assembly.rs`、`tests/melee_loop.rs` / `melee_loop_stages.rs`（`four_races_play_full_match_with_baseline_frame_hashes`）。改 `new` 的取键来源会使这些断言必红、违反 C11「A 组夹具零退化」。
+
+落地沿用批次 A 的双路径模式：`AiScript::new` 保持**签名与命令字节逐字节不变**，把「8 类目标 `DefId`」与「4 类实体 `EntityId` 布局」抽成装配层只读数据 [`AiScriptTargets`] / [`AiLayout`]（`setup.rs`），`new` 委托私有 `assemble(targets, layout, horizon)`；新增 `AiScript::from_definitions(defs, layout, horizon) -> Result<AiScript, String>` 作为 FNV 单路径接缝，其 `commands` 正好喂给批次 A 的 `MeleeDriver::from_real_match(..., ai_commands)`。属**实现细节**、非规格要求变更，如实登记、不冒充「改了 `new` 取键」；四件套正文未改（本批只翻 `tasks.md` 复选框），**未触发 `CODEBUDDY.md §8` 规格解锁**。
+
+### 数据模型约束与取键策略
+
+- `FrozenDefinitions::units()` / `abilities()` / `upgrades()` 均为 `BTreeMap<DefId, _>`，键天然稳定升序；`UnitDef.speed_raw > 0` 是 `derive_movability`（`input.rs:53`）与 D5 的数据驱动可移动性判据（`speed_raw == 0` 的建筑 / 资源点 MUST NOT 响应 `Move`，R1.4）。
+- `AiScriptTargets::from_definitions(defs)`：单位目标只取 `units()` 中 `speed_raw > 0` 的可移动战斗单位（分类登记过滤），技能目标只取 `abilities()`、升级目标只取 `upgrades()`，各类内按 `BTreeMap` 键稳定升序取前若干个；任一类别数量不足 MUST 显式 `Err("...reason=...")`，不静默回退合成默认（R12.7 / R13.1 / ADR 0004，spec「空间混用被显式拒绝」Scenario）。MUST NOT 把不同类别的键混在一起按裸散列数值盲取（design D1 Risks / D5）。
+- `AiLayout` 的实体 ID 由装配层按对局真实摆放派生；本批 FNV 回归用合成占位 `EntityId`（非合成段 `DefId`），生产 example 的真实摆放接线在批次 D 4.4。
+
+### 改动文件
+
+- `crates/w3-client/src/melee/setup.rs`：新增 `AiScriptTargets` / `AiLayout` 与 `AiScriptTargets::from_definitions`（FNV 分类登记 + 稳定序取键）、`MeleeSetup::ai_script_targets()`（A 组夹具等价目标表，逐字节等价于改动前 `AiScript::new` 的 `ai_category_def_ids` / `ai_race` 分派查表）、`MeleeSetup::ai_layout()`。装配层集中构造，使 `ai.rs` 生产代码零 `defs::*` 引用。
+- `crates/w3-client/src/melee/ai.rs`：生产段清零 `use crate::melee::defs::{CATEGORY_*, SOLDIER}` 与函数体 `SOLDIER` / `catalog[&CATEGORY_*]` / `setup.*`，改由 `assemble` 消费 `targets.*` / `layout.*`；新增 `from_definitions` 接缝；`#[cfg(test)] mod tests` 内联夹具仅补显式 import（A 组白名单）、断言与输出不变；追加外置 `#[path = "ai_fnv_tests.rs"] mod fnv_tests`。
+- `crates/w3-client/src/melee/ai_fnv_tests.rs`（新增，A 组内联合成 fixture、零资产）：6 个测试覆盖目标命中注入定义 / 帧冻结稳定序 / 全链路双实例哈希一致 / 缺定义显式拒绝 / 两类形态①反向验证。
+- `crates/w3-client/src/melee/mod.rs`：`pub use` 追加 `AiLayout` / `AiScriptTargets`（纯新增、不收窄任何既有可见性，C11 A 组白名单保持）。
+
+### 形态①反向验证（含元断言防退化）
+
+- `reverse_validation_synthetic_targets_miss_definitions`：把 8 个目标换成 `1 / 101 / 8101` 一类合成整数段常量（缺陷态），喂给**同一个**判据 `targets_hit_definitions`；正式态（FNV 取键）通过、缺陷态失败，元断言证明判据有判别力；缺陷态经真实 `assemble` 生成的 `Train` 目标同样不命中定义。
+- `reverse_validation_bare_hash_order_picks_building`：fixture 把最小 `DefId` 键设为 `speed_raw == 0` 的建筑；缺陷态 `bare_hash_pick`（直接取 `units()` 全部键前 4 个、不分类过滤）MUST 把建筑取成训练目标，正式态按 `speed_raw > 0` 分类过滤 MUST 排除建筑；元断言证明两类取键结果不同、正式态目标全部可移动。对应 `tasks.md` 2.3 两类缺陷态。
+
+### 门禁结果（本机实测，2026-12-04）
+
+- 2.1 判据脚本：`ai.rs` 非 cfg(test) 生产段 242 行，`SOLDIER` / `HUMAN_PEASANT` / `defs::` 命中数均为 **0**（A 组内联合成段常量引用保留在 `#[cfg(test)] mod tests`，C11 白名单）。
+- `cargo fmt --all` / `--check`：exit 0。
+- `cargo test -p w3-client --lib`：117 passed（111 + 新增 6）；`--lib ai` 28 passed；`--lib fnv_ai` 4 passed；`ai::fnv_tests` 6 passed（含两类反向验证）。
+- A 组夹具：`--test gold_mine_assembly` 16 passed、`--test melee_loop` 11 passed、`--test melee_loop_stages` 11 passed；`four_races_play_full_match_with_baseline_frame_hashes` 等基线帧哈希断言通过，证明 `AiScript::new` 输出逐字节不变。
+- `cargo test -p w3-core --test determinism -- --nocapture`：31 passed；`cargo run -p w3-core --example golden_hash`：`final_hash=0xdefcd1bb1abd39b1`。
+- `python tools/check_encoding.py`：642 text files OK（新增 `ai_fnv_tests.rs` 后较 641 +1）。
+- `CARGO_BUILD_JOBS=1 python tools/verify_all.py`：`Verification OK` / `Totals: 41 passed, 0 failed` / `asset scan OK` / `decision memo OK` / `spec gate OK` / `rule doc sync OK` / `verify_exit=0`。`openspec validate --all` 的 >500 字 requirement 类 WARNING 为存量主 specs（非本 change 引入），如实标注、不冒充无告警。
+
+### 环境波动如实登记（非代码缺陷）
+
+沿用批次 A：`cargo test -p w3-client`（默认并行）会因 Windows MSVC `link.exe` 并行链接多个大型 test binary 触发 `LNK1102: 内存不足`（本机已知链接内存波动、与会话记忆「本机 wgpu 崩溃为环境波动」同类），**不是代码错误**。本批全部测试与统一门禁均以 `CARGO_BUILD_JOBS=1` 串行链接运行；不冒充「默认并行即全绿」，也不当作代码缺陷扩范围处理。
+
+### 已知边界（如实标注，不冒充完成）
+
+- 批次 B 提供 FNV AI 脚本**接缝与 API**：`AiScript::from_definitions` 本批仅由内联 fixture CPU 回归覆盖；生产 example 单路径合并（`melee` 合并 `melee_real` / 删除 `melee_real.rs` / `render_probe` 清零）在批次 D 4.4，命令卡 / HUD 的 `defs::*` 清零分别在批次 C / D（4.2）。
+- `AiScript::new` 仍走 A 组合成夹具路径（C11 A 组豁免、非 FNV 可玩链路）；FNV 可玩链路只经 `from_definitions` + `MeleeDriver::from_real_match`，不构成「第二条可玩入口」。
+- 真窗口人工观察 / 打完一局验收归人工、不标通过；push / CI 双平台 / 归档归人工（`CODEBUDDY.md §4`）。
+
 ## 规格门
 
 - status: approved

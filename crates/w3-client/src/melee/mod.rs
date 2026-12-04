@@ -20,4 +20,6 @@ pub use command_card::{
 pub use defs::{ExportSource, Race, synthetic_definitions};
 pub use driver::MeleeDriver;
 pub use real_match::{RealMatch, create_real_match};
-pub use setup::{AI_PLAYER, EntityKind, LOCAL_PLAYER, MeleeSetup, synthetic_world};
+pub use setup::{
+    AI_PLAYER, AiLayout, AiScriptTargets, EntityKind, LOCAL_PLAYER, MeleeSetup, synthetic_world,
+};

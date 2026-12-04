@@ -1,0 +1,76 @@
+# 决策纪要 — `p20-fnv-melee-rewrite`
+
+> 取料纪律：基于仓库 artifacts 回填；「拍板」项须有明确记载，找不到的一律进「待确认项」，不把 AI 事后归纳写成「用户已确认」。
+> 合规边界：纯文档，不进 FNV-1a 状态哈希 / `SNAPSHOT_VERSION` 快照、不含资产、不含本机绝对路径（ADR 0001 / ADR 0002 / `CODEBUDDY.md §6`）。
+> 本纪要不在四件套指纹集合内（`tools/verify_all.py:175-195`），改它不触发 `CODEBUDDY.md §8` 规格解锁。
+
+## 承重约束（逐条带锚）
+
+| # | 约束 | 证据锚 |
+|---|---|---|
+| C1 | **方案 B「整包替换 FNV」已由用户拍板**：可玩对局直接走 `inject_map_with_definitions + create_match`，用本机 16 张真实导出 YAML 表的 FNV 空间冻结定义 + 真实地图摆放驱动对局，`content_hash` 用 `combine_content_hash`，彻底不依赖 `synthetic_definitions()` 合成整数段；用户明确接受「周期长、风险高、可能丢打完一局闭环」的代价 | 用户 2026-12-03 会话经 `AskUserQuestion` 拍板「方案 B 整包替换 FNV」（**仓库外证据 / 人工确认项**）；会话记忆 `project_defid_scheme_b.md` |
+| C1a | **「彻底整包替换」口径已由用户二次裁定（2026-12-04 规格门阶段）**：可玩对局只保留单条 FNV 路径，否决成文期 D2「两路径并存、合成路径作为默认入口」；`synthetic_definitions()` / `defs.rs` 合成整数段常量仅降级为 A 组回归/诊断夹具（分类见 C11），MUST NOT 被 `src/**` 生产可玩链路或 B 组清零后的 Melee 可玩入口引用。此裁定同时确认「用户已接受丢闭环代价」为有效前提，成文期 P2 以「不丢既有闭环」为由保留合成默认入口的前提已翻转 | 用户 2026-12-04 规格门阶段经 `AskUserQuestion` 裁定「要求彻底整包替换」（**仓库外证据 / 人工确认项**）；本纪要 C11 / P2 / V7 |
+| C2 | **第一批地基已落地**：`create_real_match` 装配 API + 6 个内联 fixture CPU 回归 + `melee_real` example，本机真值 `definitions=1998 spawns=97 content_hash=0x2b8bbd68b579c065` 与 `inject_export` 一致 | commit `9fb090c`；`crates/w3-client/src/melee/real_match.rs:39`；`crates/w3-client/examples/melee_real.rs`；本机命令输出 |
+| C3 | **两套 DefId 空间不同源**：合成段为编译期整数常量（`SOLDIER=1` / `HUMAN_PEASANT=101` / `TIER2_UNIT=8101`），FNV 段为 `definition_id()` = FNV-1a 32 over 导出表 4 字符主键；真实地图摆放 `typeId` 亦为 4 字符主键 | `crates/w3-client/src/melee/defs.rs:154,192,376`；`crates/w3-app/src/inject.rs:84`；`local_data/maps/echoisles/units.yaml`（本机只读，不入库） |
+| C4 | **真实定义进了 `Injection.definitions` 但 Spawn / 结算未引用它**：`inject_map` 的 97 个真实摆放 `Spawn` 为 `unit_def: 0`（内核回落稳定派生），`MeleeSetup` 的 12 个开局 `Spawn` 同样是 `unit_def: 0`；可玩客户端的 AI / 命令卡 / HUD 全按合成整数段查表 | `crates/w3-app/src/inject.rs:1286`；`crates/w3-client/src/melee/setup.rs:228-232`；`crates/w3-client/src/melee/ai.rs:10-30`；`crates/w3-client/src/hud.rs:821` |
+| C5 | **项目已预留 `with_item_def_aliases` 桥接但只覆盖道具类别**，且本机 `Misc/DefIdAliases.yaml` 是 `rows: 0` 空占位；方案 A（别名桥接扩展）与方案 C（双轨只读派生）已被用户否决 | `crates/w3-core/src/gameplay.rs:779`；`crates/w3-core/tests/def_id_alignment.rs`；`local_data/tables/Misc/DefIdAliases.yaml`（本机只读）；C1 拍板记录 |
+| C6 | **确定性基线**：三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 均 17；golden hash `0xdefcd1bb1abd39b1`；determinism 31 passed。本 change `w3-core` 零改动、不新增权威状态 / 命令变体 / proto tag、不 bump | `crates/w3-core/src/snapshot.rs:138-139`；`crates/w3-net/src/packet.rs:85`；`cargo run -p w3-core --example golden_hash` 输出；`cargo test -p w3-core --test determinism` 输出 |
+| C7 | **分批顺序与每批验收由用户指定**：`MeleeDriver → AiScript → 命令卡 → HUD`，每批保 CPU 回归、门禁、本地提交；本次明确要求「新建 change、按 OpenSpec 流程」（不沿用此前的 1.0 砍流程口径） | 用户 2026-12-03 会话明确指令（**仓库外证据 / 人工确认项**）；`tasks.md` 1–5 组 |
+| C8 | **强制参考矩阵命中 T1 / T4 / T5 / T7、T3 不命中**；`WarsmashModEngine` AGPLv3 仅借语义、`ConcordRTS` GPL-3.0-only 不作 WC3 事实来源；FNV 主键 → 12 格映射 / AI 目标选取 / 定义集合兼容策略无参考项目答案 | `docs/references/UPSTREAM.md:100-122`；`design.md`「## 参考项目对照」表 T1/T4/T5/T7 条目与「参考缺口」段（仓库内可核验产物） |
+| C9 | **玩法规则基线**：本 change 依据 `WC3-MELEE-RULES.md` §0.1 S1（联机对战含真人 VS AI）、`R12.7`（AI 玩家全部功能属 1.0）、`R12.4`（回放确定性）、`R13.1`（命令卡 / 快捷键体系）、`R13.6`（快捷键确定性契约 / R1.4 过滤）、`R1.4`（框选 / 命令过滤，建筑 MUST NOT 响应 `Move`）、`R10.5`（表现层只读派生）、`R11.1`（摧毁对手全部建筑） | `docs/references/WC3-MELEE-RULES.md:25,36,98-102,229,235,248,251,259,312-318` |
+| C10 | **零资产边界**：导出数据留玩家本机 `local_data/`（git 排除）、运行时由路径参数 / gitignored `config.toml` 提供；缺表 / 解析失败 MUST 显式报错、不静默回退合成默认 | `CODEBUDDY.md §6` / `§8`；`.gitignore:72`；`tools/verify_all.py:27`；`crates/w3-app/src/inject.rs:1133-1160`（`required()` 显式报错） |
+| C11 | **「彻底整包替换」的可行边界与消费者分类**（第二轮 critic B-1 补全）。**A 组保留白名单**（非 Melee 对局入口、不构成第二条可玩路径、不算残留）：① `crates/w3-client/tests/**` 集成测试（98 行 `synthetic_definitions`）；② `src/**` 的 `#[cfg(test)] mod tests` / `*_tests.rs` 内联单元测试；③ `src/melee/mod.rs` 的 `pub mod defs` + `pub use defs::{...,synthetic_definitions}` / `pub use setup::{...,synthetic_world}`（供 ① 集成测试导入，**不收窄可见性**——收窄会使 98 行 import 全部失效）；④ `examples/playable.rs` 纯内存合成窗口冒烟夹具（change `playable-window-smoke`，无 `MeleeSetup` / `MeleeDriver` / 1v1 闭环 / AI 对手 / 胜负结算；自带局部 `fn synthetic_world()` / `fn synthetic_defs()`，非 `melee::` 定义）。**B 组纳入清零**：① `examples/melee.rs`（合并 `melee_real` → `create_real_match`）；② `examples/melee_real.rs`（删除）；③ `examples/render_probe.rs`（离屏 PNG 诊断，不再消费 `melee::synthetic_definitions()` / `melee::synthetic_world()`）；④ `src/**` **非 `#[cfg(test)]` 生产代码**（`super::defs::` / `crate::melee::defs::` / `SOLDIER` 等常量）。**「彻底」= Melee 对局入口单路径 FNV + B 组清零 + A 组如实登记豁免**；`w3-core` 内核基线与 A 组夹具不破坏（`CODEBUDDY.md §5` / `ADR 0002 §8` 验收门槛 / C1a 用户裁定）。CI 无本机资产靠内联 fixture 跑回归、不依赖 `local_data/`；`playable.rs` 仍可无资产开窗但属冒烟夹具、非 Melee 对局窗口 | A 组：`grep -rn "synthetic_definitions" crates/w3-client/tests/`（本会话实跑 98 行）；`crates/w3-client/src/melee/mod.rs:10,20,23`；`crates/w3-client/src/melee/{setup.rs:715-1125,command_card.rs:26,829,ai.rs:43,240,defs_tests.rs}`（`#[cfg(test)]` 内联测试 + `super::defs::` 生产引用）；`crates/w3-client/examples/playable.rs:1-10,65,79`（冒烟自述 + 局部合成函数）、`:106`（`invalid_synthetic_definitions` 错误串）。B 组：`crates/w3-client/examples/render_probe.rs:15,61`（直接消费 `melee::synthetic_definitions`）；`crates/w3-client/examples/melee.rs:105,114`（合成段引用，待清零）；`crates/w3-client/examples/melee_real.rs:52`（**FNV 单路径目标入口**，D2 合并目标，非合成段引用锚）；`crates/w3-client/src/melee/real_match_tests.rs`（6 个内联 fixture） |
+
+## 拍板决策（含被否备选与理由）
+
+- **P1 采方案 B「整包替换 FNV」，不采别名桥接 / 双轨只读派生**。锚：C1 用户拍板、C5。被否：① 方案 A 复用 `with_item_def_aliases` 扩展全类别（否决：用户已拍板 B，且本机别名表为空、需人工逐项核对 836 单位 / 344 技能）；② 方案 C 真实数据只进表现层只读派生（否决：玩法数值仍是合成占位，不是「真实数据驱动对局」本意）。
+- **P2 可玩对局单路径 FNV、A 组夹具保留 + B 组清零（用户 2026-12-04 规格门二次裁定「彻底整包替换」）**：`melee` example 合并 `melee_real`、统一走 `create_real_match`，不再有「合成整数段可玩闭环」默认入口；B 组四处 `melee::defs::*` / `synthetic_definitions()` 消费 MUST 清零、不登记为已知限制；A 组四类夹具如实登记豁免、不算第二条可玩路径。锚：C1a 用户裁定（**仓库外证据 / 人工确认项**）、C11、`design.md` D2、`tasks.md` 4.2 / 4.4。被否：① 两路径并存 / `melee` 默认走合成闭环（否决：用户裁定彻底替换，且「不丢既有闭环」前提已由 C1「用户接受丢闭环代价」翻转）；② 整包删除 `synthetic_definitions()` / `defs.rs` 或收窄 `mod.rs` 的 `pub use`（否决：破坏 A 组 98 行集成测试 import、违反 `CODEBUDDY.md §5` / `ADR 0002 §8`；保留为纯测试夹具不构成第二条可玩路径）。
+- **P3 分批顺序按依赖链、每批可独立提交**。锚：C7、`tasks.md` 1–5 组、`design.md` D3。被否：一次性整包重写（否决：改动面过大、回归失败难定位）；按文件字母序（否决：破坏依赖链）。
+- **P4 参考缺口由 D1（按对局 `FrozenDefinitions` 分类登记 + 稳定序取键）与 D2（单路径 FNV 装配）处置，规格门由人拍板**。锚：C8、`design.md`「参考缺口」/ D1 / D2、`specs/fnv-melee-assembly/spec.md`。被否：凭记忆或「参考项目大概是这样」臆造映射（否决：`UPSTREAM.md:100` 明令不得凭记忆下结论；参考缺口 MUST 回人拍板）。
+- **P5 本 change 走完整 OpenSpec 流程（四件套 + 决策纪要 + 参考对照 + 规格门 + 代码门）**，不沿用 1.0 砍流程口径。锚：C7 用户明确指令；`CODEBUDDY.md §8 / §9`。被否：直接改代码后补规格（否决：用户明确「按照 opnespec 流程」，且会话记忆 `feedback_speed_scope.md` 要求非 1.0 目标迭代不得外推砍流程）。
+
+## 被否方向台账
+
+- **V1 别名桥接整包映射（方案 A）** → 用户拍板方案 B；本机 `DefIdAliases.yaml` 空占位、人工逐项核对工作量大（C1 / C5）。
+- **V2 双轨只读派生（方案 C）** → 玩法数值仍合成占位，不满足「真实数据接进对局」（C1）。
+- **V3 用全局 `DefId` 段常量切换两路径** → 两路径无法并存、改合成基线（D1 被否备选）。
+- **V4 把 FNV 定义 / 四字符 rawcode 写进编译期常量** → 违反 ADR 0001 零资产、失去本机数据意义（D4 被否备选）。
+- **V5 按裸散列序盲取定义作命令卡 / AI 目标** → 可能取到与玩法语义不对应的条目（Risks / D1 / D5）。
+- **V6 沿用 1.0 砍流程口径跳过规格门直接开工** → 用户明确要求按 OpenSpec 流程；规格门 `status: approved` 须由人拍板、AI 不 self-approve（C7 / `CODEBUDDY.md §8`）。
+- **V7 两路径并存、`melee` 默认走合成整数段可玩闭环（成文期 D2 原案）** → 用户 2026-12-04 规格门裁定「彻底整包替换」否决；其「不丢既有闭环」前提已由 C1「用户接受可能丢闭环代价」翻转（C1a / P2）。
+- **V8 整包删除 `synthetic_definitions()` / `defs.rs` 或把 `mod.rs` 的 `pub use` 收窄为 `pub(crate)` / `#[cfg(test)]`** → 破坏 A 组 98 行集成测试 import、违反 `CODEBUDDY.md §5` / `ADR 0002 §8`；仅保留为测试夹具不构成第二条可玩路径（C11 / D2）。
+- **V9 按 `DefId` 数值段白名单做可移动性过滤** → FNV 段无规律、违反 R1.4 实现要求（D5）。
+- **V10 把可玩窗口入口拆成 `melee`（合成）与 `melee_real`（FNV）两个并存 example** → 与「无第二条可玩入口」裁定冲突，合并为单入口（C1a / D2）。
+- **V11 把 `playable.rs`（窗口冒烟）/ `render_probe.rs`（离屏诊断）一并删除以追求「examples 全量无合成字样」** → 二者非 Melee 对局入口，删除会破坏 P6 窗口冒烟与离屏自证验收夹具；改为 A 组登记豁免（`playable`）与 B 组清零（`render_probe`），不按字面放水也不超范围动刀（C11 / 第二轮 critic B-1 建议）。
+
+## 待确认项（如实标注，不冒充已拍板）
+
+- **规格门批准记录** → 本纪要「## 规格门」保持 `status: pending`，由人在 `critic` 规格门报告后拍板回填 `approved` + 四件套指纹 + `approved_by` + `date`；AI 未 self-approve、不拿沉默当授权（`CODEBUDDY.md §8` / §9）。**拍板前不得开工**（`tasks.md` 抬头）。
+- **参考缺口 D1 取键策略的人工确认** → 五个参考项目均无 FNV 主键 → 12 格映射 / AI 目标选取 / 定义集合兼容策略的直接答案；本 change 以 D1 / D2 处置并写入 specs，待规格门人拍板（C8 / `design.md` 参考缺口）。
+- **第二轮 critic B-1 补全由规格门人核验** → 第二轮 critic 报告 B-1（「单路径 FNV / 清零」判据遗漏 `examples/playable.rs`、`render_probe.rs`、`melee_real.rs:8` 注释、`src/**` 的 `#[cfg(test)]` 内联测试与 `super::defs::` 形式，且 design Risks「无本机资产时窗口无法启动」被 `playable.rs` 证伪）已按 C11 的 A/B 组分类补全登记、把 4.2 / 4.4 判据改为可执行形式、把 Risks 精确化为「Melee 对局窗口」；按 `critic.md` 第 11 项④ 两轮上限**不再开第三轮复审**，由规格门人在拍板时逐条核验（含 A 组白名单是否如实、`render_probe` 是否纳入清零、判据是否可如实执行），或由用户明确豁免并留痕。
+- **「彻底整包替换」口径差异** → 成文期 C1 与 D2 的口径差异已由用户 2026-12-04 裁定关闭（C1a / P2 / V7），四件套据此同步修订；本项不再待确认，仅留痕。
+- **真窗口人工验收 / 打完一局验收** → 一律「未执行 / 待人工」，CPU 回归与离屏截图 MUST NOT 冒充（p13 8.x / `WC3-MELEE-RULES.md` §14 第 5 条）。
+- **push / CI 双平台 / 归档** → 归人工，不标通过（`CODEBUDDY.md §4`）。
+- **非本 change 引入的文档滞后** → `openspec/config.yaml:13` 与 `:59` / `CODEBUDDY.md §5` 仍写 `SNAPSHOT_VERSION`「当前 12」，代码 `crates/w3-core/src/snapshot.rs:138-139` 与 ADR 0003 均为 17；交后续独立 change 订正，不改本 change 指纹。
+
+## 停止条件（追加阶段 / 归档前）
+
+1. 承重约束 C1–C11 逐条仍有证据锚、无一条被本轮改动证伪。
+2. 待确认项已清空或显式豁免；规格门批准由用户拍板、AI 未 self-approve。
+3. 不以「预设问题问完」「问了 N 轮」当收敛；批准由用户拍板、不拿沉默当授权。
+4. 四批各自 CPU 回归 + 门禁 + 本地中文提交完成，`critic` 代码门 `blocker = 0`；B 组清零以 `tasks.md` 4.2 / 4.4 的精确 grep 判据输出为证（排除 A 组 `#[cfg(test)]` 内联测试 / `*_tests.rs` / `mod.rs` re-export / `playable.rs` 局部合成函数后，生产可玩链路与 `melee.rs` / `render_probe.rs` 命中数为零），A 组白名单逐条登记、MUST NOT 冒充「第二条可玩入口」。
+5. 不把「CPU 回归全绿」写成「真窗口验收通过」；不把「设计引用 `R-x.y`」冒充「规则已实现」；不把「A 组夹具保留」冒充「两路径并存」。
+
+## 规则文档同步
+
+- 结论（**规格门预置，以 `tasks.md` 5.2 收尾复核为准**）：倾向**无需同步** `docs/references/WC3-MELEE-RULES.md`。依据：本 change 是装配 / 表现层 DefId 空间统一的实现层重构，不改任何 `R-x.y` 规则的机制语义 / 状态标记 / 编号，不改 §13.7 现状补记、不新增 / 重排 S / `R-x.y` 编号、不改参考项目数量（仍五个）；四件套 `design.md` 引用 `R-x.y` 只作**需求依据**（`CODEBUDDY.md §9` / 附录三态判定），MUST NOT 冒充「规则已完整实现 / 已人工验收」。
+- 预置结论若为收尾复核推翻（判需同步）：**仅在 R1 / R12 / R13 覆盖行末列与 §15 变更记录追加「FNV 空间路径实现状态」**，MUST NOT 改任何 `R-x.y` 条文 / 状态标记 / 编号；真窗口 8.x 人工清单保持「未执行 / 待人工」、不标通过；按 `WC3-MELEE-RULES.md` §14 第 2 条回到人拍板、注明日期与依据、不静默改规则。
+- 结构门禁：`tools/verify_all.py::rule_doc_sync_check()` 仅对过规格门 `status: approved` 且 `design.md` 含 `R\d+` 的玩法 change 校验本小节存在且非空；本 change 已按 C9 引用规则编号，`status` 拍板后为 `approved`，本小节保持非空。语义真实性由 `critic` 清单第 13 项复核，机械门禁只校验结构、不冒充语义验证。
+
+## 规格门
+
+- status: approved
+- fingerprint: ea3fcf56f7cb7c821bc12abd0551f5e73c9efafbae15b2e0412715ed7adddc60
+- approved_by: 用户（2026-12-04 会话，经 `AskUserQuestion` 拍板「批准规格门」）
+- date: 2026-12-04
+- reason: 四件套已按 2026-12-04 用户裁定「彻底整包替换」同步修订，经两轮 `critic` 规格门复审（第一轮 B1/B2 已消除、第二轮 B-1 按 C11 A/B 组分类补全消费者登记与判据），`openspec validate --strict` valid、`check_encoding.py` 640 files OK、全量门禁除批准前 fail-closed 的 `spec gate: pending` 外全绿。按 `critic.md` 第 11 项④ 两轮上限不再开第三轮，B-1 补全由规格门人在拍板时核验；用户已确认 A 组豁免白名单与 B 组清零判据并批准，AI 未 self-approve。此后规格锁定，四件套任一改动按 `CODEBUDDY.md §8` 同步回查、重算指纹并重走规格门。

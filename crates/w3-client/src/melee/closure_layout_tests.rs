@@ -212,6 +212,23 @@ fn layout_entities_are_real(layout: &ClosureLayout, view: &[EntityView]) -> bool
     used.iter().all(|id| ids.contains(id))
 }
 
+/// 席位投影与 `w3_app::inject_map` 的 Spawn 命令同源（消除装配层复制
+/// `owner_to_player` 的口径漂移风险，`critic` 代码门 R3）。
+#[test]
+fn owner_projection_matches_inject_spawn_players() {
+    let map = fixture_map(fixture_units());
+    let injection = w3_app::inject_map(&map).expect("closure layout tests: reason=inject_valid");
+    assert_eq!(injection.spawn_commands.len(), map.units.len());
+    for (unit, command) in map.units.iter().zip(&injection.spawn_commands) {
+        assert_eq!(
+            command.player_id,
+            super::owner_to_player(unit.owner),
+            "reason=owner_projection_must_match_inject type_id={}",
+            unit.type_id
+        );
+    }
+}
+
 #[test]
 fn layout_is_derived_from_real_placements() {
     let map = fixture_map(fixture_units());

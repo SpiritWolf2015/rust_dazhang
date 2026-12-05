@@ -11,10 +11,10 @@
 
 ## 2. 开局冻结命令夹具经 relay 帧流同步与 run_ai AI 席位
 
-- [ ] 2.1 新增装配层联机开局夹具模块（如 `crates/w3-client/src/melee/lan_setup.rs`）：从 `w3_app::inject_map_with_definitions` 的 `Injection` 取 `spawn_commands`，与 AI 席位 `SetAi{enabled:true}` 组成冻结开局命令夹具，全部经 `ClientSession::submit_input` 上行同一 `CommandBatch`；MUST NOT 本地静默 `submit_command` / `submit_gameplay_command`、MUST NOT 注入 `AiScript` 外部命令、不做双模式。验证：`cargo check -p w3-client --lib` exit 0。
-- [ ] 2.2 新增 `*_tests.rs` 回归：双端点经内存 relay 帧流消费冻结开局帧，断言两端 `CommandBatch` 一致、只含开局夹具与真人命令、无 AI 决策命令、`apply_frame` 每帧恰好一次无参 `step()`、两端逐帧 `compute_state_hash()` 相等且 `first_difference()` 为 `None`、`run_ai` 按整数帧对空闲单位发 `Gather` 不写回命令队列。验证：`cargo test -p w3-client --lib lan_` 全绿、零 warning。
-- [ ] 2.3 形态①反向验证：缺陷态把开局 `Spawn` / `SetAi` 改为一端本地静默提交、或把 `AiScript` 命令注入联机帧流，经同一装配与推进路径注入同一判据，证明两端命令流不一致 / 双份 AI 命令在缺陷态必失败。验证：缺陷态断言必红、修复态全绿的命令输出留档。
-- [ ] 2.4 本批门禁与本地中文提交：fmt / `cargo test -p w3-client --lib` / 编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿、提交描述中文。
+- [x] 2.1 新增装配层联机开局夹具模块（如 `crates/w3-client/src/melee/lan_setup.rs`）：从 `w3_app::inject_map_with_definitions` 的 `Injection` 取 `spawn_commands`，与 AI 席位 `SetAi{enabled:true}` 组成冻结开局命令夹具，全部经 `ClientSession::submit_input` 上行同一 `CommandBatch`；MUST NOT 本地静默 `submit_command` / `submit_gameplay_command`、MUST NOT 注入 `AiScript` 外部命令、不做双模式。验证：`cargo check -p w3-client --lib` exit 0。
+- [x] 2.2 新增 `*_tests.rs` 回归：双端点经内存 relay 帧流消费冻结开局帧，断言两端 `CommandBatch` 一致、只含开局夹具与真人命令、无 AI 决策命令、`apply_frame` 每帧恰好一次无参 `step()`、两端逐帧 `compute_state_hash()` 相等且 `first_difference()` 为 `None`、`run_ai` 按整数帧对空闲单位发 `Gather` 不写回命令队列。验证：`cargo test -p w3-client --lib lan_` 全绿、零 warning。
+- [x] 2.3 形态①反向验证：缺陷态把开局 `Spawn` / `SetAi` 改为一端本地静默提交、或把 `AiScript` 命令注入联机帧流，经同一装配与推进路径注入同一判据，证明两端命令流不一致 / 双份 AI 命令在缺陷态必失败。验证：缺陷态断言必红、修复态全绿的命令输出留档。
+- [x] 2.4 本批门禁与本地中文提交：fmt / `cargo test -p w3-client --lib` / 编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿、提交描述中文。
 
 ## 3. 跨机联机可玩窗口与回放
 

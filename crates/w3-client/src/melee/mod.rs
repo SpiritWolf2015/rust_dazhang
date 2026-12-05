@@ -6,6 +6,7 @@
 //! `SNAPSHOT_VERSION`（当前 17）定义的快照。
 
 pub mod ai;
+pub mod closure_layout;
 pub mod command_card;
 pub mod command_card_targets;
 pub mod defs;

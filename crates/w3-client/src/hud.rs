@@ -20,7 +20,14 @@ use w3_core::{
     BAG_SLOTS, DefId, EntityId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE, Snapshot,
     TownHallTier, WorldView,
 };
-use w3_render::{display_hints, team_color};
+use w3_render::display_hints;
+
+#[path = "hud_skin.rs"]
+mod skin;
+pub use skin::{
+    HUD_CARD_COLUMNS, HUD_CARD_ROWS, HUD_CARD_SLOTS, MINIMAP_PROCEDURAL_GRID, bottom_region_rects,
+    nine_grid_buttons, procedural_minimap_backdrop, skin_palette,
+};
 
 use crate::ability_hud::AbilityHudModel;
 use crate::faction::FactionSelection;
@@ -30,7 +37,8 @@ use crate::input::ScreenMapper;
 use crate::melee::EntityKind;
 use crate::melee::Race;
 use crate::melee::command_card::{
-    CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT, GRID_WIDTH, slot,
+    ButtonDef, CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT, GRID_WIDTH,
+    slot,
 };
 use crate::viewport::ViewportLayout;
 
@@ -1399,7 +1407,7 @@ pub fn draw_with_minimap(
             .exact_size(layout.top_bar_height())
             .resizable(false)
             .show(ui, |ui| {
-                draw_resource_bar(ui, model, texts);
+                skin::draw_resource_strip(ui, model, texts);
             });
         egui::Panel::bottom("w3_client_bottom_hud")
             .exact_size(layout.bottom_panel_height())
@@ -1413,12 +1421,27 @@ pub fn draw_with_minimap(
                         let _ = ui.allocate_ui_with_layout(
                             egui::vec2(width, height),
                             egui::Layout::top_down(egui::Align::LEFT),
-                            |column| match index {
-                                0 => draw_hud_section_3(column, model, texts, &mut interaction),
-                                1 => draw_hud_section_1(column, model, texts, &mut interaction),
-                                _ => {
-                                    draw_portrait_column(column, model, texts);
-                                    draw_hud_section_2(column, model, texts);
+                            |column| {
+                                // 父 `horizontal_top` 按子 Ui 的内容最小矩形推进游标，
+                                // 故 MUST 让每列至少占满分配矩形，否则三区错位、
+                                // 右侧命令卡挤到窗口中部且底栏右半留空。
+                                column.expand_to_include_rect(column.max_rect());
+                                // 经典三区：左彩色小地图、中选中肖像、右九宫格命令卡。
+                                match index {
+                                    0 => skin::draw_minimap_region(
+                                        column,
+                                        model,
+                                        texts,
+                                        &mut interaction,
+                                        layout.bottom_panel_height(),
+                                    ),
+                                    1 => skin::draw_selection_region(column, model, texts),
+                                    _ => skin::draw_command_region(
+                                        column,
+                                        model,
+                                        texts,
+                                        &mut interaction,
+                                    ),
                                 }
                             },
                         );
@@ -1427,6 +1450,8 @@ pub fn draw_with_minimap(
             });
     });
 
+    // 诊断明细收进默认折叠的次要区域，MUST NOT 继续占据底栏主区。
+    draw_diagnostics(ctx, model, texts);
     draw_faction_overlay(
         ctx,
         &model.faction,
@@ -1437,77 +1462,27 @@ pub fn draw_with_minimap(
     interaction
 }
 
-/// 顶部细资源条：复用既有 i18n 文案键展示只读资源 / 帧号 / 胜负信息。
-/// 布局随 `ViewportLayout` 的顶部矩形固定，不新增文案语义、不进日志。
-fn draw_resource_bar(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
-    ui.horizontal(|ui| {
-        ui.label(texts.hud_title);
-        ui.label(format!("{}: {}", texts.tick, model.tick));
-        ui.label(texts.resources);
-        ui.label(format!("{}: {}", texts.gold, model.gold));
-        ui.label(format!("{}: {}", texts.lumber, model.lumber));
-        ui.label(format!(
-            "{}: {}/{}",
-            texts.supply, model.supply_used, model.supply_cap
-        ));
-        if let Some(winner) = model.winner {
-            ui.label(format!("{}: {} {}", texts.victory, texts.winner, winner));
-        }
-    });
-}
-
-/// 底栏肖像分区：用既有选择面板 / 血量文案键占位，纯只读派生。
-fn draw_portrait_column(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
-    ui.label(texts.selection_panel);
-    if let Some(panel) = &model.selection_panel {
-        ui.label(format!("{} #{}", panel.label, panel.id));
-        ui.label(format!("{}: {}/{}", texts.hp, panel.hp, panel.max_hp));
-    } else {
-        ui.label(texts.no_selection);
-    }
-    ui.separator();
-}
-
-fn draw_hud_section_1(
-    ui: &mut egui::Ui,
-    model: &HudModel,
-    texts: &Texts,
-    interaction: &mut HudInteraction,
-) {
-    // 命令卡：4 列 × 3 行 = 12 格，由定义表按选中集合类型只读派生
-    // （含空格位）。点击格与按该格绑定的经典键等效，二者都归一化成
-    // 同一个 `InputAction::Hotkey` 汇入同一 `apply`（R13.1 / R13.6）。
-    ui.label(texts.commands);
-    match &model.command_card {
-        None => {
-            ui.label(texts.no_selection);
-        }
-        Some(card) => {
-            for y in 0..GRID_HEIGHT {
-                ui.horizontal(|ui| {
-                    for x in 0..GRID_WIDTH {
-                        let position = slot(x, y);
-                        match card.at(position) {
-                            Some(button) => {
-                                // 标签走 i18n 边界：静态 ASCII 文案，
-                                // MUST NOT 进日志 / 权威状态 / 哈希。
-                                let text = format!("[{}] {}", button.hotkey, button.label);
-                                if ui.button(text).clicked() {
-                                    interaction.command_hotkey = Some(button.hotkey);
-                                    interaction.command_action =
-                                        Some(compat_action(button.command));
-                                }
-                            }
-                            None => {
-                                // 空格位：占位，不响应点击（12 格含空格）。
-                                ui.add_enabled(false, egui::Button::new(" - "));
-                            }
-                        }
-                    }
+/// 默认折叠的诊断区：保留复活 / 主城 / 野怪 / 商店 / 迷雾明细，
+/// 只在内容区角落显示一条标题，展开后才绘制调试文本。全部文案走
+/// i18n 边界，MUST NOT 进日志 / 权威状态 / 状态哈希（CODEBUDDY.md §3）。
+fn draw_diagnostics(ctx: &egui::Context, model: &HudModel, texts: &Texts) {
+    let top = ViewportLayout::new(ctx.viewport_rect().width(), ctx.viewport_rect().height())
+        .top_bar_height();
+    egui::Area::new(egui::Id::new("w3_client_diagnostics"))
+        .default_pos(egui::pos2(8.0, top + 8.0))
+        .show(ctx, |ui| {
+            egui::CollapsingHeader::new(texts.hud_title)
+                .default_open(false)
+                .show(ui, |ui| {
+                    draw_hud_section_1(ui, model, texts);
+                    draw_hud_section_2(ui, model, texts);
+                    draw_hud_section_3(ui, model, texts);
                 });
-            }
-        }
-    }
+        });
+}
+
+/// 诊断明细第一段：生产队列 / 祭坛复活 / 主城升级（只读投影）。
+fn draw_hud_section_1(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
     ui.separator();
 
     // 生产队列：剩余帧数随逻辑帧递减，完成 / 取消后条目立即刷新。
@@ -1751,12 +1726,9 @@ fn draw_hud_section_2(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
         ));
     }
 }
-fn draw_hud_section_3(
-    ui: &mut egui::Ui,
-    model: &HudModel,
-    texts: &Texts,
-    interaction: &mut HudInteraction,
-) {
+/// 诊断明细第三段：战争迷雾三态计数 / 昼夜相位 / 中立标记。
+/// 小地图底图 / 单位点 / 视区框已迁到 [`skin::draw_minimap_region`]。
+fn draw_hud_section_3(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
     ui.separator();
 
     // 战争迷雾 HUD：三态计数 / 昼夜相位 / 中立标记都只来自 `FogHudModel`
@@ -1793,84 +1765,8 @@ fn draw_hud_section_3(
         ui.separator();
     }
 
-    // 小地图：只读实体点 + 相机视口框；点击只返回归一化坐标。
-    ui.label(texts.minimap);
-    let size = egui::vec2(160.0, 160.0);
-    let (response, painter) = ui.allocate_painter(size, egui::Sense::click());
-    let rect = response.rect;
-    if let Some(backdrop) = &model.minimap.backdrop {
-        if !backdrop.colors.is_empty() && backdrop.grid > 0 {
-            let cell_w = rect.width() / backdrop.grid as f32;
-            let cell_h = rect.height() / backdrop.grid as f32;
-            for (index, color) in backdrop.colors.iter().enumerate() {
-                let gx = (index % backdrop.grid) as f32;
-                let gy = (index / backdrop.grid) as f32;
-                let cell = egui::Rect::from_min_size(
-                    egui::pos2(rect.min.x + gx * cell_w, rect.min.y + gy * cell_h),
-                    egui::vec2(cell_w.ceil(), cell_h.ceil()),
-                );
-                painter.rect_filled(cell, egui::CornerRadius::ZERO, to_color(*color));
-            }
-        } else {
-            painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_gray(24));
-        }
-    } else {
-        painter.rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::from_gray(24));
-    }
-    // 雾遮罩叠在底图之上、单位点之下；相机视口框在后面单独绘制，
-    // 与遮罩互不影响。遮罩网格缺失时显式报告并跳过对应元素。
-    if let Some(fog) = &model.minimap.fog {
-        if fog.grid > 0 && fog.opacities.len() == fog.grid * fog.grid {
-            let cell_w = rect.width() / fog.grid as f32;
-            let cell_h = rect.height() / fog.grid as f32;
-            for (index, opacity) in fog.opacities.iter().enumerate() {
-                if *opacity == 0 {
-                    continue;
-                }
-                let gx = (index % fog.grid) as f32;
-                let gy = (index / fog.grid) as f32;
-                let cell = egui::Rect::from_min_size(
-                    egui::pos2(rect.min.x + gx * cell_w, rect.min.y + gy * cell_h),
-                    egui::vec2(cell_w.ceil(), cell_h.ceil()),
-                );
-                painter.rect_filled(
-                    cell,
-                    egui::CornerRadius::ZERO,
-                    egui::Color32::from_black_alpha(*opacity),
-                );
-            }
-        } else {
-            log::warn!(
-                target: "w3_client",
-                "fog overlay unavailable: reason=invalid_grid scope=presentation_only action=skip_fog_overlay grid={} cells={}",
-                fog.grid,
-                fog.opacities.len()
-            );
-        }
-    }
-    for point in &model.minimap.points {
-        let center = egui::pos2(
-            rect.min.x + point.nx * rect.width(),
-            rect.min.y + point.ny * rect.height(),
-        );
-        // 与几何层统一使用 `w3-render` 的 12 色队伍色表。
-        let color = to_color(team_color(point.owner));
-        let radius = if point.selected { 3.5 } else { 2.0 };
-        painter.circle_filled(center, radius, color);
-    }
-    painter.rect_stroke(
-        rect.shrink(24.0),
-        egui::CornerRadius::ZERO,
-        egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
-        egui::StrokeKind::Outside,
-    );
-    if response.clicked() {
-        let position = response.interact_pointer_pos().unwrap_or(rect.center());
-        interaction.minimap_click = Some([
-            ((position.x - rect.min.x) / rect.width()).clamp(0.0, 1.0),
-            ((position.y - rect.min.y) / rect.height()).clamp(0.0, 1.0),
-        ]);
-    }
+    // 小地图图形 / 点击已由皮肤分区绘制；诊断区只保留文字明细，
+    // MUST NOT 再占底栏主区（改坏验红的形态①判据）。
     ui.separator();
     ui.label(texts.action_hint);
 }

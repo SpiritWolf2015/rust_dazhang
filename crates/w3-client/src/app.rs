@@ -441,8 +441,19 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     }
 
     /// 注入真实小地图底图并降采样为颜色网格（纯 CPU，不上传 GPU 纹理）。
+    /// 自研导出不产 `war3mapMap.png` 时显式以英文结构化日志记录缺失，
+    /// 由 [`Self::minimap_backdrop`] 降级到程序化彩色底图，不静默画黑块。
     pub fn with_minimap_image(mut self, image: Option<RgbaImage>) -> Self {
-        self.minimap_backdrop = image.map(|image| minimap_backdrop(&image, MINIMAP_GRID));
+        self.minimap_backdrop = match image {
+            Some(image) => Some(minimap_backdrop(&image, MINIMAP_GRID)),
+            None => {
+                log::warn!(
+                    target: "w3_client",
+                    "minimap image unavailable: reason=export_has_no_war3mapMap_png scope=presentation_only fallback=procedural_backdrop"
+                );
+                None
+            }
+        };
         self
     }
 
@@ -543,6 +554,18 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         }
     }
 
+    /// 只读当前小地图底图：优先装配期注入的真实底图，缺失时按地形高度场 /
+    /// 地表层与静态摆放密度派生程序化彩色底图。纯表现层派生，MUST NOT 进
+    /// 权威状态 / 状态哈希 / 快照（ADR 0002 §5），不读任何资产文件。
+    fn minimap_backdrop(&self) -> Option<MinimapBackdrop> {
+        self.minimap_backdrop.clone().or_else(|| {
+            Some(hud::procedural_minimap_backdrop(
+                &self.terrain,
+                self.scene.static_marker_count(),
+            ))
+        })
+    }
+
     /// 只读当前 HUD 展示数据；不改变任何权威状态。
     pub fn hud_model(&self) -> HudModel {
         let view = self.driver.view();
@@ -562,7 +585,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_kinds(self.entity_kinds.clone())
         .with_entity_defs(self.entity_defs.clone())
         .with_active_card(self.input.current_card())
-        .with_minimap_backdrop(self.minimap_backdrop.clone())
+        .with_minimap_backdrop(self.minimap_backdrop())
         .with_faction(self.faction)
         .with_faction_overlay(self.faction_overlay);
         if let Some(catalog) = &self.command_catalog {
@@ -789,7 +812,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_kinds(self.entity_kinds.clone())
         .with_entity_defs(self.entity_defs.clone())
         .with_active_card(self.input.current_card())
-        .with_minimap_backdrop(self.minimap_backdrop.clone())
+        .with_minimap_backdrop(self.minimap_backdrop())
         .with_faction(self.faction)
         .with_faction_overlay(self.faction_overlay);
         if let Some(catalog) = &self.command_catalog {

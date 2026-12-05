@@ -58,11 +58,12 @@
 //! 装配期 frame-0 的 12 个实体已有精确 `EntityId → DefId` 关联，可按精确
 //! DefId 查表，不受此限制。
 
-use w3_core::DefId;
+use w3_core::{Command, CommandKind, DefId};
 use w3_render::ModelLibrary;
 
 use crate::faction::FactionSelection;
 use crate::melee::Race;
+use crate::melee::lan_start::{COMMANDS_PER_SEAT, TOWN_HALL_ID, WORKER_ID};
 
 /// 五段的起始编号（编译期整数常量）：人族 `1xx`、兽族 `2xx`、
 /// 不死 `3xx`（P9）、暗夜 `4xx`（P9）、中立 `9xx`。
@@ -177,6 +178,86 @@ pub const LAN_OPENING_SEAT_KEYS: FactionModelKeys = FactionModelKeys {
     unit: "peasant",
     building: "town-hall",
 };
+
+/// 开局 frame-0 命令流 → 精确 `EntityId → 模型键` 绑定（纯表现层只读派生）。
+///
+/// ## 为什么 frame-0 的 `EntityId` 可精确推导（不凭猜）
+///
+/// - `w3-core/src/entity.rs:24-43` 的 `EntityStore::new()` 从 `next_id = 1`
+///   起、`spawn()` 每次返回 `next_id` 后递增；开局前无实体。
+/// - `w3-core/src/sim_match_frame.rs:306-325` 的 `CommandKind::Spawn` 执行时
+///   恰好调用一次 `self.entities.spawn()`，故第 i 条被执行的 Spawn 命令
+///   的 `EntityId` 为 `i + 1`。
+/// - `w3-net/src/frame.rs:83-94` `stabilize_frame_inputs` 按
+///   `(execute_frame, player_id, sequence)` 稳定排序后依序
+///   `submit_command`（`arrival` 按该顺序分配）；`w3-core/src/command.rs:182`
+///   `take_due` 再按 `(execute_frame, player_id, sequence, arrival)` 排序
+///   执行。故 frame-0 命令按同一稳定键排序后的下标即 `EntityId - 1`。
+///
+/// 真窗口诊断 `entity diag: tick=5 entities=109`：97 个真实摆放 + 12 个
+/// 开局命令 = 109，owner=0 段 `1..7` / owner=1 段 `8..14`，与上述规则一致。
+/// 本函数**只**绑定装配期 frame-0 命令，MUST NOT 外推到运行时
+/// `Train` / `Build` 新实体（运行时仍走席位段绑定，见模块级「未覆盖」）。
+///
+/// ## 为什么需要精确绑定
+///
+/// frame-0 `Spawn` 的 `speed` 沿用 `inject_map` 占位值（`speed > 0` 是内核
+/// 要求），故主城的 `EntityView.speed != 0`，`resolve_with_reason` 的席位段
+/// 分支会把它当可移动单位、解析成 `peasant`。`ModelLibrary` 的 ①
+/// `entity_bindings` 优先级高于席位段绑定，故这里把主城精确绑到
+/// [`LAN_OPENING_SEAT_KEYS`] 的 `town-hall`、农民绑到 `peasant`。
+/// 不改 `speed`、不改 `w3-core`、不新增权威状态字段，键名逐字取自
+/// `w3_content::ENTITY_MODEL_FILES`（`bind_seats` 已插入占位），
+/// MUST NOT 进 FNV-1a 状态哈希 / 快照（ADR 0002）。
+///
+/// 缺主城 / 农民定义键、数量不成比例、命令混入非 `Spawn` 时以英文
+/// `key=value` 显式报错，不静默降级。
+pub fn bind_opening_entities(
+    library: &mut ModelLibrary,
+    commands: &[Command],
+) -> Result<usize, String> {
+    let hall_def = w3_app::definition_id(TOWN_HALL_ID);
+    let worker_def = w3_app::definition_id(WORKER_ID);
+    let mut ordered: Vec<&Command> = commands.iter().collect();
+    ordered.sort_by_key(|command| {
+        (
+            command.execute_frame.value(),
+            command.player_id,
+            command.sequence,
+            command.arrival(),
+        )
+    });
+    let mut halls = 0usize;
+    let mut workers = 0usize;
+    for (index, command) in ordered.iter().enumerate() {
+        let CommandKind::Spawn { unit_def, .. } = command.kind else {
+            return Err(format!(
+                "bind_opening_entities: reason=unexpected_command_kind index={index}"
+            ));
+        };
+        let key = if unit_def == hall_def {
+            halls += 1;
+            LAN_OPENING_SEAT_KEYS.building
+        } else if unit_def == worker_def {
+            workers += 1;
+            LAN_OPENING_SEAT_KEYS.unit
+        } else {
+            continue;
+        };
+        let entity_id = u64::try_from(index + 1)
+            .map_err(|_| "bind_opening_entities: reason=entity_id_overflow".to_string())?;
+        library.bind_entity(entity_id, key);
+    }
+    let expected_workers = halls
+        .checked_mul(COMMANDS_PER_SEAT as usize - 1)
+        .ok_or_else(|| "bind_opening_entities: reason=worker_count_overflow".to_string())?;
+    if halls == 0 || workers != expected_workers {
+        return Err(format!(
+            "bind_opening_entities: reason=incomplete_opening_bindings halls={halls} workers={workers} expected_workers={expected_workers}"
+        ));
+    }
+    Ok(halls + workers)
+}
 
 /// R-1 已批准「本期不映射真实网格」的八类精确 DefId（A 组夹具等价
 /// 编译期整数值：人族 105..110 与兽族 206 / 210）。
@@ -381,6 +462,91 @@ mod tests {
         let neutral = RuntimeModelPlan::from_faction(FactionSelection::default());
         assert_eq!(neutral.runtime_model_key(3, 3), Some("tree"));
         assert_eq!(neutral.runtime_model_key(3, 0), Some("gold-mine"));
+    }
+
+    /// 构造 frame-0 开局命令（主城 + 5 农民），顺序刻意打乱以验稳定键排序。
+    fn opening_fixture_commands() -> Vec<w3_core::Command> {
+        use w3_core::{Command, CommandKind, Frame, SimFixed};
+        let hall = w3_app::definition_id(TOWN_HALL_ID);
+        let worker = w3_app::definition_id(WORKER_ID);
+        let mut commands = Vec::new();
+        let defs = [hall, worker, worker, worker, worker, worker];
+        // 逆序入列：`bind_opening_entities` 必须按 `(player, sequence)` 复排。
+        for (slot, &unit_def) in defs.iter().enumerate().rev() {
+            commands.push(Command::new(
+                Frame::new(0),
+                0,
+                10_000 + slot as u32,
+                CommandKind::Spawn {
+                    x: SimFixed::from_raw(0),
+                    y: SimFixed::from_raw(0),
+                    hp: 100,
+                    speed: SimFixed::from_int(3).expect("bounded speed"),
+                    attack_damage: 10,
+                    attack_range: SimFixed::from_int(10).expect("bounded range"),
+                    unit_def,
+                },
+            ));
+        }
+        commands
+    }
+
+    fn bound_view(id: u64) -> w3_core::EntityView {
+        w3_core::EntityView {
+            id,
+            x: 0,
+            y: 0,
+            facing: 0,
+            // frame-0 主城也带占位 `speed > 0`，正是段绑定误判的成因。
+            speed: 3 * w3_core::SCALE,
+            hp: 100,
+            owner: 0,
+            alive: true,
+            has_target: false,
+        }
+    }
+
+    #[test]
+    fn bind_opening_entities_maps_hall_and_workers_by_exact_id() {
+        let mut library = ModelLibrary::default();
+        library.insert("default", w3_render::Model::default());
+        RuntimeModelPlan::from_faction(FactionSelection::default()).bind_seats(&mut library);
+        library.bind_seat(
+            0,
+            LAN_OPENING_SEAT_KEYS.unit,
+            LAN_OPENING_SEAT_KEYS.building,
+        );
+        let commands = opening_fixture_commands();
+        assert_eq!(
+            bind_opening_entities(&mut library, &commands).expect("valid opening bindings"),
+            6
+        );
+        // `EntityId` 由稳定键排序推出：主城 sequence=10000 → id=1。
+        let hall = library.resolve_with_reason(&bound_view(1));
+        assert_eq!(hall.key.as_deref(), Some("town-hall"));
+        assert_eq!(hall.reason, None);
+        for id in 2..=6 {
+            let worker = library.resolve_with_reason(&bound_view(id));
+            assert_eq!(worker.key.as_deref(), Some("peasant"));
+            assert_eq!(worker.reason, None);
+        }
+        // 元断言：去掉精确绑定后主城回落 `peasant`（缺陷态判据非恒真）。
+        let mut unbound = ModelLibrary::default();
+        unbound.insert("default", w3_render::Model::default());
+        RuntimeModelPlan::from_faction(FactionSelection::default()).bind_seats(&mut unbound);
+        unbound.bind_seat(
+            0,
+            LAN_OPENING_SEAT_KEYS.unit,
+            LAN_OPENING_SEAT_KEYS.building,
+        );
+        assert_eq!(
+            unbound.resolve_with_reason(&bound_view(1)).key.as_deref(),
+            Some("peasant"),
+            "reason=hall_must_be_misresolved_without_exact_binding"
+        );
+        // 显式失败：命令混入非 Spawn / 缺主城不静默降级。
+        assert!(bind_opening_entities(&mut unbound, &[]).is_err());
+        assert!(bind_opening_entities(&mut unbound, &commands[1..]).is_err());
     }
 
     #[test]

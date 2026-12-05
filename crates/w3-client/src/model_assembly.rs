@@ -21,6 +21,7 @@ use w3_content::{
     ENTITY_MODEL_FILES, ModelCatalog, ModelClass, ParsedMap, TextureArray, TextureArrayBuilder,
     load_gltf, load_gltf_seasonal,
 };
+use w3_render::model_geometry::ROCK_DISPLAY_SCALE;
 use w3_render::{
     BakedModel, MODEL_DISPLAY_SCALE, ModelTransform, SceneVertex, TerrainMesh,
     bake_model_with_layers, expand_model,
@@ -89,6 +90,24 @@ fn unit_class(type_id: &str) -> ModelClass {
             ModelClass::Structure
         }
         _ => ModelClass::Unit,
+    }
+}
+
+/// 静态摆放的表现层尺寸系数（按语义类别选）。
+///
+/// 只有 `Rock` 类乘 [`ROCK_DISPLAY_SCALE`]，用于压小离开局相机很近、
+/// 灰白大块岩石压过主城 + 农民簇的问题；`Tree` 的树冠可见性与
+/// `Structure` / `Unit` / `Plant` / `Water` / `Generic` 一律沿用
+/// [`MODEL_DISPLAY_SCALE`]。动态单位走 `scene.rs` 的
+/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE`，不受本函数影响。
+/// `rock_coefficient` 由调用方传入便于零资产 CPU 回归构造缺陷态，
+/// 生产入口恒传编译期常量。纯表现层 `f32` 派生，不进权威状态 /
+/// 状态哈希 / 快照（ADR 0002）。
+fn display_scale_for_class(class: ModelClass, rock_coefficient: f32) -> f32 {
+    if class == ModelClass::Rock {
+        MODEL_DISPLAY_SCALE * rock_coefficient
+    } else {
+        MODEL_DISPLAY_SCALE
     }
 }
 
@@ -208,6 +227,7 @@ fn place_one(
     paths: Vec<PathBuf>,
     origin: [f32; 3],
     yaw: f32,
+    class: ModelClass,
     static_vertices: &mut Vec<SceneVertex>,
     stats: &mut ModelStats,
 ) {
@@ -223,7 +243,7 @@ fn place_one(
     let transform = ModelTransform {
         origin,
         yaw,
-        scale: MODEL_DISPLAY_SCALE,
+        scale: display_scale_for_class(class, ROCK_DISPLAY_SCALE),
     };
     for path in &paths {
         // 借出缓存模型 → 展开后立即释放借用，避免与后续可变借用冲突。
@@ -274,6 +294,7 @@ pub fn assemble_models(
             paths,
             origin,
             to_yaw(unit.angle),
+            class,
             &mut static_vertices,
             &mut stats,
         );
@@ -291,6 +312,7 @@ pub fn assemble_models(
             paths,
             origin,
             to_yaw(doodad.angle),
+            class,
             &mut static_vertices,
             &mut stats,
         );
@@ -413,6 +435,44 @@ mod tests {
         assert!(result.static_vertices.is_empty());
         assert!(result.entity_models.is_empty());
         assert_eq!(result.stats.placements, 0);
+    }
+
+    /// 岩石单独缩小的判据：只有 `Rock` 类严格小于原尺寸，树冠与其它类
+    /// 一律等于 [`MODEL_DISPLAY_SCALE`]，动态单位系数不受影响。
+    fn rock_scale_criterion(rock_coefficient: f32) -> bool {
+        let rock = display_scale_for_class(ModelClass::Rock, rock_coefficient);
+        rock > 0.0
+            && (rock - MODEL_DISPLAY_SCALE * ROCK_DISPLAY_SCALE).abs() < 1e-6
+            && [
+                ModelClass::Tree,
+                ModelClass::Plant,
+                ModelClass::Water,
+                ModelClass::Structure,
+                ModelClass::Unit,
+                ModelClass::Generic,
+            ]
+            .into_iter()
+            .all(|class| display_scale_for_class(class, rock_coefficient) == MODEL_DISPLAY_SCALE)
+            && display_scale_for_class(ModelClass::Rock, rock_coefficient)
+                < display_scale_for_class(ModelClass::Tree, rock_coefficient)
+    }
+
+    #[test]
+    fn rock_placements_use_a_smaller_scale_without_changing_trees() {
+        assert_eq!(doodad_class("LRrk"), ModelClass::Rock);
+        assert_eq!(doodad_class("LTlt"), ModelClass::Tree);
+        assert!(rock_scale_criterion(ROCK_DISPLAY_SCALE));
+        // 形态①元断言：系数退回 1.0（统一放大）时判据必失败。
+        assert!(
+            !rock_scale_criterion(1.0),
+            "reason=uniform_scale_must_fail_rock_criterion"
+        );
+        assert!(
+            !rock_scale_criterion(2.0),
+            "reason=enlarged_rock_must_fail_rock_criterion"
+        );
+        // 动态单位尺度沿用既有两系数之积，不因岩石常量改变。
+        assert_eq!(MODEL_DISPLAY_SCALE * w3_render::ENTITY_DISPLAY_SCALE, 4.0);
     }
 
     #[test]

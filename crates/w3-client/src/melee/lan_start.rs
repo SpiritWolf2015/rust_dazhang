@@ -32,8 +32,10 @@ use w3_core::{Command, CommandKind, Frame, FrozenDefinitions, SimFixed};
 /// 起始点摆放的 `typeId`（导出表 FourCC）。
 const START_LOCATION_ID: &str = "sloc";
 /// 主城 / 农民摆放的 `typeId`；`unit_def` 由 `definition_id` 走 FNV-1a 冻结。
-const TOWN_HALL_ID: &str = "htow";
-const WORKER_ID: &str = "hpea";
+/// `runtime_models::bind_opening_entities` 复用同一对键反查 frame-0 命令，
+/// 保证精确 `EntityId → 模型键` 绑定与开局命令口径同源。
+pub(crate) const TOWN_HALL_ID: &str = "htow";
+pub(crate) const WORKER_ID: &str = "hpea";
 
 /// 开局命令独立固定 `Sequence` 段起点。
 ///
@@ -46,12 +48,32 @@ const MELEE_START_SEQUENCE_BASE: u32 = 10_000;
 ///
 /// 纯编译期整数常量，无随机源、无墙钟、无 `HashMap` 迭代；偏移经冻结边界
 /// 转成 `SimFixed` 后叠加，不新增 `f64` → 权威状态的路径（ADR 0004）。
-/// 数量与具体偏移是 `[待核]` 装配层参数，不冒充经典开局布局。
-const WORKER_OFFSETS: [(i64, i64); 5] =
-    [(256, 0), (256, 128), (256, -128), (384, 128), (384, -128)];
+///
+/// **间距实算依据（表现层 `[待核]` 装配参数，不冒充经典开局规则）**：
+/// 动态单位按 `scene.rs:1216` 的 `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE`
+/// = 4 放大，即 `gltf_to_world` 的 `s = MODEL_WORLD_SCALE × 4 = 1/16`。
+/// 本机导出的 `peasant` glTF 实体 geoset 局部跨度约 `129 × 69`（离线量测），
+/// 换算世界水平足迹约 `8.1 × 4.4`、保守半跨度 `5 × 3`；`town-hall`
+/// 实体主体局部跨度约 `360 × 366`，世界足迹约 `23 × 23`、保守半跨度
+/// `12 × 12`。旧偏移 `(256,0)…(384,±128)` 经 `raw/64` 只隔 4–6 世界单位，
+/// 7 个实体互相穿插成「红白半透明碎片」。
+///
+/// 现偏移按 `64 导出单位 = 1 世界单位`（`COORDINATE_DIVISOR` 同口径）取
+/// `(20,-10) (20,0) (20,10) (32,-10) (32,10)` 世界单位：同行农民横距
+/// `12`、同列纵距 `10`（与既有 `setup.rs:63` 的 `LOCAL_SPREAD=10` 同量级），
+/// 均严格大于农民半跨度之和 `10` / `6`；第一列与主城主体横距 `20` 也
+/// 严格大于 `5 + 12`（留 3 世界单位间隙），主城与农民簇清晰可辨。
+/// 判据与改坏验红见 `lan_start_tests.rs` 的 AABB 不交叠回归。
+const WORKER_OFFSETS: [(i64, i64); 5] = [
+    (1280, -640),
+    (1280, 0),
+    (1280, 640),
+    (2048, -640),
+    (2048, 640),
+];
 
 /// 每席位命令数：1 个主城 + `WORKER_OFFSETS` 个农民。
-const COMMANDS_PER_SEAT: u32 = 1 + WORKER_OFFSETS.len() as u32;
+pub(crate) const COMMANDS_PER_SEAT: u32 = 1 + WORKER_OFFSETS.len() as u32;
 
 /// 冻结坐标到静态世界空间的整数投影分母。
 ///

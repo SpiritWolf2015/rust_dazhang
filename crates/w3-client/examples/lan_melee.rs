@@ -37,7 +37,7 @@ use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
 use w3_client::real_map::assemble_for_playable;
-use w3_client::runtime_models::{LAN_OPENING_SEAT_KEYS, RuntimeModelPlan};
+use w3_client::runtime_models::{LAN_OPENING_SEAT_KEYS, RuntimeModelPlan, bind_opening_entities};
 use w3_client::{ClientApp, OPENING_PAN, OPENING_ZOOM};
 use w3_content::load_map;
 use w3_net::transport::{Endpoint, UdpTransport};
@@ -183,6 +183,16 @@ fn main() {
     // 固定提交内，此处只按当前开局命令的人族键装配，不冒充已确认规则。
     let keys = LAN_OPENING_SEAT_KEYS;
     library.bind_seat(0, keys.unit, keys.building);
+    // frame-0 命令的 `EntityId` 由内核既有稳定排序 + `EntityStore` 从 1 递增
+    // 精确推出；主城 `speed>0` 占位值会让席位段绑定误判为农民，故按精确
+    // `EntityId → key` 绑定把主城绑到 `town-hall`、农民绑到 `peasant`。
+    // 只覆盖装配期 frame-0 实体，运行时 Train / Build 仍走段绑定；
+    // 纯表现层只读数据，不进权威状态 / 哈希 / 快照（ADR 0002）。
+    let bound = bind_opening_entities(&mut library, &opening.commands).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "opening entity bindings failed: error={}", error);
+        panic!("lan_melee: reason=opening_entity_bindings_failed error={error}");
+    });
+    log::info!(target: "w3_client", "opening entity bindings assembled: bound={}", bound);
 
     // 与 `melee` 共用开局取景常量：对准己方主基地、朝地图内侧偏。
     let initial_zoom = OPENING_ZOOM;

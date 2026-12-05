@@ -32,6 +32,17 @@ pub const MODEL_WORLD_SCALE: f32 = 2.0 / 128.0;
 /// 选定：树冠可见、密度可接受、又不过大糊屏。
 pub const MODEL_DISPLAY_SCALE: f32 = 2.0;
 
+/// 静态岩石类摆放（`ModelClass::Rock`）的**额外**缩小系数。
+///
+/// 岩石 glTF 实体 geoset 在 `MODEL_DISPLAY_SCALE=2` 下世界跨度约 `5–7`
+/// 单位（离线量测 `Lords_Rock` 变体），离开局相机较近时会占画面约 1/6
+/// 的灰白大块，压过主城 + 农民簇。只对岩石类乘此系数（`2 × 0.5 = 1`），
+/// 不改 [`MODEL_DISPLAY_SCALE`]：树冠可见性与 [`ENTITY_DISPLAY_SCALE`]
+/// 的动态单位尺度一律沿用原值。纯表现层尺寸参数，MUST NOT 进权威状态 /
+/// 状态哈希 / 快照（ADR 0002）。装配层按语义类别选用，见
+/// `w3_client::model_assembly::display_scale_for_class`。
+pub const ROCK_DISPLAY_SCALE: f32 = 0.5;
+
 /// 动态单位（农民 / 士兵 / 主城 / 兵营等可操作实体）的**额外**放大系数。
 ///
 /// 静态摆放（树 / 岩石）用 [`MODEL_DISPLAY_SCALE`]；动态单位是玩家要选中 /

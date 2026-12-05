@@ -12,7 +12,9 @@ use w3_core::{Command, CommandKind, EntityView, Frame, FrozenDefinitions, SimFix
 use w3_render::{Model, ModelLibrary};
 
 use crate::faction::FactionSelection;
-use crate::runtime_models::{ENTITY_MODEL_KEYS, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan};
+use crate::runtime_models::{
+    ENTITY_MODEL_KEYS, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan, bind_opening_entities,
+};
 
 use super::*;
 
@@ -21,6 +23,38 @@ const STATIC_WORLD_BOUND_RAW: i64 = 129 * w3_core::SCALE;
 
 fn within_static_world(value: SimFixed) -> bool {
     value.raw().saturating_abs() <= STATIC_WORLD_BOUND_RAW
+}
+
+/// 动态实体在世界单位下的保守水平半跨度（`[待核]` 表现层参数）。
+///
+/// 由本机导出 glTF 的实体 geoset 跨度离线量测：动态单位总放大
+/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE = 4`，即
+/// `s = MODEL_WORLD_SCALE × 4 = 1/16`；`peasant` 水平足迹约 `8.1 × 4.4`
+/// → 保守 `(5, 3)`；`town-hall` 主体水平足迹约 `23 × 23` → `(12, 12)`。
+/// 只作表现层不重叠判据，MUST NOT 进权威状态 / 哈希 / 快照。
+const WORKER_HALF_EXTENT: (i64, i64) = (5, 3);
+const HALL_HALF_EXTENT: (i64, i64) = (12, 12);
+
+/// `WORKER_OFFSETS` 经 `COORDINATE_DIVISOR` 投影后的世界单位中心（纯整数）。
+fn offset_world_centers(offsets: &[(i64, i64); 5]) -> Vec<(i64, i64)> {
+    offsets
+        .iter()
+        .map(|&(dx, dy)| (dx / COORDINATE_DIVISOR, dy / COORDINATE_DIVISOR))
+        .collect()
+}
+
+/// AABB 判据：主城 + 5 农民任意两者至少在一个轴上**严格**分离（不重叠）。
+fn cluster_not_overlapping(centers: &[(i64, i64)]) -> bool {
+    if centers.len() != WORKER_OFFSETS.len() {
+        return false;
+    }
+    let mut boxes = vec![((0, 0), HALL_HALF_EXTENT)];
+    boxes.extend(centers.iter().map(|&center| (center, WORKER_HALF_EXTENT)));
+    boxes.iter().enumerate().all(|(i, (a, ha))| {
+        boxes.iter().enumerate().all(|(j, (b, hb))| {
+            i == j || (a.0 - b.0).abs() >= ha.0 + hb.0 || (a.1 - b.1).abs() >= ha.1 + hb.1
+        })
+    })
 }
 
 /// 投影判据：全部开局 Spawn 坐标 MUST 与静态世界 / 相机 / 鼠标同一空间。
@@ -474,6 +508,7 @@ fn lan_example_binds_segments(src: &str) -> bool {
     src.contains("RuntimeModelPlan::from_faction(")
         && src.contains("plan.bind_seats(&mut library)")
         && src.contains("library.bind_seat(0, keys.unit, keys.building)")
+        && src.contains("bind_opening_entities(&mut library, &opening.commands)")
         && src.contains(".with_entity_models(real_map.entity_models)")
         && src.contains(".with_command_catalog(catalog)")
         && !src.contains("with_faction_selection")
@@ -571,6 +606,11 @@ fn lan_defect_state_fails_model_binding_criterion() {
     assert!(!lan_example_binds_segments(&no_bind));
     let no_owner_zero = src.replace("library.bind_seat(0, keys.unit, keys.building)", "");
     assert!(!lan_example_binds_segments(&no_owner_zero));
+    // 缺陷态 3'：去掉 frame-0 精确 `EntityId → key` 绑定，主城会按
+    // `speed>0` 被段绑定误判成农民。
+    let no_exact = src.replace("bind_opening_entities(&mut library, &opening.commands)", "");
+    assert_ne!(no_exact, src, "替换必须真的改到源码");
+    assert!(!lan_example_binds_segments(&no_exact));
     let overlay = src.replace(
         ".with_entity_models(real_map.entity_models)",
         ".with_faction_selection(FactionSelection::default())",
@@ -580,4 +620,146 @@ fn lan_defect_state_fails_model_binding_criterion() {
     // 正式态仍通过（元断言防退化）。
     assert!(lan_example_binds_segments(src));
     assert!(lan_binding_criterion(&formal, &baked));
+}
+
+/// 旧偏移（退回改动前）仅隔 4–6 世界单位，是本批要修的「一团碎片」。
+const LEGACY_WORKER_OFFSETS: [(i64, i64); 5] =
+    [(256, 0), (256, 128), (256, -128), (384, 128), (384, -128)];
+
+#[test]
+fn opening_cluster_centers_clear_measured_model_footprints() {
+    let centers = offset_world_centers(&WORKER_OFFSETS);
+    // 现偏移按 `64 导出单位 = 1 世界单位` 落成两列三行的清晰簇。
+    assert_eq!(
+        centers,
+        vec![(20, -10), (20, 0), (20, 10), (32, -10), (32, 10)]
+    );
+    assert!(
+        cluster_not_overlapping(&centers),
+        "reason=worker_centers_must_clear_hall_and_each_other"
+    );
+    // 形态①元断言：旧偏移 / 全堆原点 / 空簇三种缺陷态判据必失败。
+    assert!(
+        !cluster_not_overlapping(&offset_world_centers(&LEGACY_WORKER_OFFSETS)),
+        "reason=legacy_offsets_must_fail_overlap_criterion"
+    );
+    assert!(!cluster_not_overlapping(&[(0, 0); 5]));
+    assert!(!cluster_not_overlapping(&[]));
+    // 拉开间距后其余冻结契约一字不动：命令形态① / 固定段 / FNV DefId /
+    // `Frame::new(0)` / `raw/64` 投影与静态世界边界。
+    let defs = fnv_definitions();
+    let commands = melee_start_commands(&start_map(), &defs)
+        .expect("lan_start tests: reason=valid_start_commands");
+    assert!(criterion(&commands, &defs, &injection_sequences()));
+    assert!(projected_space_criterion(&commands));
+    assert_eq!(commands, expected_commands());
+    assert_eq!(commands.len(), 2 * COMMANDS_PER_SEAT as usize);
+    // 实算世界间距证据：`peasant` 保守半跨度 `(5,3)`，主城 `(12,12)`。
+    assert!(20 >= HALL_HALF_EXTENT.0 + WORKER_HALF_EXTENT.0);
+    assert!(10 >= 2 * WORKER_HALF_EXTENT.1);
+    assert!(12 >= 2 * WORKER_HALF_EXTENT.0);
+}
+
+/// 与 `LanOpening::from_injection_with_melee_start` 同构的 frame-0 命令流：
+/// 投影后的真实摆放 + 派生开局单位，命令序按内核稳定键复排后即
+/// `EntityId - 1`（`w3-core` 的 `EntityStore` 从 1 递增分配）。
+fn opening_command_stream() -> Vec<Command> {
+    let injection =
+        w3_app::inject_map(&start_map()).expect("lan_start tests: reason=valid_injection");
+    let mut commands =
+        project_spawn_coordinates(&injection.spawn_commands).expect("reason=valid_projection");
+    commands.extend(
+        melee_start_commands(&start_map(), &fnv_definitions())
+            .expect("lan_start tests: reason=valid_start_commands"),
+    );
+    commands
+}
+
+fn opening_bound_entity(id: u64, owner: u8) -> EntityView {
+    EntityView {
+        id,
+        x: 0,
+        y: 0,
+        facing: 0,
+        // frame-0 主城沿用 `inject_map` 的 `speed>0` 占位值，故段绑定会误判。
+        speed: 3 * w3_core::SCALE,
+        hp: 100,
+        owner,
+        alive: true,
+        has_target: false,
+    }
+}
+
+/// 主城精确绑定判据：两席位主城命中 `town-hall`、10 个农民命中
+/// `peasant`，均无显式回退原因；`EntityId` 与真窗口诊断的
+/// owner=0 段 `1..7` / owner=1 段 `8..14` 对齐（主城 2 / 9）。
+fn opening_exact_binding_criterion(library: &ModelLibrary) -> bool {
+    let halls = [
+        (2u64, 0u8, LAN_OPENING_SEAT_KEYS.building),
+        (9, 1, LAN_OPENING_SEAT_KEYS.building),
+    ];
+    let mut workers = Vec::new();
+    for id in 3..=7u64 {
+        workers.push((id, 0u8, LAN_OPENING_SEAT_KEYS.unit));
+    }
+    for id in 10..=14u64 {
+        workers.push((id, 1u8, LAN_OPENING_SEAT_KEYS.unit));
+    }
+    halls.into_iter().chain(workers).all(|(id, owner, key)| {
+        let resolution = library.resolve_with_reason(&opening_bound_entity(id, owner));
+        resolution.reason.is_none() && resolution.key.as_deref() == Some(key)
+    })
+}
+
+#[test]
+fn opening_entities_bind_exact_hall_and_worker_keys() {
+    let commands = opening_command_stream();
+    let mut library = lan_model_library();
+    assert_eq!(
+        bind_opening_entities(&mut library, &commands)
+            .expect("lan_start tests: reason=valid_opening_bindings"),
+        12
+    );
+    assert!(opening_exact_binding_criterion(&library));
+    assert!(lan_binding_criterion(&library, &entity_model_key_set()));
+
+    // 形态①缺陷态：不调 `bind_opening_entities`，主城按 `speed>0` 命中
+    // 席位段的单位键（owner=0 → `peasant`，owner=1 → `soldier`）。
+    let mut unbound = lan_model_library();
+    assert!(
+        !opening_exact_binding_criterion(&unbound),
+        "reason=missing_exact_bindings_must_fail_criterion"
+    );
+    assert_eq!(
+        unbound
+            .resolve_with_reason(&opening_bound_entity(2, 0))
+            .key
+            .as_deref(),
+        Some("peasant")
+    );
+    assert_eq!(
+        unbound
+            .resolve_with_reason(&opening_bound_entity(9, 1))
+            .key
+            .as_deref(),
+        Some("soldier")
+    );
+    // 显式失败不静默降级：空命令流 / 缺主城命令 MUST 返回英文错误。
+    assert!(
+        bind_opening_entities(&mut unbound, &[])
+            .expect_err("reason=empty_stream_must_fail")
+            .contains("reason=incomplete_opening_bindings")
+    );
+    let no_hall: Vec<Command> = commands
+        .iter()
+        .copied()
+        .filter(|command| !matches!(command.kind, CommandKind::Spawn { unit_def, .. } if unit_def == w3_app::definition_id(TOWN_HALL_ID)))
+        .collect();
+    assert!(
+        bind_opening_entities(&mut unbound, &no_hall)
+            .expect_err("reason=missing_hall_must_fail")
+            .contains("reason=incomplete_opening_bindings")
+    );
+    // 正式态仍通过（元断言防退化）。
+    assert!(opening_exact_binding_criterion(&library));
 }

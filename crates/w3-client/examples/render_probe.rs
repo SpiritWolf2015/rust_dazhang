@@ -16,7 +16,8 @@
 
 use std::path::Path;
 
-use w3_client::{CameraAction, CameraState};
+use w3_client::viewport::ViewportLayout;
+use w3_client::{CameraAction, CameraState, OPENING_PAN, OPENING_ZOOM};
 use w3_core::WorldView;
 use w3_render::{
     Camera, FrameInput, Model, ModelLibrary, Scene, render_headless_rgba_with_textures,
@@ -261,23 +262,26 @@ fn parse_probe_args(args: &[String]) -> (String, f32, [f32; 2], u32, u32, f32) {
         .cloned()
         .unwrap_or_else(|| "target/render_probe.png".to_string());
     // 可选 zoom / pan_x / pan_y（argv[2..4]），用于离线批量挑相机参数；
-    // 缺省与可玩入口 `melee` 的初始视角一致（`zoom=7`、`pan=[-72,34]`），
-    // 保证离屏自证用的就是真窗口开局参数。
+    // 缺省与可玩入口 `melee` / `lan_melee` 的开局取景常量同源，保证离屏
+    // 自证用的就是真窗口开局参数。
     let zoom = args
         .get(2)
         .and_then(|s| s.parse::<f32>().ok())
-        .unwrap_or(7.0);
+        .unwrap_or(OPENING_ZOOM);
     let pan = [
         args.get(3)
             .and_then(|s| s.parse::<f32>().ok())
-            .unwrap_or(-72.0),
+            .unwrap_or(OPENING_PAN[0]),
         args.get(4)
             .and_then(|s| s.parse::<f32>().ok())
-            .unwrap_or(34.0),
+            .unwrap_or(OPENING_PAN[1]),
     ];
-    // 与真窗口一致：16:9 宽高比，1280×720 离屏。
+    // 与真窗口内容区一致：1280 宽按「1920×1080 扣除顶部细条与底部 HUD」
+    // 的内容区宽高比折算高度，避免离屏用整窗 16:9 冒充内容区取景。
+    let layout = ViewportLayout::new(1920.0, 1080.0);
+    let [_, _, content_width, content_height] = layout.content_physical(1.0);
     let width: u32 = 1280;
-    let height: u32 = 720;
+    let height: u32 = (width as f32 * content_height as f32 / content_width as f32).round() as u32;
     let aspect = width as f32 / height as f32;
     (out, zoom, pan, width, height, aspect)
 }

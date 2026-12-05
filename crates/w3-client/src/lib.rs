@@ -66,7 +66,7 @@ pub use accumulator::{
     TICKS_PER_SECOND,
 };
 pub use app::{ClientApp, ClientError, HostClock, StepDriver};
-pub use camera::{CameraAction, CameraState};
+pub use camera::{CameraAction, CameraState, MAX_ZOOM, MIN_ZOOM, OPENING_PAN, OPENING_ZOOM};
 pub use client::FixedStepClient;
 pub use faction::{FactionSelection, assemble_from_selection};
 pub use fog::{

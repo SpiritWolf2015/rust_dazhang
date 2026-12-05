@@ -30,12 +30,12 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
-use w3_client::ClientApp;
 use w3_client::melee::AI_PLAYER;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
 use w3_client::real_map::assemble_for_playable;
+use w3_client::{ClientApp, OPENING_PAN, OPENING_ZOOM};
 use w3_content::load_map;
 use w3_net::transport::{Endpoint, UdpTransport};
 use w3_net::{ClientSession, Transport};
@@ -153,8 +153,9 @@ fn main() {
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
 
-    let initial_zoom = 7.0;
-    let initial_pan = [-72.0, 34.0];
+    // 与 `melee` 共用开局取景常量：对准己方主基地、朝地图内侧偏。
+    let initial_zoom = OPENING_ZOOM;
+    let initial_pan = OPENING_PAN;
     ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
         .with_static_markers(real_map.markers)
         .with_terrain_tiles(real_map.terrain_tiles)

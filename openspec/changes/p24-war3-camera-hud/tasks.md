@@ -14,9 +14,9 @@
 
 ## 3. 初始视角、背景色与可玩入口接线
 
-- [ ] 3.1 重设 `examples/melee.rs` 与 `examples/lan_melee.rs` 的 `initial_zoom` / `initial_pan`，对准己方主基地并朝地图内侧偏；`CLEAR_COLOR` 改为暗色，两者都是纯表现层参数
-- [ ] 3.2 同步 `crates/w3-client/src/camera.rs` 的视野口径注释与 `set_initial_view` 回归，确认 clamp 上下限与开局取景一致
-- [ ] 3.3 更新 `examples/render_probe.rs` 的离屏基线参数，跑一次离屏渲染出对照图（只作本机诊断、不入库），确认树冠呈俯视轮廓、地图边界外背景不成为画面主体
+- [x] 3.1 重设 `examples/melee.rs` 与 `examples/lan_melee.rs` 的 `initial_zoom` / `initial_pan`，对准己方主基地并朝地图内侧偏；`CLEAR_COLOR` 改为暗色，两者都是纯表现层参数
+- [x] 3.2 同步 `crates/w3-client/src/camera.rs` 的视野口径注释与 `set_initial_view` 回归，确认 clamp 上下限与开局取景一致
+- [x] 3.3 更新 `examples/render_probe.rs` 的离屏基线参数，跑一次离屏渲染出对照图（只作本机诊断、不入库），确认树冠呈俯视轮廓、地图边界外背景不成为画面主体
 
 ## 4. 反向验证、规则文档同步与收尾
 

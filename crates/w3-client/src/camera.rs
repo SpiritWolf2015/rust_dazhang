@@ -15,13 +15,21 @@ pub const ZOOM_STEP: f32 = 0.1;
 pub const YAW_STEP: f32 = 0.05;
 /// 缩放上下限，防止矩阵退化。
 ///
-/// `Camera::matrix` 里 `distance = extent / zoom`（`extent≈258`）。默认开局
-/// 取 `zoom=7`（视野约 100×56 世界单位，主城 + 农民簇 + 周边陆地完整可见，
-/// 见 `examples/melee.rs`）。上限从 8 放宽到 20 **仅是给玩家滚轮进一步拉近
-/// 看单位细节、以及离线取景留出余量**，不改变默认开局取景；下限 0.25 保持
-/// 可拉远看全图。纯表现层 clamp 上限，不进权威状态 / 哈希 / 快照。
+/// `Camera::matrix` 里 `distance = extent * distance_scale(preset) / zoom`
+/// （`extent≈258`，`distance_scale` 由俯角 / 恒定眼距反解）。默认开局取
+/// `OPENING_ZOOM`（内容区约 100 世界单位宽，主城 + 农民簇 + 周边陆地完整
+/// 可见，见 `examples/melee.rs`）。上限从 8 放宽到 20 **仅是给玩家滚轮
+/// 进一步拉近看单位细节、以及离线取景留出余量**，不改变默认开局取景；
+/// 下限 0.25 保持可拉远看全图。纯表现层 clamp 上下限，不进权威状态 /
+/// 哈希 / 快照。
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 20.0;
+/// 开局缩放：HUD 扣除后的内容区宽高比更宽，故比旧整窗取景略拉近，
+/// 使可视世界宽度仍在约 100 单位量级（纯表现层取值）。
+pub const OPENING_ZOOM: f32 = 9.0;
+/// 开局平移：对准己方主基地并朝地图内侧偏（本机导出数据仅作本机对照，
+/// 数值不来自相机数据表、不入库）。
+pub const OPENING_PAN: [f32; 2] = [-76.0, 38.0];
 
 /// 归一化的相机输入动作；宿主把 winit 事件映射为此枚举。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,11 +139,32 @@ mod tests {
 
     #[test]
     fn opening_zoom_is_within_bounds_not_clamped() {
-        // 默认开局 `zoom=7` 生效（不改哈希/快照，纯表现层）。
+        // 默认开局取景常量生效（不改哈希/快照，纯表现层）。
         let mut state = CameraState::default();
-        state.set_initial_view(7.0, [-72.0, 34.0]);
-        assert_eq!(state.zoom(), 7.0, "开局 zoom 应生效");
-        assert_eq!(state.pan(), [-72.0, 34.0]);
+        state.set_initial_view(OPENING_ZOOM, OPENING_PAN);
+        assert_eq!(state.zoom(), OPENING_ZOOM, "开局 zoom 应生效");
+        assert_eq!(state.pan(), OPENING_PAN);
+        assert!(OPENING_ZOOM > MIN_ZOOM && OPENING_ZOOM < MAX_ZOOM);
+        let width = w3_render::camera_opening_visible_width(258.0, OPENING_ZOOM, 2.5);
+        assert!(
+            (80.0..=120.0).contains(&width),
+            "开局内容区视野宽度退化: width={width}"
+        );
+        // 初始视角仍生成有限 MVP，且与默认相机不同（builder 生效）。
+        let terrain = w3_render::TerrainMesh {
+            vertices: vec![w3_render::TerrainVertex::default(); 4],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            columns: 2,
+            rows: 2,
+            cell_size: 128.0,
+            origin: [0.0, 0.0],
+            cliff_layers: 0,
+            water_level: 0.0,
+        };
+        let focused = state.camera().matrix(&terrain);
+        let default = CameraState::new(2.5).camera().matrix(&terrain);
+        assert!(focused.to_cols_array().iter().all(|v| v.is_finite()));
+        assert_ne!(focused.to_cols_array(), default.to_cols_array());
 
         // 判别力：`zoom=12` 在旧的 MAX_ZOOM=8 下会被 clamp 到 8，放宽到 20
         // 后必须原样生效。此断言守护「上限确已放宽、滚轮可进一步拉近」，

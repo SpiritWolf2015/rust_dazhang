@@ -39,7 +39,7 @@
 //! `ClientError::ReadOnly` 拒绝，MUST NOT 静默本地代跑（ADR 0002 / 0005）。
 //! 该控制器不持有 / 不写入 `RtsMatch`、不进状态哈希 / 快照。
 
-use w3_core::{Event, MatchConfig, RtsMatch, Snapshot, StaticWorld, WorldView};
+use w3_core::{Event, FrozenDefinitions, MatchConfig, RtsMatch, Snapshot, StaticWorld, WorldView};
 use w3_net::{ClientSession, NetError, Transport, apply_frame};
 use w3_render::FrameProducer;
 
@@ -80,6 +80,40 @@ impl<T: Transport> NetSessionDriver<T> {
         let rejoin = RejoinController::new(session.player_id(), session.scheduler().next_frame());
         Self {
             sim: RtsMatch::create_with_world(config, world),
+            session,
+            accumulator: FrameAccumulator::new(),
+            applied_trace: Vec::new(),
+            timeout_reported: false,
+            rejoin,
+        }
+    }
+
+    /// 用真实导出冻结定义装配联机对局（`p23-lan-playable-window` 组 1 / design D2）。
+    ///
+    /// 与 [`Self::new`] 并列的新增装配入口：内部改用
+    /// [`RtsMatch::create_with_definitions`] 注入 `StaticWorld` /
+    /// `FrozenDefinitions` / `combine_content_hash` 产出的 `content_hash`，
+    /// 使联机两端以相同冻结定义与相同开局命令夹具构造权威状态；`defs_hash`
+    /// 与 `content_hash` 进快照头部校验（ADR 0002 §6-8 / ADR 0004）。
+    /// 既有 `new` 的 `create_with_world` 路径逐字节不变，A 组
+    /// `tests/lockstep.rs` / `tests/rejoin_fallback.rs` 零退化。
+    /// 本入口只装配权威状态，不改变 `StepDriver` / `FrameProducer` 契约，
+    /// 唯一模拟推进点仍是 `w3_net::apply_frame`（ADR 0005 §4）。
+    pub fn with_definitions(
+        seed: u64,
+        content_hash: u64,
+        world: StaticWorld,
+        defs: FrozenDefinitions,
+        session: ClientSession<T>,
+    ) -> Self {
+        let config = MatchConfig {
+            seed,
+            logic_fps: LOGIC_FPS,
+            content_hash,
+        };
+        let rejoin = RejoinController::new(session.player_id(), session.scheduler().next_frame());
+        Self {
+            sim: RtsMatch::create_with_definitions(config, world, defs),
             session,
             accumulator: FrameAccumulator::new(),
             applied_trace: Vec::new(),
@@ -309,3 +343,7 @@ impl<T: Transport> StepDriver for NetSessionDriver<T> {
         self.sim.capture_snapshot()
     }
 }
+
+#[cfg(test)]
+#[path = "net_driver_tests.rs"]
+mod tests;

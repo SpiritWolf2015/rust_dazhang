@@ -4,10 +4,10 @@
 
 ## 1. NetSessionDriver 冻结定义装配入口与 CPU 回归
 
-- [ ] 1.1 在 `crates/w3-client/src/net_driver.rs` 新增带冻结定义的装配入口（如 `with_definitions(seed, content_hash, world, defs, session)`），内部改用 `RtsMatch::create_with_definitions`；既有 `NetSessionDriver::new` 签名行为一字不改，`StepDriver` / `FrameProducer` 实现与「唯一推进点 `apply_frame`」契约不变。验证：`cargo check -p w3-client --lib` exit 0。
-- [ ] 1.2 新增 `*_tests.rs` 零资产 fixture 回归：同一 `FrozenDefinitions` / `StaticWorld` / seed 装配双 `NetSessionDriver`，断言 `sim.definitions().content_hash()` 相等、`capture_snapshot()` 的 `defs_hash` / `content_hash` 相等、内容身份不一致显式拒绝；A 组 `tests/lockstep.rs` / `tests/rejoin_fallback.rs` 既有产出逐字节不变。验证：`cargo test -p w3-client --lib net_driver` 全绿、零 warning。
-- [ ] 1.3 形态①反向验证（`CODEBUDDY.md §5`）：测试内构造缺陷态把一端 defs / seed 换成不同内容，经同一生产装配路径注入同一「同源身份」判据，证明缺陷态必失败、正式态必通过，元断言防恒真。验证：缺陷态断言必红、修复态全绿的命令输出留档。
-- [ ] 1.4 本批门禁与本地中文提交：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`python tools/check_encoding.py`、`python tools/check_source_conventions.py`、`python tools/check_code_budget.py`，本地中文提交（英文 type 前缀）。验证：命令输出全绿、提交描述中文。
+- [x] 1.1 在 `crates/w3-client/src/net_driver.rs` 新增带冻结定义的装配入口（如 `with_definitions(seed, content_hash, world, defs, session)`），内部改用 `RtsMatch::create_with_definitions`；既有 `NetSessionDriver::new` 签名行为一字不改，`StepDriver` / `FrameProducer` 实现与「唯一推进点 `apply_frame`」契约不变。验证：`cargo check -p w3-client --lib` exit 0。
+- [x] 1.2 新增 `*_tests.rs` 零资产 fixture 回归：同一 `FrozenDefinitions` / `StaticWorld` / seed 装配双 `NetSessionDriver`，断言 `sim.definitions().content_hash()` 相等、`capture_snapshot()` 的 `defs_hash` / `content_hash` 相等、内容身份不一致显式拒绝；A 组 `tests/lockstep.rs` / `tests/rejoin_fallback.rs` 既有产出逐字节不变。验证：`cargo test -p w3-client --lib net_driver` 全绿、零 warning。
+- [x] 1.3 形态①反向验证（`CODEBUDDY.md §5`）：测试内构造缺陷态把一端 defs / seed 换成不同内容，经同一生产装配路径注入同一「同源身份」判据，证明缺陷态必失败、正式态必通过，元断言防恒真。验证：缺陷态断言必红、修复态全绿的命令输出留档。
+- [x] 1.4 本批门禁与本地中文提交：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`python tools/check_encoding.py`、`python tools/check_source_conventions.py`、`python tools/check_code_budget.py`，本地中文提交（英文 type 前缀）。验证：命令输出全绿、提交描述中文。
 
 ## 2. 开局冻结命令夹具经 relay 帧流同步与 run_ai AI 席位
 

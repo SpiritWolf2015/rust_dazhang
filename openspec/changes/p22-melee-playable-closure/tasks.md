@@ -18,10 +18,10 @@
 
 ## 3. 一局闭环 CPU 回归与确定性验收
 
-- [ ] 3.1 新增 / 扩展闭环回归（零资产合成 fixture）：推进「开局布置 → 采集 → 建造 / 训练 → AI 对手行动 → 摧毁敌方主城 → 胜负结算」，断言 `resolve_victory` 产生唯一胜者与结算帧、`victory.resolved == true`、只结算一次且按稳定顺序；双实例逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`（R11.1 / R11.4 / R12.4）。验证：`cargo test -p w3-client --lib closure_` 全绿、零 warning。
-- [ ] 3.2 形态①反向验证（`CODEBUDDY.md §5`）：构造缺陷态把入口回退为通用 `FixedStepClient::from_match`、不提交 AI 外部命令脚本，经同一装配与推进路径注入同一「一局可打完」判据，证明缺陷态无 AI 命令 / 无胜负结算必失败、正式接线态必通过，元断言防恒真；改坏验红 A-B 对照留档。验证：缺陷态断言必红、修复态全绿的命令输出留档。
-- [ ] 3.3 确定性 / 内核零改动复核：`cargo test -p w3-core --test determinism -- --nocapture` 31 passed、`cargo run -p w3-core --example golden_hash` 输出 `0xdefcd1bb1abd39b1`、`git diff -- crates/w3-core crates/w3-app crates/w3-net crates/w3-relay` 为空、三版本号 17 不变（ADR 0002 / R10.5 / R12.4）。验证：命令输出全绿、diff 为空。
-- [ ] 3.4 本批门禁与本地中文提交：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`cargo test --workspace`（`CARGO_BUILD_JOBS=1` 串行链接）、编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿；`openspec validate --all` 的 `>500 字 requirement` 类 WARNING 属**存量主 spec**（`unit-orders` / `verification-cli` 等）、与本 change delta 无关（`validate p22 --strict` 干净无 warning），如实标注、不冒充无告警（`critic` 规格门 R5）。
+- [x] 3.1 新增 / 扩展闭环回归（零资产合成 fixture）：推进「开局布置 → 采集 → 建造 / 训练 → AI 对手行动 → 摧毁敌方主城 → 胜负结算」，断言 `resolve_victory` 产生唯一胜者与结算帧、`victory.resolved == true`、只结算一次且按稳定顺序；双实例逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`（R11.1 / R11.4 / R12.4）。验证：`cargo test -p w3-client --lib closure_` 全绿、零 warning。
+- [x] 3.2 形态①反向验证（`CODEBUDDY.md §5`）：构造缺陷态把入口回退为通用 `FixedStepClient::from_match`、不提交 AI 外部命令脚本，经同一装配与推进路径注入同一「一局可打完」判据，证明缺陷态无 AI 命令 / 无胜负结算必失败、正式接线态必通过，元断言防恒真；改坏验红 A-B 对照留档。验证：缺陷态断言必红、修复态全绿的命令输出留档。
+- [x] 3.3 确定性 / 内核零改动复核：`cargo test -p w3-core --test determinism -- --nocapture` 31 passed、`cargo run -p w3-core --example golden_hash` 输出 `0xdefcd1bb1abd39b1`、`git diff -- crates/w3-core crates/w3-app crates/w3-net crates/w3-relay` 为空、三版本号 17 不变（ADR 0002 / R10.5 / R12.4）。验证：命令输出全绿、diff 为空。
+- [x] 3.4 本批门禁与本地中文提交：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`cargo test --workspace`（`CARGO_BUILD_JOBS=1` 串行链接）、编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿；`openspec validate --all` 的 `>500 字 requirement` 类 WARNING 属**存量主 spec**（`unit-orders` / `verification-cli` 等）、与本 change delta 无关（`validate p22 --strict` 干净无 warning），如实标注、不冒充无告警（`critic` 规格门 R5）。
 
 ## 4. 全量门禁、规则文档同步、代码门与收尾
 

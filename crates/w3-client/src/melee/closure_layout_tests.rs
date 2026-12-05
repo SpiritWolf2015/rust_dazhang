@@ -10,12 +10,15 @@ use std::collections::BTreeSet;
 
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
-    AbilityDef, DefId, EntityId, EntityView, FrozenDefinitions, GameplayCommandKind, ItemDef,
-    MatchConfig, RtsMatch, UnitDef, UpgradeDef,
+    AbilityDef, Command, CommandKind, DefId, EntityId, EntityView, Frame, FrozenDefinitions,
+    GameplayCommand, GameplayCommandKind, ItemDef, MatchConfig, RtsMatch, UnitDef, UpgradeDef,
 };
 
 use super::ClosureLayout;
+use crate::accumulator::TICKS_PER_LOGIC_FRAME;
+use crate::app::StepDriver;
 use crate::client::FixedStepClient;
+use crate::input::ClientCommand;
 use crate::melee::setup::{AI_PLAYER, LOCAL_PLAYER};
 use crate::melee::{AiScript, MeleeDriver};
 
@@ -494,4 +497,259 @@ fn entry_melee_example_is_wired_to_driver_and_entity_defs() {
         1,
         "reason=single_assembly_layer_injection"
     );
+}
+
+/// 组 3 闭环专用冻结帧规划窗口（末尾 `Leave` 在约 302 帧，闭环在其前完成）。
+const LOOP_HORIZON_FRAMES: u64 = 300;
+/// 本地攻击者摆放（贴近 AI 主城、远离 AI 农民，保证 `Attack` 短窗口命中）。
+const LOCAL_ATTACKERS: [(f64, f64); 3] = [(895.0, 895.0), (890.0, 895.0), (895.0, 890.0)];
+
+/// 组 3 闭环 fixture：把本地农民替换为 3 个贴近 AI 主城的攻击者。
+fn close_combat_units() -> Vec<UnitPlacement> {
+    let mut units: Vec<UnitPlacement> = fixture_units()
+        .into_iter()
+        .filter(|unit| !(unit.type_id == "hpea" && unit.owner == 1))
+        .collect();
+    for (index, (x, y)) in LOCAL_ATTACKERS.iter().enumerate() {
+        units.push(placement("hpea", 1, *x, *y, 20 + index as i64));
+    }
+    units
+}
+
+/// 与 `examples/melee.rs` 同链路装配闭环对局（返回 driver + 布局）。
+fn loop_assembly() -> (MeleeDriver, ClosureLayout) {
+    let map = fixture_map(close_combat_units());
+    let sim = submitted_match(&map, &fnv_definitions());
+    let view = sim.read_view();
+    let layout = ClosureLayout::derive(&map, &view.entities, sim.definitions())
+        .expect("closure layout tests: reason=derive_valid");
+    let commands = AiScript::from_definitions(
+        sim.definitions(),
+        layout.clone().into_ai_layout(),
+        LOOP_HORIZON_FRAMES,
+    )
+    .expect("closure layout tests: reason=ai_script_valid")
+    .commands;
+    let driver = MeleeDriver::from_real_match(
+        FixedStepClient::from_match(sim),
+        layout.enemy_hall,
+        commands,
+    );
+    (driver, layout)
+}
+
+fn submit_simulation<P: StepDriver>(
+    driver: &mut P,
+    player: u8,
+    sequence: u32,
+    frame: u64,
+    kind: CommandKind,
+) {
+    driver
+        .enqueue(ClientCommand::Simulation(Command::new(
+            Frame::new(frame),
+            player,
+            sequence,
+            kind,
+        )))
+        .expect("closure layout tests: reason=simulation_command_rejected");
+}
+
+fn submit_gameplay<P: StepDriver>(
+    driver: &mut P,
+    player: u8,
+    sequence: u32,
+    frame: u64,
+    kind: GameplayCommandKind,
+) {
+    driver
+        .enqueue(ClientCommand::Gameplay(GameplayCommand::new(
+            Frame::new(frame),
+            player,
+            sequence,
+            kind,
+        )))
+        .expect("closure layout tests: reason=gameplay_command_rejected");
+}
+
+/// 完整一局脚本（正式态 / 双实例 / 缺陷态共用同一装配与推进路径）。
+///
+/// 每帧推进后以只读句柄回调 `observe`，供 `MeleeDriver` 逐帧采集
+/// `compute_state_hash()`；泛型 `P: StepDriver` 让「入口回退为通用步进客户端」
+/// 的缺陷态能注入完全相同的脚本与判据（tasks 3.2）。
+fn play_one_match<P: StepDriver, F: FnMut(&P)>(
+    driver: &mut P,
+    layout: &ClosureLayout,
+    mut observe: F,
+) {
+    fn step<P: StepDriver, F: FnMut(&P)>(driver: &mut P, frames: u64, observe: &mut F) {
+        for _ in 0..frames {
+            driver.advance_ticks(TICKS_PER_LOGIC_FRAME);
+            observe(&*driver);
+        }
+    }
+
+    let view = driver.view();
+    let worker = entity_at(
+        &view.entities,
+        LOCAL_ATTACKERS[0].0,
+        LOCAL_ATTACKERS[0].1,
+        LOCAL_PLAYER,
+    );
+    let mut sequence = 10_000u32;
+    let mut frame = view.tick + 1;
+
+    // 1) 开局布置（spawn 已在装配期执行）+ 采集：本地 Gather 登记席位并产金。
+    for _ in 0..4 {
+        submit_gameplay(
+            driver,
+            LOCAL_PLAYER,
+            sequence,
+            frame,
+            GameplayCommandKind::Gather {
+                unit: worker,
+                mine: layout.ai_mine,
+            },
+        );
+        sequence += 1;
+        frame += 1;
+    }
+    step(driver, 8, &mut observe);
+
+    // 2) 建造 / 训练：本地主城按当前对局 FNV 键提交训练命令。
+    frame = driver.view().tick + 1;
+    submit_gameplay(
+        driver,
+        LOCAL_PLAYER,
+        sequence,
+        frame,
+        GameplayCommandKind::Train {
+            producer: layout.local_hall,
+            unit_def: w3_app::definition_id("closure.movable.0"),
+            is_building: false,
+        },
+    );
+    sequence += 1;
+    step(driver, 40, &mut observe);
+
+    // 3) AI 对手行动：推进越过首个决策周期（60 帧），AI 帧冻结脚本执行
+    //    （正式态的席位登记证据由闭环测试单独断言，缺陷态无 AI 脚本不受此约束）。
+    step(driver, 20, &mut observe);
+
+    // 4) 摧毁敌方主城：本地攻击者轮转提交既有 `Attack` 命令面。
+    let attack_start = driver.view().tick + 1;
+    for offset in 0..60 {
+        let (x, y) = LOCAL_ATTACKERS[offset as usize % LOCAL_ATTACKERS.len()];
+        let attacker = entity_at(&driver.view().entities, x, y, LOCAL_PLAYER);
+        submit_simulation(
+            driver,
+            LOCAL_PLAYER,
+            sequence,
+            attack_start + offset,
+            CommandKind::Attack {
+                attacker,
+                target: layout.ai_hall,
+            },
+        );
+        sequence += 1;
+    }
+    step(driver, 120, &mut observe);
+
+    // 5) 胜负结算后继续推进，复核只结算一次（resolved_frame 不变）。
+    step(driver, 20, &mut observe);
+}
+
+/// 「一局可打完」判据：胜负已结算、胜者为本地席位、结算帧 > 0。
+fn one_match_is_playable<P: StepDriver>(driver: &mut P, layout: &ClosureLayout) -> bool {
+    play_one_match(driver, layout, |_| {});
+    let victory = driver.snapshot().gameplay.victory;
+    victory.resolved && victory.winner == Some(LOCAL_PLAYER) && victory.resolved_frame > 0
+}
+
+#[test]
+fn closure_loop_plays_one_match_to_single_victory() {
+    let (mut driver, layout) = loop_assembly();
+    let mut hashes = Vec::new();
+    play_one_match(&mut driver, &layout, |d| {
+        hashes.push(d.sim().compute_state_hash());
+    });
+    assert!(!hashes.is_empty(), "reason=frame_hashes_recorded");
+    let snapshot = driver.snapshot();
+    let victory = snapshot.gameplay.victory;
+    assert!(victory.resolved, "reason=match_victory_resolved");
+    assert!(
+        snapshot.gameplay.players.contains_key(&AI_PLAYER),
+        "reason=ai_opponent_commands_executed"
+    );
+    assert_eq!(victory.winner, Some(LOCAL_PLAYER));
+    assert!(victory.resolved_frame > 0, "reason=victory_frame_recorded");
+    assert!(
+        snapshot.gameplay.players[&LOCAL_PLAYER].gold > 1,
+        "reason=gathering_produced_gold"
+    );
+    // 只结算一次且按稳定顺序：再推进 30 帧后结算状态逐字不变。
+    let before = victory;
+    for _ in 0..30 {
+        driver.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    }
+    assert_eq!(
+        driver.snapshot().gameplay.victory,
+        before,
+        "reason=victory_must_resolve_once"
+    );
+}
+
+#[test]
+fn closure_loop_two_instances_match_frame_by_frame() {
+    let (mut first, first_layout) = loop_assembly();
+    let (mut second, second_layout) = loop_assembly();
+    assert_eq!(first_layout, second_layout);
+    let mut first_hashes = Vec::new();
+    let mut second_hashes = Vec::new();
+    play_one_match(&mut first, &first_layout, |d| {
+        first_hashes.push(d.sim().compute_state_hash());
+    });
+    play_one_match(&mut second, &second_layout, |d| {
+        second_hashes.push(d.sim().compute_state_hash());
+    });
+    assert_eq!(first_hashes.len(), second_hashes.len());
+    assert_eq!(first_hashes, second_hashes, "reason=frame_hashes_match");
+    assert_eq!(
+        first.sim().first_difference(second.sim()),
+        None,
+        "reason=no_state_difference"
+    );
+    assert_eq!(
+        first.snapshot().gameplay.victory,
+        second.snapshot().gameplay.victory
+    );
+}
+
+#[test]
+fn closure_loop_defect_state_fails_playability_criterion() {
+    let (mut formal, layout) = loop_assembly();
+    // 元断言：正式态确实提交了非空 AI 帧冻结脚本、判据非恒真。
+    let ai_commands = AiScript::from_definitions(
+        formal.definitions(),
+        layout.clone().into_ai_layout(),
+        LOOP_HORIZON_FRAMES,
+    )
+    .expect("closure layout tests: reason=ai_script_valid")
+    .commands;
+    assert!(
+        !ai_commands.is_empty(),
+        "reason=formal_state_has_ai_commands"
+    );
+    assert!(one_match_is_playable(&mut formal, &layout));
+
+    // 缺陷态：同一 fixture 装配但入口回退为通用 `FixedStepClient::from_match`、
+    // 不提交任何 AI 外部命令脚本，经同一装配与推进路径注入同一判据。
+    let map = fixture_map(close_combat_units());
+    let sim = submitted_match(&map, &fnv_definitions());
+    let mut defect = FixedStepClient::from_match(sim);
+    assert!(
+        !one_match_is_playable(&mut defect, &layout),
+        "reason=defect_state_without_ai_script_must_not_finish_a_match"
+    );
+    assert!(!defect.snapshot().gameplay.victory.resolved);
 }

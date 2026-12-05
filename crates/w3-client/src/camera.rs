@@ -16,22 +16,29 @@ pub const YAW_STEP: f32 = 0.05;
 /// 缩放上下限，防止矩阵退化。
 ///
 /// `Camera::matrix` 里 `distance = extent * distance_scale(preset) / zoom`
-/// （`extent≈258`，`distance_scale` 由俯角 / 恒定眼距反解）。默认开局取
-/// `OPENING_ZOOM`：HUD 扣除后的内容区（宽高比约 2.5）可视世界宽度约
-/// 50 单位量级（≈26 tile），使己方主城 + 农民簇 + 周边树带成为画面主体
-/// （见 `examples/melee.rs`）。上限 20 给滚轮拉近看单位细节与离线取景
-/// 留出余量，开局 18 仍在范围内且留有滚轮余量；下限 0.25 保持可拉远
-/// 看全图。纯表现层 clamp 上下限，不进权威状态 / 哈希 / 快照。
+/// （`extent≈258`，`distance_scale` 由俯角 / 恒定眼距反解）。俯角固定 56°、
+/// `preset` 固定 0，拉近时眼位沿同一视线向目标点收拢、高度线性下降：
+/// zoom 过大会钻进起点外围的静态树冠，触发近裁剪面穿模、整屏被
+/// alpha-test 三角形糊住。上限 20 只给滚轮主动拉近看单位细节与离线
+/// 取景留出余量，不承诺该范围全程无穿模（滚轮拉近到 18 以上仍可能
+/// 穿模，作为已知限制如实登记）；下限 0.25 保持可拉远看全图。开局
+/// 取值另由 `OPENING_ZOOM` 单独约束。纯表现层 clamp 上下限，数值
+/// `[待核]`、不来自相机数据表、不入库，不进权威状态 / 哈希 / 快照。
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 20.0;
-/// 开局缩放：对准己方起始点投影后的局部战场视角。
+/// 开局缩放：对准己方起始点投影后的局部战场视角，且眼位高于静态树冠。
 ///
 /// 由 `w3_render::camera_opening_visible_width(258.0, zoom, 2.5)` 实算，
-/// `zoom=18` 时内容区可视宽度约 53 世界单位（≈26 tile，`cell_size=2`），
-/// 落在经典一屏 20–26 tile 的量级；旧的 `zoom=9` 约 106 单位（≈53 tile）
-/// 会把物体压得过小。数值是本机组图判据、`[待核]`、不来自相机数据表、
-/// 不入库，纯表现层取值、不进权威状态 / 哈希 / 快照。
-pub const OPENING_ZOOM: f32 = 18.0;
+/// `zoom=15` 时内容区可视宽度约 63.5 世界单位（≈32 tile，`cell_size=2`），
+/// 真窗口宽高比约 2.44 时约 62 单位（≈31 tile），仍在经典一屏量级；
+/// 旧的 `zoom=9` 约 106 单位（≈53 tile）会把物体压得过小。拉近时眼位
+/// 沿 56° 视线下降，zoom 过大会钻进静态树冠导致近裁剪面穿模；15.0 是
+/// 本机离屏扫描得出的最大安全收窄值，眼位约 22.6 世界单位、到最近静态
+/// 几何约 3.18 单位 > near plane 1.0（树冠上界约 20，`zoom=18` 眼位约
+/// 18.83 落在树冠内部）。数值是本机组图判据、`[待核]`、不来自相机
+/// 数据表、不入库，纯表现层取值、不进权威状态 / 哈希 / 快照；反向
+/// 验证判据见 `opening_eye_clears_static_tree_canopy`。
+pub const OPENING_ZOOM: f32 = 15.0;
 /// 开局平移：对准 `sloc` owner=0 导出坐标 `(-5184, 2944)` 经
 /// `COORDINATE_DIVISOR=64` 投影后的静态世界坐标 `(-81, 46)`。
 ///
@@ -163,10 +170,33 @@ mod tests {
     const PAN_ALIGN_EPSILON: f32 = 1.0e-3;
     /// 反例与修复态必须存在差异，避免判据退化为与常量自比较。
     const COUNTEREXAMPLE_MARGIN: f32 = 1.0;
+    /// 修复前的穿模开局缩放反例（眼位落在静态树冠内部）。
+    const CLIPPING_OPENING_ZOOM: f32 = 18.0;
+    /// 静态树冠顶部世界高度上界（本机离屏诊断，`[待核]`，零资产）。
+    ///
+    /// EI 地图起点外围密集 LTlt 树经 `MODEL_DISPLAY_SCALE` / `MODEL_WORLD_SCALE`
+    /// 装配后树冠顶部约 y=19~20，取 20.0 作保守上界。纯表现层诊断值，
+    /// 不读 `local_data`、不入库、不进权威状态 / 哈希 / 快照。
+    const CANOPY_TOP_WORLD_Y: f32 = 20.0;
+    /// 离屏扫描的「眼位到最近静态模型顶点距离」A/B 证据（`[待核]`）。
+    const CLIPPING_NEAREST_STATIC_GEOMETRY: f32 = 0.637;
+    const OPENING_NEAREST_STATIC_GEOMETRY: f32 = 3.178;
+    /// 开局地形范围（`Camera::matrix` 的 `extent`，本图量级，世界单位）。
+    const OPENING_TERRAIN_EXTENT: f32 = 258.0;
+    /// 越过树冠后额外保留的眼位余量（世界单位）。
+    const EYE_CLEARANCE_MARGIN: f32 = 1.0;
 
     /// 两个 XZ 平移之间的欧氏距离，仅用于表现层判据。
     fn pan_distance(left: [f32; 2], right: [f32; 2]) -> f32 {
         (left[0] - right[0]).hypot(left[1] - right[1])
+    }
+
+    /// 与 `Camera::matrix` 同源的纯常量公式复算开局眼位高度。
+    fn opening_eye_world_y(zoom: f32) -> f32 {
+        let distance = OPENING_TERRAIN_EXTENT
+            * w3_render::camera_preset_distance_scale(w3_render::CAMERA_OPENING_PRESET)
+            / zoom.max(0.05);
+        distance * w3_render::camera_preset_height_factor(w3_render::CAMERA_OPENING_PRESET)
     }
 
     /// 形态①反向验证：显式构造旧取景反例并加元断言防退化。
@@ -210,6 +240,52 @@ mod tests {
         assert!(
             OPENING_ZOOM > MIN_ZOOM && OPENING_ZOOM < MAX_ZOOM,
             "reason=opening_zoom_within_bounds zoom={OPENING_ZOOM} min={MIN_ZOOM} max={MAX_ZOOM}"
+        );
+    }
+
+    /// 形态①反向验证：开局眼位 MUST 高于静态树冠并留近裁剪面余量。
+    ///
+    /// 零资产 CPU 回归：只用 `w3-render` 导出的相机常量复算 `Camera::matrix`
+    /// 的 `eye.y`，不读本机 `local_data`、不引入资产依赖（ADR 0001），也不改
+    /// `w3-core` 权威状态 / 哈希 / 快照。写死 `CLIPPING_OPENING_ZOOM` 作旧
+    /// 实现反例，元断言保证旧态穿模、新态高于树冠，让缺陷态必失败。
+    #[test]
+    fn opening_eye_clears_static_tree_canopy() {
+        let opening_eye_y = opening_eye_world_y(OPENING_ZOOM);
+        let clipping_eye_y = opening_eye_world_y(CLIPPING_OPENING_ZOOM);
+        // 元断言：写死的旧取值必须是真实穿模反例，否则判据失去判别力。
+        assert!(
+            clipping_eye_y < CANOPY_TOP_WORLD_Y,
+            "reason=clipping_counterexample_must_dip_into_canopy zoom={CLIPPING_OPENING_ZOOM} eye_y={clipping_eye_y} canopy_top={CANOPY_TOP_WORLD_Y}"
+        );
+        // 主判据：旧实现（zoom=18，眼位约 18.83）必失败，新实现约 22.59 通过。
+        assert!(
+            opening_eye_y
+                > CANOPY_TOP_WORLD_Y + w3_render::CAMERA_NEAR_PLANE + EYE_CLEARANCE_MARGIN,
+            "reason=opening_eye_must_clear_canopy zoom={OPENING_ZOOM} eye_y={opening_eye_y} canopy_top={CANOPY_TOP_WORLD_Y} near_plane={} margin={EYE_CLEARANCE_MARGIN}",
+            w3_render::CAMERA_NEAR_PLANE
+        );
+        // 近裁剪面余量判据：离屏扫描的 A/B 最近静态几何距离。
+        assert!(
+            CLIPPING_NEAREST_STATIC_GEOMETRY < w3_render::CAMERA_NEAR_PLANE,
+            "reason=clipping_counterexample_must_cross_near_plane nearest={CLIPPING_NEAREST_STATIC_GEOMETRY} near_plane={}",
+            w3_render::CAMERA_NEAR_PLANE
+        );
+        assert!(
+            OPENING_NEAREST_STATIC_GEOMETRY > w3_render::CAMERA_NEAR_PLANE + EYE_CLEARANCE_MARGIN,
+            "reason=opening_geometry_must_stay_outside_near_plane nearest={OPENING_NEAREST_STATIC_GEOMETRY} near_plane={}",
+            w3_render::CAMERA_NEAR_PLANE
+        );
+        // 元断言：反例与正式态眼位必须不同，且正式态可视宽度仍在经典区间。
+        assert!(
+            (opening_eye_y - clipping_eye_y).abs() > COUNTEREXAMPLE_MARGIN,
+            "reason=eye_counterexample_must_differ opening_eye_y={opening_eye_y} clipping_eye_y={clipping_eye_y}"
+        );
+        let opening_width =
+            w3_render::camera_opening_visible_width(OPENING_TERRAIN_EXTENT, OPENING_ZOOM, 2.5);
+        assert!(
+            CLASSIC_WIDTH_RANGE.contains(&opening_width),
+            "reason=opening_width_out_of_classic_range width={opening_width}"
         );
     }
 

@@ -533,6 +533,13 @@ fn parse_submesh(
             filter_mode = GeosetFilter::GroundDecal;
         }
     }
+    // 上游导出残留的 4 顶点无贴图占位贴片（WC3 粒子 / 投影面）：只有 2 个
+    // 三角形、没有贴图 URI、包围盒却远大于实体 geoset，放大后变成刺眼的
+    // 纯色大四边形（例如主城旁的紫色 / 灰白块）。标为 GroundDecal 让
+    // `bake_submesh` 按非实体过滤；带贴图或顶点数更多的真实 geoset 不受影响。
+    if texture_uri.is_none() && positions.len() == 4 && filter_mode.is_entity() {
+        filter_mode = GeosetFilter::GroundDecal;
+    }
 
     // 防御：索引越界或数组长度不齐会破坏后续顶点展开，显式报错。
     let vertex_count = positions.len();
@@ -1000,5 +1007,75 @@ mod tests {
         // 已是目标季节仍返回等价 URI（幂等）。
         let summer = "../../../ReplaceableTextures/LordaeronTree/LordaeronSummerTree.png";
         assert_eq!(resolve_seasonal_texture(summer, "Lordaeron Summer"), summer);
+    }
+
+    /// 4 顶点 quad 夹具（上游导出残留的占位贴片 / 带贴图实体各一种）。
+    fn four_vertex_gltf(textured: bool) -> (String, Vec<u8>) {
+        let mut bin = Vec::new();
+        for (pos, nrm, uv) in [
+            ([0.0f32, 0.0, 0.0], [0.0f32, 1.0, 0.0], [0.0f32, 0.0]),
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0]),
+            ([1.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 1.0]),
+            ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [0.0, 1.0]),
+        ] {
+            for v in pos.iter().chain(nrm.iter()).chain(uv.iter()) {
+                bin.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        for i in [0u16, 1, 2, 0, 2, 3] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        let json = r#"{
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "m.bin", "byteLength": 140}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 128, "byteStride": 32},
+                {"buffer": 0, "byteOffset": 128, "byteLength": 12}
+            ],
+            "accessors": [
+                {"bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 0, "byteOffset": 24, "componentType": 5126, "count": 4, "type": "VEC2"},
+                {"bufferView": 1, "byteOffset": 0, "componentType": 5123, "count": 6, "type": "SCALAR"}
+            ],
+            "meshes": [{"primitives": [{
+                "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+                "indices": 3, "material": 0, "mode": 4
+            }]}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1,1,1,1]}}]
+        }"#;
+        let json = if textured {
+            json.replace(
+                "\"materials\": [{\"pbrMetallicRoughness\": {\"baseColorFactor\": [1,1,1,1]}}]",
+                "\"images\": [{\"uri\": \"Textures/Quad.png\"}], \
+                 \"textures\": [{\"source\": 0}], \
+                 \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}]",
+            )
+        } else {
+            json.to_string()
+        };
+        (json, bin)
+    }
+
+    #[test]
+    fn untextured_four_vertex_placeholder_is_not_entity_geometry() {
+        let (json, bin) = four_vertex_gltf(false);
+        let mesh = parse_gltf(&json, &[bin]).expect("parse 4-vertex glTF");
+        assert_eq!(mesh.submeshes.len(), 1);
+        assert_eq!(mesh.submeshes[0].filter_mode, GeosetFilter::GroundDecal);
+        assert!(!mesh.submeshes[0].filter_mode.is_entity());
+        // 元断言：带贴图的 4 顶点 quad 与既有 3 顶点三角形不被误删。
+        let (tj, tb) = four_vertex_gltf(true);
+        let tm = parse_gltf(&tj, &[tb]).expect("parse textured 4-vertex glTF");
+        assert!(
+            tm.submeshes[0].filter_mode.is_entity(),
+            "reason=textured_quad_must_remain_entity"
+        );
+        let (mj, mb) = minimal_gltf();
+        let mm = parse_gltf(&mj, &[mb]).expect("parse minimal glTF");
+        assert!(
+            mm.submeshes[0].filter_mode.is_entity(),
+            "reason=three_vertex_triangle_must_remain_entity"
+        );
     }
 }

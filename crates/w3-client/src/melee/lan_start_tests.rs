@@ -8,7 +8,11 @@
 use std::collections::BTreeSet;
 
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
-use w3_core::{Command, CommandKind, Frame, FrozenDefinitions, SimFixed, UnitDef};
+use w3_core::{Command, CommandKind, EntityView, Frame, FrozenDefinitions, SimFixed, UnitDef};
+use w3_render::{Model, ModelLibrary};
+
+use crate::faction::FactionSelection;
+use crate::runtime_models::{ENTITY_MODEL_KEYS, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan};
 
 use super::*;
 
@@ -408,4 +412,172 @@ fn projection_places_real_placements_in_static_world_space() {
             .iter()
             .all(|command| !injected.contains(&(command.player_id, command.sequence)))
     );
+}
+
+/// 零资产烘焙键集合：与 `model_assembly.rs` 烘焙 `entity_models` 同一张键表
+/// （`w3_content::ENTITY_MODEL_FILES`），不读本机导出、不入库任何资产。
+fn entity_model_key_set() -> BTreeSet<String> {
+    w3_content::ENTITY_MODEL_FILES
+        .iter()
+        .map(|(key, _)| (*key).to_string())
+        .collect()
+}
+
+/// 与 `examples/lan_melee.rs` 相同的装配层只读绑定（零资产 fixture）：
+/// `default` 兜底 + 18 键占位 + 两席位段绑定 + owner=0 开局席位补齐。
+fn lan_model_library() -> ModelLibrary {
+    let mut library = ModelLibrary::default();
+    library.insert("default", Model::default());
+    let plan = RuntimeModelPlan::from_faction(FactionSelection::default());
+    plan.bind_seats(&mut library);
+    let keys = LAN_OPENING_SEAT_KEYS;
+    library.bind_seat(0, keys.unit, keys.building);
+    library
+}
+
+/// 只读实体视图：`owner` 与 `speed` 是段模型键解析的两个只读特征。
+fn seat_entity(owner: u8, speed: i64) -> EntityView {
+    EntityView {
+        id: u64::from(owner) * 16 + 1,
+        x: 0,
+        y: 0,
+        facing: 0,
+        speed,
+        hp: 100,
+        owner,
+        alive: true,
+        has_target: false,
+    }
+}
+
+/// 判据：owner=0 / owner=1 与 `speed==0`（建筑）/ `speed!=0`（单位）四类
+/// 都命中非 `"default"` 的真实段键、无显式回退原因，且键同时落在
+/// `ENTITY_MODEL_KEYS` 与烘焙 `entity_models` 键集合内。
+fn lan_binding_criterion(library: &ModelLibrary, baked: &BTreeSet<String>) -> bool {
+    [0u8, 1u8].into_iter().all(|owner| {
+        [0i64, 2i64].into_iter().all(|speed| {
+            let resolution = library.resolve_with_reason(&seat_entity(owner, speed));
+            let Some(key) = resolution.key.as_deref() else {
+                return false;
+            };
+            resolution.reason.is_none()
+                && key != "default"
+                && ENTITY_MODEL_KEYS.contains(&key)
+                && baked.contains(key)
+        })
+    })
+}
+
+/// 联机入口必须装配席位段绑定、不弹选族 overlay、不改 FNV 单路径目录，
+/// 且真实烘焙网格仍注入同一呈现管线。
+fn lan_example_binds_segments(src: &str) -> bool {
+    src.contains("RuntimeModelPlan::from_faction(")
+        && src.contains("plan.bind_seats(&mut library)")
+        && src.contains("library.bind_seat(0, keys.unit, keys.building)")
+        && src.contains(".with_entity_models(real_map.entity_models)")
+        && src.contains(".with_command_catalog(catalog)")
+        && !src.contains("with_faction_selection")
+}
+
+#[test]
+fn lan_opening_model_bindings_resolve_real_segment_keys() {
+    let library = lan_model_library();
+    let baked = entity_model_key_set();
+    assert!(lan_binding_criterion(&library, &baked));
+    // owner=0 是 `sloc` owner 投影席位（相机 OPENING_PAN 对准己方），
+    // `speed==0` 主城 / `speed!=0` 农民分别命中真实 glTF 网格键。
+    assert_eq!(
+        library
+            .resolve_with_reason(&seat_entity(0, 0))
+            .key
+            .as_deref(),
+        Some(LAN_OPENING_SEAT_KEYS.building)
+    );
+    assert_eq!(
+        library
+            .resolve_with_reason(&seat_entity(0, 2))
+            .key
+            .as_deref(),
+        Some(LAN_OPENING_SEAT_KEYS.unit)
+    );
+    assert!(ENTITY_MODEL_KEYS.contains(&LAN_OPENING_SEAT_KEYS.unit));
+    assert!(ENTITY_MODEL_KEYS.contains(&LAN_OPENING_SEAT_KEYS.building));
+    assert!(baked.contains(LAN_OPENING_SEAT_KEYS.unit));
+    assert!(baked.contains(LAN_OPENING_SEAT_KEYS.building));
+    // owner=1 由 `bind_seats` 覆盖，段代表键同样在两张键表内。
+    let plan = RuntimeModelPlan::from_faction(FactionSelection::default());
+    let keys = plan.seat_keys(1).expect("lan model tests: reason=seat_one");
+    assert_eq!(
+        library
+            .resolve_with_reason(&seat_entity(1, 0))
+            .key
+            .as_deref(),
+        Some(keys.building)
+    );
+    assert_eq!(
+        library
+            .resolve_with_reason(&seat_entity(1, 2))
+            .key
+            .as_deref(),
+        Some(keys.unit)
+    );
+    assert!(ENTITY_MODEL_KEYS.contains(&keys.unit));
+    assert!(ENTITY_MODEL_KEYS.contains(&keys.building));
+    // 生产入口本身带同一装配，源码判据经 `include_str!` 只读复核。
+    assert!(lan_example_binds_segments(include_str!(
+        "../../examples/lan_melee.rs"
+    )));
+}
+
+#[test]
+fn lan_defect_state_fails_model_binding_criterion() {
+    let baked = entity_model_key_set();
+    let formal = lan_model_library();
+    assert!(lan_binding_criterion(&formal, &baked));
+
+    // 缺陷态 1：不调 `bind_seats`（旧入口只有 default 程序化几何），
+    // 两类席位四类实体全部回落 `"default"` 且带可诊断原因。
+    let mut no_seats = ModelLibrary::default();
+    no_seats.insert("default", Model::default());
+    assert!(
+        !lan_binding_criterion(&no_seats, &baked),
+        "reason=missing_bind_seats_must_fail"
+    );
+    assert_eq!(
+        no_seats
+            .resolve_with_reason(&seat_entity(0, 0))
+            .key
+            .as_deref(),
+        Some("default")
+    );
+
+    // 缺陷态 2：只调 `bind_seats`，漏掉 owner=0 的开局席位补齐。
+    let mut no_opening_seat = ModelLibrary::default();
+    no_opening_seat.insert("default", Model::default());
+    RuntimeModelPlan::from_faction(FactionSelection::default()).bind_seats(&mut no_opening_seat);
+    assert_ne!(
+        no_opening_seat.seat(0).map(|seat| seat.unit_key.as_str()),
+        formal.seat(0).map(|seat| seat.unit_key.as_str())
+    );
+    assert!(
+        !lan_binding_criterion(&no_opening_seat, &baked),
+        "reason=missing_owner_zero_binding_must_fail"
+    );
+
+    // 缺陷态 3 / 4：生产入口去掉任一绑定，或改走会弹选族 overlay 的入口。
+    let src = include_str!("../../examples/lan_melee.rs");
+    assert!(lan_example_binds_segments(src));
+    let no_bind = src.replace("plan.bind_seats(&mut library)", "");
+    assert!(!lan_example_binds_segments(&no_bind));
+    let no_owner_zero = src.replace("library.bind_seat(0, keys.unit, keys.building)", "");
+    assert!(!lan_example_binds_segments(&no_owner_zero));
+    let overlay = src.replace(
+        ".with_entity_models(real_map.entity_models)",
+        ".with_faction_selection(FactionSelection::default())",
+    );
+    assert!(!lan_example_binds_segments(&overlay));
+
+    // 正式态仍通过（元断言防退化）。
+    assert!(lan_example_binds_segments(src));
+    assert!(lan_binding_criterion(&formal, &baked));
 }

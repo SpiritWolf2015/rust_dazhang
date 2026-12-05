@@ -159,6 +159,25 @@ pub const ENTITY_MODEL_KEYS: [&str; 18] = [
     "nightelf-building",
 ];
 
+/// 联机开局 `owner=0` 席位的真实网格键（人族农民 / 主城）。
+///
+/// `melee::lan_start::melee_start_commands` 对两个 `sloc` 席位都生成
+/// `hpea` 农民（`speed != 0`）与 `htow` 主城（`speed == 0`），`PlayerId`
+/// 由 `sloc` owner 投影为 `0` / `1`；`RuntimeModelPlan::bind_seats` 只覆盖
+/// [`crate::input::LOCAL_PLAYER`]（1）与 [`crate::melee::AI_PLAYER`]（2），
+/// 故 owner=0 须显式补这两个装配层只读绑定，使相机对准的己方主城 / 农民
+/// 也命中真实 glTF 网格。键名逐字取自 `w3_content::ENTITY_MODEL_FILES`，
+/// 与 [`ENTITY_MODEL_KEYS`] 及烘焙 `entity_models` 的键集合一致。
+/// 开局种族选取 `[待核]`（`docs/references/UPSTREAM.md:109` 的 Melee
+/// 初始化动作表语义不在此仓库固定提交内），这里只按当前开局命令的人族键
+/// 装配，不把它写成已确认的开局规则。纯表现层只读绑定，MUST NOT 进权威
+/// 状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 17）定义的快照
+/// （ADR 0002）。
+pub const LAN_OPENING_SEAT_KEYS: FactionModelKeys = FactionModelKeys {
+    unit: "peasant",
+    building: "town-hall",
+};
+
 /// R-1 已批准「本期不映射真实网格」的八类精确 DefId（A 组夹具等价
 /// 编译期整数值：人族 105..110 与兽族 206 / 210）。
 /// 精确查表 [`def_id_to_model_key`] 对它们返回 `None`，走缺键显式可诊断

@@ -31,11 +31,13 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
+use w3_client::faction::FactionSelection;
 use w3_client::melee::AI_PLAYER;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
 use w3_client::real_map::assemble_for_playable;
+use w3_client::runtime_models::{LAN_OPENING_SEAT_KEYS, RuntimeModelPlan};
 use w3_client::{ClientApp, OPENING_PAN, OPENING_ZOOM};
 use w3_content::load_map;
 use w3_net::transport::{Endpoint, UdpTransport};
@@ -165,10 +167,22 @@ fn main() {
         session,
     );
 
-    // 动态实体模型绑定沿用既有 default 程序化几何回退；启动期视图为空，
-    // `entity_defs` 不预派生、不预测 EntityId（design D6 诚实边界）。
+    // 装配层表现只读绑定：启动期视图为空，`entity_defs` 不预派生、不预测
+    // `EntityId`（design D6 诚实边界），但 `resolve_with_reason` 必须先有
+    // 席位段绑定与 18 键占位，运行时实体的 owner + speed 才能命中真实网格。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
+    let plan = RuntimeModelPlan::from_faction(FactionSelection::default());
+    plan.bind_seats(&mut library);
+    // `bind_seats` 只覆盖 LOCAL_PLAYER=1 / AI_PLAYER=2；开局命令的 PlayerId
+    // 由 `sloc` owner 投影为 0 / 1，故 owner=0（相机 OPENING_PAN 对准的
+    // 己方席位）显式补 `peasant` / `town-hall` 真实网格键，与 `sloc` owner
+    // 投影席位对齐。纯装配层只读绑定，MUST NOT 进权威状态 / FNV-1a 状态
+    // 哈希 / 快照（ADR 0002）。开局种族选取 `[待核]`：
+    // `docs/references/UPSTREAM.md:109` 的 Melee 初始化动作表语义不在此
+    // 固定提交内，此处只按当前开局命令的人族键装配，不冒充已确认规则。
+    let keys = LAN_OPENING_SEAT_KEYS;
+    library.bind_seat(0, keys.unit, keys.building);
 
     // 与 `melee` 共用开局取景常量：对准己方主基地、朝地图内侧偏。
     let initial_zoom = OPENING_ZOOM;

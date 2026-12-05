@@ -1,0 +1,415 @@
+//! `p23-lan-playable-window` 组 3 回归：联机回放往返、逐帧哈希一致、
+//! 一局胜负闭环与 `CODEBUDDY.md §5` 形态①反向验证。
+//!
+//! 全部为零资产合成 fixture（不读本机导出数据），经内存回环
+//! `LoopbackBus` 与生产 `ClientSession` / `NetSessionDriver` 路径注入，
+//! 不建旁路模拟、不读墙钟。
+
+use w3_app::{Injection, Replay, inject_map, load_replay, save_replay};
+use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
+use w3_core::{
+    Command, CommandKind, EntityId, Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind,
+    MatchConfig, RtsMatch,
+};
+use w3_net::packet::{Packet, PacketKind, encode_commands};
+use w3_net::transport::{Endpoint, LoopbackBus, LoopbackTransport};
+use w3_net::{ClientSession, FrameCommands, Transport, apply_frame};
+
+use super::replay_from_driver;
+use crate::accumulator::TICKS_PER_LOGIC_FRAME;
+use crate::app::StepDriver;
+use crate::melee::lan_setup::LanOpening;
+use crate::net_driver::NetSessionDriver;
+
+const SEED: u64 = 0x5eed;
+const RELAY_ID: u8 = 9;
+const FIRST_ID: u8 = 1;
+const SECOND_ID: u8 = 2;
+const AI_PLAYER: u8 = 2;
+const INPUT_TIMEOUT: u64 = 100_000;
+/// 本地攻击者贴近 AI 主城，使既有 `Attack` 在短窗口命中。
+const ATTACKER_X: f64 = 895.0;
+const ATTACKER_Y: f64 = 895.0;
+const AI_HALL_X: f64 = 900.0;
+const AI_HALL_Y: f64 = 900.0;
+
+type Driver = NetSessionDriver<LoopbackTransport>;
+
+fn placement(type_id: &str, owner: i64, x: f64, y: f64, creation_number: i64) -> UnitPlacement {
+    UnitPlacement {
+        type_id: type_id.to_string(),
+        variation: 0,
+        position: Position3 { x, y, z: 0.0 },
+        angle: 0.0,
+        owner,
+        flags: 0,
+        creation_number,
+    }
+}
+
+fn fixture_map() -> ParsedMap {
+    ParsedMap {
+        heightfield: TerrainHeightfield {
+            tilepoint_width: 2,
+            tilepoint_height: 2,
+            map_width: 1,
+            map_height: 1,
+            center_offset: None,
+            main_tileset: None,
+            main_tileset_name: None,
+            ground_tilesets: Vec::new(),
+            cliff_tilesets: Vec::new(),
+            tile_size: None,
+            heights: vec![0.0; 4],
+            ground_textures: Vec::new(),
+            ground_variations: Vec::new(),
+            cliff_textures: Vec::new(),
+            cliff_variations: Vec::new(),
+            layer_heights: Vec::new(),
+            water_heights: Vec::new(),
+            flags_packed: Vec::new(),
+        },
+        units: vec![
+            placement("htow", 1, 100.0, 100.0, 1),
+            placement("htow", AI_PLAYER as i64, AI_HALL_X, AI_HALL_Y, 2),
+            placement("hpea", 1, ATTACKER_X, ATTACKER_Y, 3),
+            // CPU 闭环 fixture 把金矿登记在 AI 席位：真实导出数据的中立
+            // 席位 12 会进 `players`，使 `resolve_victory` 的
+            // `active.len()==1` 判据不成立，该口径差登记为已知限制、
+            // 不静默改内核（design D3 / `decision-memo.md`）。
+            placement("ngol", AI_PLAYER as i64, 930.0, 900.0, 4),
+        ],
+        doodads: Vec::new(),
+    }
+}
+
+struct Harness {
+    first: Driver,
+    second: Driver,
+    relay: LoopbackTransport,
+    injection: Injection,
+    opening: LanOpening,
+}
+
+fn fixture() -> Harness {
+    let injection = inject_map(&fixture_map()).expect("lan replay tests: reason=inject_valid");
+    let bus = LoopbackBus::shared();
+    let first_transport = LoopbackTransport::new(FIRST_ID, &bus);
+    let second_transport = LoopbackTransport::new(SECOND_ID, &bus);
+    let relay = LoopbackTransport::new(RELAY_ID, &bus);
+    let first_session = ClientSession::with_timeout(
+        first_transport,
+        Endpoint::Loopback(RELAY_ID),
+        FIRST_ID,
+        0,
+        INPUT_TIMEOUT,
+    );
+    let second_session = ClientSession::with_timeout(
+        second_transport,
+        Endpoint::Loopback(RELAY_ID),
+        SECOND_ID,
+        0,
+        INPUT_TIMEOUT,
+    );
+    let first = NetSessionDriver::with_definitions(
+        SEED,
+        injection.content_hash,
+        injection.world.clone(),
+        FrozenDefinitions::empty(),
+        first_session,
+    );
+    let second = NetSessionDriver::with_definitions(
+        SEED,
+        injection.content_hash,
+        injection.world.clone(),
+        FrozenDefinitions::empty(),
+        second_session,
+    );
+    let opening = LanOpening::from_injection(&injection, AI_PLAYER, 0);
+    Harness {
+        first,
+        second,
+        relay,
+        injection,
+        opening,
+    }
+}
+
+/// 把两类命令封成 `PacketKind::Frame` 从伪 relay 注入指定端点。
+fn send_frame(
+    relay: &mut LoopbackTransport,
+    target: u8,
+    sequence: u32,
+    frame: u64,
+    commands: &[Command],
+    gameplay: &[GameplayCommand],
+) {
+    let payload = encode_commands(commands, gameplay).expect("protobuf encoding is deterministic");
+    let packet = Packet::new(PacketKind::Frame, RELAY_ID, sequence, frame, payload);
+    let bytes = packet.encode().expect("W3N1 header encoding succeeds");
+    relay
+        .send(&Endpoint::Loopback(target), &bytes)
+        .expect("loopback send succeeds");
+}
+
+/// 同一冻结帧注入两端并各推进恰好一帧。
+fn apply_both(
+    h: &mut Harness,
+    sequence: u32,
+    frame: u64,
+    commands: &[Command],
+    gameplay: &[GameplayCommand],
+) {
+    send_frame(&mut h.relay, FIRST_ID, sequence, frame, commands, gameplay);
+    send_frame(&mut h.relay, SECOND_ID, sequence, frame, commands, gameplay);
+    h.first.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    h.second.advance_ticks(TICKS_PER_LOGIC_FRAME);
+}
+
+/// 按冻结坐标 + owner 从只读视图中定位唯一实体。
+fn entity_at(view: &w3_core::WorldView, x: f64, y: f64, owner: u8) -> EntityId {
+    let fx = w3_app::freeze_f64(x).expect("bounded fixture x").raw();
+    let fy = w3_app::freeze_f64(y).expect("bounded fixture y").raw();
+    let entity = view
+        .entities
+        .iter()
+        .find(|entity| entity.x == fx && entity.y == fy && entity.owner == owner)
+        .expect("lan replay tests: reason=fixture_entity_present");
+    EntityId::new(entity.id).expect("lan replay tests: reason=positive_entity_id")
+}
+
+/// 注入开局帧 + 若干 Noop 帧，返回推进后的夹具。
+fn fixture_with_frames(count: u64) -> Harness {
+    let mut h = fixture();
+    let opening_commands = h.opening.commands.clone();
+    let opening_gameplay = h.opening.gameplay.clone();
+    apply_both(&mut h, 1, 0, &opening_commands, &opening_gameplay);
+    for frame in 1..count {
+        let commands = vec![Command::new(
+            Frame::new(frame),
+            FIRST_ID,
+            frame as u32 + 100,
+            CommandKind::Noop,
+        )];
+        apply_both(&mut h, frame as u32 + 10, frame, &commands, &[]);
+    }
+    h
+}
+
+#[test]
+fn replay_roundtrip_matches_applied_frames_and_hashes() {
+    let h = fixture_with_frames(6);
+    assert_eq!(h.first.applied_trace(), h.second.applied_trace());
+    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
+
+    let replay = replay_from_driver(&h.first);
+    let bytes = replay
+        .encode()
+        .expect("lan replay tests: reason=encode_valid");
+    let decoded = Replay::decode(&bytes).expect("lan replay tests: reason=decode_valid");
+    assert_eq!(decoded.encode().expect("roundtrip encode"), bytes);
+
+    // 保存 / 加载往返（临时目录，不落仓库、不入库任何资产）。
+    let path = std::env::temp_dir().join("p23_lan_replay_roundtrip.bin");
+    save_replay(&path, &replay).expect("lan replay tests: reason=save_valid");
+    let loaded = load_replay(&path).expect("lan replay tests: reason=load_valid");
+    assert_eq!(loaded.encode().expect("loaded encode"), bytes);
+    let _ = std::fs::remove_file(&path);
+
+    // 回放逐帧哈希与原局一致（R12.4）：用同一份权威帧流重放。
+    let mut replay_sim = RtsMatch::create_with_definitions(
+        MatchConfig {
+            seed: SEED,
+            logic_fps: 30,
+            content_hash: h.injection.content_hash,
+        },
+        h.injection.world.clone(),
+        FrozenDefinitions::empty(),
+    );
+    let mut hashes = Vec::new();
+    for frame in h.first.applied_frames() {
+        hashes.push(
+            apply_frame(&mut replay_sim, &frame.commands, &frame.gameplay)
+                .expect("lan replay tests: reason=replay_frame_valid"),
+        );
+    }
+    let trace: Vec<u64> = h
+        .first
+        .applied_trace()
+        .iter()
+        .map(|(_, hash)| *hash)
+        .collect();
+    assert_eq!(hashes, trace);
+    assert_eq!(replay_sim.first_difference(h.first.sim()), None);
+}
+
+#[test]
+fn defect_state_fails_replay_criterion() {
+    let h = fixture_with_frames(4);
+    let replay = replay_from_driver(&h.first);
+    assert!(replay.encode().is_ok());
+
+    // 元断言：正式态帧号严格递增、判据非恒真。
+    let frames: Vec<FrameCommands> = h.first.applied_frames().to_vec();
+    assert!(frames.windows(2).all(|pair| pair[0].frame < pair[1].frame));
+
+    // 缺陷态 1：帧号乱序（本地静默拼接命令流的典型退化）→ encode 显式失败。
+    let mut defect_frames = frames.clone();
+    defect_frames.swap(0, 1);
+    let defect_replay = Replay::new(
+        h.first.sim().definitions().content_hash(),
+        h.first.sim().capture_snapshot().content_hash,
+        defect_frames,
+    );
+    assert!(
+        defect_replay.encode().is_err(),
+        "reason=non_monotonic_frames_must_fail"
+    );
+
+    // 缺陷态 2：只给一端注入帧（等价一端本地代跑）→ 两端逐帧哈希不一致。
+    let mut one_sided = fixture();
+    let opening_commands = one_sided.opening.commands.clone();
+    let opening_gameplay = one_sided.opening.gameplay.clone();
+    send_frame(
+        &mut one_sided.relay,
+        FIRST_ID,
+        1,
+        0,
+        &opening_commands,
+        &opening_gameplay,
+    );
+    one_sided.first.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    one_sided.second.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    assert_ne!(
+        one_sided.first.applied_trace(),
+        one_sided.second.applied_trace()
+    );
+    assert!(
+        one_sided
+            .first
+            .sim()
+            .first_difference(one_sided.second.sim())
+            .is_some()
+    );
+
+    // 正式态仍通过（元断言防退化）。
+    assert!(replay.encode().is_ok());
+    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
+}
+
+#[test]
+fn frozen_real_command_flow_resolves_single_victory() {
+    let mut h = fixture();
+    let opening_commands = h.opening.commands.clone();
+    let opening_gameplay = h.opening.gameplay.clone();
+    apply_both(&mut h, 1, 0, &opening_commands, &opening_gameplay);
+
+    let view = h.first.sim().read_view();
+    let attacker = entity_at(&view, ATTACKER_X, ATTACKER_Y, FIRST_ID);
+    let ai_hall = entity_at(&view, AI_HALL_X, AI_HALL_Y, AI_PLAYER);
+    let mine = entity_at(&view, 930.0, 900.0, AI_PLAYER);
+
+    // 冻结真人命令流：首帧采集（登记真人席位经济）/ 随后逐帧 Attack
+    // 摧毁 AI 席位主城（既有命令面，采集 → 进攻剧本）。
+    let gather = GameplayCommand::new(
+        Frame::new(1),
+        FIRST_ID,
+        300,
+        GameplayCommandKind::Gather {
+            unit: attacker,
+            mine,
+        },
+    );
+    for frame in 1..=60 {
+        let commands = vec![Command::new(
+            Frame::new(frame),
+            FIRST_ID,
+            frame as u32 + 100,
+            CommandKind::Attack {
+                attacker,
+                target: ai_hall,
+            },
+        )];
+        let gameplay: Vec<GameplayCommand> = if frame == 1 {
+            vec![gather.clone()]
+        } else {
+            Vec::new()
+        };
+        apply_both(&mut h, frame as u32 + 10, frame, &commands, &gameplay);
+    }
+    assert!(
+        !h.first
+            .sim()
+            .read_view()
+            .entities
+            .iter()
+            .any(|entity| entity.id == ai_hall.value() && entity.alive)
+    );
+
+    // 沿用 p10 先例：建筑全毁后在既定点提交既有 `Leave` 结算命令面，
+    // 由 `leave()` 把 AI 席位 active=false，再由 `resolve_victory` 结算；
+    // 不冒充「建筑全毁自动结算」、不采用 `AiScript` 提前认输。
+    let leave = GameplayCommand::new(
+        Frame::new(61),
+        FIRST_ID,
+        500,
+        GameplayCommandKind::Leave { player: AI_PLAYER },
+    );
+    apply_both(&mut h, 71, 61, &[], std::slice::from_ref(&leave));
+    let victory = h.first.sim().capture_snapshot().gameplay.victory;
+    assert!(victory.resolved, "reason=match_victory_resolved");
+    assert_eq!(victory.winner, Some(FIRST_ID));
+    assert!(victory.resolved_frame > 0);
+    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
+
+    // 只结算一次且按稳定顺序：再推进 10 帧状态逐字不变。
+    for frame in 62..=71 {
+        let commands = vec![Command::new(
+            Frame::new(frame),
+            FIRST_ID,
+            frame as u32 + 100,
+            CommandKind::Noop,
+        )];
+        apply_both(&mut h, frame as u32 + 10, frame, &commands, &[]);
+    }
+    assert_eq!(h.first.sim().capture_snapshot().gameplay.victory, victory);
+    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
+}
+
+/// 联机入口参数化与失败显式性的判据（tasks 3.4 / 规格门 B1）。
+fn entry_is_parameterized(src: &str) -> bool {
+    src.contains("args.len() < 6")
+        && src.contains("UdpTransport::bind(bind)")
+        && src.contains("reason=udp_bind_failed")
+        && !src.contains("bind(\"127.0.0.1:0\")")
+}
+
+#[test]
+fn lan_entry_parameters_are_explicit_and_not_loopback_hardcoded() {
+    let src = include_str!("../../examples/lan_melee.rs");
+    assert!(entry_is_parameterized(src));
+    // 地址解析显式失败 / 可达地址显式成功，无静默回退。
+    assert!("not-an-address".parse::<std::net::SocketAddr>().is_err());
+    assert!("192.168.1.10:0".parse::<std::net::SocketAddr>().is_ok());
+    assert!(src.contains("reason=relay_address_invalid"));
+    assert!(src.contains("reason=player_id_invalid"));
+    assert!(src.contains("reason=load_map_failed"));
+}
+
+#[test]
+fn defect_silent_loopback_fallback_fails_parameter_criterion() {
+    let src = include_str!("../../examples/lan_melee.rs");
+    assert!(entry_is_parameterized(src));
+    // 缺陷态：把参数化绑定改为回环硬编码（静默回退），经同一判据必失败。
+    let defect = src.replace(
+        "UdpTransport::bind(bind)",
+        "UdpTransport::bind(\"127.0.0.1:0\")",
+    );
+    assert!(
+        !entry_is_parameterized(&defect),
+        "reason=silent_loopback_fallback_must_fail"
+    );
+    // 元断言：缺陷串确实含回环硬编码、判据非恒真。
+    assert!(defect.contains("bind(\"127.0.0.1:0\")"));
+    assert!(entry_is_parameterized(src));
+}

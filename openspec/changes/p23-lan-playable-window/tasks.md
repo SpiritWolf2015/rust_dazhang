@@ -18,11 +18,11 @@
 
 ## 3. 跨机联机可玩窗口与回放
 
-- [ ] 3.1 新增 `crates/w3-client/examples/lan_melee.rs`：参数 `<bind-address> <relay-addr> <player-id> <map-dir> <defs-dir>`，用 `UdpTransport::bind(bind)` + `ClientSession::new` + 组 1 冻结定义装配入口 + `ClientApp::new` 接出真人可玩窗口；复用 `real_map::assemble_from` / `CommandCatalog::from_definitions` 既有表现层装配；`ClosureLayout::derive` 依赖提交 Spawn 后 `read_view()`、联机窗口启动期视图为空 MUST NOT 直接调用，`entity_defs` / 动态模型绑定沿用既有显式回退或首帧后经 `InputState::set_entity_defs` 运行时注入、不预测 `EntityId`、不静默造假关联（design D6 诚实边界）；参数缺失 / 地址无效 / 导出数据无效 MUST 显式报错。验证：`cargo check -p w3-client --example lan_melee` exit 0。
-- [ ] 3.2 回放接线：联机一局可经 `w3_app::save_replay` / `load_replay` 保存 / 加载，`Replay` 只含整数命令与 `defs_hash` / `content_hash`、MUST NOT 含导出数据 / 资产；命令由 `ClientSession` / relay 帧流同源取得，不新建第二份命令真值源。验证：`cargo check -p w3-client --example lan_melee` exit 0。
-- [ ] 3.3 CPU 回归补「一局闭环」断言：冻结真人命令流推进到摧毁 AI 席位全部建筑，断言 `resolve_victory` 唯一胜者 / 结算帧 / 只结算一次、双实例逐帧哈希与 `capture_snapshot()` 一致、回放逐帧哈希与原局一致；`entity_defs` / 动态模型绑定等表现层只读派生不进权威状态 / 哈希 / 快照。验证：`cargo test -p w3-client --lib lan_` 全绿、零 warning。
-- [ ] 3.4 CPU 断言与形态①反向验证：补「参数不足 / `bind`·`relay` 地址解析失败 / 导出目录无效 → 英文结构化日志显式退出、不静默回退合成 demo 或 `127.0.0.1` 硬编码」的零资产 CPU 断言；构造缺陷态把窗口入口回退为回环硬编码 / 静默回退参数 / 不启用 `run_ai` / 本地静默提交开局命令，经同一路径注入同一「跨机可连 + 一局可打完」判据（含命令可达性、参数失败显式性与胜负结算），证明缺陷态（尤其静默回退态）必失败、正式态必通过。验证：缺陷态断言必红、修复态全绿的命令输出留档。
-- [ ] 3.5 本批门禁与本地中文提交：fmt / `cargo test -p w3-client --lib` / `cargo check -p w3-client --example lan_melee` / `cargo test --workspace`（`CARGO_BUILD_JOBS=1`）/ 编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿；`openspec validate --all` 的 `>500 字 requirement` 类 WARNING 属**存量主 spec**、与本 change delta 无关（`validate p23 --strict` 干净无 warning），如实标注、不冒充无告警。
+- [x] 3.1 新增 `crates/w3-client/examples/lan_melee.rs`：参数 `<bind-address> <relay-addr> <player-id> <map-dir> <defs-dir>`，用 `UdpTransport::bind(bind)` + `ClientSession::new` + 组 1 冻结定义装配入口 + `ClientApp::new` 接出真人可玩窗口；复用 `real_map::assemble_from` / `CommandCatalog::from_definitions` 既有表现层装配；`ClosureLayout::derive` 依赖提交 Spawn 后 `read_view()`、联机窗口启动期视图为空 MUST NOT 直接调用，`entity_defs` / 动态模型绑定沿用既有显式回退或首帧后经 `InputState::set_entity_defs` 运行时注入、不预测 `EntityId`、不静默造假关联（design D6 诚实边界）；参数缺失 / 地址无效 / 导出数据无效 MUST 显式报错。验证：`cargo check -p w3-client --example lan_melee` exit 0。
+- [x] 3.2 回放接线：联机一局可经 `w3_app::save_replay` / `load_replay` 保存 / 加载，`Replay` 只含整数命令与 `defs_hash` / `content_hash`、MUST NOT 含导出数据 / 资产；命令由 `ClientSession` / relay 帧流同源取得，不新建第二份命令真值源。验证：`cargo check -p w3-client --example lan_melee` exit 0。
+- [x] 3.3 CPU 回归补「一局闭环」断言：冻结真人命令流推进到摧毁 AI 席位全部建筑，断言 `resolve_victory` 唯一胜者 / 结算帧 / 只结算一次、双实例逐帧哈希与 `capture_snapshot()` 一致、回放逐帧哈希与原局一致；`entity_defs` / 动态模型绑定等表现层只读派生不进权威状态 / 哈希 / 快照。验证：`cargo test -p w3-client --lib lan_` 全绿、零 warning。
+- [x] 3.4 CPU 断言与形态①反向验证：补「参数不足 / `bind`·`relay` 地址解析失败 / 导出目录无效 → 英文结构化日志显式退出、不静默回退合成 demo 或 `127.0.0.1` 硬编码」的零资产 CPU 断言；构造缺陷态把窗口入口回退为回环硬编码 / 静默回退参数 / 不启用 `run_ai` / 本地静默提交开局命令，经同一路径注入同一「跨机可连 + 一局可打完」判据（含命令可达性、参数失败显式性与胜负结算），证明缺陷态（尤其静默回退态）必失败、正式态必通过。验证：缺陷态断言必红、修复态全绿的命令输出留档。
+- [x] 3.5 本批门禁与本地中文提交：fmt / `cargo test -p w3-client --lib` / `cargo check -p w3-client --example lan_melee` / `cargo test --workspace`（`CARGO_BUILD_JOBS=1`）/ 编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿；`openspec validate --all` 的 `>500 字 requirement` 类 WARNING 属**存量主 spec**、与本 change delta 无关（`validate p23 --strict` 干净无 warning），如实标注、不冒充无告警。
 
 ## 4. 全量门禁、规则文档同步、代码门与收尾
 

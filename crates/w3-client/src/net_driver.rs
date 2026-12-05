@@ -40,7 +40,7 @@
 //! 该控制器不持有 / 不写入 `RtsMatch`、不进状态哈希 / 快照。
 
 use w3_core::{Event, FrozenDefinitions, MatchConfig, RtsMatch, Snapshot, StaticWorld, WorldView};
-use w3_net::{ClientSession, NetError, Transport, apply_frame};
+use w3_net::{ClientSession, FrameCommands, NetError, Transport, apply_frame};
 use w3_render::FrameProducer;
 
 use crate::accumulator::{FrameAccumulator, FrameAdvance, LOGIC_FPS};
@@ -58,6 +58,9 @@ pub struct NetSessionDriver<T: Transport> {
     session: ClientSession<T>,
     accumulator: FrameAccumulator,
     applied_trace: Vec<(u64, u64)>,
+    /// 已应用的权威帧命令流（回放 / 诊断用，与 `apply_frame` 同源）。
+    /// 纯表现层诊断数据，MUST NOT 进入状态哈希 / 快照 / `first_difference()`。
+    applied_frames: Vec<FrameCommands>,
     timeout_reported: bool,
     /// R12.5 客户端重连 / 降级生命周期（表现层只读，默认正常对局）。
     rejoin: RejoinController,
@@ -83,6 +86,7 @@ impl<T: Transport> NetSessionDriver<T> {
             session,
             accumulator: FrameAccumulator::new(),
             applied_trace: Vec::new(),
+            applied_frames: Vec::new(),
             timeout_reported: false,
             rejoin,
         }
@@ -117,6 +121,7 @@ impl<T: Transport> NetSessionDriver<T> {
             session,
             accumulator: FrameAccumulator::new(),
             applied_trace: Vec::new(),
+            applied_frames: Vec::new(),
             timeout_reported: false,
             rejoin,
         }
@@ -156,6 +161,12 @@ impl<T: Transport> NetSessionDriver<T> {
     /// 已应用的冻结帧 `(frame, compute_state_hash())` 序列（表现层诊断）。
     pub fn applied_trace(&self) -> &[(u64, u64)] {
         &self.applied_trace
+    }
+
+    /// 已应用的权威帧命令流（`Replay` 的唯一命令真值源，与 `apply_frame` 同源）。
+    /// 纯表现层诊断数据，MUST NOT 进入状态哈希 / 快照。
+    pub fn applied_frames(&self) -> &[FrameCommands] {
+        &self.applied_frames
     }
 
     /// 当前表现层插值系数，只来自累加器余数。
@@ -210,6 +221,7 @@ impl<T: Transport> NetSessionDriver<T> {
                         );
                     }
                     self.applied_trace.push((frame.frame, hash));
+                    self.applied_frames.push(frame.clone());
                     // 追帧生命周期：成功应用的帧推进只读游标，达到目标时恢复 Active。
                     self.rejoin.on_frame_applied(frame.frame);
                 }

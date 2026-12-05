@@ -57,7 +57,12 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
         if (input.tex_mode > 1 && sampled.a < 0.5) {
             discard;
         }
-        albedo = vec4<f32>(input.color.rgb * sampled.rgb, input.color.a * sampled.a);
+        // 地表 / 水面贴图是不透明的：自研 BLP→PNG 导出的图集含 alpha=0 的
+        // 未填充块，若沿用 sampled.a，ALPHA_BLENDING 会保留 CLEAR_COLOR 并
+        // 随世界平铺形成周期性黑色菱形缺块。只有 tex_mode>1 的树叶 / 旗帜
+        // alpha test 材质才需要贴图 alpha。
+        let alpha = select(1.0, input.color.a * sampled.a, input.tex_mode > 1);
+        albedo = vec4<f32>(input.color.rgb * sampled.rgb, alpha);
     }
 
     return vec4<f32>(albedo.rgb * diffuse, albedo.a);

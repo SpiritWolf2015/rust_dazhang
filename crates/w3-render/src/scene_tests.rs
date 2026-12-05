@@ -999,3 +999,29 @@ fn build_vertices_with_occlusion_keeps_markers_and_dynamic_vertices() {
         "reason=non_real_model_vertices_never_culled"
     );
 }
+
+/// 源码级判据：地表 / 水面不透明贴图 MUST 强制 alpha=1.0。
+///
+/// 自研 BLP→PNG 导出的地表图集含 7.48%–16.86% 的 alpha=0 未填充块；若
+/// `tex_mode=1` 沿用 `sampled.a`，`ALPHA_BLENDING` 会保留 `CLEAR_COLOR` 并随
+/// 世界平铺形成周期性 `(25,25,29)` 黑色菱形缺块。只有 `tex_mode>1` 的树叶 /
+/// 旗帜 alpha test 材质才需要贴图 alpha。
+const SCENE_WGSL_SRC: &str = include_str!("shaders/scene.wgsl");
+
+#[test]
+fn opaque_texture_ignores_atlas_alpha() {
+    assert!(
+        SCENE_WGSL_SRC
+            .contains("let alpha = select(1.0, input.color.a * sampled.a, input.tex_mode > 1);"),
+        "reason=opaque_tex_mode_must_force_alpha_one"
+    );
+    let legacy = "albedo = vec4<f32>(input.color.rgb * sampled.rgb, input.color.a * sampled.a);";
+    assert!(
+        !SCENE_WGSL_SRC.contains(legacy),
+        "reason=legacy_alpha_blending_must_not_remain"
+    );
+    assert!(
+        legacy.contains("input.color.a * sampled.a"),
+        "reason=counterexample_has_discriminating_power"
+    );
+}

@@ -17,8 +17,10 @@
 //! - 开局夹具：`LanOpening::from_injection` 由 player 1 经
 //!   `ClientSession::submit_input` 上行同一 `CommandBatch`，各端
 //!   `apply_frame` 执行；AI 席位由 `SetAi{enabled:true}` 启用内核 `run_ai`。
-//! - 表现层：`real_map::assemble_from` + `CommandCatalog::from_definitions`
-//!   经既有 builder 链注入，纯只读，MUST NOT 进权威状态 / 哈希 / 快照。
+//! - 表现层：`real_map::assemble_for_playable` 与权威装配共用同一份
+//!   `ParsedMap`，本机 `config.toml` 只提供地表 / 水面贴图、小地图与真实
+//!   glTF 模型路径，注入既有 builder 链上传真 GPU 纹理管线；纯只读，
+//!   MUST NOT 进权威状态 / 哈希 / 快照。
 //!
 //! `w3-core` / `w3-app` / `w3-net` / `w3-relay` 零改动、三版本号 17 与
 //! golden hash 不变；导出数据留玩家本机、绝不入库（ADR 0001 / 0004）。
@@ -33,7 +35,7 @@ use w3_client::melee::AI_PLAYER;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
-use w3_client::real_map::assemble_from;
+use w3_client::real_map::assemble_for_playable;
 use w3_content::load_map;
 use w3_net::transport::{Endpoint, UdpTransport};
 use w3_net::{ClientSession, Transport};
@@ -71,10 +73,12 @@ fn main() {
         log::error!(target: "w3_client", "real map load failed: error={}", error);
         panic!("lan_melee: reason=load_map_failed error={error}");
     });
-    let real_map = assemble_from(&parsed).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "real map assemble failed: error={}", error);
-        panic!("lan_melee: reason=assemble_from_failed error={error}");
-    });
+    // 贴图 / 模型 / 小地图从本机 config.toml 注入，地图几何与权威层同源。
+    let real_map =
+        assemble_for_playable(&parsed, Path::new("config.toml")).unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "real map assets assemble failed: error={}", error);
+            panic!("lan_melee: reason=assemble_for_playable_failed error={error}");
+        });
 
     // 权威注入：真实摆放 + FNV 冻结定义 + 组合内容身份，两端同源。
     let defs = w3_app::load_export_definitions(defs_dir).unwrap_or_else(|error| {

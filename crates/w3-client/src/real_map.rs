@@ -283,18 +283,22 @@ pub struct RealMap {
     pub model_stats: ModelStats,
 }
 
-/// 从本机 `config.toml` 指向的导出目录装配真实地图。
+/// 在给定 `ParsedMap` 上注入本机资产（地表 / 水面贴图、小地图、真实 glTF
+/// 模型、GPU 平铺贴图层）。
 ///
-/// 缺配置或导出数据无效时显式返回错误，MUST NOT 静默回落到合成 demo。
-pub fn assemble(config_path: &Path) -> Result<(RealMap, RealMapPaths), RealMapError> {
-    let paths = load_paths(config_path)?;
-    let parsed = w3_content::load_map(&paths.map_dir).map_err(|error| RealMapError::MapLoad {
-        message: error.to_string(),
-    })?;
-    let mut map = assemble_from(&parsed)?;
-    // 贴图是可选的本机资产：未配置时优雅回退到调色板（CI / 未跑 convert 的
-    // 环境）；已配置但读取 / 解码失败 MUST 显式报错，不静默回落成色块 demo。
-    // 两者都是纯表现层数据，不进权威状态 / 状态哈希 / 快照（ADR 0002）。
+/// 与 [`assemble_from`] 的区别：后者是不读文件的纯装配，产物 `textures` 为空
+/// 且所有资产字段为 `None`，只适合无本机资产的环境；可玩入口 MUST 走本函数，
+/// 否则真 GPU 纹理管线没有贴图可采样，窗口会退化成纯色块。
+///
+/// 资产路径由 `config.toml` 提供、地图数据由调用方传入，使表现层与权威
+/// `inject_map_with_definitions` 共用同一份 `ParsedMap`，不引入第二份地图真值。
+/// 未配置的资产键优雅跳过；已配置但读取 / 解码失败 MUST 显式报错，不静默
+/// 回落成色块 demo。全部是纯表现层数据，不进权威状态 / 哈希 / 快照。
+pub fn assemble_with_assets(
+    parsed: &ParsedMap,
+    paths: &RealMapPaths,
+) -> Result<RealMap, RealMapError> {
+    let mut map = assemble_from(parsed)?;
     if let Some(dir) = &paths.tileset_dir {
         map.terrain_tiles = Some(load_tileset(dir).map_err(|error| RealMapError::Texture {
             path: dir.clone(),
@@ -344,7 +348,39 @@ pub fn assemble(config_path: &Path) -> Result<(RealMap, RealMapPaths), RealMapEr
         };
         map.terrain_texture_layers = Some(TerrainTextureLayers { ground, water });
     }
+    Ok(map)
+}
+
+/// 从本机 `config.toml` 指向的导出目录装配真实地图（含本机资产）。
+///
+/// 缺配置或导出数据无效时显式返回错误，MUST NOT 静默回落到合成 demo。
+pub fn assemble(config_path: &Path) -> Result<(RealMap, RealMapPaths), RealMapError> {
+    let paths = load_paths(config_path)?;
+    let parsed = w3_content::load_map(&paths.map_dir).map_err(|error| RealMapError::MapLoad {
+        message: error.to_string(),
+    })?;
+    let map = assemble_with_assets(&parsed, &paths)?;
     Ok((map, paths))
+}
+
+/// 可玩入口的表现层装配：与权威装配共用调用方的 `ParsedMap`，只从本机
+/// `config.toml` 读取资产路径。
+///
+/// 未配置或配置不可读时给出英文诊断并回退 [`assemble_from`]（无本机资产的
+/// CI / 未跑 convert 环境仍可运行）；已配置资产但解码失败由
+/// [`assemble_with_assets`] 显式报错，不静默降级。
+pub fn assemble_for_playable(
+    parsed: &ParsedMap,
+    config_path: &Path,
+) -> Result<RealMap, RealMapError> {
+    let paths = match load_paths(config_path) {
+        Ok(paths) => paths,
+        Err(error) => {
+            log::warn!(target: "w3_client", "local assets unavailable: error={} fallback=vertex_color", error);
+            return assemble_from(parsed);
+        }
+    };
+    assemble_with_assets(parsed, &paths)
 }
 
 #[cfg(test)]
@@ -557,7 +593,7 @@ mod tests {
 
     #[test]
     fn assemble_from_has_no_embedded_textures() {
-        // 纯装配函数不读任何文件；贴图只由 `assemble` 按配置注入。
+        // 纯装配函数不读任何文件；贴图只由 `assemble_with_assets` 按配置注入。
         // 无本机资产的 CI 走 6 色调色板回退，字段契约必须稳定。
         let map = assemble_from(&fixture()).unwrap();
         assert!(map.terrain_tiles.is_none());
@@ -565,5 +601,30 @@ mod tests {
         assert!(map.static_model_vertices.is_empty());
         assert!(map.entity_models.is_empty());
         assert!(map.terrain_texture_layers.is_none());
+        assert_eq!(map.textures.layer_count, 0);
+    }
+
+    #[test]
+    fn assemble_with_assets_without_assets_matches_pure_assembly() {
+        // 资产键全 None 时，资产装配与纯装配逐字段一致（无本机资产环境不阻断）。
+        let parsed = fixture();
+        let paths = RealMapPaths {
+            map_dir: PathBuf::from("unused"),
+            tileset_table: None,
+            minimap_image: None,
+            tileset_dir: None,
+            models_dir: None,
+            slk_dir: None,
+            water_texture: None,
+        };
+        let with_assets = assemble_with_assets(&parsed, &paths).unwrap();
+        let pure = assemble_from(&parsed).unwrap();
+        assert_eq!(with_assets.terrain.vertices, pure.terrain.vertices);
+        assert_eq!(with_assets.markers, pure.markers);
+        assert_eq!(with_assets.textures.layer_count, pure.textures.layer_count);
+        assert!(with_assets.terrain_texture_layers.is_none());
+        assert!(with_assets.terrain_tiles.is_none());
+        assert!(with_assets.minimap_image.is_none());
+        assert!(with_assets.static_model_vertices.is_empty());
     }
 }

@@ -9,9 +9,10 @@
 //! - 权威对局：`create_real_match` → `load_map` → `load_export_definitions`
 //!   → `inject_map_with_definitions` → `create_match`，真实摆放 `Spawn` 与
 //!   FNV 冻结定义同源（ADR 0001 / 0002）。
-//! - 表现层：`real_map::assemble_from` 从同一份 `ParsedMap` 派生真实高度场
-//!   地形 / 地表贴图 / 静态摆放标记 / 小地图底图 / 真实 glTF 模型，纯只读
-//!   呈现，MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
+//! - 表现层：`real_map::assemble_for_playable` 从同一份 `ParsedMap` 派生真实
+//!   高度场地形 / 静态摆放标记，并从本机 `config.toml` 注入地表 / 水面贴图、
+//!   小地图底图与真实 glTF 模型，走真 GPU 纹理管线；纯只读呈现，
+//!   MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
 //! - 命令卡 / HUD：`CommandCatalog::from_definitions(real.sim.definitions())`
 //!   经 `ClientApp::with_command_catalog` 注入，12 格目标全部命中当前对局
 //!   FNV 定义（批次 D 4.1 / R13.1）；输入翻译层同源刷新（B1 接线）。
@@ -35,7 +36,7 @@ use std::path::Path;
 use w3_client::melee::closure_layout::ClosureLayout;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::{AiScript, MeleeDriver, create_real_match};
-use w3_client::real_map::assemble_from;
+use w3_client::real_map::assemble_for_playable;
 use w3_client::{ClientApp, FixedStepClient};
 use w3_content::load_map;
 use w3_render::{Model, ModelLibrary};
@@ -64,10 +65,12 @@ fn main() {
         log::error!(target: "w3_client", "real map load failed: error={}", error);
         panic!("melee example: reason=load_map_failed error={error}");
     });
-    let real_map = assemble_from(&parsed).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "real map assemble failed: error={}", error);
-        panic!("melee example: reason=assemble_from_failed error={error}");
-    });
+    // 贴图 / 模型 / 小地图从本机 config.toml 注入，地图几何与权威层同源。
+    let real_map =
+        assemble_for_playable(&parsed, Path::new("config.toml")).unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "real map assets assemble failed: error={}", error);
+            panic!("melee example: reason=assemble_for_playable_failed error={error}");
+        });
 
     // 权威对局：真实摆放 + FNV 冻结定义 + 组合内容身份。
     let mut real = create_real_match(map_dir, defs_dir, SEED).unwrap_or_else(|error| {

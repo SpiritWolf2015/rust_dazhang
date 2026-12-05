@@ -175,6 +175,17 @@ pub struct ModelCatalog {
     unit_files: BTreeMap<String, String>,
 }
 
+/// 定位模型映射表：优先自研导出器的 YAML，缺失时兼容只读参考项目已有的
+/// JSON 导出（JSON 是 YAML 1.2 子集，`serde_yml` 可直接解析）。
+/// 两种格式都留玩家本机、不入库（ADR 0001），只影响表现层模型索引。
+fn resolve_id_table(slk_root: &Path, relative: &str) -> PathBuf {
+    let yaml = slk_root.join(format!("{relative}.yaml"));
+    if yaml.is_file() {
+        return yaml;
+    }
+    slk_root.join(format!("{relative}.json"))
+}
+
 impl ModelCatalog {
     /// 从 `asset-converted/` 与 `slk-exported/` 构建索引；纯读取、可复现。
     pub fn load(converted_root: &Path, slk_root: &Path) -> Result<Self, ModelIndexError> {
@@ -182,8 +193,9 @@ impl ModelCatalog {
         let mut variants: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         scan_gltf(converted_root, converted_root, &mut by_path, &mut variants)?;
 
-        let doodad_files = read_id_file_map(&slk_root.join("Doodads/Doodads.yaml"), "doodID")?;
-        let unit_files = read_id_file_map(&slk_root.join("Units/unitUI.yaml"), "unitUIID")?;
+        let doodad_files =
+            read_id_file_map(&resolve_id_table(slk_root, "Doodads/Doodads"), "doodID")?;
+        let unit_files = read_id_file_map(&resolve_id_table(slk_root, "Units/unitUI"), "unitUIID")?;
         for list in variants.values_mut() {
             list.sort();
             list.dedup();
@@ -368,6 +380,43 @@ mod tests {
         assert!(footman.ends_with("Footman/Footman.gltf"));
         assert!(catalog.resolve_unit("sloc").is_none());
         assert!(catalog.resolve_entity_key("peasant").is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn catalog_accepts_upstream_json_id_tables_and_prefers_yaml() {
+        let dir = std::env::temp_dir().join("w3_model_index_test_json_fallback");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (conv, slk) = fixture(&dir);
+        // 上游只读参考项目只导出 JSON 表；自研导出器产 YAML。
+        std::fs::rename(slk.join("Units/unitUI.yaml"), slk.join("Units/unitUI.json")).unwrap();
+        std::fs::rename(
+            slk.join("Doodads/Doodads.yaml"),
+            slk.join("Doodads/Doodads.json"),
+        )
+        .unwrap();
+        let catalog = ModelCatalog::load(&conv, &slk).expect("json tables must parse");
+        assert_eq!(catalog.len(), 6);
+        assert!(catalog.resolve_unit("hfoo").is_some());
+
+        // 两者并存时 YAML 优先：放一份指向别处的 JSON 不应改变解析结果。
+        std::fs::write(
+            slk.join("Units/unitUI.json"),
+            r#"{"records":[{"unitUIID":"hfoo","file":"missing\\model"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            slk.join("Units/unitUI.yaml"),
+            r#"{"records":[{"unitUIID":"hfoo","file":"units\\human\\Footman\\Footman"}]}"#,
+        )
+        .unwrap();
+        let preferred = ModelCatalog::load(&conv, &slk).unwrap();
+        assert!(
+            preferred
+                .resolve_unit("hfoo")
+                .expect("yaml table wins")
+                .ends_with("Footman/Footman.gltf")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

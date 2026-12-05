@@ -669,6 +669,13 @@ fn entity_screen_boxes_match_real_model_vertices() {
     let width = 1280.0f32;
     let height = 720.0f32;
     let projection = ScreenProjection::new(&camera, &mesh, width, height);
+    // 重标后的投影基线：视区铺满整窗，俯角 / FOV 由具名常量给出。
+    assert_eq!(projection.viewport_size(), [width, height]);
+    assert_eq!(projection.viewport_offset(), [0.0, 0.0]);
+    assert!(
+        (crate::camera_opening_pitch_degrees() - crate::CAMERA_OPENING_PITCH_DEGREES).abs()
+            < 1.0e-3
+    );
     let boxes = scene.entity_screen_boxes(&mesh, &projection);
     let (min, max) = boxes.get(&1).expect("entity 1 should have a screen box");
 

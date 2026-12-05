@@ -22,8 +22,13 @@ pub mod terrain;
 
 pub use error::RenderError;
 pub use gpu::{
-    CLEAR_COLOR_SRGB, Camera, FrameProducer, GpuContext, RendererApp, ScreenProjection,
-    render_headless_rgba, render_headless_rgba_with_textures,
+    CAMERA_CLOSEST_PITCH_DEGREES, CAMERA_EYE_SPAN_RATIO, CAMERA_FAR_PLANE_EXTENT_RATIO,
+    CAMERA_HORIZONTAL, CAMERA_NEAR_PLANE, CAMERA_OPENING_PITCH_DEGREES, CAMERA_OPENING_PRESET,
+    CAMERA_PRESET_COUNT, CAMERA_VERTICAL_FOV_DEGREES, CLEAR_COLOR_SRGB, Camera, FrameProducer,
+    GpuContext, RendererApp, SceneViewport, ScreenProjection, camera_opening_fov_degrees,
+    camera_opening_pitch_degrees, camera_opening_visible_width, camera_pitch_degrees_from_factors,
+    camera_preset_distance_scale, camera_preset_fov_radians, camera_preset_height_factor,
+    camera_preset_pitch_degrees, render_headless_rgba, render_headless_rgba_with_textures,
 };
 pub use model::{
     Attachment, Bone, FilterMode, GeosetAnim, Material, Model, ModelDocument, ModelLibrary,

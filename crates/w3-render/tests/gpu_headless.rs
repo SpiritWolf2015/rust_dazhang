@@ -26,7 +26,7 @@ fn screen_triangle(color: [f32; 4]) -> Vec<SceneVertex> {
 }
 
 /// 统计 RGBA 里「明显亮于 sRGB 背景且偏目标色」的像素数。
-/// 阈值 90 高于 Clear 背景 `CLEAR_COLOR_SRGB` 的最高通道 69，避免把背景误判
+/// 阈值 90 高于 Clear 背景 `CLEAR_COLOR_SRGB` 的最高通道 29，避免把背景误判
 /// 为亮像素；红色合成三角形回转后约 (243,123,123) 仍稳定高于阈值。
 fn bright_pixels(rgba: &[u8]) -> usize {
     rgba.chunks_exact(4)

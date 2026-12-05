@@ -2,9 +2,9 @@
 
 ## 1. 相机几何参数化与既有基线重标
 
-- [ ] 1.1 在 `crates/w3-render/src/gpu/mod.rs` 抽出具名常量（水平方向系数、高度系数、垂直 FOV、`distance`/`zoom` 映射），按经典六档 AOA / FOV / Distance / NearZ / FarZ 联动结构参数化；开局档位 / 俯角 / FOV 按规格门拍板值写入常量（俯角 21°–56°、FOV 50°–70° 区间），保持开局视野宽度约 100 世界单位；`Camera::matrix` 与 `ScreenProjection` 继续共用同一组参数
-- [ ] 1.2 重标 `gpu/mod.rs` 中 zoom 1.5 / 1.75 的矩阵断言与 `scene_tests.rs` 的投影测试基线，并新增「俯角 / FOV 常量可复算」的 CPU 判据测试
-- [ ] 1.3 跑 `cargo test -p w3-render` 与 `cargo fmt --all -- --check`，确认矩阵与拾取口径同源、无第二套投影
+- [x] 1.1 在 `crates/w3-render/src/gpu/mod.rs` 抽出具名常量（水平方向系数、高度系数、垂直 FOV、`distance`/`zoom` 映射），按经典六档 AOA / FOV / Distance / NearZ / FarZ 联动结构参数化；开局档位 / 俯角 / FOV 按规格门拍板值写入常量（俯角 21°–56°、FOV 50°–70° 区间），保持开局视野宽度约 100 世界单位；`Camera::matrix` 与 `ScreenProjection` 继续共用同一组参数
+- [x] 1.2 重标 `gpu/mod.rs` 中 zoom 1.5 / 1.75 的矩阵断言与 `scene_tests.rs` 的投影测试基线，并新增「俯角 / FOV 常量可复算」的 CPU 判据测试
+- [x] 1.3 跑 `cargo test -p w3-render` 与 `cargo fmt --all -- --check`，确认矩阵与拾取口径同源、无第二套投影
 
 ## 2. 内容区视区与底部 HUD 构图
 

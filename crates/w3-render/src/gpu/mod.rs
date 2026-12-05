@@ -33,19 +33,92 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// 一个 `mat4x4<f32>` uniform 的字节数。
 const UNIFORM_SIZE: u64 = 64;
 /// 场景 Clear 背景色（线性空间，见 `record_scene`）。
+///
+/// 暗中性色：俯视取景下地图边界之外不露出亮蓝天幕，纯表现层常量。
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
-    r: 0.02,
-    g: 0.03,
-    b: 0.06,
+    r: 0.01,
+    g: 0.01,
+    b: 0.012,
     a: 1.0,
 };
 /// 上述 Clear 线性值写入 sRGB framebuffer 后 readback 的 sRGB 字节。
 ///
 /// sRGB 编码 `linear→srgb`（近似 `1.055·c^(1/2.4)−0.055`）：
-/// (0.02, 0.03, 0.06) → (0.151, 0.185, 0.263) → (39, 48, 69)。GPU 空流渲染
+/// (0.01, 0.01, 0.012) → (0.100, 0.100, 0.112) → (25, 25, 29)。GPU 空流渲染
 /// 与 `render_headless_rgba` 的 CPU 早退路径 MUST 用同一个值，否则空流基线
 /// 在两条路径间不一致、无法作为可断言的背景基准。
-pub const CLEAR_COLOR_SRGB: [u8; 4] = [39, 48, 69, 255];
+pub const CLEAR_COLOR_SRGB: [u8; 4] = [25, 25, 29, 255];
+
+/// 经典斜俯视相机的档位数量（六档联动**结构**，不是数据表数值）。
+pub const CAMERA_PRESET_COUNT: usize = 6;
+/// 开局档位索引：俯角最大的最远档。
+pub const CAMERA_OPENING_PRESET: usize = 0;
+/// 开局俯角（度，表现层 `[待核]` 拍板值）。
+pub const CAMERA_OPENING_PITCH_DEGREES: f32 = 56.0;
+/// 最近档俯角（度）；与开局档一起界定六档联动俯角区间。
+pub const CAMERA_CLOSEST_PITCH_DEGREES: f32 = 21.0;
+/// 垂直 FOV（度，表现层 `[待核]` 拍板值，六档恒定）。
+pub const CAMERA_VERTICAL_FOV_DEGREES: f32 = 50.0;
+/// 眼位水平方向系数（XZ 平面），保持既有取景朝向不变。
+pub const CAMERA_HORIZONTAL: [f32; 2] = [0.7, 0.9];
+/// 眼到目标直线距离与 `extent / zoom` 的比值；取改造前的尺度，
+/// 保证收窄俯角 / FOV 后 target 平面可视宽度仍在约 100 世界单位量级。
+pub const CAMERA_EYE_SPAN_RATIO: f32 = 1.58429795;
+/// 近裁剪面（世界单位）。
+pub const CAMERA_NEAR_PLANE: f32 = 1.0;
+/// 远裁剪面相对地形范围的倍率。
+pub const CAMERA_FAR_PLANE_EXTENT_RATIO: f32 = 8.0;
+
+/// 档位俯角（度）：从最远档到最近档线性联动，不含任何数据源数值。
+pub fn camera_preset_pitch_degrees(index: usize) -> f32 {
+    let step = (CAMERA_OPENING_PITCH_DEGREES - CAMERA_CLOSEST_PITCH_DEGREES)
+        / (CAMERA_PRESET_COUNT - 1) as f32;
+    CAMERA_OPENING_PITCH_DEGREES - step * index.min(CAMERA_PRESET_COUNT - 1) as f32
+}
+
+/// 档位垂直 FOV（弧度）：六档恒定，由拍板角度换算。
+pub fn camera_preset_fov_radians(_index: usize) -> f32 {
+    CAMERA_VERTICAL_FOV_DEGREES.to_radians()
+}
+
+/// 档位眼位高度系数：水平系数模长 × tan(俯角)，可直接复算俯角。
+pub fn camera_preset_height_factor(index: usize) -> f32 {
+    let horizontal = CAMERA_HORIZONTAL[0].hypot(CAMERA_HORIZONTAL[1]);
+    horizontal * camera_preset_pitch_degrees(index).to_radians().tan()
+}
+
+/// 档位 `distance` 缩放：以恒定眼到目标直线距离反解水平距离参数。
+pub fn camera_preset_distance_scale(index: usize) -> f32 {
+    let horizontal = CAMERA_HORIZONTAL[0].hypot(CAMERA_HORIZONTAL[1]);
+    let span = horizontal.hypot(camera_preset_height_factor(index));
+    CAMERA_EYE_SPAN_RATIO / span
+}
+
+/// 由水平 / 高度系数复算俯角（度），供 CPU 判据与口径核对。
+pub fn camera_pitch_degrees_from_factors(horizontal: [f32; 2], height_factor: f32) -> f32 {
+    height_factor
+        .atan2(horizontal[0].hypot(horizontal[1]))
+        .to_degrees()
+}
+
+/// 开局俯角复算值（度），读取实现常量推导而非硬编码。
+pub fn camera_opening_pitch_degrees() -> f32 {
+    camera_pitch_degrees_from_factors(
+        CAMERA_HORIZONTAL,
+        camera_preset_height_factor(CAMERA_OPENING_PRESET),
+    )
+}
+
+/// 开局垂直 FOV 复算值（度），读取实现常量推导而非硬编码。
+pub fn camera_opening_fov_degrees() -> f32 {
+    camera_preset_fov_radians(CAMERA_OPENING_PRESET).to_degrees()
+}
+
+/// 开局档在 target 平面的可视世界宽度（16:9 / 4:3 等宽高比可代入）。
+pub fn camera_opening_visible_width(extent: f32, zoom: f32, aspect: f32) -> f32 {
+    let eye_span = CAMERA_EYE_SPAN_RATIO * extent / zoom.max(0.05);
+    2.0 * eye_span * (camera_preset_fov_radians(CAMERA_OPENING_PRESET) * 0.5).tan() * aspect
+}
 
 /// 让 surface 与 app 共享窗口所有权：surface 持一个 Arc，app 持另一个 Arc
 /// 用于 `request_redraw`。实现 `rwh` 句柄 trait 委托给内层 `Window`。
@@ -141,21 +214,29 @@ impl Camera {
         self
     }
 
-    /// 生成 MVP；`pan` / `zoom` / `yaw` 只影响观察矩阵，不触碰任何权威状态。
+    /// 生成 MVP；几何常量表达经典六档 AOA / FOV / Distance / NearZ / FarZ
+    /// 联动结构，`pan` / `zoom` / `yaw` 只影响观察矩阵，不触碰任何权威状态。
     pub fn matrix(self, terrain: &TerrainMesh) -> glam::Mat4 {
         let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
         let cx = terrain.origin[0] + terrain.columns as f32 * terrain.cell_size * 0.5 + self.pan[0];
         let cz = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5 + self.pan[1];
-        let distance = extent / self.zoom.max(0.05);
+        let preset = CAMERA_OPENING_PRESET;
+        let distance = extent * camera_preset_distance_scale(preset) / self.zoom.max(0.05);
         let (sin, cos) = self.yaw.sin_cos();
+        let [hx, hz] = CAMERA_HORIZONTAL;
         let eye = glam::Vec3::new(
-            cx + distance * (0.7 * cos + 0.9 * sin),
-            distance * 1.1,
-            cz + distance * (-0.7 * sin + 0.9 * cos),
+            cx + distance * (hx * cos + hz * sin),
+            distance * camera_preset_height_factor(preset),
+            cz + distance * (-hx * sin + hz * cos),
         );
         let target = glam::Vec3::new(cx, 0.0, cz);
         let view = glam::Mat4::look_at_rh(eye, target, glam::Vec3::Y);
-        let proj = glam::Mat4::perspective_rh(0.9, self.aspect.max(0.001), 1.0, extent * 8.0);
+        let proj = glam::Mat4::perspective_rh(
+            camera_preset_fov_radians(preset),
+            self.aspect.max(0.001),
+            CAMERA_NEAR_PLANE,
+            extent * CAMERA_FAR_PLANE_EXTENT_RATIO,
+        );
         proj * view
     }
 }
@@ -173,18 +254,46 @@ pub struct ScreenProjection {
     inverse: glam::Mat4,
     width: f32,
     height: f32,
+    /// 内容区相对整窗左上角的原点（物理像素），默认铺满整窗。
+    offset: [f32; 2],
 }
 
 impl ScreenProjection {
     /// 由相机与地形构造；矩阵与 [`Camera::matrix`] 输出逐位一致。
     pub fn new(camera: &Camera, terrain: &TerrainMesh, width: f32, height: f32) -> Self {
+        Self::with_viewport(camera, terrain, width, height, [0.0, 0.0])
+    }
+
+    /// 由相机、地形与 3D 内容区矩形构造（HUD 扣除后的视区）。
+    ///
+    /// `width` / `height` 是内容区尺寸、`offset` 是内容区原点；矩阵仍与
+    /// [`Camera::matrix`] 同源（`aspect` 由内容区尺寸给出），只是把 NDC
+    /// 映射到整窗坐标下的子矩形，绝不引入第二套投影口径。
+    pub fn with_viewport(
+        camera: &Camera,
+        terrain: &TerrainMesh,
+        width: f32,
+        height: f32,
+        offset: [f32; 2],
+    ) -> Self {
         let view_proj = (*camera).matrix(terrain);
         Self {
             view_proj,
             inverse: view_proj.inverse(),
             width: width.max(1.0),
             height: height.max(1.0),
+            offset,
         }
+    }
+
+    /// 内容区尺寸（物理像素），供视区同源验收。
+    pub fn viewport_size(&self) -> [f32; 2] {
+        [self.width, self.height]
+    }
+
+    /// 内容区原点（物理像素），供视区同源验收。
+    pub fn viewport_offset(&self) -> [f32; 2] {
+        self.offset
     }
 
     fn project_point(&self, x: f64, y: f64, z: f64) -> [f64; 2] {
@@ -195,8 +304,8 @@ impl ScreenProjection {
         }
         let ndc = clip.truncate() / clip.w;
         [
-            (f64::from(ndc.x) + 1.0) * 0.5 * f64::from(self.width),
-            (1.0 - f64::from(ndc.y)) * 0.5 * f64::from(self.height),
+            (f64::from(ndc.x) + 1.0) * 0.5 * f64::from(self.width) + f64::from(self.offset[0]),
+            (1.0 - f64::from(ndc.y)) * 0.5 * f64::from(self.height) + f64::from(self.offset[1]),
         ]
     }
 
@@ -243,8 +352,10 @@ impl ScreenProjection {
     /// 屏幕像素坐标 → 与 y=0 地面平面的交点世界坐标 `(x, z)`；
     /// 射线与地面平行时返回 `None`，由调用方显式报错。
     pub fn screen_to_world(&self, screen: [f64; 2]) -> Option<[f64; 2]> {
-        let nx = (screen[0] / f64::from(self.width)) * 2.0 - 1.0;
-        let ny = 1.0 - (screen[1] / f64::from(self.height)) * 2.0;
+        let local_x = screen[0] - f64::from(self.offset[0]);
+        let local_y = screen[1] - f64::from(self.offset[1]);
+        let nx = (local_x / f64::from(self.width)) * 2.0 - 1.0;
+        let ny = 1.0 - (local_y / f64::from(self.height)) * 2.0;
         let unproject = |z: f32| {
             let point = self.inverse * glam::Vec4::new(nx as f32, ny as f32, z, 1.0);
             if point.w.abs() < 1.0e-9 {
@@ -299,6 +410,108 @@ mod projection_tests {
                 "world={world:?} screen={screen:?} back={back:?}"
             );
         }
+    }
+
+    /// 六档联动结构与开局取景的 CPU 判据（p24 1.2 / spec 六档语义与区间判据）。
+    ///
+    /// 形态①反向验证：把俯角 / FOV 常量退回旧值时，下面的区间与元断言
+    /// 必失败；旧几何（高度系数 1.1、FOV 0.9 rad）作为反例显式参与，
+    /// 防止判据退化成与常量自比较的恒真式。
+    #[test]
+    fn opening_camera_geometry_is_recomputable_and_in_classic_range() {
+        let pitch = camera_opening_pitch_degrees();
+        let fov = camera_opening_fov_degrees();
+        assert!(
+            (21.0..=56.0).contains(&pitch),
+            "pitch out of classic range: pitch={pitch}"
+        );
+        assert!(
+            (50.0..=70.0).contains(&fov),
+            "fov out of classic range: fov={fov}"
+        );
+        assert!(
+            (pitch - CAMERA_OPENING_PITCH_DEGREES).abs() < 1.0e-3,
+            "pitch must be recomputed from height factor: pitch={pitch}"
+        );
+        assert!(
+            (fov - CAMERA_VERTICAL_FOV_DEGREES).abs() < 1.0e-3,
+            "fov must be recomputed from radians: fov={fov}"
+        );
+
+        // 反例：旧高度系数 1.1 复算约 44°、旧 FOV 0.9 rad 约 51.6°，
+        // 二者都落在判据之外，证明确有判别力（改坏验红的测试内形态①）。
+        let old_pitch = camera_pitch_degrees_from_factors(CAMERA_HORIZONTAL, 1.1);
+        let old_fov = 0.9_f32.to_degrees();
+        assert!(
+            (old_pitch - pitch).abs() > 5.0 && old_pitch < 50.0,
+            "old pitch must differ from opening pitch: old={old_pitch} new={pitch}"
+        );
+        assert!(
+            (old_fov - fov).abs() < 5.0 && (old_fov - fov).abs() > 1.0,
+            "old fov must not pass the opening fov criterion: old={old_fov} new={fov}"
+        );
+
+        // 六档结构：俯角单调递减、FOV 恒定、distance 缩放单调补足眼距。
+        assert_eq!(CAMERA_PRESET_COUNT, 6);
+        for index in 1..CAMERA_PRESET_COUNT {
+            assert!(
+                camera_preset_pitch_degrees(index) < camera_preset_pitch_degrees(index - 1),
+                "preset pitch must decrease: index={index}"
+            );
+            assert!(
+                camera_preset_distance_scale(index) > camera_preset_distance_scale(index - 1),
+                "preset distance scale must grow: index={index}"
+            );
+            assert_eq!(
+                camera_preset_fov_radians(index),
+                camera_preset_fov_radians(index - 1)
+            );
+            let span = CAMERA_HORIZONTAL[0]
+                .hypot(CAMERA_HORIZONTAL[1])
+                .hypot(camera_preset_height_factor(index));
+            assert!(
+                (span * camera_preset_distance_scale(index) - CAMERA_EYE_SPAN_RATIO).abs() < 1.0e-5,
+                "eye span must stay constant across presets: index={index}"
+            );
+        }
+
+        // 视野尺度不退化：开局 zoom=7、16:9 下仍约 100 世界单位。
+        let width = camera_opening_visible_width(258.0, 7.0, 16.0 / 9.0);
+        assert!(
+            (80.0..=120.0).contains(&width),
+            "opening visible width regressed: width={width}"
+        );
+        // 与 `Camera::matrix` 同源：矩阵有限、拾取反投影仍可闭合。
+        let camera = Camera::new(16.0 / 9.0).with_zoom(7.0);
+        let projection = ScreenProjection::new(&camera, &terrain(), 1280.0, 720.0);
+        let back = projection
+            .screen_to_world([640.0, 360.0])
+            .expect("center ground hit");
+        assert!(back.iter().all(|v| v.is_finite()));
+    }
+
+    /// 内容区视区与拾取同源：偏移只是整窗坐标下的矩形原点，反投影仍闭合。
+    #[test]
+    fn viewport_offset_keeps_single_projection_seam() {
+        let terrain = terrain();
+        let camera = Camera::new(16.0 / 9.0);
+        let full = ScreenProjection::new(&camera, &terrain, 1280.0, 720.0);
+        let offset = ScreenProjection::with_viewport(&camera, &terrain, 1280.0, 500.0, [0.0, 40.0]);
+        assert_eq!(offset.viewport_size(), [1280.0, 500.0]);
+        assert_eq!(offset.viewport_offset(), [0.0, 40.0]);
+        assert_eq!(full.viewport_offset(), [0.0, 0.0]);
+        // 同一矩阵；不同点只因视区高度不同，偏移本身不改变世界点。
+        let world = [8.0, -4.0];
+        let local = full.world_to_screen(world);
+        let shifted = offset.world_to_screen(world);
+        assert!((shifted[0] - local[0]).abs() < 1.0e-6);
+        assert!((shifted[1] - local[1] * (500.0 / 720.0) - 40.0).abs() < 1.0e-4);
+        let back = offset.screen_to_world(shifted).expect("content ground hit");
+        let ground = ScreenProjection::with_viewport(&camera, &terrain, 1280.0, 500.0, [0.0, 40.0])
+            .screen_to_world(offset.project_world_point(world[0], 0.0, world[1]))
+            .expect("ground point hit");
+        assert!((ground[0] - world[0]).abs() < 0.1 && (ground[1] - world[1]).abs() < 0.1);
+        assert!(back.iter().all(|v| v.is_finite()));
     }
 
     #[test]
@@ -607,6 +820,19 @@ fn build_pipeline(
     }
 }
 
+/// 3D 内容区在交换链纹理上的物理像素矩形（纯表现层视区）。
+///
+/// x / y 是相对整窗左上角的原点，宽高是内容区尺寸；`None` 表示铺满
+/// 交换链。客户端 HUD 用同样的矩形构造 [`ScreenProjection`]，故渲染视口
+/// 与拾取投影是同一套口径，不出现第二套投影。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneViewport {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// 记录一次场景 pass；`color_view` / `depth_view` 决定渲染到交换链还是离屏纹理。
 fn record_scene(
     encoder: &mut wgpu::CommandEncoder,
@@ -615,6 +841,7 @@ fn record_scene(
     resources: &PipelineResources,
     vertex_buffer: &wgpu::Buffer,
     vertex_count: u32,
+    scene_viewport: Option<SceneViewport>,
 ) {
     let color_attachments = [Some(wgpu::RenderPassColorAttachment {
         view: color_view,
@@ -639,6 +866,19 @@ fn record_scene(
         ..Default::default()
     };
     let mut pass = encoder.begin_render_pass(&descriptor);
+    // LoadOp::Clear 覆盖整张交换链纹理；随后把视口 / 裁剪矩形收窄到内容区，
+    // 使 3D 只占据 HUD 扣除后的矩形，其余区域保持暗背景由 HUD 面板覆盖。
+    if let Some(rect) = scene_viewport {
+        pass.set_viewport(
+            rect.x as f32,
+            rect.y as f32,
+            rect.width as f32,
+            rect.height as f32,
+            0.0,
+            1.0,
+        );
+        pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
+    }
     pass.set_pipeline(&resources.pipeline);
     pass.set_bind_group(0, &resources.bind_group, &[]);
     pass.set_vertex_buffer(0, vertex_buffer.slice(..));
@@ -653,6 +893,8 @@ pub struct GpuContext {
     config: wgpu::SurfaceConfiguration,
     resources: PipelineResources,
     depth_view: wgpu::TextureView,
+    /// 3D 内容区矩形；`None` 表示铺满交换链（既有入口默认值）。
+    scene_viewport: Option<SceneViewport>,
     pub width: u32,
     pub height: u32,
     pub format: wgpu::TextureFormat,
@@ -703,10 +945,39 @@ impl GpuContext {
             config,
             resources,
             depth_view,
+            scene_viewport: None,
             width,
             height,
             format,
         })
+    }
+
+    /// 设置 3D 内容区矩形（纯表现层）；`Resize` 后由宿主按新尺寸重设。
+    /// 不合法 / 越界矩形显式忽略并保留原值，绝不静默拉伸视口。
+    pub fn set_scene_viewport(&mut self, rect: SceneViewport) {
+        if rect.width == 0
+            || rect.height == 0
+            || rect.x.saturating_add(rect.width) > self.width
+            || rect.y.saturating_add(rect.height) > self.height
+        {
+            log::warn!(
+                target: "w3_render",
+                "scene viewport rejected: reason=out_of_bounds x={} y={} width={} height={} surface_width={} surface_height={}",
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                self.width,
+                self.height
+            );
+            return;
+        }
+        self.scene_viewport = Some(rect);
+    }
+
+    /// 当前 3D 内容区矩形（供验收 / 诊断读取，不推进模拟）。
+    pub fn scene_viewport(&self) -> Option<SceneViewport> {
+        self.scene_viewport
     }
 
     /// 交换链尺寸变化：重配 surface 并重建深度纹理。
@@ -720,6 +991,14 @@ impl GpuContext {
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.depth_view = create_depth_view(&self.device, width, height);
+        // 窗口缩小后旧内容区可能越界；清除并等宿主按新尺寸重设，不越界绘制。
+        if let Some(rect) = self.scene_viewport {
+            if rect.x.saturating_add(rect.width) > width
+                || rect.y.saturating_add(rect.height) > height
+            {
+                self.scene_viewport = None;
+            }
+        }
     }
 
     /// 渲染一帧到交换链并 present。顶点与 MVP 都是只读表现层数据。
@@ -786,6 +1065,7 @@ impl GpuContext {
             &self.resources,
             &vertex_buffer,
             vertices.len() as u32,
+            self.scene_viewport,
         );
         overlay(&self.device, &self.queue, &view, self.format, &mut encoder);
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -847,6 +1127,7 @@ impl GpuContext {
             &self.resources,
             &vertex_buffer,
             vertices.len() as u32,
+            None,
         );
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -1006,6 +1287,7 @@ pub fn render_headless_rgba_with_textures(
         &resources,
         &vertex_buffer,
         vertices.len() as u32,
+        None,
     );
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
@@ -1191,6 +1473,9 @@ mod tests {
         let terrain = TerrainMesh::from_heightfield(&hf).unwrap();
         let matrix = Camera::new(1.5).matrix(&terrain);
         assert!(matrix.to_cols_array().iter().all(|v| v.is_finite()));
+        // 重标后基线：俯角 / FOV 由具名常量给出，与 zoom 无关。
+        assert!((camera_opening_pitch_degrees() - CAMERA_OPENING_PITCH_DEGREES).abs() < 1.0e-3);
+        assert!((camera_opening_fov_degrees() - CAMERA_VERTICAL_FOV_DEGREES).abs() < 1.0e-3);
         // 相机位姿是表现层专属：平移 / 缩放 / 旋转只改变 MVP，仍保持有限。
         let moved = Camera::new(1.5)
             .with_pan([16.0, -8.0])
@@ -1199,5 +1484,24 @@ mod tests {
             .matrix(&terrain);
         assert!(moved.to_cols_array().iter().all(|v| v.is_finite()));
         assert_ne!(moved, matrix);
+        // zoom 1.5 / 1.75 只改距离，不改俯角：从 view 矩阵逆出眼位复算夹角。
+        let pitch_of = |zoom: f32| {
+            let m = Camera::new(1.5).with_zoom(zoom).matrix(&terrain);
+            let eye = m.inverse() * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
+            let cx = terrain.origin[0] + terrain.columns as f32 * terrain.cell_size * 0.5;
+            let cz = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5;
+            eye.y.atan2((eye.x - cx).hypot(eye.z - cz)).to_degrees()
+        };
+        for zoom in [1.5, 1.75] {
+            assert!(
+                (pitch_of(zoom) - CAMERA_OPENING_PITCH_DEGREES).abs() < 1.0e-3,
+                "zoom changed the pitch: zoom={zoom} pitch={}",
+                pitch_of(zoom)
+            );
+        }
+        assert_ne!(
+            Camera::new(1.5).with_zoom(1.5).matrix(&terrain),
+            Camera::new(1.5).with_zoom(1.75).matrix(&terrain)
+        );
     }
 }

@@ -472,7 +472,7 @@ mod tests {
             "reason=enlarged_rock_must_fail_rock_criterion"
         );
         // 动态单位尺度沿用既有两系数之积，不因岩石常量改变。
-        assert_eq!(MODEL_DISPLAY_SCALE * w3_render::ENTITY_DISPLAY_SCALE, 4.0);
+        assert_eq!(MODEL_DISPLAY_SCALE * w3_render::ENTITY_DISPLAY_SCALE, 2.0);
     }
 
     #[test]

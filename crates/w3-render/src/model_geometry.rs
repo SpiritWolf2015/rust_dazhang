@@ -45,11 +45,14 @@ pub const ROCK_DISPLAY_SCALE: f32 = 0.5;
 
 /// 动态单位（农民 / 士兵 / 主城 / 兵营等可操作实体）的**额外**放大系数。
 ///
-/// 静态摆放（树 / 岩石）用 [`MODEL_DISPLAY_SCALE`]；动态单位是玩家要选中 /
-/// 操作、且数量少（开局 12 个），需要在局部战场视角下更醒目。总放大 =
-/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE`（=4）。由离线离屏渲染对比
-/// 选定：城堡尖顶 / 人形农民清晰可辨、又不过大糊屏。纯表现层参数。
-pub const ENTITY_DISPLAY_SCALE: f32 = 2.0;
+/// 静态摆放（树 / 岩石）用 [`MODEL_DISPLAY_SCALE`]。总放大 =
+/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE`。旧值 2.0（总放大 4）是为
+/// `zoom=1` 俯瞰全图时「农民只有几个像素」选的；开局已是 `zoom=15` 局部
+/// 视角，主城 23 世界单位占屏约 37%（透视后 60%+）会贴脸糊屏。取 1.0
+/// （总放大 2）后主城约 19% 屏宽、农民约 6.5%，与经典对战截图一屏可见
+/// 十余单位 / 数座建筑的比例一致。纯表现层 `[待核]` 参数，由本机离屏
+/// 量测选定，MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
+pub const ENTITY_DISPLAY_SCALE: f32 = 1.0;
 
 /// 无贴图 / 采样失败时的中性顶点色（不透明灰白，不做纯色块假象）。
 fn neutral_color(base: [f32; 4]) -> [f32; 4] {

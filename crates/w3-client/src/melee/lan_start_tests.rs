@@ -28,12 +28,12 @@ fn within_static_world(value: SimFixed) -> bool {
 /// 动态实体在世界单位下的保守水平半跨度（`[待核]` 表现层参数）。
 ///
 /// 由本机导出 glTF 的实体 geoset 跨度离线量测：动态单位总放大
-/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE = 4`，即
-/// `s = MODEL_WORLD_SCALE × 4 = 1/16`；`peasant` 水平足迹约 `8.1 × 4.4`
-/// → 保守 `(5, 3)`；`town-hall` 主体水平足迹约 `23 × 23` → `(12, 12)`。
+/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE = 2`，即
+/// `s = MODEL_WORLD_SCALE × 2 = 1/32`；`peasant` 水平足迹约 `4.1 × 2.2`
+/// → 保守 `(3, 2)`；`town-hall` 主体水平足迹约 `11.5 × 11.5` → `(6, 6)`。
 /// 只作表现层不重叠判据，MUST NOT 进权威状态 / 哈希 / 快照。
-const WORKER_HALF_EXTENT: (i64, i64) = (5, 3);
-const HALL_HALF_EXTENT: (i64, i64) = (12, 12);
+const WORKER_HALF_EXTENT: (i64, i64) = (3, 2);
+const HALL_HALF_EXTENT: (i64, i64) = (6, 6);
 
 /// `WORKER_OFFSETS` 经 `COORDINATE_DIVISOR` 投影后的世界单位中心（纯整数）。
 fn offset_world_centers(offsets: &[(i64, i64); 5]) -> Vec<(i64, i64)> {

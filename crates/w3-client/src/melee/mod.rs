@@ -13,6 +13,7 @@ pub mod defs;
 pub mod driver;
 pub mod lan_replay;
 pub mod lan_setup;
+pub mod lan_start;
 pub mod real_match;
 pub mod setup;
 

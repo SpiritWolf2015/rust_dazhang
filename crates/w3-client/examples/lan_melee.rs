@@ -14,9 +14,10 @@
 //! - 权威对局：`inject_map_with_definitions` → `Injection`（`StaticWorld` /
 //!   `FrozenDefinitions` / `content_hash` / `spawn_commands`）→
 //!   `NetSessionDriver::with_definitions`，唯一推进点 `w3_net::apply_frame`。
-//! - 开局夹具：`LanOpening::from_injection` 由 player 1 经
-//!   `ClientSession::submit_input` 上行同一 `CommandBatch`，各端
-//!   `apply_frame` 执行；AI 席位由 `SetAi{enabled:true}` 启用内核 `run_ai`。
+//! - 开局夹具：`LanOpening::from_injection_with_melee_start` 由 `sloc`
+//!   起始点派生双方主城 / 农民，并对全部开局 Spawn 做装配层呈现对齐投影；
+//!   player 1 经 `ClientSession::submit_input` 上行同一 `CommandBatch`，
+//!   各端 `apply_frame` 执行；AI 席位由 `SetAi{enabled:true}` 启用 `run_ai`。
 //! - 表现层：`real_map::assemble_for_playable` 与权威装配共用同一份
 //!   `ParsedMap`，本机 `config.toml` 只提供地表 / 水面贴图、小地图与真实
 //!   glTF 模型路径，注入既有 builder 链上传真 GPU 纹理管线；纯只读，
@@ -132,7 +133,23 @@ fn main() {
 
     // 开局冻结命令夹具：只由 player 1 用主会话上行一次，relay 广播给两端。
     // player 2 空闲帧由 relay FrameAssembler 超时按空输入补齐（frame.rs:310-337）。
-    let opening = LanOpening::from_injection(&injection, AI_PLAYER, 0);
+    let opening = LanOpening::from_injection_with_melee_start(
+        &injection,
+        &parsed,
+        &injection.definitions,
+        AI_PLAYER,
+        0,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "melee start assembly failed: error={}", error);
+        panic!("lan_melee: reason=melee_start_assembly_failed error={error}");
+    });
+    log::info!(
+        target: "w3_client",
+        "melee opening commands assembled: total={} real_placements={}",
+        opening.commands.len(),
+        injection.spawn_commands.len(),
+    );
     if player_id == 1 {
         opening.uplink(&mut session).unwrap_or_else(|error| {
             log::error!(target: "w3_client", "opening uplink failed: error={}", error);

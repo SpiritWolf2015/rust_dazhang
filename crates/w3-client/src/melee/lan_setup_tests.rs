@@ -7,7 +7,9 @@
 
 use w3_app::{Injection, inject_map};
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
-use w3_core::{Command, FrozenDefinitions, GameplayCommand, GameplayCommandKind};
+use w3_core::{
+    Command, CommandKind, FrozenDefinitions, GameplayCommand, GameplayCommandKind, UnitDef,
+};
 use w3_net::packet::{Packet, PacketKind, decode_commands, encode_commands};
 use w3_net::transport::{Endpoint, LoopbackBus, LoopbackTransport};
 use w3_net::{ClientSession, Transport};
@@ -23,6 +25,68 @@ const FIRST_ID: u8 = 1;
 const SECOND_ID: u8 = 2;
 const AI_PLAYER: u8 = 2;
 const INPUT_TIMEOUT: u64 = 100_000;
+/// 静态世界冻结范围：`129` 格 × 2 世界单位，Q47.16 raw。
+const STATIC_WORLD_BOUND_RAW: i64 = 129 * w3_core::SCALE;
+/// 装配层呈现对齐投影分母（`WORLD_SCALE=2/128=1/64` 的冻结整数倒数）。
+const COORDINATE_DIVISOR: i64 = 64;
+
+fn within_static_world(raw: i64) -> bool {
+    raw.saturating_abs() <= STATIC_WORLD_BOUND_RAW
+}
+
+fn spawn_coords(commands: &[Command]) -> Vec<(i64, i64)> {
+    commands
+        .iter()
+        .filter_map(|command| match command.kind {
+            CommandKind::Spawn { x, y, .. } => Some((x.raw(), y.raw())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 带两个 `sloc` 起始点的零资产地图（真实导出 schema 的合成子集）。
+fn start_map() -> ParsedMap {
+    let mut map = fixture_map();
+    map.units.push(placement("sloc", 0, -5184.0, 2944.0, 7));
+    map.units.push(placement("sloc", 1, 4672.0, 2944.0, 48));
+    map
+}
+
+/// 当前对局 FNV 定义键集合（`p20` 方案 B）。
+fn fnv_definitions() -> FrozenDefinitions {
+    FrozenDefinitions::new(
+        vec![
+            (
+                w3_app::definition_id("htow"),
+                UnitDef {
+                    hp: 100,
+                    mana: 0,
+                    speed_raw: 0,
+                    damage: 10,
+                    range_raw: 0,
+                    supply: 1,
+                    train_frames: 10,
+                },
+            ),
+            (
+                w3_app::definition_id("hpea"),
+                UnitDef {
+                    hp: 100,
+                    mana: 0,
+                    speed_raw: 2,
+                    damage: 10,
+                    range_raw: 0,
+                    supply: 1,
+                    train_frames: 10,
+                },
+            ),
+        ],
+        vec![],
+        vec![],
+        vec![],
+    )
+    .expect("lan setup tests: reason=valid_definitions")
+}
 
 type Driver = NetSessionDriver<LoopbackTransport>;
 
@@ -269,4 +333,65 @@ fn defect_state_fails_synchronization_criterion() {
     );
     // 正式态仍通过（元断言防退化）。
     assert!(synchronized(&fx.first, &fx.second, &fx.opening));
+}
+
+#[test]
+fn opening_with_melee_start_uplinks_projected_commands_via_submit_input_only() {
+    let mut fx = fixture();
+    let map = start_map();
+    let defs = fnv_definitions();
+    let start = crate::melee::lan_start::melee_start_commands(&map, &defs)
+        .expect("lan setup tests: reason=valid_melee_start");
+    let opening =
+        LanOpening::from_injection_with_melee_start(&fx.injection, &map, &defs, AI_PLAYER, 0)
+            .expect("lan setup tests: reason=valid_opening");
+    assert_eq!(
+        opening.commands.len(),
+        fx.injection.spawn_commands.len() + start.len()
+    );
+    assert_eq!(
+        &opening.commands[fx.injection.spawn_commands.len()..],
+        start.as_slice()
+    );
+    assert!(opening.gameplay_is_only_set_ai());
+
+    // 真实摆放段与新增开局段同处静态世界空间；旧入口保持未投影（对照）。
+    let before = spawn_coords(&fx.opening.commands);
+    let after = spawn_coords(&opening.commands);
+    assert_eq!(after.len(), opening.commands.len());
+    assert!(
+        after
+            .iter()
+            .all(|&(x, y)| within_static_world(x) && within_static_world(y))
+    );
+    assert!(
+        !before
+            .iter()
+            .all(|&(x, y)| within_static_world(x) && within_static_world(y))
+    );
+    for (unprojected, projected) in before.iter().zip(after.iter()) {
+        assert_eq!(projected.0, unprojected.0 / COORDINATE_DIVISOR);
+        assert_eq!(projected.1, unprojected.1 / COORDINATE_DIVISOR);
+    }
+
+    // 开局命令仍只经 `submit_input` 上行同一个 `CommandBatch`。
+    opening
+        .uplink(fx.first.session_mut())
+        .expect("lan setup tests: reason=uplink_valid");
+    let (_, bytes) = fx
+        .relay
+        .recv()
+        .expect("lan setup tests: reason=input_packet_received")
+        .expect("lan setup tests: reason=input_packet_not_empty");
+    let packet = Packet::decode(&bytes).expect("lan setup tests: reason=packet_valid");
+    assert_eq!(packet.kind, PacketKind::Input);
+    assert_eq!(packet.frame, 0);
+    let (commands, gameplay) =
+        decode_commands(&packet.payload).expect("lan setup tests: reason=payload_valid");
+    assert_eq!(commands, opening.commands);
+    assert_eq!(gameplay, opening.gameplay);
+    assert_eq!(
+        commands.len(),
+        fx.injection.spawn_commands.len() + start.len()
+    );
 }

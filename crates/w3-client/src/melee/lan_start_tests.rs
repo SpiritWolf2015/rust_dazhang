@@ -1,0 +1,411 @@
+//! 联机 Melee 开局装配层零资产回归（不读本机导出）。
+//!
+//! 覆盖命令数与席位、独立固定 `Sequence` 段、FNV `DefId` 键集合、冻结坐标
+//! 确定性、显式失败，以及 `CODEBUDDY.md §5` 形态①「改坏验红」元断言：
+//! 缺陷态（`unit_def=0` / `Sequence` 撞既有段 / 坐标篡改 / 去掉投影）必使
+//! 判据失败；投影后坐标落静态世界冻结范围（`WORLD_SCALE` 推导 ±129）。
+
+use std::collections::BTreeSet;
+
+use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
+use w3_core::{Command, CommandKind, Frame, FrozenDefinitions, SimFixed, UnitDef};
+
+use super::*;
+
+/// 静态世界冻结范围：`129` 格 × 2 世界单位（`WORLD_SCALE` 推导），Q47.16 raw。
+const STATIC_WORLD_BOUND_RAW: i64 = 129 * w3_core::SCALE;
+
+fn within_static_world(value: SimFixed) -> bool {
+    value.raw().saturating_abs() <= STATIC_WORLD_BOUND_RAW
+}
+
+/// 投影判据：全部开局 Spawn 坐标 MUST 与静态世界 / 相机 / 鼠标同一空间。
+fn projected_space_criterion(commands: &[Command]) -> bool {
+    !commands.is_empty()
+        && commands.iter().all(|command| match command.kind {
+            CommandKind::Spawn { x, y, .. } => within_static_world(x) && within_static_world(y),
+            _ => false,
+        })
+}
+
+fn placement(type_id: &str, owner: i64, x: f64, y: f64, creation_number: i64) -> UnitPlacement {
+    UnitPlacement {
+        type_id: type_id.to_string(),
+        variation: 0,
+        position: Position3 { x, y, z: 0.0 },
+        angle: 0.0,
+        owner,
+        flags: 0,
+        creation_number,
+    }
+}
+
+fn fixture_map(units: Vec<UnitPlacement>) -> ParsedMap {
+    ParsedMap {
+        heightfield: TerrainHeightfield {
+            tilepoint_width: 2,
+            tilepoint_height: 2,
+            map_width: 1,
+            map_height: 1,
+            center_offset: None,
+            main_tileset: None,
+            main_tileset_name: None,
+            ground_tilesets: Vec::new(),
+            cliff_tilesets: Vec::new(),
+            tile_size: None,
+            heights: vec![0.0; 4],
+            ground_textures: Vec::new(),
+            ground_variations: Vec::new(),
+            cliff_textures: Vec::new(),
+            cliff_variations: Vec::new(),
+            layer_heights: Vec::new(),
+            water_heights: Vec::new(),
+            flags_packed: Vec::new(),
+        },
+        units,
+        doodads: Vec::new(),
+    }
+}
+
+/// 模拟真实导出 schema 的两个 `sloc`；摆放顺序刻意打乱以验稳定序。
+fn start_map() -> ParsedMap {
+    fixture_map(vec![
+        placement("sloc", 1, 4672.0, 2944.0, 48),
+        placement("ngol", 12, -5632.0, 2944.0, 9),
+        placement("sloc", 0, -5184.0, 2944.0, 7),
+    ])
+}
+
+fn unit_def(speed_raw: i64) -> UnitDef {
+    UnitDef {
+        hp: 100,
+        mana: 0,
+        speed_raw,
+        damage: 10,
+        range_raw: 0,
+        supply: 1,
+        train_frames: 10,
+    }
+}
+
+/// 当前对局 FNV 定义键集合（`p20` 方案 B：`definition_id("htow")` / `("hpea")`）。
+fn fnv_definitions() -> FrozenDefinitions {
+    FrozenDefinitions::new(
+        vec![
+            (w3_app::definition_id(TOWN_HALL_ID), unit_def(0)),
+            (w3_app::definition_id(WORKER_ID), unit_def(2)),
+        ],
+        vec![],
+        vec![],
+        vec![],
+    )
+    .expect("lan_start tests: reason=valid_definitions")
+}
+
+fn frozen(export: f64) -> SimFixed {
+    SimFixed::from_raw(
+        w3_app::freeze_f64(export)
+            .expect("lan_start tests: reason=valid_frozen_coordinate")
+            .raw()
+            / COORDINATE_DIVISOR,
+    )
+}
+
+fn bounds() -> (SimFixed, SimFixed) {
+    (
+        SimFixed::from_int(3).expect("lan_start tests: reason=bounded_speed"),
+        SimFixed::from_int(10).expect("lan_start tests: reason=bounded_range"),
+    )
+}
+
+/// 独立构造的判据真值（不调用被测函数），用于形态①元断言与 A-B 对照。
+fn expected_commands() -> Vec<Command> {
+    let (speed, attack_range) = bounds();
+    let hall = w3_app::definition_id(TOWN_HALL_ID);
+    let worker = w3_app::definition_id(WORKER_ID);
+    let mut commands = Vec::new();
+    for (index, (player, x, y)) in [(0u8, -5184.0, 2944.0), (1u8, 4672.0, 2944.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let base = MELEE_START_SEQUENCE_BASE + index as u32 * COMMANDS_PER_SEAT;
+        let hx = frozen(x);
+        let hy = frozen(y);
+        commands.push(Command::new(
+            Frame::new(0),
+            player,
+            base,
+            CommandKind::Spawn {
+                x: hx,
+                y: hy,
+                hp: 100,
+                speed,
+                attack_damage: 10,
+                attack_range,
+                unit_def: hall,
+            },
+        ));
+        for (slot, &(dx, dy)) in WORKER_OFFSETS.iter().enumerate() {
+            let ox = SimFixed::from_int(dx / COORDINATE_DIVISOR)
+                .expect("lan_start tests: reason=bounded_offset_x");
+            let oy = SimFixed::from_int(dy / COORDINATE_DIVISOR)
+                .expect("lan_start tests: reason=bounded_offset_y");
+            commands.push(Command::new(
+                Frame::new(0),
+                player,
+                base + 1 + slot as u32,
+                CommandKind::Spawn {
+                    x: hx
+                        .checked_add(ox)
+                        .expect("lan_start tests: reason=bounded_sum_x"),
+                    y: hy
+                        .checked_add(oy)
+                        .expect("lan_start tests: reason=bounded_sum_y"),
+                    hp: 100,
+                    speed,
+                    attack_damage: 10,
+                    attack_range,
+                    unit_def: worker,
+                },
+            ));
+        }
+    }
+    commands
+}
+
+fn injection_sequences() -> BTreeSet<(u8, u32)> {
+    w3_app::inject_map(&start_map())
+        .expect("lan_start tests: reason=valid_injection")
+        .spawn_commands
+        .iter()
+        .map(|command| (command.player_id, command.sequence))
+        .collect()
+}
+
+/// 正式态判据：逐字节等于独立真值 + 固定段 / FNV 键 / 席位 / 命令形态守卫。
+fn criterion(
+    commands: &[Command],
+    defs: &FrozenDefinitions,
+    injection: &BTreeSet<(u8, u32)>,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let players: BTreeSet<u8> = commands.iter().map(|command| command.player_id).collect();
+    commands == expected_commands().as_slice()
+        && players == BTreeSet::from([0, 1])
+        && commands
+            .iter()
+            .all(|command| command.execute_frame == Frame::new(0))
+        && commands.iter().all(|command| {
+            command.sequence >= MELEE_START_SEQUENCE_BASE
+                && command.sequence < crate::melee::lan_setup::SET_AI_SEQUENCE
+        })
+        && commands
+            .iter()
+            .all(|command| !injection.contains(&(command.player_id, command.sequence)))
+        && commands
+            .iter()
+            .all(|command| seen.insert((command.player_id, command.sequence)))
+        && commands.iter().all(|command| match command.kind {
+            CommandKind::Spawn { x, y, unit_def, .. } => {
+                defs.units().contains_key(&unit_def)
+                    && within_static_world(x)
+                    && within_static_world(y)
+            }
+            _ => false,
+        })
+}
+
+#[test]
+fn melee_start_commands_cover_two_seats_with_fnv_defs_and_fixed_segment() {
+    let defs = fnv_definitions();
+    let injection = injection_sequences();
+    let commands = melee_start_commands(&start_map(), &defs)
+        .expect("lan_start tests: reason=valid_start_commands");
+    assert!(criterion(&commands, &defs, &injection));
+    assert_eq!(commands.len(), 2 * COMMANDS_PER_SEAT as usize);
+    let halls = commands
+        .iter()
+        .filter(|command| matches!(command.kind, CommandKind::Spawn { unit_def, .. } if unit_def == w3_app::definition_id(TOWN_HALL_ID)))
+        .count();
+    assert_eq!(halls, 2);
+    for player in [0u8, 1u8] {
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|command| command.player_id == player)
+                .count(),
+            COMMANDS_PER_SEAT as usize
+        );
+    }
+    // 不生成 `Move`；`R1.4` 可移动性过滤仍由内核既有分发路径承担。
+    assert!(
+        commands
+            .iter()
+            .all(|command| matches!(command.kind, CommandKind::Spawn { .. }))
+    );
+}
+
+#[test]
+fn melee_start_commands_are_deterministic_and_order_independent() {
+    let defs = fnv_definitions();
+    let mut reordered = start_map();
+    reordered.units.reverse();
+    let first =
+        melee_start_commands(&start_map(), &defs).expect("lan_start tests: reason=first_valid");
+    let second =
+        melee_start_commands(&start_map(), &defs).expect("lan_start tests: reason=second_valid");
+    let third =
+        melee_start_commands(&reordered, &defs).expect("lan_start tests: reason=reordered_valid");
+    assert_eq!(first, second);
+    assert_eq!(first, third);
+    assert_eq!(first, expected_commands());
+    // 冻结坐标与 `inject_map` 同边界（整数投影只由装配层常量决定）。
+    assert_eq!(
+        frozen(-5184.0).raw(),
+        -5184 * w3_core::SCALE / COORDINATE_DIVISOR
+    );
+}
+
+#[test]
+fn melee_start_commands_reject_missing_sloc() {
+    let error = melee_start_commands(&fixture_map(vec![]), &fnv_definitions())
+        .expect_err("lan_start tests: reason=missing_sloc_must_fail");
+    assert!(error.contains("reason=missing_start_location"));
+    assert!(error.contains("type_id=sloc"));
+}
+
+#[test]
+fn melee_start_commands_reject_missing_definition() {
+    let error = melee_start_commands(&start_map(), &FrozenDefinitions::empty())
+        .expect_err("lan_start tests: reason=missing_definition_must_fail");
+    assert!(error.contains("reason=unit_def_not_in_definitions"));
+    assert!(error.contains("key=htow"));
+    assert!(error.contains(&format!("def_id={}", w3_app::definition_id(TOWN_HALL_ID))));
+}
+
+#[test]
+fn melee_start_commands_reject_invalid_frozen_coordinate() {
+    let map = fixture_map(vec![placement("sloc", 0, f64::NAN, 2944.0, 7)]);
+    let error = melee_start_commands(&map, &fnv_definitions())
+        .expect_err("lan_start tests: reason=invalid_coordinate_must_fail");
+    assert!(error.contains("reason=invalid_start_x"));
+    assert!(error.contains("index=0"));
+}
+
+#[test]
+fn melee_start_commands_reject_duplicate_seat() {
+    let map = fixture_map(vec![
+        placement("sloc", 0, -5184.0, 2944.0, 7),
+        placement("sloc", 0, -5000.0, 2944.0, 8),
+    ]);
+    let error = melee_start_commands(&map, &fnv_definitions())
+        .expect_err("lan_start tests: reason=duplicate_seat_must_fail");
+    assert!(error.contains("reason=duplicate_seat"));
+    assert!(error.contains("player=0"));
+}
+
+#[test]
+fn defect_state_fails_start_criterion() {
+    let defs = fnv_definitions();
+    let injection = injection_sequences();
+    let formal = melee_start_commands(&start_map(), &defs)
+        .expect("lan_start tests: reason=valid_start_commands");
+    assert!(criterion(&formal, &defs, &injection));
+    // 元断言：判据非恒真。
+    assert!(!criterion(&[], &defs, &injection));
+
+    // 缺陷态 1：`unit_def` 改成合成整数 0（p20 方案 B 前的旧口径）。
+    let mut zero_def = formal.clone();
+    if let CommandKind::Spawn { unit_def, .. } = &mut zero_def[0].kind {
+        *unit_def = 0;
+    }
+    assert_ne!(zero_def, formal);
+    assert!(
+        !criterion(&zero_def, &defs, &injection),
+        "reason=synthetic_def_id_must_fail_criterion"
+    );
+
+    // 缺陷态 2：`Sequence` 撞 `injection.spawn_commands` 的 `index+1` 段。
+    let mut collided = formal.clone();
+    collided[0].sequence = 1;
+    assert_ne!(collided, formal);
+    assert!(
+        !criterion(&collided, &defs, &injection),
+        "reason=sequence_collision_must_fail_criterion"
+    );
+
+    // 缺陷态 3：坐标偏离冻结真值（非确定性偏移）。
+    let mut shifted = formal.clone();
+    if let CommandKind::Spawn { x, .. } = &mut shifted[1].kind {
+        *x = x
+            .checked_add(SimFixed::from_int(1).expect("bounded shift"))
+            .expect("bounded shift");
+    }
+    assert_ne!(shifted, formal);
+    assert!(
+        !criterion(&shifted, &defs, &injection),
+        "reason=coordinate_tamper_must_fail_criterion"
+    );
+
+    // 正式态仍通过（元断言防退化）。
+    assert!(criterion(&formal, &defs, &injection));
+}
+
+#[test]
+fn projection_places_real_placements_in_static_world_space() {
+    let injection =
+        w3_app::inject_map(&start_map()).expect("lan_start tests: reason=valid_injection");
+    // 元断言：缺陷态「去掉投影」确实落在静态世界之外，判据非恒真。
+    assert!(!projected_space_criterion(&injection.spawn_commands));
+    assert!(!projected_space_criterion(&[]));
+
+    let projected = project_spawn_coordinates(&injection.spawn_commands)
+        .expect("lan_start tests: reason=valid_projection");
+    assert_eq!(projected.len(), injection.spawn_commands.len());
+    assert!(projected_space_criterion(&projected));
+    for (before, after) in injection.spawn_commands.iter().zip(projected.iter()) {
+        assert_eq!(before.execute_frame, after.execute_frame);
+        assert_eq!(before.player_id, after.player_id);
+        assert_eq!(before.sequence, after.sequence);
+        assert_eq!(before.arrival(), after.arrival());
+        let (
+            CommandKind::Spawn {
+                x: before_x,
+                y: before_y,
+                ..
+            },
+            CommandKind::Spawn {
+                x: after_x,
+                y: after_y,
+                ..
+            },
+        ) = (before.kind, after.kind)
+        else {
+            panic!("lan_start tests: reason=spawn_kind_expected");
+        };
+        assert_eq!(after_x.raw(), before_x.raw() / COORDINATE_DIVISOR);
+        assert_eq!(after_y.raw(), before_y.raw() / COORDINATE_DIVISOR);
+        // 除坐标外其余冻结初值与 `unit_def` 一字不动。
+        let mut restored = *after;
+        if let CommandKind::Spawn { x, y, .. } = &mut restored.kind {
+            *x = before_x;
+            *y = before_y;
+        }
+        assert_eq!(restored, *before);
+    }
+    // 正式态与新增开局命令在同一空间，且不与独立固定 `Sequence` 段相撞。
+    let defs = fnv_definitions();
+    let start = melee_start_commands(&start_map(), &defs)
+        .expect("lan_start tests: reason=valid_start_commands");
+    assert!(projected_space_criterion(&start));
+    assert!(criterion(&start, &defs, &injection_sequences()));
+    let injected: BTreeSet<(u8, u32)> = projected
+        .iter()
+        .map(|command| (command.player_id, command.sequence))
+        .collect();
+    assert!(
+        start
+            .iter()
+            .all(|command| !injected.contains(&(command.player_id, command.sequence)))
+    );
+}

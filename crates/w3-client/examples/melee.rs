@@ -15,6 +15,12 @@
 //! - 命令卡 / HUD：`CommandCatalog::from_definitions(real.sim.definitions())`
 //!   经 `ClientApp::with_command_catalog` 注入，12 格目标全部命中当前对局
 //!   FNV 定义（批次 D 4.1 / R13.1）；输入翻译层同源刷新（B1 接线）。
+//! - AI / 胜负：`ClosureLayout` 按真实摆放 + 提交后 `read_view()` 派生双方
+//!   主城 / 农民 / 金矿与 `entity_defs`，`AiScript::from_definitions` 产帧冻结
+//!   外部命令脚本，`MeleeDriver::from_real_match` 逐帧检测敌方主城、消失即
+//!   提交 `Leave` 由既有 `resolve_victory` 结算（D1 / D2 / D3 / R11.1 /
+//!   R12.7）；只做本地开发夹具窗口，AI 脚本 MUST NOT 进联机 `CommandBatch`
+//!   （C9 / `ai-player-lockstep` 主 spec）。
 //!
 //! 路径在运行时由命令行提供，导出数据留玩家本机、绝不入库（ADR 0001）；
 //! 缺表 / 解析失败 / 定义类别不足 MUST 显式报错，MUST NOT 静默回退合成默认
@@ -26,8 +32,9 @@
 
 use std::path::Path;
 
+use w3_client::melee::closure_layout::ClosureLayout;
 use w3_client::melee::command_card::CommandCatalog;
-use w3_client::melee::create_real_match;
+use w3_client::melee::{AiScript, MeleeDriver, create_real_match};
 use w3_client::real_map::assemble_from;
 use w3_client::{ClientApp, FixedStepClient};
 use w3_content::load_map;
@@ -37,6 +44,10 @@ use w3_render::{Model, ModelLibrary};
 const SEED: u64 = 0x5eed;
 /// 呈现帧上限：不限帧数，由人工关闭窗口退出（表现层参数）。
 const MAX_FRAMES: u32 = u32::MAX;
+/// AI 外部命令脚本的冻结帧规划窗口（30 分钟逻辑帧，纯装配层参数）。
+/// 末尾确定性 `Leave` 提供结算兜底，中途摧毁敌方主城由 `MeleeDriver`
+/// 逐帧检测提前结算（D1 / D3）。
+const AI_HORIZON_FRAMES: u64 = 30 * 60 * 30;
 
 fn main() {
     w3_net::init_logging();
@@ -59,10 +70,19 @@ fn main() {
     });
 
     // 权威对局：真实摆放 + FNV 冻结定义 + 组合内容身份。
-    let real = create_real_match(map_dir, defs_dir, SEED).unwrap_or_else(|error| {
+    let mut real = create_real_match(map_dir, defs_dir, SEED).unwrap_or_else(|error| {
         log::error!(target: "w3_client", "real match assembly failed: error={}", error);
         panic!("melee example: reason=create_real_match_failed error={error}");
     });
+    // 执行第 0 帧已提交的真实摆放 Spawn 命令，再按提交后只读视图派生布局；
+    // MUST NOT 预测 EntityId / 硬编码合成开局 ID（C7 / design D2）。
+    real.sim.step();
+    let view = real.sim.read_view();
+    let layout = ClosureLayout::derive(&parsed, &view.entities, real.sim.definitions())
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "closure layout assembly failed: error={}", error);
+            panic!("melee example: reason=closure_layout_failed error={error}");
+        });
     // 只输出聚合计数与身份，绝不打印任何导出真值 / 具体条目。
     log::info!(
         target: "w3_client",
@@ -80,15 +100,35 @@ fn main() {
             panic!("melee example: reason=command_catalog_failed error={error}");
         });
 
-    // 动态实体模型绑定未整包重写：最小模型库只含 default 键，真实静态
-    // 摆放由 markers / terrain_tiles 呈现；空键回退程序化几何。纯表现层。
+    // D3：帧冻结 AI 外部命令脚本，目标 DefId 全部落在当前对局
+    // FrozenDefinitions 键集合内；开局一次性入队、带固定
+    // ExecuteFrame / PlayerId / Sequence，SetAi{false} 关内核 run_ai。
+    let ai_commands = AiScript::from_definitions(
+        real.sim.definitions(),
+        layout.clone().into_ai_layout(),
+        AI_HORIZON_FRAMES,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "ai script assembly failed: error={}", error);
+        panic!("melee example: reason=ai_script_failed error={error}");
+    })
+    .commands;
+
+    // 动态实体模型绑定：最小模型库只含 default 键，真实静态摆放由
+    // markers / terrain_tiles 呈现；entity_models 缺键沿用既有 default
+    // 程序化几何回退。entity_defs 是真实摆放 FourCC → FNV DefId 的只读
+    // 关联，供 HUD / 输入翻译动态实体分类查表（D2 / R10.5），纯表现层。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
 
     // 初始相机对准玩家主城的 RTS 常规开局视角（表现层初始状态，不改确定性）。
     let initial_zoom = 7.0;
     let initial_pan = [-72.0, 34.0];
-    let driver = FixedStepClient::from_match(real.sim);
+    let driver = MeleeDriver::from_real_match(
+        FixedStepClient::from_match(real.sim),
+        layout.enemy_hall,
+        ai_commands,
+    );
     ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
         .with_static_markers(real_map.markers)
         .with_terrain_tiles(real_map.terrain_tiles)
@@ -98,6 +138,7 @@ fn main() {
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))
         .with_command_catalog(catalog)
+        .with_entity_defs(layout.entity_defs)
         .with_initial_camera(initial_zoom, initial_pan)
         .run()
         .expect("melee example: reason=window_run_failed");

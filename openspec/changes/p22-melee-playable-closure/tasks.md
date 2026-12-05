@@ -11,10 +11,10 @@
 
 ## 2. 可玩入口接 `MeleeDriver` / `AiScript` / `entity_defs` / 动态模型绑定
 
-- [ ] 2.1 把 `crates/w3-client/examples/melee.rs:91` 的 `FixedStepClient::from_match(real.sim)` 改为 `MeleeDriver::from_real_match(inner, enemy_hall, ai_commands)`：`enemy_hall` 由 1.1 `ClosureLayout` 派生、`ai_commands` 由 `AiScript::from_definitions(real.sim.definitions(), layout.into_ai_layout(), horizon_frames)` 产出（D1 / D3）；`FixedStepClient::from_match` / `ClientApp::new` / `MeleeDriver::new` 签名行为一字不改（A 组夹具零退化）。验证：`cargo check -p w3-client --example melee` exit 0。
-- [ ] 2.2 把 `ClosureLayout.entity_defs` 经 `ClientApp::with_entity_defs`（`app.rs:325`）注入表现层，动态实体模型绑定按真实摆放 `type_id` 关联 `real_map.entity_models` 键、缺键沿用既有 `default` 程序化几何回退（D2 / R10.5）；MUST NOT 进权威状态 / 哈希 / 快照。验证：`cargo check -p w3-client --example melee` exit 0、`with_entity_defs` 调用点在装配层仅一处。
-- [ ] 2.3 CPU 回归补「入口接线」断言：新增 / 扩展 `*_tests.rs` 证明 `MeleeDriver` 装配后 AI 命令目标全落在同一 `FrozenDefinitions` 键集合、帧冻结四元组固定、`SetAi{false}` 单一命令源；A 组 `playable.rs` 冒烟窗口与 `tests/**` 集成夹具保持既有产出逐字节不变。验证：`cargo test -p w3-client --lib closure_` 与 A 组组合夹具全绿。
-- [ ] 2.4 本批门禁与本地中文提交：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`cargo check -p w3-client --example melee`、编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿、提交描述中文。
+- [x] 2.1 把 `crates/w3-client/examples/melee.rs:91` 的 `FixedStepClient::from_match(real.sim)` 改为 `MeleeDriver::from_real_match(inner, enemy_hall, ai_commands)`：`enemy_hall` 由 1.1 `ClosureLayout` 派生、`ai_commands` 由 `AiScript::from_definitions(real.sim.definitions(), layout.into_ai_layout(), horizon_frames)` 产出（D1 / D3）；`FixedStepClient::from_match` / `ClientApp::new` / `MeleeDriver::new` 签名行为一字不改（A 组夹具零退化）。验证：`cargo check -p w3-client --example melee` exit 0。
+- [x] 2.2 把 `ClosureLayout.entity_defs` 经 `ClientApp::with_entity_defs`（`app.rs:325`）注入表现层，动态实体模型绑定按真实摆放 `type_id` 关联 `real_map.entity_models` 键、缺键沿用既有 `default` 程序化几何回退（D2 / R10.5）；MUST NOT 进权威状态 / 哈希 / 快照。验证：`cargo check -p w3-client --example melee` exit 0、`with_entity_defs` 调用点在装配层仅一处。
+- [x] 2.3 CPU 回归补「入口接线」断言：新增 / 扩展 `*_tests.rs` 证明 `MeleeDriver` 装配后 AI 命令目标全落在同一 `FrozenDefinitions` 键集合、帧冻结四元组固定、`SetAi{false}` 单一命令源；A 组 `playable.rs` 冒烟窗口与 `tests/**` 集成夹具保持既有产出逐字节不变。验证：`cargo test -p w3-client --lib closure_` 与 A 组组合夹具全绿。
+- [x] 2.4 本批门禁与本地中文提交：`cargo fmt --all` / `--check`、`cargo test -p w3-client --lib`、`cargo check -p w3-client --example melee`、编码 / 源码约定 / 代码规模，本地中文提交。验证：命令输出全绿、提交描述中文。
 
 ## 3. 一局闭环 CPU 回归与确定性验收
 

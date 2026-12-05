@@ -10,12 +10,14 @@ use std::collections::BTreeSet;
 
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
-    AbilityDef, DefId, EntityId, EntityView, FrozenDefinitions, ItemDef, MatchConfig, RtsMatch,
-    UnitDef, UpgradeDef,
+    AbilityDef, DefId, EntityId, EntityView, FrozenDefinitions, GameplayCommandKind, ItemDef,
+    MatchConfig, RtsMatch, UnitDef, UpgradeDef,
 };
 
 use super::ClosureLayout;
+use crate::client::FixedStepClient;
 use crate::melee::setup::{AI_PLAYER, LOCAL_PLAYER};
+use crate::melee::{AiScript, MeleeDriver};
 
 /// 本地 / AI 主城与农民、金矿、出生点、其它建筑的冻结坐标常量。
 const LOCAL_HALL_X: f64 = 100.0;
@@ -353,4 +355,143 @@ fn defect_state_fails_real_entity_criterion() {
         "reason=defect_state_must_fail_real_entity_criterion"
     );
     assert!(layout_entities_are_real(&formal, &view.entities));
+}
+
+/// 组 2.3 入口接线回归用的 AI 冻结帧规划窗口（与 `examples/melee.rs` 同量级）。
+const ENTRY_HORIZON_FRAMES: u64 = 30 * 60 * 30;
+
+/// 当前对局 FNV 定义空间的全部键（单位 / 技能 / 升级 / 物品并集）。
+fn definition_keys(defs: &FrozenDefinitions) -> BTreeSet<DefId> {
+    defs.units()
+        .keys()
+        .chain(defs.abilities().keys())
+        .chain(defs.upgrades().keys())
+        .chain(defs.items().keys())
+        .copied()
+        .collect()
+}
+
+/// 命令携带的定义目标（训练 / 技能 / 升级），不含实体 ID / 帧号。
+fn command_def_targets(kind: &GameplayCommandKind) -> Vec<DefId> {
+    match kind {
+        GameplayCommandKind::Train { unit_def, .. } => vec![*unit_def],
+        GameplayCommandKind::Cast { ability, .. } => vec![*ability],
+        GameplayCommandKind::Research { upgrade } => vec![*upgrade],
+        _ => Vec::new(),
+    }
+}
+
+/// 命令携带的实体目标（全部应来自真实摆放读回的视图）。
+fn command_entity_ids(kind: &GameplayCommandKind) -> Vec<EntityId> {
+    match kind {
+        GameplayCommandKind::Gather { unit, mine } => vec![*unit, *mine],
+        GameplayCommandKind::Train { producer, .. } => vec![*producer],
+        GameplayCommandKind::Cast { caster, target, .. } => vec![*caster, *target],
+        _ => Vec::new(),
+    }
+}
+
+/// 组 2 装配产物：与 `examples/melee.rs` 同链路的对局 / 布局 / AI 命令脚本。
+fn entry_assembly() -> (RtsMatch, ClosureLayout, Vec<w3_core::GameplayCommand>) {
+    let map = fixture_map(fixture_units());
+    let sim = submitted_match(&map, &fnv_definitions());
+    let view = sim.read_view();
+    let layout = ClosureLayout::derive(&map, &view.entities, sim.definitions())
+        .expect("closure layout tests: reason=derive_valid");
+    let commands = AiScript::from_definitions(
+        sim.definitions(),
+        layout.clone().into_ai_layout(),
+        ENTRY_HORIZON_FRAMES,
+    )
+    .expect("closure layout tests: reason=ai_script_valid")
+    .commands;
+    (sim, layout, commands)
+}
+
+#[test]
+fn entry_ai_commands_hit_same_definitions_and_fixed_tuples() {
+    let (sim, _, commands) = entry_assembly();
+    let view = sim.read_view();
+    let keys = definition_keys(sim.definitions());
+    let entity_ids: BTreeSet<u64> = view.entities.iter().map(|entity| entity.id).collect();
+    assert!(!commands.is_empty());
+
+    let mut tuples = BTreeSet::new();
+    let mut set_ai_count = 0;
+    let mut def_target_count = 0;
+    for command in &commands {
+        assert_eq!(command.player_id, AI_PLAYER);
+        let tuple = (
+            command.execute_frame.value(),
+            command.player_id,
+            command.sequence,
+        );
+        assert!(tuples.insert(tuple), "reason=duplicate_frozen_tuple");
+        if let GameplayCommandKind::SetAi { enabled } = command.kind {
+            assert!(!enabled);
+            set_ai_count += 1;
+        }
+        for def_id in command_def_targets(&command.kind) {
+            assert!(
+                keys.contains(&def_id),
+                "reason=def_target_out_of_current_definitions def_id={def_id}"
+            );
+            def_target_count += 1;
+        }
+        for id in command_entity_ids(&command.kind) {
+            assert!(
+                entity_ids.contains(&id.value()),
+                "reason=entity_target_out_of_real_view id={}",
+                id.value()
+            );
+        }
+    }
+    // `SetAi{false}` 单一命令源；帧冻结四元组固定且脚本本身已按稳定序。
+    assert_eq!(set_ai_count, 1, "reason=single_set_ai_source");
+    assert!(def_target_count > 0);
+    let mut sorted = commands.clone();
+    sorted.sort_by_key(|command| {
+        (
+            command.execute_frame.value(),
+            command.player_id,
+            command.sequence,
+        )
+    });
+    assert_eq!(commands, sorted);
+}
+
+#[test]
+fn entry_driver_definitions_are_same_source() {
+    let (sim, layout, commands) = entry_assembly();
+    let expected = sim.definitions().clone();
+    let driver = MeleeDriver::from_real_match(
+        FixedStepClient::from_match(sim),
+        layout.enemy_hall,
+        commands,
+    );
+    assert_eq!(driver.definitions(), &expected);
+    assert_eq!(driver.definitions().content_hash(), expected.content_hash());
+    // 装配后权威对局仍可读只读视图，实体身份与布局同源。
+    let view = driver.sim().read_view();
+    let ids: BTreeSet<u64> = view.entities.iter().map(|entity| entity.id).collect();
+    assert!(ids.contains(&layout.ai_hall.value()));
+    assert!(ids.contains(&layout.local_hall.value()));
+}
+
+/// 唯一可玩入口的源码级接线断言（辅助判据；主判据为上述真实 CPU 回归）。
+const MELEE_SRC: &str = include_str!("../../examples/melee.rs");
+
+#[test]
+fn entry_melee_example_is_wired_to_driver_and_entity_defs() {
+    assert!(MELEE_SRC.contains("MeleeDriver::from_real_match("));
+    assert!(MELEE_SRC.contains("AiScript::from_definitions("));
+    assert!(MELEE_SRC.contains(".with_entity_defs(layout.entity_defs)"));
+    assert!(!MELEE_SRC.contains("let driver = FixedStepClient::from_match(real.sim);"));
+    // 元断言：通用步进客户端仍作为 `MeleeDriver` 的 inner 存在、判据非恒真。
+    assert!(MELEE_SRC.contains("FixedStepClient::from_match(real.sim),"));
+    assert_eq!(
+        MELEE_SRC.matches(".with_entity_defs(").count(),
+        1,
+        "reason=single_assembly_layer_injection"
+    );
 }

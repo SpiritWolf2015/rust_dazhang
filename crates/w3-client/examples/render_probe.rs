@@ -67,7 +67,18 @@ fn main() {
         },
         &library,
     );
-    let mut vertices = scene.build_vertices(&map.terrain);
+    // 与真窗口 `resumed` 一致：Resize 更新 aspect，set_initial_view 设局部视角。
+    let mut state = CameraState::new(aspect);
+    state.apply(CameraAction::Resize(width, height));
+    state.set_initial_view(zoom, pan);
+    let view_proj: Camera = state.camera();
+    // "no-occlusion" 模式输出剔除前基线，其余模式与真窗口一样做遮挡剔除。
+    let occlusion_camera = if mode == "no-occlusion" {
+        None
+    } else {
+        Some(&view_proj)
+    };
+    let mut vertices = scene.build_vertices_with_occlusion(&map.terrain, occlusion_camera);
     if units_only {
         // 地形染成深色，突出动态单位模型。
         for v in &mut vertices {
@@ -100,12 +111,6 @@ fn main() {
             }
         }
     }
-
-    // 与真窗口 `resumed` 一致：Resize 更新 aspect，set_initial_view 设局部视角。
-    let mut state = CameraState::new(aspect);
-    state.apply(CameraAction::Resize(width, height));
-    state.set_initial_view(zoom, pan);
-    let view_proj: Camera = state.camera();
 
     // "picks" 诊断：量化 HUD 投影点 / 框选包围盒 与 真实模型顶点屏幕范围
     // 的错位，定位「框选选不上」根因。仅诊断工具，不入库逻辑。

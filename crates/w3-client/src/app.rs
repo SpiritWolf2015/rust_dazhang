@@ -748,8 +748,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         // alpha 只来自累加器余数，仅存在于表现层。
         let alpha = self.driver.interpolation_alpha();
         self.scene.interpolate_all(alpha);
-        let vertices = self.scene.build_vertices(&self.terrain);
-        let view_proj = self.camera.camera().matrix(&self.terrain);
+        // 每帧用当前相机重算剔除，随 pan / zoom / yaw 变化；矩阵同源。
+        let camera = self.camera.camera();
+        let vertices = self
+            .scene
+            .build_vertices_with_occlusion(&self.terrain, Some(&camera));
+        let view_proj = camera.matrix(&self.terrain);
 
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);

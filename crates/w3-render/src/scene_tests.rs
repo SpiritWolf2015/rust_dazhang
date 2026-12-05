@@ -841,3 +841,161 @@ fn fog_visibility_none_degrades_without_filter() {
         "reason=missing_fog_resource_is_explicit"
     );
 }
+
+/// 遮挡剔除回归用的合成地形：2×2 格、格距 10，眼到焦点约 31.7 世界单位。
+fn occlusion_terrain() -> TerrainMesh {
+    TerrainMesh {
+        vertices: vec![TerrainVertex::default(); 4],
+        indices: vec![0, 2, 1, 1, 2, 3],
+        columns: 2,
+        rows: 2,
+        cell_size: 10.0,
+        origin: [0.0; 2],
+        cliff_layers: 1,
+        water_level: 0.0,
+    }
+}
+
+/// 以指定重心构造一个可辨识三角形，`surface` 作稳定标签。
+fn occlusion_triangle(centroid: [f32; 3], surface: f32) -> Vec<SceneVertex> {
+    [[0.2, 0.0, 0.0], [0.0, 0.2, 0.0], [0.0, 0.0, 0.2]]
+        .iter()
+        .map(|offset| {
+            SceneVertex::colored(
+                [
+                    centroid[0] + offset[0],
+                    centroid[1] + offset[1],
+                    centroid[2] + offset[2],
+                ],
+                [0.0, 1.0, 0.0],
+                [0.2, 0.6, 0.3, 1.0],
+                surface,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn build_vertices_with_occlusion_culls_only_sightline_static_triangles() {
+    let mesh = occlusion_terrain();
+    let camera = Camera::new(1.0);
+    let (eye, target) = camera.eye_and_target(&mesh);
+    let direction = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+    // 与视线正交的水平单位方向，用于构造通道外的反例。
+    let raw = [direction[2], 0.0, -direction[0]];
+    let len = raw[0].hypot(raw[2]);
+    let sideways = [raw[0] / len, 0.0, raw[2] / len];
+    let at = |t: f32, offset: f32| {
+        [
+            eye[0] + t * direction[0] + offset * sideways[0],
+            eye[1] + t * direction[1] + offset * sideways[1],
+            eye[2] + t * direction[2] + offset * sideways[2],
+        ]
+    };
+    let channel = at(0.5, 0.0);
+    let outside = at(0.5, OCCLUSION_RADIUS * 3.0);
+    let near_target = at(0.95, 0.0);
+    let past_target = at(1.2, 0.0);
+    // 元断言：判据可真可假，防恒真 / 恒假退化。
+    assert!(
+        triangle_occludes_sightline(channel, eye, target),
+        "reason=channel_triangle_must_occlude"
+    );
+    assert!(
+        !triangle_occludes_sightline(outside, eye, target),
+        "reason=outside_triangle_must_survive"
+    );
+    assert!(
+        !triangle_occludes_sightline(near_target, eye, target),
+        "reason=near_target_triangle_must_survive"
+    );
+    assert!(
+        !triangle_occludes_sightline(past_target, eye, target),
+        "reason=past_target_triangle_must_survive"
+    );
+    let mut models = Vec::new();
+    for (centroid, surface) in [
+        (channel, -101.0),
+        (outside, -202.0),
+        (near_target, -303.0),
+        (past_target, -404.0),
+    ] {
+        models.extend(occlusion_triangle(centroid, surface));
+    }
+    let mut scene = Scene::default();
+    scene.set_static_model_vertices(models);
+    let labels = |vertices: &[SceneVertex]| -> Vec<i32> {
+        vertices
+            .iter()
+            .filter(|v| v.surface < 0.0)
+            .map(|v| v.surface as i32)
+            .collect()
+    };
+    let baseline = scene.build_vertices(&mesh);
+    assert_eq!(
+        baseline,
+        scene.build_vertices_with_occlusion(&mesh, None),
+        "reason=old_entry_matches_none"
+    );
+    assert_eq!(
+        labels(&baseline),
+        vec![
+            -101, -101, -101, -202, -202, -202, -303, -303, -303, -404, -404, -404
+        ],
+        "reason=baseline_keeps_all_static_triangles"
+    );
+    let culled = scene.build_vertices_with_occlusion(&mesh, Some(&camera));
+    assert_eq!(
+        labels(&culled),
+        vec![-202, -202, -202, -303, -303, -303, -404, -404, -404],
+        "reason=only_channel_triangle_is_culled"
+    );
+    assert_eq!(
+        culled.len(),
+        baseline.len() - 3,
+        "reason=whole_triangle_culled"
+    );
+    assert_eq!(
+        culled.iter().filter(|v| v.surface >= 0.0).count(),
+        mesh.indices.len(),
+        "reason=terrain_vertices_never_culled"
+    );
+    assert_eq!(
+        culled,
+        scene.build_vertices_with_occlusion(&mesh, Some(&camera)),
+        "reason=occlusion_is_reproducible"
+    );
+}
+
+#[test]
+fn build_vertices_with_occlusion_keeps_markers_and_dynamic_vertices() {
+    let mesh = occlusion_terrain();
+    let camera = Camera::new(1.0);
+    let mut library = ModelLibrary::default();
+    library.insert("default", crate::model::Model::default());
+    let mut scene = Scene::default();
+    scene.set_static_markers(vec![StaticMarker {
+        x: 1.0,
+        y: 2.0,
+        size: 6.0,
+        color: [0.1, 0.5, 0.2, 1.0],
+        shape: StaticShape::Tree,
+    }]);
+    scene.consume(
+        FrameInput {
+            view: &view(1, vec![entity(1, 0, 65536)]),
+            events: &[],
+        },
+        &library,
+    );
+    let baseline = scene.build_vertices_with_occlusion(&mesh, None);
+    assert!(
+        baseline.iter().filter(|v| v.surface < 0.0).count() > 12,
+        "reason=markers_and_dynamic_vertices_present"
+    );
+    assert_eq!(
+        scene.build_vertices_with_occlusion(&mesh, Some(&camera)),
+        baseline,
+        "reason=non_real_model_vertices_never_culled"
+    );
+}

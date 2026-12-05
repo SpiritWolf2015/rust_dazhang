@@ -214,25 +214,39 @@ impl Camera {
         self
     }
 
-    /// 生成 MVP；几何常量表达经典六档 AOA / FOV / Distance / NearZ / FarZ
-    /// 联动结构，`pan` / `zoom` / `yaw` 只影响观察矩阵，不触碰任何权威状态。
-    pub fn matrix(self, terrain: &TerrainMesh) -> glam::Mat4 {
-        let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
+    /// 观察矩阵的眼位与焦点，公式与 [`Camera::matrix`] 共用的唯一真值源。
+    ///
+    /// 按地形范围、`pan` / `zoom` / `yaw` 与开局档位系数复算，供视线通道
+    /// 判据等表现层几何复用，避免另立第二套眼位口径。返回值是纯表现层
+    /// `f32` 世界坐标，MUST NOT 进入权威状态、FNV-1a 状态哈希或快照。
+    pub fn eye_and_target(&self, terrain: &TerrainMesh) -> ([f32; 3], [f32; 3]) {
         let cx = terrain.origin[0] + terrain.columns as f32 * terrain.cell_size * 0.5 + self.pan[0];
         let cz = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5 + self.pan[1];
         let preset = CAMERA_OPENING_PRESET;
+        let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
         let distance = extent * camera_preset_distance_scale(preset) / self.zoom.max(0.05);
         let (sin, cos) = self.yaw.sin_cos();
         let [hx, hz] = CAMERA_HORIZONTAL;
-        let eye = glam::Vec3::new(
+        let eye = [
             cx + distance * (hx * cos + hz * sin),
             distance * camera_preset_height_factor(preset),
             cz + distance * (-hx * sin + hz * cos),
+        ];
+        (eye, [cx, 0.0, cz])
+    }
+
+    /// 生成 MVP；几何常量表达经典六档 AOA / FOV / Distance / NearZ / FarZ
+    /// 联动结构，`pan` / `zoom` / `yaw` 只影响观察矩阵，不触碰任何权威状态。
+    pub fn matrix(self, terrain: &TerrainMesh) -> glam::Mat4 {
+        let (eye, target) = self.eye_and_target(terrain);
+        let view = glam::Mat4::look_at_rh(
+            glam::Vec3::from(eye),
+            glam::Vec3::from(target),
+            glam::Vec3::Y,
         );
-        let target = glam::Vec3::new(cx, 0.0, cz);
-        let view = glam::Mat4::look_at_rh(eye, target, glam::Vec3::Y);
+        let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
         let proj = glam::Mat4::perspective_rh(
-            camera_preset_fov_radians(preset),
+            camera_preset_fov_radians(CAMERA_OPENING_PRESET),
             self.aspect.max(0.001),
             CAMERA_NEAR_PLANE,
             extent * CAMERA_FAR_PLANE_EXTENT_RATIO,

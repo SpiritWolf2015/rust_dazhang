@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use w3_content::RgbaImage;
 use w3_core::{ANGLE_SCALE, Event, EventKind, SCALE, WorldView};
 
+use crate::gpu::{CAMERA_NEAR_PLANE, Camera};
 use crate::model::{ModelLibrary, REASON_ASSET_MISSING, team_color};
 use crate::model_geometry::{
     BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model,
@@ -56,6 +57,80 @@ pub struct RenderFogVisibility {
 pub const TEX_MODE_COLOR: f32 = 0.0;
 pub const TEX_MODE_TEXTURE: f32 = 1.0;
 pub const TEX_MODE_ALPHA_TEST: f32 = 2.0;
+
+/// 镜头遮挡剔除的视线通道半径（世界单位）。
+///
+/// `[待核]` 取值由本机组图离屏 A-B 对照与 10 / 12 / 14 半径扫描选定：
+/// 10 的 `[25,25,29]` 背景占比 11.111% 最低、土黄 / 中性地面占比
+/// 17.969% 最高、≥100px 背景连通域 24 个最少，目视亦保留更完整的
+/// 左侧树冠与左上模型。判据是本机组图目视 + 像素统计，不来自相机
+/// 数据表、不含导出资产、不入库。纯表现层 `f32`，不进权威状态 /
+/// 哈希 / 快照。
+///
+/// 已知限制：剔除树冠后会暴露既存的菱形缺块，精确 RGB `(25,25,29)`
+/// 即 `CLEAR_COLOR_SRGB`，属无片元覆盖的背景露出，不是地表层 PNG
+/// 全黑（全黑会得 `(0,0,0)`）。形状是斜视下的 2×2 地形格，剔除前
+/// 被树冠遮住、更早的离屏图亦有。本轮只做遮挡剔除、不修该呈现层
+/// 根因，也不声称开局画面已与经典截图一致。
+const OCCLUSION_RADIUS: f32 = 10.0;
+/// 视线通道在 `eye → target` 线段参数 `t` 上的远端比例上限。
+///
+/// 只剔除比焦点更靠近眼位的遮挡物，末端留出的余量对应焦点附近空地，
+/// 避免把玩家要看的近处摆放一并剔除。纯表现层常量。
+const OCCLUSION_FAR_RATIO: f32 = 0.85;
+
+/// 三角形重心是否落在 `eye → target` 视线通道内且比 `target` 更靠近眼位。
+///
+/// `t` 为重心在线段上的投影参数；下界由近裁剪面换算，上界为
+/// [`OCCLUSION_FAR_RATIO`]；`d` 是到线段所在直线的垂直距离，与
+/// [`OCCLUSION_RADIUS`] 比较。纯 `f32` 确定性判据，无随机源、无集合迭代。
+fn triangle_occludes_sightline(centroid: [f32; 3], eye: [f32; 3], target: [f32; 3]) -> bool {
+    let direction = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+    let length_sq =
+        direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2];
+    if length_sq <= 0.0 {
+        return false;
+    }
+    let delta = [
+        centroid[0] - eye[0],
+        centroid[1] - eye[1],
+        centroid[2] - eye[2],
+    ];
+    let t =
+        (delta[0] * direction[0] + delta[1] * direction[1] + delta[2] * direction[2]) / length_sq;
+    let near_t = CAMERA_NEAR_PLANE / length_sq.sqrt();
+    if t <= near_t || t >= OCCLUSION_FAR_RATIO {
+        return false;
+    }
+    let mut distance_sq = 0.0;
+    for axis in 0..3 {
+        let offset = delta[axis] - t * direction[axis];
+        distance_sq += offset * offset;
+    }
+    distance_sq < OCCLUSION_RADIUS * OCCLUSION_RADIUS
+}
+
+/// 按视线通道整三角形剔除静态真实模型顶点，保持原有顺序。
+fn append_static_models_with_occlusion(
+    vertices: &mut Vec<SceneVertex>,
+    models: &[SceneVertex],
+    eye: [f32; 3],
+    target: [f32; 3],
+) {
+    let mut chunks = models.chunks_exact(3);
+    for triangle in chunks.by_ref() {
+        let centroid = [
+            (triangle[0].position[0] + triangle[1].position[0] + triangle[2].position[0]) / 3.0,
+            (triangle[0].position[1] + triangle[1].position[1] + triangle[2].position[1]) / 3.0,
+            (triangle[0].position[2] + triangle[1].position[2] + triangle[2].position[2]) / 3.0,
+        ];
+        if !triangle_occludes_sightline(centroid, eye, target) {
+            vertices.extend_from_slice(triangle);
+        }
+    }
+    // 非 3 倍数尾部原样保留，维持旧行为的逐顶点顺序。
+    vertices.extend_from_slice(chunks.remainder());
+}
 
 /// 地形 GPU 平铺贴图在统一 `texture_2d_array` 中的层索引。
 ///
@@ -1054,10 +1129,26 @@ impl Scene {
     /// 生成一帧的非索引 GPU 顶点：地形三角形 + 静态摆放 + 可见单位标记。
     /// 纯函数，稳定顺序、无随机源，便于 GPU readback 逐帧比对。
     ///
+    /// 既有入口等价于 [`Self::build_vertices_with_occlusion`] 传 `None`，
+    /// 即不做镜头遮挡剔除；保持全部旧调用点与 CPU 回归行为不变。
+    pub fn build_vertices(&self, terrain: &TerrainMesh) -> Vec<SceneVertex> {
+        self.build_vertices_with_occlusion(terrain, None)
+    }
+
+    /// 生成一帧的非索引 GPU 顶点，可按当前相机剔除遮挡视线的静态真实模型。
+    ///
     /// 真实模型阶段：静态摆放优先用 [`Self::set_static_model_vertices`]
     /// 注入的真实网格顶点，动态单位优先用 [`Self::set_entity_models`]
     /// 绑定的真实网格按实例位姿展开；两者缺失时才回退程序化几何。
-    pub fn build_vertices(&self, terrain: &TerrainMesh) -> Vec<SceneVertex> {
+    /// `camera` 为 `Some` 且静态真实模型顶点非空时，按 [`Camera::eye_and_target`]
+    /// 给出的 `eye → target` 视线通道整三角形剔除静态真实模型（War3 遮挡剔除
+    /// 语义）；地形顶点、程序化 `static_markers`、动态实体顶点一律不剔除。
+    /// 纯表现层 `f32` 派生，稳定顺序、无随机源，不进权威状态 / 哈希 / 快照。
+    pub fn build_vertices_with_occlusion(
+        &self,
+        terrain: &TerrainMesh,
+        camera: Option<&Camera>,
+    ) -> Vec<SceneVertex> {
         let tiles = self.terrain_tiles.as_deref();
         let drawable = self.drawable_instances();
         let dynamic_model_estimate: usize = drawable
@@ -1086,6 +1177,13 @@ impl Scene {
             for marker in &self.static_markers {
                 append_static_marker(&mut vertices, marker, terrain);
             }
+        } else if let Some((eye, target)) = camera.map(|c| c.eye_and_target(terrain)) {
+            append_static_models_with_occlusion(
+                &mut vertices,
+                &self.static_model_vertices,
+                eye,
+                target,
+            );
         } else {
             vertices.extend_from_slice(&self.static_model_vertices);
         }

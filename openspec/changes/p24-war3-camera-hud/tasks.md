@@ -8,9 +8,9 @@
 
 ## 2. 内容区视区与底部 HUD 构图
 
-- [ ] 2.1 把 `crates/w3-client/src/hud.rs` 的可拖动 `egui::Window` 主面板改为底部固定面板 + 顶部细资源条（复用既有 `i18n` 中文文案键），保持 `HudModel` 只读派生与选族 overlay 不退化
-- [ ] 2.2 在 `crates/w3-client/src/app.rs` 按「整窗扣除底部 HUD 与顶部条」计算内容区尺寸，据此设置 `aspect` 与 `GpuContext` 渲染目标；`Resize` 仍只改 `aspect` 与交换链、不触发 `step()`
-- [ ] 2.3 新增 HUD 布局 / 内容区视区的 CPU 判据回归，覆盖 16:9 与 4:3 两种逻辑尺寸，断言命令卡 / 小地图 / 肖像位于底部区域、3D 内容区不被左侧全高浮窗覆盖；并显式断言 `CameraAction::Resize` 不触发 `step()`、帧号与 `compute_state_hash()` 不变（承接 `spec.md` 的「视区随窗口尺寸变化」THEN）
+- [x] 2.1 把 `crates/w3-client/src/hud.rs` 的可拖动 `egui::Window` 主面板改为底部固定面板 + 顶部细资源条（复用既有 `i18n` 中文文案键），保持 `HudModel` 只读派生与选族 overlay 不退化
+- [x] 2.2 在 `crates/w3-client/src/app.rs` 按「整窗扣除底部 HUD 与顶部条」计算内容区尺寸，据此设置 `aspect` 与 `GpuContext` 渲染目标；`Resize` 仍只改 `aspect` 与交换链、不触发 `step()`
+- [x] 2.3 新增 HUD 布局 / 内容区视区的 CPU 判据回归，覆盖 16:9 与 4:3 两种逻辑尺寸，断言命令卡 / 小地图 / 肖像位于底部区域、3D 内容区不被左侧全高浮窗覆盖；并显式断言 `CameraAction::Resize` 不触发 `step()`、帧号与 `compute_state_hash()` 不变（承接 `spec.md` 的「视区随窗口尺寸变化」THEN）
 
 ## 3. 初始视角、背景色与可玩入口接线
 

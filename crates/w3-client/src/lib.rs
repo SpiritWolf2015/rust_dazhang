@@ -58,6 +58,7 @@ pub mod real_map;
 pub mod rejoin;
 pub mod runtime_models;
 pub mod viewing;
+pub mod viewport;
 
 pub use ability_hud::{AbilityHudModel, AbilitySlotHud};
 pub use accumulator::{

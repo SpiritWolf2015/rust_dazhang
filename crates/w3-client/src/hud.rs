@@ -32,6 +32,7 @@ use crate::melee::Race;
 use crate::melee::command_card::{
     CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT, GRID_WIDTH, slot,
 };
+use crate::viewport::ViewportLayout;
 
 /// HUD 字体 / 资源；`text_enabled` 为 false 时降级为不绘制文字元素。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1388,10 +1389,42 @@ pub fn draw_with_minimap(
     }
 
     let mut interaction = HudInteraction::default();
-    egui::Window::new(texts.hud_title).show(ctx, |ui| {
-        draw_hud_section_1(ui, model, texts, &mut interaction);
-        draw_hud_section_2(ui, model, texts);
-        draw_hud_section_3(ui, model, texts, &mut interaction);
+    // 固定面板构图：顶部细资源条 + 底部约 1/4 高面板（小地图 / 命令卡 /
+    // 肖像三分区）。egui 0.37 用 `Panel::top/bottom` 表达原来的
+    // `TopBottomPanel` 语义，二者都是不可拖动的固定区域；布局尺寸由
+    // `ViewportLayout` 单一真值源给出，与 3D 内容区视区同源。
+    let layout = ViewportLayout::new(ctx.viewport_rect().width(), ctx.viewport_rect().height());
+    ctx.root_ui(|ui| {
+        egui::Panel::top("w3_client_resource_bar")
+            .exact_size(layout.top_bar_height())
+            .resizable(false)
+            .show(ui, |ui| {
+                draw_resource_bar(ui, model, texts);
+            });
+        egui::Panel::bottom("w3_client_bottom_hud")
+            .exact_size(layout.bottom_panel_height())
+            .resizable(false)
+            .show(ui, |ui| {
+                let columns = layout.bottom_columns();
+                ui.horizontal_top(|ui| {
+                    for (index, rect) in columns.iter().enumerate() {
+                        let width = rect.width();
+                        let height = ui.available_height();
+                        let _ = ui.allocate_ui_with_layout(
+                            egui::vec2(width, height),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |column| match index {
+                                0 => draw_hud_section_3(column, model, texts, &mut interaction),
+                                1 => draw_hud_section_1(column, model, texts, &mut interaction),
+                                _ => {
+                                    draw_portrait_column(column, model, texts);
+                                    draw_hud_section_2(column, model, texts);
+                                }
+                            },
+                        );
+                    }
+                });
+            });
     });
 
     draw_faction_overlay(
@@ -1404,28 +1437,27 @@ pub fn draw_with_minimap(
     interaction
 }
 
-fn draw_hud_section_1(
-    ui: &mut egui::Ui,
-    model: &HudModel,
-    texts: &Texts,
-    interaction: &mut HudInteraction,
-) {
-    ui.label(format!("{}: {}", texts.tick, model.tick));
-    if let Some(winner) = model.winner {
-        ui.heading(format!("{}: {} {}", texts.victory, texts.winner, winner));
-    }
-    ui.separator();
+/// 顶部细资源条：复用既有 i18n 文案键展示只读资源 / 帧号 / 胜负信息。
+/// 布局随 `ViewportLayout` 的顶部矩形固定，不新增文案语义、不进日志。
+fn draw_resource_bar(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
+    ui.horizontal(|ui| {
+        ui.label(texts.hud_title);
+        ui.label(format!("{}: {}", texts.tick, model.tick));
+        ui.label(texts.resources);
+        ui.label(format!("{}: {}", texts.gold, model.gold));
+        ui.label(format!("{}: {}", texts.lumber, model.lumber));
+        ui.label(format!(
+            "{}: {}/{}",
+            texts.supply, model.supply_used, model.supply_cap
+        ));
+        if let Some(winner) = model.winner {
+            ui.label(format!("{}: {} {}", texts.victory, texts.winner, winner));
+        }
+    });
+}
 
-    ui.label(texts.resources);
-    ui.label(format!("{}: {}", texts.gold, model.gold));
-    ui.label(format!("{}: {}", texts.lumber, model.lumber));
-    ui.label(format!(
-        "{}: {}/{}",
-        texts.supply, model.supply_used, model.supply_cap
-    ));
-    ui.separator();
-
-    // 选择面板。
+/// 底栏肖像分区：用既有选择面板 / 血量文案键占位，纯只读派生。
+fn draw_portrait_column(ui: &mut egui::Ui, model: &HudModel, texts: &Texts) {
     ui.label(texts.selection_panel);
     if let Some(panel) = &model.selection_panel {
         ui.label(format!("{} #{}", panel.label, panel.id));
@@ -1434,7 +1466,14 @@ fn draw_hud_section_1(
         ui.label(texts.no_selection);
     }
     ui.separator();
+}
 
+fn draw_hud_section_1(
+    ui: &mut egui::Ui,
+    model: &HudModel,
+    texts: &Texts,
+    interaction: &mut HudInteraction,
+) {
     // 命令卡：4 列 × 3 行 = 12 格，由定义表按选中集合类型只读派生
     // （含空格位）。点击格与按该格绑定的经典键等效，二者都归一化成
     // 同一个 `InputAction::Hotkey` 汇入同一 `apply`（R13.1 / R13.6）。

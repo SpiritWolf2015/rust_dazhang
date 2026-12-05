@@ -28,7 +28,8 @@ use w3_content::RgbaImage;
 use w3_core::{CommandError, DefId, EntityId, Event, GameplayCommandError, Snapshot, WorldView};
 use w3_render::{
     BakedModel, Camera, FrameInput, FrameProducer, GpuContext, ModelLibrary, RenderError,
-    RenderFogVisibility, Scene, SceneVertex, StaticMarker, TerrainMesh, TerrainTextureLayers,
+    RenderFogVisibility, Scene, SceneVertex, SceneViewport, StaticMarker, TerrainMesh,
+    TerrainTextureLayers,
 };
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -50,6 +51,7 @@ use crate::input::{
 use crate::melee::EntityKind;
 use crate::melee::command_card::CommandCatalog;
 use crate::runtime_models::RuntimeModelPlan;
+use crate::viewport::ViewportLayout;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// 小地图底图的降采样网格边长（纯表现层参数，不进权威状态 / 哈希）。
@@ -643,24 +645,59 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         }
     }
 
+    /// 当前窗口布局（表现层只读）；无窗口 / GPU 的 CPU 回归路径不扣除 HUD。
+    pub fn viewport_layout(&self) -> ViewportLayout {
+        let (width, height) = self.viewport_size();
+        if self.gpu.is_some() && self.window.is_some() {
+            ViewportLayout::from_physical(
+                width as u32,
+                height as u32,
+                self.pixels_per_point() as f32,
+            )
+        } else {
+            ViewportLayout::full(width as f32, height as f32)
+        }
+    }
+
+    /// 3D 内容区物理矩形，与 `ScreenProjection::with_viewport` 同源。
+    pub fn scene_viewport(&self) -> SceneViewport {
+        let [x, y, width, height] = self
+            .viewport_layout()
+            .content_physical(self.pixels_per_point() as f32);
+        SceneViewport {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn pixels_per_point(&self) -> f64 {
+        self.window
+            .as_ref()
+            .map_or(1.0, |window| window.scale_factor() as f64)
+    }
+
     fn mapper(&self, width: f64, height: f64) -> ScreenMapper {
         let extent = (self.terrain.columns.max(self.terrain.rows) as f64
             * self.terrain.cell_size as f64)
             .max(1.0);
         // 拾取复用与 `render_one` 同源的 `Camera::matrix` 投影，消除
         // 「渲染用透视、拾取用线性」两套口径造成的框选 / 命中错位。
-        let projection = w3_render::ScreenProjection::new(
+        // 内容区矩形来自同一份 `ViewportLayout`：宽高给出视区尺寸、原点给出
+        // 整窗坐标偏移，与 `GpuContext::set_scene_viewport` 完全一致。
+        let scale = self.pixels_per_point() as f32;
+        let [x, y, content_width, content_height] = self.viewport_layout().content_physical(scale);
+        let projection = w3_render::ScreenProjection::with_viewport(
             &self.camera.camera(),
             &self.terrain,
-            width as f32,
-            height as f32,
+            content_width as f32,
+            content_height as f32,
+            [x as f32, y as f32],
         );
         // winit 鼠标与 GPU 交换链是物理像素，egui HUD 是逻辑像素；把窗口
         // 缩放比交给 `ScreenMapper`，HUD 绘制前经 `to_logical` 换算。
-        let pixels_per_point = self
-            .window
-            .as_ref()
-            .map_or(1.0, |window| window.scale_factor() as f64);
+        let pixels_per_point = self.pixels_per_point();
         // 单一真值源：从 Scene 真实模型顶点逐点投影出每个实体的屏幕包围盒，
         // 注入 mapper，让 HUD 标记 / 选中框 / 框选命中 / 敌方拾取全部基于用户
         // 实际看到的模型几何，消除旧「低空四面体」口径的错位。boxes 为物理
@@ -813,6 +850,9 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             ..
         } = output;
         let paint_jobs = self.egui_ctx.tessellate(shapes, pixels_per_point);
+        // egui 叠加层铺满整窗交换链；3D 场景视口是其中的内容区子矩形，
+        // `ScreenProjection` 以同一尺寸 + 原点偏移映射到整窗坐标，
+        // 故 HUD 逻辑坐标、鼠标物理坐标与场景视口三者口径一致。
         let screen = ScreenDescriptor {
             size_in_pixels: [gpu.width, gpu.height],
             pixels_per_point,
@@ -1021,7 +1061,7 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         };
         let size = window.inner_size();
         log::info!(target: "w3_client", "window created: width={} height={} scale_factor={}", size.width, size.height, window.scale_factor());
-        let gpu = match GpuContext::new_with_textures(
+        let mut gpu = match GpuContext::new_with_textures(
             &window,
             size.width,
             size.height,
@@ -1034,8 +1074,19 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
                 return;
             }
         };
+        // 交换链仍是整窗（egui 叠加层铺满），3D 场景视口按整窗扣除顶部
+        // 细条与底部 HUD 后的内容区设置；aspect 只由内容区尺寸给出。
+        let scale = window.scale_factor() as f32;
+        let layout = ViewportLayout::from_physical(size.width, size.height, scale);
+        let [x, y, content_width, content_height] = layout.content_physical(scale);
+        gpu.set_scene_viewport(SceneViewport {
+            x,
+            y,
+            width: content_width,
+            height: content_height,
+        });
         self.camera
-            .apply(CameraAction::Resize(size.width, size.height));
+            .apply(CameraAction::Resize(content_width, content_height));
         self.egui_state = Some(egui_winit::State::new(
             self.egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -1072,12 +1123,22 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                // 只更新交换链与宽高比，MUST NOT 触发 step()。
+                // 只更新交换链、内容区视口与宽高比，MUST NOT 触发 step()。
+                let scale = self.pixels_per_point() as f32;
+                let layout = ViewportLayout::from_physical(size.width, size.height, scale);
+                let [x, y, content_width, content_height] = layout.content_physical(scale);
+                let viewport = SceneViewport {
+                    x,
+                    y,
+                    width: content_width,
+                    height: content_height,
+                };
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(size.width, size.height);
+                    gpu.set_scene_viewport(viewport);
                 }
                 self.camera
-                    .apply(CameraAction::Resize(size.width, size.height));
+                    .apply(CameraAction::Resize(content_width, content_height));
             }
             WindowEvent::RedrawRequested => {
                 // 呈现只读：逻辑帧数在 about_to_wait 由整数 tick 决定。

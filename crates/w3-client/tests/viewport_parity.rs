@@ -5,10 +5,11 @@
 //! `capture_snapshot()` 字节 MUST 在操作前后逐帧一致。
 
 use w3_client::{
-    CameraAction, ClientApp, FixedStepClient, TICKS_PER_LOGIC_FRAME, TICKS_PER_SECOND,
+    CameraAction, ClientApp, FixedStepClient, HudAssets, HudModel, TICKS_PER_LOGIC_FRAME,
+    TICKS_PER_SECOND, ZH,
     viewport::{BOTTOM_COLUMN_COUNT, BOTTOM_PANEL_RATIO, ViewportLayout},
 };
-use w3_core::{SNAPSHOT_VERSION, SimFixed, StaticWorld};
+use w3_core::{Event, SNAPSHOT_VERSION, SimFixed, StaticWorld};
 use w3_render::{ModelLibrary, ScreenProjection, TerrainMesh, TerrainVertex};
 
 const SEED: u64 = 0x5eed;
@@ -68,6 +69,43 @@ fn hud_composition_and_content_viewport_hold_at_both_aspect_ratios() {
         assert_eq!([x, pw], [0, (width * 1.5).round() as u32]);
         assert!(y + ph <= (height * 1.5).round() as u32);
         assert!((pw as f32 / ph as f32 - layout.aspect()).abs() < 0.01);
+    }
+}
+
+/// 真实 egui 布局一帧：16:9 / 4:3 两种逻辑尺寸都能画出固定面板，
+/// 且 `HudModel` 派生 / 绘制不改权威状态哈希与快照字节。
+#[test]
+fn egui_layout_draws_fixed_panels_and_keeps_state_unchanged() {
+    for (width, height) in [(1920.0, 1080.0), (1600.0, 1200.0)] {
+        let app = build_app();
+        let hash_before = hash(&app);
+        let snapshot_before = snapshot_bytes(&app);
+        let view = app.driver().sim().read_view();
+        let snap = app.driver().sim().capture_snapshot();
+        let events: Vec<Event> = Vec::new();
+        let model = HudModel::collect(
+            &view,
+            &snap,
+            app.selection(),
+            &events,
+            &app.screen_mapper(),
+            1,
+        );
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_pass(input, |ctx| {
+            w3_client::draw(ctx, &model, &ZH, HudAssets { text_enabled: true });
+        });
+        assert!(!output.shapes.is_empty(), "reason=fixed_panels_rendered");
+        output.drop_without_applying_deltas();
+        assert_eq!(hash(&app), hash_before);
+        assert_eq!(snapshot_bytes(&app), snapshot_before);
     }
 }
 

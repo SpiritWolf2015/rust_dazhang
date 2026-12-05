@@ -196,6 +196,10 @@ fn main() {
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))
         .with_command_catalog(catalog)
+        .with_fog_local_player(0)
+        // `sloc` owner 投影席位 0 / 1 与联机 `<player-id>` 1 / 2 不重合；
+        // 相机对准 owner=0 己方基地，迷雾 / HUD 的本地视角须同步对齐，
+        // 否则己方主城与农民被判为「非己方且不在 VISIBLE 格」而不呈现。
         .with_initial_camera(initial_zoom, initial_pan)
         .run()
         .expect("lan_melee: reason=window_run_failed");

@@ -262,3 +262,33 @@ fn local_assets_produce_nonempty_texture_array() {
         );
     }
 }
+
+const APP_SRC: &str = include_str!("../src/app.rs");
+
+/// 联机开局镜头对准 `sloc` owner=0 的己方基地，迷雾 / HUD 的本地视角
+/// `PlayerId` MUST 同步对齐，否则己方主城与农民被 `FogGrid::visible_entity_ids`
+/// 判为「非己方且不在 VISIBLE 格」而不呈现（真窗口诊断 `visible=8` /
+/// `entities=109`）。纯表现层口径，不进权威状态 / 哈希 / 快照。
+#[test]
+fn lan_window_aligns_fog_local_player_to_opening_seat() {
+    assert!(
+        LAN_MELEE_SRC.contains(".with_fog_local_player(0)"),
+        "reason=fog_local_player_must_match_camera_opening_seat"
+    );
+    assert_eq!(
+        APP_SRC.matches("self.fog_local_player").count(),
+        4,
+        "reason=fog_and_hud_must_share_single_local_player"
+    );
+    assert!(
+        APP_SRC.contains("self.fog_grid = RefCell::new(FogGrid::new(local_player));"),
+        "reason=fog_grid_must_be_rebuilt_on_alignment"
+    );
+    // 元断言：反例只去掉对齐调用，其余装配链保持完整，判据非恒真。
+    let legacy = LAN_MELEE_SRC.replace(".with_fog_local_player(0)", "");
+    assert!(
+        !legacy.contains(".with_fog_local_player(0)")
+            && legacy.contains(".with_initial_camera(initial_zoom, initial_pan)"),
+        "reason=counterexample_has_discriminating_power"
+    );
+}

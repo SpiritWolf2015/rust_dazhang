@@ -251,6 +251,12 @@ pub struct ClientApp<P: StepDriver> {
     /// MUST NOT 进 `RtsMatch` / 状态哈希 / 快照 / `first_difference()`。
     /// `RefCell` 只服务 `hud_model(&self)` 的本地只读派生，不引入异步或并行。
     fog_grid: RefCell<FogGrid>,
+    /// 迷雾 / HUD 的本地视角 `PlayerId`。默认 [`LOCAL_PLAYER`]；真实导出地图
+    /// 的 `sloc` owner 投影席位为 0 / 1，联机窗口可经
+    /// [`Self::with_fog_local_player`] 对齐到相机对准的己方席位。纯表现层，
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照；输入翻译仍用 `InputState` 的
+    /// 本地玩家口径，两者互不影响。
+    fog_local_player: u8,
     last_events: Vec<Event>,
     max_frames: u32,
     frames: u32,
@@ -294,6 +300,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             cursor: [0.0; 2],
             dragging: false,
             fog_grid: RefCell::new(FogGrid::new(LOCAL_PLAYER)),
+            fog_local_player: LOCAL_PLAYER,
             last_events: Vec::new(),
             max_frames,
             frames: 0,
@@ -347,6 +354,19 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// MUST NOT 进权威状态 / 状态哈希 / 快照。
     pub fn with_local_mine(mut self, mine: EntityId) -> Self {
         self.input.set_local_mine(mine);
+        self
+    }
+
+    /// 对齐迷雾 / HUD 的本地视角 `PlayerId` 到真实导出地图的起始席位。
+    ///
+    /// `sloc` owner 投影席位为 0 / 1，与联机 session 的 `<player-id>` 1 / 2
+    /// 不重合；开局镜头对准 owner=0 的己方基地，若迷雾仍按 [`LOCAL_PLAYER`]
+    /// 过滤，己方主城与农民会被判为「非己方且不在 VISIBLE 格」而不呈现。
+    /// 调用后重建表现层 `FogGrid`，输入翻译口径不变。纯表现层只读状态，
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照。
+    pub fn with_fog_local_player(mut self, local_player: u8) -> Self {
+        self.fog_local_player = local_player;
+        self.fog_grid = RefCell::new(FogGrid::new(local_player));
         self
     }
 
@@ -510,7 +530,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             snapshot,
             events,
             &self.entity_defs,
-            self.input.local_player(),
+            self.fog_local_player,
         );
         grid.clone()
     }
@@ -536,7 +556,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             self.input.selection(),
             &self.last_events,
             &mapper,
-            self.input.local_player(),
+            self.fog_local_player,
             &fog,
         )
         .with_kinds(self.entity_kinds.clone())
@@ -763,7 +783,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             self.input.selection(),
             &events,
             &mapper,
-            self.input.local_player(),
+            self.fog_local_player,
             &fog,
         )
         .with_kinds(self.entity_kinds.clone())

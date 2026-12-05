@@ -7,7 +7,7 @@
 use w3_client::{
     CameraAction, ClientApp, FixedStepClient, HudAssets, HudModel, TICKS_PER_LOGIC_FRAME,
     TICKS_PER_SECOND, ZH,
-    viewport::{BOTTOM_COLUMN_COUNT, BOTTOM_PANEL_RATIO, ViewportLayout},
+    viewport::{BOTTOM_COLUMN_COUNT, ViewportLayout},
 };
 use w3_core::{Event, SNAPSHOT_VERSION, SimFixed, StaticWorld};
 use w3_render::{ModelLibrary, ScreenProjection, TerrainMesh, TerrainVertex};
@@ -53,7 +53,10 @@ fn hud_composition_and_content_viewport_hold_at_both_aspect_ratios() {
         let top = layout.top_rect();
         let bottom = layout.bottom_rect();
         let content = layout.content_rect();
-        assert!((bottom.height() - height * BOTTOM_PANEL_RATIO).abs() < 1.0e-3);
+        assert!(
+            (bottom.height() - height * 0.25).abs() < 1.0e-3,
+            "bottom panel must be 25 percent"
+        );
         assert!(top.height() < bottom.height() / 4.0);
         assert_eq!(content.min.x, 0.0);
         assert_eq!(content.width(), width);

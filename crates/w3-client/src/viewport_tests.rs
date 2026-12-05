@@ -28,7 +28,10 @@ fn fixed_panels_leave_full_width_content_area() {
         let content = layout.content_rect();
 
         // 底栏约 1/4 高、顶部细条明显更细，二者不重叠。
-        assert!((bottom.height() - height * BOTTOM_PANEL_RATIO).abs() < 1.0e-3);
+        assert!(
+            (bottom.height() - height * 0.25).abs() < 1.0e-3,
+            "bottom panel must be 25 percent"
+        );
         assert!(top.height() < bottom.height() / 4.0);
         assert!((top.max.y - content.min.y).abs() < 1.0e-3);
         assert!((content.max.y - bottom.min.y).abs() < 1.0e-3);

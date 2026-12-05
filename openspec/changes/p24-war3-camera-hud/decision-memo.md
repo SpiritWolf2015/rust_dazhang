@@ -55,6 +55,7 @@
 
 - 本 change 是表现层相机几何 / HUD 布局观感契约，不触及 `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量，**无需同步**（依据 C9、`proposal.md` 的 Impact 与 `design.md` Non-Goals；玩法规则编号未引用）。
 - 收尾由 `tasks.md` 4.3 复核该结论，由 `critic` 清单第 13 项做内容层复核；机械门禁 `rule_doc_sync_check()` 对非玩法 change 豁免。
+- 收尾复核（tasks 4.3）：实现期未引用 `R-x.y`、未改该文实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量，结论「无需同步」不变；机械门禁 `rule doc sync OK`。
 
 ## 规格门
 
@@ -63,3 +64,15 @@
 - approved_by: 用户（2026-12-05 会话，经 `AskUserQuestion` 拍板「批准规格门（推荐）」+「俯角 56° + FOV 50° + 底栏 25%（推荐）」+「只读结构锚，实现常量不落 MPQ 派生数值（推荐）」）
 - date: 2026-12-05
 - reason: 两轮 critic 规格门复审 blocker=0（第一轮 B1 旧口径残留已消除）、residual=2 如实登记；四件套指纹由 `tools/verify_all.py --fingerprint` 实算一致
+
+
+## 实施证据
+
+- 离屏对照（本机诊断、不入库）：`target/probe_p24.png`，`CARGO_BUILD_JOBS=1 cargo run -q -p w3-client --example render_probe -- target/probe_p24.png` 输出 `vertices=491370 texture_layers=64 terrain_tiles=6 zoom=9 pan=[-76.0, 38.0]`，图像 1280×511（内容区宽高比）。像素统计：暗背景 `[25,25,29]` 占 6.82%、偏绿内容约 44.1%、亮度 >80 约 10.1%，地图边界之外不成为画面主体；CLEAR 背景为暗中性色而非亮蓝天幕。树冠是否呈俯视轮廓、真窗口观感与经典截图是否一致仍归人工目视验收，不以离屏像素统计冒充。
+- 改坏验红（tasks 4.1，形态①，均字节级恢复、工作区干净）：
+  - A1 把 `CAMERA_OPENING_PITCH_DEGREES` 退回 44.0、`CAMERA_VERTICAL_FOV_DEGREES` 退回 51.6 → `cargo test -p w3-render --lib opening_camera_geometry_is_recomputable_and_in_classic_range` FAILED（`old pitch must differ from opening pitch: old=43.97257 new=44`）；恢复后 `ok. 1 passed; 0 failed`。
+  - A2 把 HUD 主面板临时改回 `egui::Window::new(texts.hud_title)` 可拖动浮窗 → `cargo test -p w3-client --lib hud_uses_fixed_panels_not_floating_main_window` FAILED（`HUD_SRC.contains("egui::Panel::top(...")`，`viewport_tests.rs:10`）；恢复后 `ok. 1 passed; 0 failed`。
+  - A3 把 `BOTTOM_PANEL_RATIO` 临时改成 0.75 → `cargo test -p w3-client --test viewport_parity hud_composition_and_content_viewport_hold_at_both_aspect_ratios` FAILED（`bottom panel must be 25 percent`，`viewport_parity.rs:56`）；恢复后 `ok. 5 passed; 0 failed`。判据用拍板字面量 25%，元断言防止与常量自比较退化为恒真。
+- 门禁输出摘要（tasks 4.2）：`cargo test -p w3-core --test determinism -- --nocapture` `31 passed; 0 failed`；`cargo test --workspace` 全量 `test result: ok` 无 FAILED；`cargo fmt --all -- --check` OK；`check_encoding.py` `690 text files checked`；`check_source_conventions.py` `263 Rust files checked`；`check_code_budget.py` `over_limit_files=0 over_limit_functions=0`；`CARGO_BUILD_JOBS=1 python tools/verify_all.py` 输出 `spec gate OK` / `rule doc sync OK` / `Verification OK`（`openspec validate --all` 44 passed, 0 failed，含既有长 requirement 告警）；`spec_artifact_fingerprint()` 实算仍为 `4bead6cc821ee59e50316c92bddb1f287058b9dfa4c0f9c5e7fad73bf618a44f`，四件套未解锁。
+- 逐帧只读对比：`viewport_parity.rs` 的 `camera_operations_keep_per_frame_hash_and_snapshot_bytes`（60 帧连续平移 / 缩放 / 旋转 / 变尺寸）与 `resize_never_steps_and_keeps_state_hash_and_snapshot` 通过，逐帧 `compute_state_hash()` 与 `capture_snapshot()` 字节在操作前后一致，`SNAPSHOT_VERSION` 不变；60 Hz / 144 Hz 既有 `host_tick_source_is_refresh_rate_independent` 保持全绿。
+- residual 与已知限制：①真窗口观感是否与经典截图一致、树冠俯视轮廓、HUD 字体 / 皮肤细节归人工验收，不标通过；②跨机 LAN 联机与「打完一局 1v1 Melee」归人工验收，不标通过；③开局俯角 / FOV / 底栏占比属 `[待核]` 表现层参数，六档只做联动结构语义、不落 MPQ 派生数值，不宣称 1:1 复刻；④egui 0.37 无 `TopBottomPanel` 类型，用等价 `Panel::top/bottom` 固定区域实现，未新增依赖 / 未改 `Cargo.lock`；⑤无窗口 / GPU 的 CPU 回归路径内容为整窗（不扣 HUD），真窗口才按 `ViewportLayout` 扣减，属显式诚实边界；⑥代码门全清单复核由 lead 派只读 critic 完成、结论由 lead 登记，本节不冒充已过代码门。

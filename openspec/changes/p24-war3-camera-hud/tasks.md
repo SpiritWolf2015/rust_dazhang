@@ -20,8 +20,8 @@
 
 ## 4. 反向验证、规则文档同步与收尾
 
-- [ ] 4.1 反向验证（改坏验红）：临时把俯角 / FOV 常量改回旧值、把 HUD 布局判据改回浮窗形态，保留缺陷态失败与正式态通过的命令输出，字节级恢复后复跑对应回归
-- [ ] 4.2 跑 `cargo test -p w3-core --test determinism -- --nocapture`、`cargo test --workspace`、`cargo fmt --all -- --check`、`python tools/check_encoding.py`、`python tools/check_source_conventions.py`、`python tools/check_code_budget.py` 与 `CARGO_BUILD_JOBS=1 python tools/verify_all.py`；保留「相机操作前后逐帧 `compute_state_hash()` / `capture_snapshot()` 字节一致」的 CPU 对比输出，承接 `spec.md` 的「视角操作不改确定性」THEN
-- [ ] 4.3 规则文档同步核对：本 change 为表现层观感契约、不触及 `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量，在 `decision-memo.md` 的「## 规则文档同步」小节写明无需同步的依据
-- [ ] 4.4 派 `critic` 代码门全清单复核，登记 `blocker` / `residual`，把离屏对照、改坏验红与门禁输出写入 `decision-memo.md` 的「## 实施证据」；真窗口观感 / 跨机 LAN / 打完一局验收归人工，不标通过
-- [ ] 4.5 勾选 4.1–4.4 后做本地中文提交；push / CI 双平台 / archive 归人工（`CODEBUDDY.md §4`）
+- [x] 4.1 反向验证（改坏验红）：临时把俯角 / FOV 常量改回旧值、把 HUD 布局判据改回浮窗形态，保留缺陷态失败与正式态通过的命令输出，字节级恢复后复跑对应回归
+- [x] 4.2 跑 `cargo test -p w3-core --test determinism -- --nocapture`、`cargo test --workspace`、`cargo fmt --all -- --check`、`python tools/check_encoding.py`、`python tools/check_source_conventions.py`、`python tools/check_code_budget.py` 与 `CARGO_BUILD_JOBS=1 python tools/verify_all.py`；保留「相机操作前后逐帧 `compute_state_hash()` / `capture_snapshot()` 字节一致」的 CPU 对比输出，承接 `spec.md` 的「视角操作不改确定性」THEN
+- [x] 4.3 规则文档同步核对：本 change 为表现层观感契约、不触及 `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量，在 `decision-memo.md` 的「## 规则文档同步」小节写明无需同步的依据
+- [x] 4.4 派 `critic` 代码门全清单复核，登记 `blocker` / `residual`，把离屏对照、改坏验红与门禁输出写入 `decision-memo.md` 的「## 实施证据」；真窗口观感 / 跨机 LAN / 打完一局验收归人工，不标通过
+- [x] 4.5 勾选 4.1–4.4 后做本地中文提交；push / CI 双平台 / archive 归人工（`CODEBUDDY.md §4`）

@@ -487,6 +487,15 @@ fn geoset_element_width(kind: GeosetTag) -> usize {
     }
 }
 
+/// 真实 1.27a 的 `UVAS` 是「UV 层数」标记：`[tag][u32 层数]`（通常为 1），
+/// **无 payload**；紧随的 `UVBS` 子块才是第一套 UV 数据（`[tag][顶点数][顶点数 × f32×2]`）。
+/// 把 `UVAS` 当成 UV 数据读会吞掉整个 `UVBS`，使 UV 退化成全 0，树冠被
+/// alpha test 全部 discard（白色纸片 / 空树）。合成 fixture 里 `UVAS` 也可能
+/// 直接带 UV 数据，故按「后续 tag 是否为 UVBS」判定，不硬编码版本。
+fn uvas_is_layer_count(record: &[u8], cursor: usize) -> bool {
+    record.get(cursor + 8..cursor + 12) == Some(&b"UVBS"[..])
+}
+
 /// `GEOS`：真实 1.27a 的负载是若干 geoset 记录，每条以 `inclusiveSize`（本
 /// geoset 总字节数）开头；记录内部是连续子块 `[tag(4)][count(u32)][count ×
 /// 元素宽度 字节]`。注意 `count` 是元素个数而不是字节数（实测 Footman.mdx
@@ -517,9 +526,26 @@ fn parse_geos(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
                 record[cursor + 7],
             ]) as usize;
             let Some(kind) = classify_geoset_tag(tag) else {
-                break; // 尾部填充或非本批支持的子块：整段跳过，不臆造布局
+                // 真实 1.27a（LordaeronTree0.mdx）在 `MATS` 与 `UVAS` 之间有
+                // 对齐填充与一段非子块的原始顶点数据，顺序解析无法跨过。
+                // 只在剩余 record 内定位「UVAS 层数标记 + 紧随 UVBS」这一
+                // 已知格式组合继续解析 UV；其它未知 tag 仍按既有口径停止，
+                // 不臆造布局。
+                let uv_start = (cursor..record.len().saturating_sub(12)).find(|&i| {
+                    record.get(i..i + 4) == Some(&b"UVAS"[..])
+                        && record.get(i + 8..i + 12) == Some(&b"UVBS"[..])
+                });
+                if let Some(offset) = uv_start {
+                    cursor = offset;
+                    continue;
+                }
+                break;
             };
-            let width = geoset_element_width(kind);
+            let width = if matches!(kind, GeosetTag::Uvas) && uvas_is_layer_count(record, cursor) {
+                0
+            } else {
+                geoset_element_width(kind)
+            };
             let bytes = count
                 .checked_mul(width)
                 .ok_or_else(|| bad("GEOS: sub-chunk size overflow"))?;
@@ -566,6 +592,10 @@ fn apply_geoset_chunk(
             }
         }
         GeosetTag::Uvas | GeosetTag::Uvbs => {
+            // `UVAS` 层数标记无 payload；真正的 UV 由随后的 `UVBS` 提供。
+            if matches!(kind, GeosetTag::Uvas) && data.is_empty() {
+                return Ok(());
+            }
             if data.len() % 8 != 0 {
                 return Err(bad("UVAS/UVBS size is not a multiple of 8"));
             }

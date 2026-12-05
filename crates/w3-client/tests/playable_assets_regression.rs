@@ -252,5 +252,13 @@ fn local_assets_produce_nonempty_texture_array() {
             mesh.submeshes.iter().any(|sub| sub.texture.is_some()),
             "树木模型必须带真实贴图"
         );
+        // UVAS 层数标记被误当 UV 数据时 UV 全 0，树冠会被 alpha test 全部
+        // discard / 退化为白色纸片；这里锁定 UV 非全 0 防退化。
+        assert!(
+            mesh.submeshes
+                .iter()
+                .any(|sub| sub.uvs.iter().any(|uv| uv[0] > 0.0 || uv[1] > 0.0)),
+            "树木模型 UV 必须非全 0"
+        );
     }
 }

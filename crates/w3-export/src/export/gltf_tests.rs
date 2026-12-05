@@ -358,6 +358,25 @@ fn material_index_out_of_range_is_not_referenced() {
 }
 
 #[test]
+fn out_of_range_geoset_material_is_clamped_to_default() {
+    // 真实 LordaeronTree0.mdx：2 个 geoset、1 个材质，geoset[0].MATS=1。
+    // 不 clamp 时该 geoset 无 material → 无贴图 → 白色树冠片。
+    let mut model = sample_model();
+    let mut second = model.geosets[0].clone();
+    second.material_index = 1;
+    model.geosets.push(second);
+    let doc = render_gltf(&model, NAME).expect("reason=render_ok");
+    let materials = extract_ints(&json_string(&doc), "material");
+    assert_eq!(materials.len(), 2, "两个 geoset 都必须有材质");
+    assert!(
+        materials.iter().all(|&m| m == 0),
+        "越界索引必须归到默认材质 0"
+    );
+    // 形态①：材质数确实只有 1，断言不是靠多造材质蒙混过关。
+    assert_eq!(model.materials.len(), 1);
+}
+
+#[test]
 fn model_without_material_or_texture_still_valid() {
     let mut model = sample_model();
     model.materials.clear();

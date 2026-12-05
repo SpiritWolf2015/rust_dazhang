@@ -320,6 +320,40 @@ fn mtls_inclusive_size_layout_parses_multiple_materials() {
 }
 
 #[test]
+fn real_uvas_layer_count_then_uvbs_provides_uvs() {
+    // 真实 1.27a（LordaeronTree0.mdx）：UVAS 是层数标记（无 payload），
+    // 紧随的 UVBS 才是 UV 数据；吞掉 UVBS 会让 UV 全 0、树冠被 discard。
+    let geos = geoset(&[
+        sub(b"VRTX", 3, &f32_bytes(&[[0.0, 0.0, 0.0]; 3])),
+        sub(b"NRMS", 3, &f32_bytes(&[[0.0, 1.0, 0.0]; 3])),
+        sub(b"MTGC", 1, &1u32.to_le_bytes()),
+        sub(b"MATS", 1, &u32_bytes(&[0])),
+        // 真实 1.27a 在 MATS 与 UVAS 之间有全 0 填充 + 一段非子块的原始
+        // 顶点数据；解析器须按已知 UVAS/UVBS 组合定位，不能顺序 break。
+        vec![0u8; 8],
+        vec![0x42u8; 16],
+        sub(b"UVAS", 1, &[]),
+        sub(
+            b"UVBS",
+            3,
+            &uv_bytes(&[[0.25, 0.75], [0.5, 0.5], [0.75, 0.25]]),
+        ),
+        sub(b"PTYP", 1, &4u32.to_le_bytes()),
+        sub(b"PCNT", 1, &3u32.to_le_bytes()),
+        sub(b"PVTX", 3, &u16_bytes(&[0, 1, 2])),
+    ]);
+    let mut rebuilt = b"MDLX".to_vec();
+    rebuilt.extend_from_slice(&chunk(b"GEOS", &geos));
+    let model = parse_mdx(&rebuilt).expect("reason=real_uv_layout_must_parse");
+    assert_eq!(model.geosets[0].uvs.len(), 3);
+    assert_eq!(model.geosets[0].uvs[0], [0.25, 0.75]);
+    assert_eq!(model.geosets[0].uvs[2], [0.75, 0.25]);
+    // 形态①：把层数标记误当 UV 数据时应得到错误结果（不再本测试内改代码，
+    // 用独立断言锁定「UV 不全 0」这一防退化条件）。
+    assert!(model.geosets[0].uvs.iter().any(|uv| uv[0] > 0.0));
+}
+
+#[test]
 fn uvas_is_preferred_over_uvbs() {
     let geos = geoset(&[
         sub(b"VRTX", 3, &f32_bytes(&[[0.0, 0.0, 0.0]; 3])),

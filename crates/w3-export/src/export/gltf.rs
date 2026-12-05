@@ -391,8 +391,12 @@ fn build_meshes(model: &MdxModel, geom: &Geom, materials_len: usize) -> Vec<J> {
             ("mode", J::Int(MODE_TRIANGLES)),
         ];
         let mi = model.geosets[g].material_index as usize;
-        if mi < materials_len {
-            fields.push(("material", J::Int(mi as i64)));
+        // MDX 的 `MATS` 项可能超出导出材质数：真实 LordaeronTree0.mdx 的
+        // geoset[0] 引用 1，但 MTLS 只有 1 个材质。只读参考项目
+        // asset-convert 同样把这类 geoset 归到默认材质 0；不 clamp 会让该
+        // geoset 没有 material / 贴图，渲染成白色树冠片。
+        if materials_len > 0 {
+            fields.push(("material", J::Int(mi.min(materials_len - 1) as i64)));
         }
         meshes.push(J::Obj(vec![
             ("name", J::Str(format!("geoset_{g}"))),

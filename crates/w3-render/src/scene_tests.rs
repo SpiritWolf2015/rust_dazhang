@@ -573,7 +573,7 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
     let land = build_terrain_vertex(&land_vertex, None, Some(&layers));
     assert_eq!(land.tex_mode, TEX_MODE_TEXTURE);
     assert_eq!(land.tex_layer, 13.0, "surface=3 应取 ground[3]");
-    assert_eq!(land.uv, [2.0, 1.0], "uv = 世界坐标 / 16");
+    assert_eq!(land.uv, [4.0, 2.0], "uv = world coordinate / 8");
     assert_eq!(land.color, [1.0, 1.0, 1.0, 1.0], "陆地调制色为白色");
 
     // 水顶点：水层，浅蓝调制。
@@ -589,6 +589,76 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
     assert_eq!(water.tex_mode, TEX_MODE_TEXTURE);
     assert_eq!(water.tex_layer, 20.0, "水顶点应取 water 层");
     assert!(water.color[2] > water.color[0], "水调制色偏蓝");
+}
+
+/// 形态①反向验证：地表平铺周期 MUST 与 4×4 地形格对齐且细于旧值。
+///
+/// 零资产 CPU 回归，只复算常量与 `camera_opening_visible_width` 同源公式：
+/// 旧值 16.0 作为反例，一屏仅约 2 个贴图周期、单周期约 322px；修复态
+/// 8.0 对应 4×4 格、约 161px，单屏约 4 个周期。上界防过度细化产生
+/// 摩尔纹，下界防退回旧的放大块，元断言保证反例确有新态差异。
+/// 判据是本机组图量级、`[待核]`，不进权威状态 / 哈希 / 快照。
+#[test]
+fn tile_repeat_world_aligns_cells_and_refines_ground_detail() {
+    const LEGACY_TILE_REPEAT_WORLD: f32 = 16.0;
+    const TERRAIN_CELL_SIZE: f32 = 2.0;
+    const CELLS_PER_REPEAT: f32 = 4.0;
+    const PROBE_CONTENT_WIDTH_PX: f32 = 1280.0;
+    const OPENING_TERRAIN_EXTENT: f32 = 258.0;
+    const OPENING_ZOOM: f32 = 15.0;
+    const PROBE_ASPECT: f32 = 2.5;
+    /// 单周期屏幕像素区间：下限防摩尔纹，上限防旧的放大土路块。
+    const REPEAT_PX_RANGE: std::ops::RangeInclusive<f32> = 120.0..=200.0;
+
+    let width = crate::gpu::camera_opening_visible_width(
+        OPENING_TERRAIN_EXTENT,
+        OPENING_ZOOM,
+        PROBE_ASPECT,
+    );
+    let repeat_px = PROBE_CONTENT_WIDTH_PX * TILE_REPEAT_WORLD / width;
+    let legacy_px = PROBE_CONTENT_WIDTH_PX * LEGACY_TILE_REPEAT_WORLD / width;
+    assert_eq!(
+        TILE_REPEAT_WORLD / TERRAIN_CELL_SIZE,
+        CELLS_PER_REPEAT,
+        "reason=repeat_must_span_four_by_four_cells repeat={TILE_REPEAT_WORLD} cell={TERRAIN_CELL_SIZE}"
+    );
+    assert_eq!(
+        LEGACY_TILE_REPEAT_WORLD / TILE_REPEAT_WORLD,
+        2.0,
+        "reason=detail_must_double_vs_legacy legacy={LEGACY_TILE_REPEAT_WORLD} repeat={TILE_REPEAT_WORLD}"
+    );
+    assert!(
+        !REPEAT_PX_RANGE.contains(&legacy_px),
+        "reason=legacy_repeat_must_fail legacy_repeat_px={legacy_px}"
+    );
+    assert!(
+        REPEAT_PX_RANGE.contains(&repeat_px),
+        "reason=opening_repeat_must_pass repeat_px={repeat_px} width={width}"
+    );
+    assert!(
+        legacy_px - repeat_px > 100.0,
+        "reason=counterexample_must_differ legacy_repeat_px={legacy_px} repeat_px={repeat_px}"
+    );
+    // CPU 顶点色回退与 GPU 平铺共用同一常量：两个不同位置采到不同贴图位。
+    let image = w3_content::RgbaImage {
+        width: 2,
+        height: 2,
+        pixels: vec![
+            10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+        ],
+    };
+    let near = sample_tile(&image, 0.0, 0.0);
+    let offset = sample_tile(&image, TILE_REPEAT_WORLD * 0.5, 0.0);
+    assert_ne!(near, offset, "reason=cpu_sampling_shares_repeat_period");
+    let land = build_terrain_vertex(
+        &TerrainVertex {
+            position: [TILE_REPEAT_WORLD, 0.0, 0.0],
+            ..TerrainVertex::default()
+        },
+        None,
+        Some(&test_layers()),
+    );
+    assert_eq!(land.uv[0], 1.0, "reason=one_uv_period_per_repeat_world");
 }
 
 #[test]

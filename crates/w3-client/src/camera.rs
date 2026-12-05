@@ -35,9 +35,15 @@ pub const MAX_ZOOM: f32 = 20.0;
 /// 沿 56° 视线下降，zoom 过大会钻进静态树冠导致近裁剪面穿模；15.0 是
 /// 本机离屏扫描得出的最大安全收窄值，眼位约 22.6 世界单位、到最近静态
 /// 几何约 3.18 单位 > near plane 1.0（树冠上界约 20，`zoom=18` 眼位约
-/// 18.83 落在树冠内部）。数值是本机组图判据、`[待核]`、不来自相机
-/// 数据表、不入库，纯表现层取值、不进权威状态 / 哈希 / 快照；反向
-/// 验证判据见 `opening_eye_clears_static_tree_canopy`。
+/// 18.83 落在树冠内部）。经典的 20–26 tile（`CLASSIC_TARGET_TILE_RANGE`）
+/// 需 `zoom≥18.3`，与「眼位 > 树冠上界 + near plane + 余量」（解出
+/// `zoom≤15.4`）冲突；本轮逐档离屏 A-B 又确认镜头遮挡剔除只清掉焦点
+/// 前方树冠、不能抬升眼位，故保持 15.0、不放宽既有判据。地表纹理
+/// 细密化另由 `w3-render` 的平铺周期承担，不靠拉近相机。数值是本机
+/// 组图判据、`[待核]`、不来自相机数据表、不入库，纯表现层取值、
+/// 不进权威状态 / 哈希 / 快照；反向验证判据见
+/// `opening_eye_clears_static_tree_canopy` 与
+/// `opening_framing_respects_eye_near_plane_and_map_bounds`。
 pub const OPENING_ZOOM: f32 = 15.0;
 /// 开局平移：对准 `sloc` owner=0 导出坐标 `(-5184, 2944)` 经
 /// `COORDINATE_DIVISOR=64` 投影后的静态世界坐标 `(-81, 46)`。
@@ -185,6 +191,21 @@ mod tests {
     const OPENING_TERRAIN_EXTENT: f32 = 258.0;
     /// 越过树冠后额外保留的眼位余量（世界单位）。
     const EYE_CLEARANCE_MARGIN: f32 = 1.0;
+    /// 经典开局一屏的目标 tile 区间（本轮组图讨论的 20–26 tile）。
+    const CLASSIC_TARGET_TILE_RANGE: RangeInclusive<f32> = 20.0..=26.0;
+    /// 本图地形边界（EI 导出 `centerOffset` 经 64 缩放后的表现层坐标）。
+    const MAP_ORIGIN: [f32; 2] = [-128.0, -96.0];
+    const MAP_COLUMNS: u32 = 129;
+    const MAP_ROWS: u32 = 97;
+    const MAP_CELL_SIZE: f32 = 2.0;
+    /// 离屏探针内容区（与 `render_probe` / 真窗口内容区同口径，物理像素）。
+    const PROBE_WIDTH_PX: f32 = 1280.0;
+    const PROBE_HEIGHT_PX: f32 = 511.0;
+    /// 视锥四角允许越过地形边界的最大量（世界单位）；仅容许边缘细缝，
+    /// 不容许露出大片暗背景。本机组图判据、`[待核]`。
+    const MAP_EDGE_OVERSHOOT_LIMIT: f32 = 4.0;
+    /// 眼位到视锥地面交点的最小距离下限（世界单位），须大于 near plane。
+    const GROUND_CORNER_EYE_DISTANCE_MIN: f32 = 1.0;
 
     /// 两个 XZ 平移之间的欧氏距离，仅用于表现层判据。
     fn pan_distance(left: [f32; 2], right: [f32; 2]) -> f32 {
@@ -333,5 +354,112 @@ mod tests {
         assert_eq!(state.zoom(), MAX_ZOOM);
         state.set_initial_view(-5.0, [0.0, 0.0]);
         assert_eq!(state.zoom(), MIN_ZOOM);
+    }
+
+    /// 零资产的 EI 量级地形（只读相机几何用，顶点留空即可）。
+    fn map_sized_terrain() -> w3_render::TerrainMesh {
+        w3_render::TerrainMesh {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            columns: MAP_COLUMNS,
+            rows: MAP_ROWS,
+            cell_size: MAP_CELL_SIZE,
+            origin: MAP_ORIGIN,
+            cliff_layers: 0,
+            water_level: 0.0,
+        }
+    }
+
+    /// 取景安全判据：眼位、近裁剪面、地图边界与经典目标区间同时复核。
+    ///
+    /// 形态①反向验证：把 `OPENING_ZOOM` 改到 16 以上即违反树冠余量，
+    /// 改到 9 则违反经典宽度区间，故判据对新旧两态都有判别力。
+    /// 只用 `w3-render` 导出的相机 / 投影常量复算，不读本机导出资产、
+    /// 不改权威状态 / 哈希 / 快照。
+    #[test]
+    fn opening_framing_respects_eye_near_plane_and_map_bounds() {
+        let terrain = map_sized_terrain();
+        let camera = Camera::new(PROBE_WIDTH_PX / PROBE_HEIGHT_PX)
+            .with_pan(OPENING_PAN)
+            .with_zoom(OPENING_ZOOM);
+        let (eye, target) = camera.eye_and_target(&terrain);
+        assert_eq!(
+            eye[1],
+            opening_eye_world_y(OPENING_ZOOM),
+            "reason=eye_height_must_share_camera_formula"
+        );
+        // 眼位与焦点都在地图边界内，且眼位高于树冠 + near plane + 余量。
+        let max_x = MAP_ORIGIN[0] + (MAP_COLUMNS - 1) as f32 * MAP_CELL_SIZE;
+        let max_z = MAP_ORIGIN[1] + (MAP_ROWS - 1) as f32 * MAP_CELL_SIZE;
+        for (label, x, z) in [("eye", eye[0], eye[2]), ("target", target[0], target[2])] {
+            assert!(
+                x > MAP_ORIGIN[0] && x < max_x && z > MAP_ORIGIN[1] && z < max_z,
+                "reason={label}_must_stay_inside_map x={x} z={z} max_x={max_x} max_z={max_z}"
+            );
+        }
+        assert!(
+            eye[1] > CANOPY_TOP_WORLD_Y + w3_render::CAMERA_NEAR_PLANE + EYE_CLEARANCE_MARGIN,
+            "reason=eye_must_clear_canopy eye_y={} canopy_top={CANOPY_TOP_WORLD_Y}",
+            eye[1]
+        );
+        // 由同一公式反解树冠余量的最大安全 zoom；经典 20–26 tile 需更大值。
+        let scale = OPENING_TERRAIN_EXTENT
+            * w3_render::camera_preset_distance_scale(w3_render::CAMERA_OPENING_PRESET)
+            * w3_render::camera_preset_height_factor(w3_render::CAMERA_OPENING_PRESET);
+        let max_safe_zoom =
+            scale / (CANOPY_TOP_WORLD_Y + w3_render::CAMERA_NEAR_PLANE + EYE_CLEARANCE_MARGIN);
+        assert!(
+            OPENING_ZOOM <= max_safe_zoom && OPENING_ZOOM >= 15.0,
+            "reason=opening_zoom_must_stay_at_safe_limit zoom={OPENING_ZOOM} max_safe_zoom={max_safe_zoom}"
+        );
+        assert!(
+            CLIPPING_OPENING_ZOOM > max_safe_zoom,
+            "reason=clipping_counterexample_must_exceed_limit zoom={CLIPPING_OPENING_ZOOM} max_safe_zoom={max_safe_zoom}"
+        );
+        let width =
+            w3_render::camera_opening_visible_width(OPENING_TERRAIN_EXTENT, OPENING_ZOOM, 2.5);
+        let target_tile_width = *CLASSIC_TARGET_TILE_RANGE.end() * MAP_CELL_SIZE;
+        let zoom_for_target = OPENING_ZOOM * width / target_tile_width;
+        assert!(
+            zoom_for_target > max_safe_zoom,
+            "reason=classic_tile_goal_needs_unsafe_zoom zoom_for_target={zoom_for_target} max_safe_zoom={max_safe_zoom}"
+        );
+        assert!(
+            !CLASSIC_TARGET_TILE_RANGE.contains(&(width / MAP_CELL_SIZE)),
+            "reason=opening_is_not_yet_at_classic_tile_goal tiles={}",
+            width / MAP_CELL_SIZE
+        );
+        assert!(
+            CLASSIC_WIDTH_RANGE.contains(&width),
+            "reason=classic_width_criterion_must_not_be_relaxed width={width}"
+        );
+
+        // 视锥四角与 y=0 地面的交点：边界只允许细缝级越过，且离眼位
+        // 大于 near plane（近裁剪面不吞掉可见地面）。
+        let projection =
+            w3_render::ScreenProjection::new(&camera, &terrain, PROBE_WIDTH_PX, PROBE_HEIGHT_PX);
+        for (x, y) in [
+            (0.0, 0.0),
+            (PROBE_WIDTH_PX, 0.0),
+            (0.0, PROBE_HEIGHT_PX),
+            (PROBE_WIDTH_PX, PROBE_HEIGHT_PX),
+        ] {
+            let Some(world) = projection.screen_to_world([f64::from(x), f64::from(y)]) else {
+                panic!("reason=corner_must_hit_ground x={x} y={y}");
+            };
+            let (wx, wz) = (world[0] as f32, world[1] as f32);
+            assert!(
+                wx > MAP_ORIGIN[0] - MAP_EDGE_OVERSHOOT_LIMIT
+                    && wx < max_x + MAP_EDGE_OVERSHOOT_LIMIT
+                    && wz > MAP_ORIGIN[1] - MAP_EDGE_OVERSHOOT_LIMIT
+                    && wz < max_z + MAP_EDGE_OVERSHOOT_LIMIT,
+                "reason=corner_must_not_expose_dark_background x={x} y={y} wx={wx} wz={wz} overshoot={MAP_EDGE_OVERSHOOT_LIMIT}"
+            );
+            let distance = (wx - eye[0]).hypot(wz - eye[2]).hypot(eye[1]);
+            assert!(
+                distance > w3_render::CAMERA_NEAR_PLANE + GROUND_CORNER_EYE_DISTANCE_MIN,
+                "reason=corner_must_stay_outside_near_plane x={x} y={y} distance={distance}"
+            );
+        }
     }
 }

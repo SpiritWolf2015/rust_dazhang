@@ -17,19 +17,31 @@ pub const YAW_STEP: f32 = 0.05;
 ///
 /// `Camera::matrix` 里 `distance = extent * distance_scale(preset) / zoom`
 /// （`extent≈258`，`distance_scale` 由俯角 / 恒定眼距反解）。默认开局取
-/// `OPENING_ZOOM`（内容区约 100 世界单位宽，主城 + 农民簇 + 周边陆地完整
-/// 可见，见 `examples/melee.rs`）。上限从 8 放宽到 20 **仅是给玩家滚轮
-/// 进一步拉近看单位细节、以及离线取景留出余量**，不改变默认开局取景；
-/// 下限 0.25 保持可拉远看全图。纯表现层 clamp 上下限，不进权威状态 /
-/// 哈希 / 快照。
+/// `OPENING_ZOOM`：HUD 扣除后的内容区（宽高比约 2.5）可视世界宽度约
+/// 50 单位量级（≈26 tile），使己方主城 + 农民簇 + 周边树带成为画面主体
+/// （见 `examples/melee.rs`）。上限 20 给滚轮拉近看单位细节与离线取景
+/// 留出余量，开局 18 仍在范围内且留有滚轮余量；下限 0.25 保持可拉远
+/// 看全图。纯表现层 clamp 上下限，不进权威状态 / 哈希 / 快照。
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 20.0;
-/// 开局缩放：HUD 扣除后的内容区宽高比更宽，故比旧整窗取景略拉近，
-/// 使可视世界宽度仍在约 100 单位量级（纯表现层取值）。
-pub const OPENING_ZOOM: f32 = 9.0;
-/// 开局平移：对准己方主基地并朝地图内侧偏（本机导出数据仅作本机对照，
-/// 数值不来自相机数据表、不入库）。
-pub const OPENING_PAN: [f32; 2] = [-76.0, 38.0];
+/// 开局缩放：对准己方起始点投影后的局部战场视角。
+///
+/// 由 `w3_render::camera_opening_visible_width(258.0, zoom, 2.5)` 实算，
+/// `zoom=18` 时内容区可视宽度约 53 世界单位（≈26 tile，`cell_size=2`），
+/// 落在经典一屏 20–26 tile 的量级；旧的 `zoom=9` 约 106 单位（≈53 tile）
+/// 会把物体压得过小。数值是本机组图判据、`[待核]`、不来自相机数据表、
+/// 不入库，纯表现层取值、不进权威状态 / 哈希 / 快照。
+pub const OPENING_ZOOM: f32 = 18.0;
+/// 开局平移：对准 `sloc` owner=0 导出坐标 `(-5184, 2944)` 经
+/// `COORDINATE_DIVISOR=64` 投影后的静态世界坐标 `(-81, 46)`。
+///
+/// `Camera::matrix` 的目标点为 `origin + extent*0.5 + pan`，本图
+/// `origin=(-128,-96)`、`extent=258` 使 `pan` 近似等于世界坐标本身。
+/// 起点半径 8 世界单位内无树、25 世界单位内有树带，故镜头 MUST 对准
+/// 起点本身，才能形成己方主城 + 农民簇居中、外围树带环绕的经典开局
+/// 构图；旧的 `[-76, 38]` 偏离约 9.43 单位，落在森林带。数值是本机
+/// 组图判据、`[待核]`、不来自相机数据表、不入库，纯表现层取值。
+pub const OPENING_PAN: [f32; 2] = [-81.0, 46.0];
 
 /// 归一化的相机输入动作；宿主把 winit 事件映射为此枚举。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,19 +148,83 @@ impl CameraState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ops::RangeInclusive;
+
+    /// 修复前的旧开局取景反例；仅供反向验证，不参与任何呈现路径。
+    const LEGACY_OPENING_ZOOM: f32 = 9.0;
+    const LEGACY_OPENING_PAN: [f32; 2] = [-76.0, 38.0];
+    /// `sloc` owner=0 导出坐标经装配层整数投影后的静态世界坐标。
+    const SLOC_PROJECTED: [f32; 2] = [-81.0, 46.0];
+    /// 经典开局一屏可视宽度判据（世界单位，约 20–35 tile）。
+    const CLASSIC_WIDTH_RANGE: RangeInclusive<f32> = 40.0..=70.0;
+    /// 旧 pan 偏离起点的最小阈值（世界单位）。
+    const PAN_DEVIATION_THRESHOLD: f32 = 4.0;
+    /// 新 pan 与起点投影允许的最大误差（世界单位）。
+    const PAN_ALIGN_EPSILON: f32 = 1.0e-3;
+    /// 反例与修复态必须存在差异，避免判据退化为与常量自比较。
+    const COUNTEREXAMPLE_MARGIN: f32 = 1.0;
+
+    /// 两个 XZ 平移之间的欧氏距离，仅用于表现层判据。
+    fn pan_distance(left: [f32; 2], right: [f32; 2]) -> f32 {
+        (left[0] - right[0]).hypot(left[1] - right[1])
+    }
+
+    /// 形态①反向验证：显式构造旧取景反例并加元断言防退化。
+    ///
+    /// CPU 回归零资产可用：反例常量与投影坐标写在测试内，不读本机
+    /// `local_data`，也不改 `w3-core` 权威状态 / 哈希 / 快照。
+    #[test]
+    fn opening_framing_rejects_legacy_view() {
+        let legacy_width = w3_render::camera_opening_visible_width(258.0, LEGACY_OPENING_ZOOM, 2.5);
+        let opening_width = w3_render::camera_opening_visible_width(258.0, OPENING_ZOOM, 2.5);
+        assert!(
+            legacy_width > *CLASSIC_WIDTH_RANGE.end(),
+            "reason=legacy_zoom_must_fail legacy_width={legacy_width} upper={}",
+            CLASSIC_WIDTH_RANGE.end()
+        );
+        assert!(
+            CLASSIC_WIDTH_RANGE.contains(&opening_width),
+            "reason=opening_zoom_must_pass opening_width={opening_width}"
+        );
+        // 元断言：新旧视野必须不同，否则反例无判别力。
+        assert!(
+            (legacy_width - opening_width).abs() > COUNTEREXAMPLE_MARGIN,
+            "reason=zoom_counterexample_must_differ legacy_width={legacy_width} opening_width={opening_width}"
+        );
+
+        let legacy_offset = pan_distance(LEGACY_OPENING_PAN, SLOC_PROJECTED);
+        let opening_offset = pan_distance(OPENING_PAN, SLOC_PROJECTED);
+        assert!(
+            legacy_offset > PAN_DEVIATION_THRESHOLD,
+            "reason=legacy_pan_must_fail legacy_offset={legacy_offset} threshold={PAN_DEVIATION_THRESHOLD}"
+        );
+        assert!(
+            opening_offset < PAN_ALIGN_EPSILON,
+            "reason=opening_pan_must_align opening_offset={opening_offset} epsilon={PAN_ALIGN_EPSILON}"
+        );
+        // 元断言：新旧 pan 偏移必须有上述量级的差别。
+        assert!(
+            legacy_offset - opening_offset > PAN_DEVIATION_THRESHOLD,
+            "reason=pan_counterexample_must_differ legacy_offset={legacy_offset} opening_offset={opening_offset}"
+        );
+        assert!(
+            OPENING_ZOOM > MIN_ZOOM && OPENING_ZOOM < MAX_ZOOM,
+            "reason=opening_zoom_within_bounds zoom={OPENING_ZOOM} min={MIN_ZOOM} max={MAX_ZOOM}"
+        );
+    }
 
     #[test]
     fn opening_zoom_is_within_bounds_not_clamped() {
         // 默认开局取景常量生效（不改哈希/快照，纯表现层）。
         let mut state = CameraState::default();
         state.set_initial_view(OPENING_ZOOM, OPENING_PAN);
-        assert_eq!(state.zoom(), OPENING_ZOOM, "开局 zoom 应生效");
+        assert_eq!(state.zoom(), OPENING_ZOOM, "reason=opening_zoom_must_apply");
         assert_eq!(state.pan(), OPENING_PAN);
         assert!(OPENING_ZOOM > MIN_ZOOM && OPENING_ZOOM < MAX_ZOOM);
         let width = w3_render::camera_opening_visible_width(258.0, OPENING_ZOOM, 2.5);
         assert!(
-            (80.0..=120.0).contains(&width),
-            "开局内容区视野宽度退化: width={width}"
+            CLASSIC_WIDTH_RANGE.contains(&width),
+            "reason=opening_width_out_of_classic_range width={width}"
         );
         // 初始视角仍生成有限 MVP，且与默认相机不同（builder 生效）。
         let terrain = w3_render::TerrainMesh {
@@ -173,7 +249,7 @@ mod tests {
         assert_eq!(
             state.zoom(),
             12.0,
-            "12.0 应落在放宽后的上限内；若被 clamp 说明 MAX_ZOOM 被回退"
+            "reason=upper_bound_must_stay_relaxed zoom=12.0 max_zoom={MAX_ZOOM}"
         );
 
         // 越界仍被 clamp（上限提高不破坏既有保护）。

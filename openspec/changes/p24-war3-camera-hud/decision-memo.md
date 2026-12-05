@@ -1,0 +1,65 @@
+# 决策纪要 — `p24-war3-camera-hud`
+
+> 取料纪律：基于仓库 artifacts 回填；「拍板」项须有明确记载，找不到的一律进「待确认项」，不把 AI 事后归纳写成「用户已确认」。
+> 合规边界：纯文档，不进状态哈希 / 快照、不含资产或本机绝对路径。
+
+## 承重约束（逐条带锚）
+
+| # | 约束 | 证据锚 |
+|---|---|---|
+| C1 | 相机几何由 `Camera::matrix` 的散落字面量决定：水平 `(0.7,0.9)`、高度 `1.1`、FOV `0.9`、`distance=extent/zoom`，复算俯角 ≈44°、垂直 FOV ≈51.6° | `crates/w3-render/src/gpu/mod.rs:145-160` |
+| C2 | `ScreenProjection` 与 `Camera::matrix` 共用矩阵 / 参数，注释明记「渲染透视斜视投影 / 拾取线性正交映射」两套口径造成错位，故 MUST NOT 引入第二套投影口径 | 主锚 `crates/w3-render/src/gpu/mod.rs:163-169`；`crates/w3-render/src/scene.rs:1139-1141` 另记「四面体固定平面估算 vs 真实 glTF 顶点」的选框错位（不同问题） |
+| C3 | HUD 主面板是 `egui::Window` 可拖动浮窗，占据左侧约 25% 全高 | `crates/w3-client/src/hud.rs:1391` |
+| C4 | `GpuContext::new_with_textures` 用整窗 `inner_size` 作渲染尺寸，`aspect` 由 `Resize(width,height)` 按整窗推导 | `crates/w3-client/src/app.rs:1024`、`crates/w3-client/src/camera.rs:102-107` |
+| C5 | 既有视野口径：`extent≈258`、`distance=extent/zoom`、`zoom=7` 时约 100×56 世界单位；`MIN_ZOOM=0.25` / `MAX_ZOOM=20` | `crates/w3-client/src/camera.rs:18-24` |
+| C6 | 两个可玩入口用 `initial_zoom=7.0`、`initial_pan=[-72,34]`，仅近似玩家 0 出生点 | `crates/w3-client/examples/melee.rs:125-126`、`crates/w3-client/examples/lan_melee.rs:152-153`；`local_data/maps/echoisles/units.yaml` 的 `sloc` 记录（本机导出、不入库） |
+| C7 | 场景 Clear 背景色为 `(0.02,0.03,0.06)` 深蓝，低俯角下地图边界外可见 | `crates/w3-render/src/gpu/mod.rs:36-41` |
+| C8 | 相机 / HUD / 窗口尺寸一律是表现层状态，不进 FNV-1a 哈希或 `SNAPSHOT_VERSION` 快照；`w3-core` 零改动 | `openspec/specs/playable-client/spec.md` 的 `Client state stays non-authoritative`、`CODEBUDDY.md §5`、ADR 0002 |
+| C9 | 玩法规则唯一权威是 `docs/references/WC3-MELEE-RULES.md`；本 change 为表现层观感契约，不改 `R-x.y` 条文 | `docs/references/WC3-MELEE-RULES.md §14`、`CODEBUDDY.md §9` |
+| C10 | 经典相机参数有公开来源但无实机校准：`UI/MiscData.txt [Camera]` 的 `AOA=304..339` / `FOV=70` / `Distance=1650..1100` / `FarZ=5000` / `NearZ=100`，godot 按 `pitch=AOA−360` 复刻六档（俯角 56°→21°）；`CAMERA_TRIAL.md:3,7` 明记「尚未完成同场景实机校准，不宣称 1:1 复刻」、FOV 50° 是试验值 | 只读参考项目 `godot_warcraft3/assets/.staging/wc3-assets/UI/MiscData.txt:60-70`、`apps/game/client/camera/rts_camera.gd:8-11,28,361-362`、`docs/design/game/CAMERA_TRIAL.md:3,7`；`reference-researcher` 2026-12-05 对照报告结论 1–2 |
+| C11 | T5 主、T4/T7 受限交叉，T1/T2/T3/T6 不命中；`## 参考项目对照` 与 critic 第 12 项为强制 | `docs/references/UPSTREAM.md:106-112,118-121`、`openspec/config.yaml` 的 `rules.design` |
+
+## 拍板决策（含被否备选与理由）
+
+- **P1 走完整 OpenSpec 新建 change，并把相机几何与 HUD 布局一起改造**。锚：用户 2026-12-05 会话经 `AskUserQuestion` 拍板「完整 OpenSpec 新建 change（推荐）」+「相机 + HUD 一起（推荐）」。被否：①「先做最小参数试点」不走规格流程（用户选完整流程）；②「只登记为已知限制」（用户明确要迭代改造）；③「只改相机几何」不动 HUD（用户选一起改，因 War3 构图一半由底部 HUD 决定）。
+- **P2（spec 方案取舍，非用户拍板）用新增 capability `wc3-viewport-parity` 承接契约，不改既有主 spec 正文**。锚：本 change `proposal.md` 的 Capabilities 与 `design.md` Context（自引，非用户拍板记录；P1 才是 `AskUserQuestion` 拍板）。被否：MODIFIED `3d-rendering` / `playable-client` 的庞大 requirement 正文（归档后会整条替换主 spec，易造成语义退化）。
+- **P3 开局取景口径：俯角 56° + FOV 50° + 底栏占比 25%**。锚：2026-12-05 会话 `AskUserQuestion` 拍板「俯角 56° + FOV 50° + 底栏 25%（推荐）」，批准记录见「## 规格门」。被否：①「俯角 56° + FOV 70°（数据源值）」透视更强、与参考图弱透视观感不符；②「保持 44°/51.6° 只改焦点与 HUD」树仍呈侧面轮廓、与参考图差异最大。全部 `[待核]`，不宣称 1:1 复刻。
+- **P4 `MiscData.txt` 数值只作只读结构锚，实现常量不落 MPQ 派生数值**。锚：2026-12-05 会话 `AskUserQuestion` 拍板「只读结构锚，实现常量不落 MPQ 派生数值（推荐）」。被否：允许把六档 `AOA` / `Distance` / `FarZ` 写进实现常量（ADR 0001 资产入库红线，critic 代码门会复核）。
+
+## 被否方向台账
+
+- **R1 只调 `initial_zoom` / `initial_pan` 不改矩阵** → 俯角 / 透视由 `Camera::matrix` 常量决定，调 zoom 只改尺度不改镜头感（C1）；若前提变化 MUST 整体重估。
+- **R2 改用正交投影** → 破坏 `ScreenProjection` 既有透视反投影与全部投影测试基线，且与经典弱透视不完全一致（C2）。
+- **R3 保留 `egui::Window` 只把 `default_pos` 移到底部** → 可拖动仍破坏内容区视区推导（C4）。
+- **R4 在 shader 用 viewport 偏移实现内容区** → 会让 `ScreenProjection` 宽高口径与 GPU 视口不一致（C2）。
+- **R5 用 `ClosureLayout` 运行时派生初始 pan** → `lan_melee` 启动期视图为空、不预派生布局（p23 `design.md` D6 诚实边界），且引入与权威 `EntityId` 的表现层耦合。
+- **R6 把用户提供的两张 War3 参考截图写入仓库文档 / 四件套 / 提交** → ADR 0001 与 `CODEBUDDY.md §6` 禁止；只留会话内视觉对照。
+- **R7 把「俯角 60° / FOV 0.6 rad」当已核实经典事实写死** → 经典俯角随六档变化（21°–56°）、FOV 数据源 70° / 试验值 50°、`CAMERA_TRIAL.md:3` 明确未实机校准（C10）；若后续出现已校准结论 MUST 整体重估，不沿用旧否决。
+
+## 待确认项（如实标注，不冒充已拍板）
+
+以下三项已由 2026-12-05 规格门批准记录取代，保留台账以免误读为仍待拍板：
+
+- **P3 开局档位 / 俯角 / FOV / 底栏占比** → 用户拍板「俯角 56°（最远档 AOA304 语义）+ FOV 50°（godot 试验值、非换算）+ 底栏 25%」。锚：本文件「## 规格门」的 `approved_by` 与 2026-12-05 `AskUserQuestion` 回显。依据限定为「六档结构语义 + 既有代码常量复算 + 视觉对照 + CPU 区间判据」，不冒充已核实事实；实现常量只写该拍板后的表现层取值与六档结构。
+- **P4 `MiscData.txt` 数值转录定性** → 用户拍板「只读结构锚，实现常量不落 MPQ 派生数值」：四件套里的数值只作结构语义 / 区间判据的只读锚，实现常量 MUST NOT 写入 `AOA` / `Distance` / `FarZ` 等 MPQ 派生数值（ADR 0001、critic 规格门 R3）。
+- **真窗口观感是否与参考图一致** → 仍待人工真窗口 / 离屏对照验收，不标通过；拍板取值属 `[待核]` 表现层参数，不冻结进权威定义、不宣称 1:1 复刻（critic 第二轮 residual 1、2 已如实登记）。
+- D3 口径差（p23 遗留）等既有待确认项不在本 change 边界内，不因本次批准被裁定。
+
+## 停止条件（追加阶段 / 归档前）
+
+1. 承重约束逐条仍有证据锚、无一条被本轮改动证伪。
+2. 待确认项已清空或显式豁免（参考缺口 / 真窗口验收按 `design.md` D6 如实登记）。
+3. 不以「预设问题问完」「问了 N 轮」当收敛。
+
+## 规则文档同步
+
+- 本 change 是表现层相机几何 / HUD 布局观感契约，不触及 `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量，**无需同步**（依据 C9、`proposal.md` 的 Impact 与 `design.md` Non-Goals；玩法规则编号未引用）。
+- 收尾由 `tasks.md` 4.3 复核该结论，由 `critic` 清单第 13 项做内容层复核；机械门禁 `rule_doc_sync_check()` 对非玩法 change 豁免。
+
+## 规格门
+
+- status: approved
+- fingerprint: 4bead6cc821ee59e50316c92bddb1f287058b9dfa4c0f9c5e7fad73bf618a44f
+- approved_by: 用户（2026-12-05 会话，经 `AskUserQuestion` 拍板「批准规格门（推荐）」+「俯角 56° + FOV 50° + 底栏 25%（推荐）」+「只读结构锚，实现常量不落 MPQ 派生数值（推荐）」）
+- date: 2026-12-05
+- reason: 两轮 critic 规格门复审 blocker=0（第一轮 B1 旧口径残留已消除）、residual=2 如实登记；四件套指纹由 `tools/verify_all.py --fingerprint` 实算一致

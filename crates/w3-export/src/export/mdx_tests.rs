@@ -50,6 +50,13 @@ fn tex_record(path: &str) -> Vec<u8> {
     out
 }
 
+/// 真实 replaceable 记录：path 为空，仅 `replaceableId` 有效。
+fn replaceable_tex_record(id: u32) -> Vec<u8> {
+    let mut out = vec![0u8; 268];
+    out[0..4].copy_from_slice(&id.to_le_bytes());
+    out
+}
+
 /// 真实 MTLS 材质记录：inclusiveSize=48，LAYS 后依次是 numLayers / layerSize /
 /// filterMode / shadingFlags / textureId 与三个补齐字段。
 fn material(filter_mode: u32, shading_flags: u32, texture_id: i32) -> Vec<u8> {
@@ -137,6 +144,31 @@ fn sample() -> Vec<u8> {
     out.extend_from_slice(&chunk(b"GEOS", &triangle_geoset()));
     out.extend_from_slice(&chunk(b"PIVT", &f32_bytes(&[[0.0, 0.0, 0.0]])));
     out
+}
+
+#[test]
+fn replaceable_texture_ids_resolve_to_default_paths() {
+    let mut data = b"MDLX".to_vec();
+    let mut texs = replaceable_tex_record(31);
+    texs.extend_from_slice(&replaceable_tex_record(1));
+    texs.extend_from_slice(&replaceable_tex_record(999));
+    data.extend_from_slice(&chunk(b"TEXS", &texs));
+    let model = parse_mdx(&data).expect("reason=replaceable_texs_must_parse");
+    assert_eq!(
+        model.textures[0],
+        "ReplaceableTextures/LordaeronTree/LordaeronSnowTree.png"
+    );
+    assert_eq!(model.textures[1], "", "团队色由运行时按 owner 重染");
+    assert_eq!(model.textures[2], "", "未知 id 不臆造");
+
+    // 形态①：显式 path 优先，replaceableId 不得覆盖显式贴图。
+    let mut explicit = replaceable_tex_record(31);
+    let path = b"Textures/Explicit.blp";
+    explicit[4..4 + path.len()].copy_from_slice(path);
+    let mut explicit_data = b"MDLX".to_vec();
+    explicit_data.extend_from_slice(&chunk(b"TEXS", &explicit));
+    let explicit_model = parse_mdx(&explicit_data).unwrap();
+    assert_eq!(explicit_model.textures[0], "Textures/Explicit.png");
 }
 
 #[test]

@@ -231,4 +231,26 @@ fn local_assets_produce_nonempty_texture_array() {
         textured > 1000,
         "地形与真实模型必须有足量纹理采样顶点，实测 textured={textured}"
     );
+    // 模型顶点（`surface < 0`）单独统计：地形贴图正常但模型白色是两回事
+    // （可替换树贴图 replaceableId=31 未解析时会出现后者）。
+    let model_textured = vertices
+        .iter()
+        .filter(|v| {
+            v.surface < 0.0 && v.tex_mode >= w3_render::TEX_MODE_TEXTURE && v.tex_layer >= 0.0
+        })
+        .count();
+    assert!(
+        model_textured > 100,
+        "真实模型（含树木）必须有纹理采样顶点，实测 model_textured={model_textured}"
+    );
+
+    // 直接验证自研树模型 glTF 带可解码贴图，而非只有白色 baseColorFactor。
+    let tree = root.join("local_data/models/Doodads/Terrain/LordaeronTree/LordaeronTree0.gltf");
+    if tree.is_file() {
+        let mesh = w3_content::load_gltf(&tree).expect("self-exported tree model must load");
+        assert!(
+            mesh.submeshes.iter().any(|sub| sub.texture.is_some()),
+            "树木模型必须带真实贴图"
+        );
+    }
 }

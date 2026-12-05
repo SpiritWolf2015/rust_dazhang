@@ -306,10 +306,30 @@ fn parse_seqs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
     Ok(())
 }
 
+/// 可替换贴图的默认逻辑路径（WC3 公开格式常量）。
+///
+/// 证据：只读参考项目 `tools/asset-convert/src/mdx-materials.js:9-23` 的
+/// `REPLACEABLE_DEFAULTS`；只取格式语义事实，自研 Rust 实现、不复制代码。
+/// `1` / `2`（TeamColor / TeamGlow）由运行时按 owner 重染，导出层不生成
+/// 占位贴图，与上游 glTF 一致；未知 id 返回 `None`，显式不臆造。
+fn replaceable_texture(id: u32) -> Option<&'static str> {
+    match id {
+        11 => Some("ReplaceableTextures/Cliff/Cliff0.blp"),
+        31 => Some("ReplaceableTextures/LordaeronTree/LordaeronSnowTree.blp"),
+        32 => Some("ReplaceableTextures/AshenvaleTree/Ice_Tree.blp"),
+        33 => Some("ReplaceableTextures/BarrensTree/BarrensTree.blp"),
+        34 => Some("ReplaceableTextures/NorthrendTree/NorthTree.blp"),
+        35 => Some("ReplaceableTextures/Mushroom/MushroomTree.blp"),
+        36 => Some("ReplaceableTextures/RuinsTree/RuinsTree.blp"),
+        37 => Some("ReplaceableTextures/UndergroundTree/UnderTree.blp"),
+        _ => None,
+    }
+}
+
 /// `TEXS`：真实 1.27a 是 268 字节/条（`replaceableId[4] + path[260] + flags[4]`），
 /// 另有 272 字节口径（`textureId/flags/replaceableId[12] + path[260]`）。两种步长
 /// 都接受，path 从两个候选起点各取一次、取较长者，避免硬编码偏移 / 260 越界。
-/// 路径归一化后按顺序存入 `textures`。
+/// path 为空时按 `replaceableId` 取默认贴图，再统一归一化后缀与分隔符。
 fn parse_texs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
     let rec = if payload.len() % 268 == 0 {
         268
@@ -327,7 +347,18 @@ fn parse_texs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
         } else {
             from12
         };
-        model.textures.push(normalize_texture_path(&path));
+        let mut id = u32::from_le_bytes(chunk[0..4].try_into().map_err(|_| bad("TEXS id"))?);
+        if id == 0 && rec == 272 {
+            id = u32::from_le_bytes(chunk[8..12].try_into().map_err(|_| bad("TEXS alt id"))?);
+        }
+        let resolved = if path.is_empty() {
+            replaceable_texture(id)
+                .map(normalize_texture_path)
+                .unwrap_or_default()
+        } else {
+            normalize_texture_path(&path)
+        };
+        model.textures.push(resolved);
     }
     Ok(())
 }

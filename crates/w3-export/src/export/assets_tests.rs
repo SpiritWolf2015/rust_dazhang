@@ -39,6 +39,30 @@ fn suffix_replacement_is_case_insensitive_on_extension() {
 }
 
 #[test]
+fn report_separates_success_and_failure_entries() {
+    let mut report = AssetExportReport::default();
+    assert!(report.exported.is_empty());
+    assert!(report.failures.is_empty());
+    report.exported.push(("textures/Foo.png".to_string(), 10));
+    report.failures.push((
+        "Units/Bad.wav".to_string(),
+        "adpcm initial sample truncated".to_string(),
+    ));
+    assert_eq!(report.exported.len(), 1);
+    assert_eq!(report.failures.len(), 1, "失败项必须单独汇总");
+}
+
+#[test]
+fn single_asset_failure_returns_error_for_aggregation() {
+    // 缺陷态：无归档时 read_from_archives 显式失败，交给上层汇总而非 panic。
+    let dir = Path::new("target/unused_assets_probe");
+    let result = export_one(&[], dir, dir, dir, "Units/Foo.wav", AssetKind::Audio);
+    let reason = result.err().expect("reason=must_fail").to_string();
+    assert!(reason.starts_with("export failed:"), "reason={reason}");
+    assert!(!reason.contains('\\'), "失败原因不含本机路径分隔符");
+}
+
+#[test]
 fn logical_paths_are_normalized_to_forward_slashes() {
     let root = Path::new("local_data/textures");
     assert_eq!(

@@ -10,11 +10,33 @@
 
 use std::path::{Path, PathBuf};
 
-use w3_client::real_map::{assemble_with_assets, load_paths};
+use w3_client::real_map::{RealMapPaths, assemble_with_assets, load_paths};
 
 /// 相对 integration test crate 根定位仓库根目录。
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// `config.toml` 的相对路径按仓库根解析；`cargo test` 的 CWD 是 crate 根，
+/// 这里显式归一，避免把「测试工作目录」误判成资产缺失。
+fn rooted(path: &Path, root: &Path) -> PathBuf {
+    if path.is_relative() {
+        root.join(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn rooted_paths(paths: RealMapPaths, root: &Path) -> RealMapPaths {
+    RealMapPaths {
+        map_dir: rooted(&paths.map_dir, root),
+        tileset_table: paths.tileset_table.map(|p| rooted(&p, root)),
+        minimap_image: paths.minimap_image.map(|p| rooted(&p, root)),
+        tileset_dir: paths.tileset_dir.map(|p| rooted(&p, root)),
+        models_dir: paths.models_dir.map(|p| rooted(&p, root)),
+        slk_dir: paths.slk_dir.map(|p| rooted(&p, root)),
+        water_texture: paths.water_texture.map(|p| rooted(&p, root)),
+    }
 }
 
 /// 入口是否把资产装配与全部 builder 接缝接上。
@@ -42,6 +64,65 @@ fn playable_entries_use_asset_aware_assembly() {
         asset_aware_entry(LAN_MELEE_SRC),
         "lan_melee 入口必须装配本机资产"
     );
+}
+
+/// 配置中的非注释键值行。
+fn config_values(src: &str) -> Vec<&str> {
+    src.lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains('=')
+        })
+        .collect()
+}
+
+/// 所有资产路径必须来自自研导出产物 `local_data/`，不指向只读参考项目
+/// `dev-setup` 的 `asset-converted` / `slk-exported` / `map-parsed` 目录。
+fn self_exported_only(src: &str) -> bool {
+    let upstream = [
+        "godot_warcraft3",
+        "asset-converted",
+        "slk-exported",
+        "map-parsed",
+    ];
+    config_values(src)
+        .iter()
+        .all(|line| line.contains("local_data/"))
+        && config_values(src)
+            .iter()
+            .all(|line| upstream.iter().all(|token| !line.contains(token)))
+        && !config_values(src).is_empty()
+}
+
+#[test]
+fn config_uses_only_self_exported_local_data() {
+    let config = workspace_root().join("config.toml");
+    if !config.exists() {
+        eprintln!("skip=playable_assets_regression reason=no_local_config");
+        return;
+    }
+    let src = std::fs::read_to_string(&config).expect("config must be readable");
+    assert!(
+        self_exported_only(&src),
+        "config.toml 必须全指向 local_data"
+    );
+    let paths = load_paths(&config).expect("config must parse");
+    let values = [
+        Some(paths.map_dir),
+        paths.tileset_table,
+        paths.minimap_image,
+        paths.tileset_dir,
+        paths.models_dir,
+        paths.slk_dir,
+        paths.water_texture,
+    ];
+    for value in values.into_iter().flatten() {
+        assert!(value.starts_with("local_data"), "path={}", value.display());
+    }
+    // 形态①：把自研路径改回上游导出目录，判据必失败。
+    let reverted = src.replace("local_data/", "C:/open_rts/godot_warcraft3/assets/");
+    assert_ne!(reverted, src, "替换必须真的改到配置");
+    assert!(!self_exported_only(&reverted), "回退上游数据必失败");
 }
 
 #[test]
@@ -82,7 +163,7 @@ fn local_assets_produce_nonempty_texture_array() {
         return;
     }
     let paths = match load_paths(&config) {
-        Ok(paths) => paths,
+        Ok(paths) => rooted_paths(paths, &root),
         Err(error) => {
             eprintln!("skip=playable_assets_regression reason=invalid_config error={error}");
             return;
@@ -107,7 +188,11 @@ fn local_assets_produce_nonempty_texture_array() {
         "地形 GPU 平铺贴图层必须生成"
     );
     assert!(map.terrain_tiles.is_some(), "6 张地表贴图必须加载");
-    assert!(map.minimap_image.is_some(), "小地图底图必须加载");
+    // `minimap_image` 是可选键：自研导出器目前不产 war3mapMap.png（地图
+    // 内嵌 MPQ 无该 BLP），未配置时小地图用纯色底，属已知限制、不冒充已加载。
+    if paths.minimap_image.is_some() {
+        assert!(map.minimap_image.is_some(), "已配置小地图底图必须加载");
+    }
     assert!(
         !map.static_model_vertices.is_empty(),
         "真实 glTF 静态摆放必须装配"

@@ -18,8 +18,10 @@ map_dir = "local_data/maps/echoisles"
 # 可选：地表 tileset 表（阶段 2 贴图映射，当前装配未直接消费）。
 tileset_table = "local_data/tables/TerrainArt/Terrain.yaml"
 
-# 可选：真实小地图底图 PNG（阶段 2 HUD 底图）。
-minimap_image = "local_data/maps/echoisles/war3mapMap.png"
+# 可选：真实小地图底图 PNG（阶段 2 HUD 底图）。自研导出器当前不产此文件
+# （地图内嵌 MPQ 无 war3mapMap.blp），未配置时 HUD 用纯色底；
+# 若本机另有合法来源的 PNG，可在此显式指向。
+# minimap_image = "local_data/maps/echoisles/war3mapMap.png"
 
 # 可选：6 张 BLP→PNG 地表贴图目录（阶段 2 真实地表 / 阶段 4 GPU 平铺）。
 # 目录内需含 Lords_Dirt.png / Lords_DirtRough.png / Lords_DirtGrass.png /

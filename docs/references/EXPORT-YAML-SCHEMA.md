@@ -7,7 +7,8 @@
 ```
 local_data/
   mpq/                      # 自备合法客户端的 war3 1.27a MPQ 原件
-  tables/Units/*.yaml       # 8 张真实 SLK 表
+  tables/Units/*.yaml       # 8 张真实 SLK 玩法表 + unitUI.yaml 模型映射
+  tables/Doodads/*.yaml     # Doodads.yaml 装饰物模型映射
   tables/Misc/*.yaml        # 8 张内容层结构表
   tables/TerrainArt/*.yaml  # tileset 表
   maps/<slug>/*.yaml        # terrain-heightfield / units / doodads
@@ -17,6 +18,8 @@ local_data/
 ```
 
 `config.toml` 的 7 个键（`map_dir` / `tileset_table` / `minimap_image` / `tileset_dir` / `water_texture` / `models_dir` / `slk_dir`）指向上述目录；相对路径按进程 CWD 解析，建议从仓库根运行。`cargo run -p w3-app --example inject_export` 的 `<defs-dir>` 传 `local_data/tables`。
+
+`--defs-dir` 一次导出 16 张玩法定义表与 3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`），后者由同一个自研 SYLK 解析器从 `*.slk` 产出、schema 相同，供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；`load_export_definitions` 的 16 张必需表口径不受影响。运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
 
 ## SlkTable YAML schema
 
@@ -182,7 +185,8 @@ cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3Patch.mpq> \
 - **MDX→glTF**：按 `MDLX` + 连续 `[tag][u32 size][payload]` chunk 解析 `VERS` / `MODL` / `SEQS` / `TEXS` / `MTLS` / `GEOS`（`VRTX` / `NRMS` / `UVAS` / `PTYP` / `PCNT` / `PVTX` / `GNDX` / `MTGC` / `MATS`）/ `BONE` / `ATCH` / `PIVT`，未知 chunk 按 size 跳过。坐标 `wc3ToGltfVec3(x,y,z) = [x, z, -y]`，顶点不乘 0.01，根节点 `scale=0.01`；材质带 `extras.wc3FilterMode`，贴图 URI 相对回指 `local_data/textures/`，每个 Sequence 一条 glTF Animation。产物兼容 `w3_content::gltf` 的中立子集。
 - **音效**：WAV 经 MPQ 扇区解码后即为 PCM WAV。真实 1.27a 音频扇区绝大多数为 `0x41`（Huffman + ADPCM mono，`DataType` 实测以 7 为主）；首扇区常为 zlib 压缩的 RIFF / WAVE 头。MP3 音乐本身已压缩，归档内多为未压缩或 zlib，直接落盘。Huffman（FGK 自适应、9 张公开初始权重表）与 ADPCM（公开步长表）均按公开格式规格自研、零新增依赖。
 - 产物是 MPQ 派生数据，只写 git 排除的 `local_data/`，`git status --short` 不得出现任何资产被跟踪（ADR 0001）。
-- **已知限制（如实登记，不冒充已支持）**：BZIP2 `0x10` / SPARSE `0x20` 及含 PKWARE 的组合掩码仍显式失败；`.mdl` 文本模型不在本批转换范围；渐进式 / 非 4 分量 / 子采样 JPEG BLP 显式拒绝；单扇区输出短于 `target` 时按公开格式规格补零。真窗口 / Ubuntu 实机验收归人工，不标通过。
+- **单个资产失败不中断全量导出**：逐资产转换结果汇总为 `exported` / `failed` 两组，CLI 打印每条 `failed <逻辑路径>: <英文原因>` 与 `asset export summary: exported=N failed=M`，存在失败项时显式非零退出，MUST NOT 静默跳过或冒充全部成功。
+- **已知限制（如实登记，不冒充已支持）**：BZIP2 `0x10` / SPARSE `0x20` 及含 PKWARE 的组合掩码仍显式失败；`.mdl` 文本模型不在本批转换范围；渐进式 / 非 4 分量 / 子采样 JPEG BLP 显式拒绝；单扇区输出短于 `target` 时按公开格式规格补零。地图内嵌 MPQ 不含 `war3mapMap.blp`，故自研导出器不产小地图底图，`minimap_image` 未配置时 HUD 用纯色底；真窗口 / Ubuntu 实机验收归人工，不标通过。
 
 ## 跨设备使用
 

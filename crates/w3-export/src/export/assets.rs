@@ -62,12 +62,64 @@ fn with_suffix(logical: &str, suffix: &str) -> String {
     format!("{stem}{suffix}")
 }
 
-/// 导出全部（或 `--include` 命中的）派生资产，返回「相对路径 → 字节数」报告。
+/// 资产导出报告：成功条目与逐条失败原因（英文，不含本机绝对路径）。
+///
+/// 单个资产格式失败不中断其余资产导出，失败项全部列出并由 CLI 显式非零
+/// 退出，MUST NOT 静默跳过或冒充全部成功（ADR 0004 / 显式失败口径）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AssetExportReport {
+    /// 「相对路径 → 字节数」。
+    pub exported: Vec<(String, usize)>,
+    /// 「归档内逻辑路径 → 英文失败原因」。
+    pub failures: Vec<(String, String)>,
+}
+
+/// 转换并写出单个资产，返回该资产产出的「相对路径 → 字节数」条目。
+fn export_one(
+    archives: &[MpqArchive],
+    textures: &Path,
+    models: &Path,
+    audio: &Path,
+    logical: &str,
+    kind: AssetKind,
+) -> Result<Vec<(String, usize)>, ExportError> {
+    let bytes = read_from_archives(archives, logical)?;
+    // 输出路径保留归档内原始大小写（Linux 文件系统区分大小写，贴图 URI
+    // 必须与实际 PNG 路径一致）；归一化小写只用于去重与 include 匹配。
+    let relative = logical.replace('\\', "/");
+    match kind {
+        AssetKind::Texture => {
+            let image = blp::decode_blp(&bytes, 0, &relative)?;
+            let png_bytes = png::encode_rgba(image.width, image.height, &image.rgba);
+            let out_name = with_suffix(&relative, ".png");
+            let path = logical_to_path(textures, &out_name);
+            write_file(&path, &png_bytes)?;
+            Ok(vec![(format!("textures/{out_name}"), png_bytes.len())])
+        }
+        AssetKind::Model => {
+            let model = mdx::parse_mdx(&bytes)?;
+            let document = gltf::render_gltf(&model, &relative)?;
+            let stem = with_suffix(&relative, "");
+            let gltf_path = logical_to_path(models, &format!("{stem}.gltf"));
+            let bin_path = logical_to_path(models, &format!("{stem}.bin"));
+            write_file(&gltf_path, &document.json)?;
+            write_file(&bin_path, &document.bin)?;
+            Ok(vec![(format!("models/{stem}.gltf"), document.json.len())])
+        }
+        AssetKind::Audio => {
+            let path = logical_to_path(audio, &relative);
+            write_file(&path, &bytes)?;
+            Ok(vec![(format!("audio/{relative}"), bytes.len())])
+        }
+    }
+}
+
+/// 导出全部（或 `--include` 命中的）派生资产，返回成功条目与失败汇总。
 pub fn export_assets(
     archives: &[MpqArchive],
     out_dir: &Path,
     includes: &[String],
-) -> Result<Vec<(String, usize)>, ExportError> {
+) -> Result<AssetExportReport, ExportError> {
     if archives.is_empty() {
         return Err(ExportError::NoArchives);
     }
@@ -97,36 +149,13 @@ pub fn export_assets(
             .map_err(|error| ExportError::Io(format!("{}", error.kind())))?;
     }
 
-    let mut report = Vec::new();
+    let mut report = AssetExportReport::default();
     for (_, (logical, kind)) in selected {
-        let bytes = read_from_archives(archives, &logical)?;
-        // 输出路径保留归档内原始大小写（Linux 文件系统区分大小写，贴图 URI
-        // 必须与实际 PNG 路径一致）；归一化小写只用于去重与 include 匹配。
-        let relative = logical.replace('\\', "/");
-        match kind {
-            AssetKind::Texture => {
-                let image = blp::decode_blp(&bytes, 0, &relative)?;
-                let png_bytes = png::encode_rgba(image.width, image.height, &image.rgba);
-                let out_name = with_suffix(&relative, ".png");
-                let path = logical_to_path(&textures, &out_name);
-                write_file(&path, &png_bytes)?;
-                report.push((format!("textures/{out_name}"), png_bytes.len()));
-            }
-            AssetKind::Model => {
-                let model = mdx::parse_mdx(&bytes)?;
-                let document = gltf::render_gltf(&model, &relative)?;
-                let stem = with_suffix(&relative, "");
-                let gltf_path = logical_to_path(&models, &format!("{stem}.gltf"));
-                let bin_path = logical_to_path(&models, &format!("{stem}.bin"));
-                write_file(&gltf_path, &document.json)?;
-                write_file(&bin_path, &document.bin)?;
-                report.push((format!("models/{stem}.gltf"), document.json.len()));
-            }
-            AssetKind::Audio => {
-                let path = logical_to_path(&audio, &relative);
-                write_file(&path, &bytes)?;
-                report.push((format!("audio/{relative}"), bytes.len()));
-            }
+        match export_one(archives, &textures, &models, &audio, &logical, kind) {
+            Ok(entries) => report.exported.extend(entries),
+            Err(error) => report
+                .failures
+                .push((logical.replace('\\', "/"), error.to_string())),
         }
     }
     Ok(report)

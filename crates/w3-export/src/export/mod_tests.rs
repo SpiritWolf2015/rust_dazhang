@@ -1,6 +1,6 @@
-//! `export/mod.rs` 单元测试：排除规则与 16 张必需表清单契约。
+//! `export/mod.rs` 单元测试：排除规则与表清单契约。
 
-use super::{REQUIRED_MISC, REQUIRED_UNITS, should_export};
+use super::{REQUIRED_MISC, REQUIRED_PRESENTATION, REQUIRED_UNITS, should_export};
 
 #[test]
 fn required_table_contract_has_eight_units_and_eight_misc() {
@@ -23,6 +23,25 @@ fn required_table_contract_has_eight_units_and_eight_misc() {
     assert!(REQUIRED_UNITS.contains(&"Units/AbilityBuffData.slk"));
     assert!(REQUIRED_MISC.contains(&"Misc/ShopShelves.yaml"));
     assert!(REQUIRED_MISC.contains(&"Misc/DefIdAliases.yaml"));
+}
+
+#[test]
+fn presentation_tables_contract_covers_model_and_tileset_maps() {
+    assert_eq!(REQUIRED_PRESENTATION.len(), 3);
+    let outputs: Vec<&str> = REQUIRED_PRESENTATION
+        .iter()
+        .map(|(_, relative)| *relative)
+        .collect();
+    assert!(outputs.contains(&"Doodads/Doodads.yaml"));
+    assert!(outputs.contains(&"Units/unitUI.yaml"));
+    assert!(outputs.contains(&"TerrainArt/Terrain.yaml"));
+    for &(logical, relative) in REQUIRED_PRESENTATION {
+        assert!(logical.ends_with(".slk"));
+        assert!(relative.ends_with(".yaml"));
+        assert!(should_export(logical), "reason=should_export_{logical}");
+    }
+    // 表现层映射表不混入 16 张玩法必需表口径。
+    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 16);
 }
 
 #[test]

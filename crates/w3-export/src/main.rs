@@ -6,7 +6,8 @@
 //! 用法四：导出 16 张必需表（可重复 `--mpq` 指定优先级，加 `--defs-dir`）。
 //! 用法五：导出一张地图（传参数 `--map` 与 `--map-dir`）。
 //! 用法六：导出派生资产 BLP→PNG / MDX→glTF / 音效（可重复 `--mpq`，
-//! 加 `--assets-dir`，可用重复 `--include <子串>` 限定范围）。
+//! 加 `--assets-dir`，可用重复 `--include <子串>` 限定范围）。单个资产
+//! 格式失败不中断其余导出，逐条列出 `failed` 并在末尾显式非零退出。
 //!
 //! 多归档时命令行顺序中后者优先覆盖前者；只有「文件不存在」才回退到低
 //! 优先级归档。地图是内嵌 MPQ 的 `.w3x` / `.w3m`，归档头在 512 字节对齐
@@ -138,13 +139,30 @@ fn run() -> Result<(), String> {
         }
         let report = w3_export::export::assets::export_assets(&archives, &dir, &includes)
             .map_err(|error| error.to_string())?;
-        for (relative, size) in &report {
+        for (relative, size) in &report.exported {
             writeln!(stdout, "exported {relative}: bytes={size}")
                 .expect("reason=stdout_write_failed");
         }
-        if report.is_empty() {
+        for (logical, reason) in &report.failures {
+            writeln!(stdout, "failed {logical}: {reason}").expect("reason=stdout_write_failed");
+        }
+        writeln!(
+            stdout,
+            "asset export summary: exported={} failed={}",
+            report.exported.len(),
+            report.failures.len()
+        )
+        .expect("reason=stdout_write_failed");
+        if report.exported.is_empty() && report.failures.is_empty() {
             writeln!(stdout, "exported 0 assets: no matching logical name")
                 .expect("reason=stdout_write_failed");
+        }
+        // 失败项已逐条列出，仍显式非零退出，不冒充全部成功。
+        if !report.failures.is_empty() {
+            return Err(format!(
+                "asset export completed with {} failed assets",
+                report.failures.len()
+            ));
         }
         return Ok(());
     }

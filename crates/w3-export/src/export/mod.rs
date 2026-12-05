@@ -64,6 +64,19 @@ pub const REQUIRED_UNITS: &[&str] = &[
     "Units/AbilityBuffData.slk",
 ];
 
+/// 3 张表现层映射表（归档内逻辑路径 → 相对 `defs_dir` 的输出路径）。
+///
+/// `w3_content::ModelCatalog` 需要 `Doodads/Doodads.yaml` 与
+/// `Units/unitUI.yaml` 把 FourCC 映射到 glTF 逻辑路径；`TerrainArt/Terrain.yaml`
+/// 是 tileset 贴图映射表。它们与 16 张玩法定义表分开列出，避免撑大
+/// `load_export_definitions` 的必需表口径，但都由同一个自研 SLK 解析器导出，
+/// 运行时不再需要只读参考项目的 JSON 导出产物。
+pub const REQUIRED_PRESENTATION: &[(&str, &str)] = &[
+    ("Doodads/Doodads.slk", "Doodads/Doodads.yaml"),
+    ("Units/unitUI.slk", "Units/unitUI.yaml"),
+    ("TerrainArt/Terrain.slk", "TerrainArt/Terrain.yaml"),
+];
+
 /// 8 张内容层结构表（相对 `defs_dir` 的输出路径），单来源给 `misc` 复用。
 pub const REQUIRED_MISC: &[&str] = &[
     "Misc/MechanismValues.yaml",
@@ -166,10 +179,12 @@ pub(crate) fn read_from_archives(
     Err(ExportError::MissingTable(logical.to_string()))
 }
 
-/// 导出完整 16 张必需表到 `defs_dir`，返回「相对路径 → 记录数」报告。
+/// 导出 16 张玩法定义表 + 3 张表现层映射表到 `defs_dir`，返回「相对路径 →
+/// 记录数」报告。
 ///
-/// 8 张 `Units/*.slk` 由 MPQ 解出后经 SYLK 解析；8 张 `Misc/*.yaml` 是
-/// 内容层自定义结构表，由本模块自带逻辑生成，不依赖外部 Python 运行时。
+/// 8 张 `Units/*.slk` 与 3 张映射表由 MPQ 解出后经同一个自研 SYLK 解析；
+/// 8 张 `Misc/*.yaml` 是内容层自定义结构表，由本模块自带逻辑生成，不依赖
+/// 外部 Python 运行时。
 pub fn export_tables(
     archives: &[MpqArchive],
     defs_dir: &Path,
@@ -198,6 +213,24 @@ pub fn export_tables(
         let relative = logical.replace(".slk", ".yaml");
         yaml::write_table(&defs_dir.join(&relative), &table)?;
         report.push((relative, table.records.len()));
+    }
+
+    // 表现层映射表与玩法表同一解析路径、同一 YAML schema；缺表显式失败，
+    // 不静默回退到参考项目的 JSON 导出。
+    for &(logical, relative) in REQUIRED_PRESENTATION {
+        if !should_export(logical) {
+            return Err(ExportError::ExcludedTable(logical.to_string()));
+        }
+        let bytes = read_from_archives(archives, logical)?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| ExportError::NonUtf8(logical.to_string()))?;
+        let mut table = parse_slk(&text).map_err(|error| ExportError::Slk {
+            path: logical.to_string(),
+            error,
+        })?;
+        table.source = logical.to_string();
+        yaml::write_table(&defs_dir.join(relative), &table)?;
+        report.push((relative.to_string(), table.records.len()));
     }
 
     let item_data =

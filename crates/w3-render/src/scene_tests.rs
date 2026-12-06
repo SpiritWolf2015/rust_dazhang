@@ -1,4 +1,5 @@
 use super::*;
+use crate::model_geometry::expand_model;
 use w3_core::EntityView;
 
 fn entity(id: u64, owner: u8, x: i64) -> EntityView {
@@ -256,6 +257,7 @@ fn terrain_vertex(height: f32, surface: f32, cliff: f32, water: f32) -> TerrainV
         position: [0.0, height, 0.0],
         normal: [0.0, 1.0, 0.0],
         surface,
+        ground_variation: 0,
         cliff,
         layer: 4.0,
         water,
@@ -566,6 +568,7 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
         position: [32.0, 9.0, 16.0],
         normal: [0.0, 1.0, 0.0],
         surface: 3.0,
+        ground_variation: 0,
         cliff: 15.0,
         layer: 4.0,
         water: 6.0,
@@ -581,6 +584,7 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
         position: [0.0, 3.0, 0.0],
         normal: [0.0, 1.0, 0.0],
         surface: 0.0,
+        ground_variation: 0,
         cliff: 15.0,
         layer: 4.0,
         water: 6.0,
@@ -680,6 +684,49 @@ fn gpu_terrain_missing_layer_falls_back_to_solid_color() {
     let seabed = terrain_vertex(3.0, 0.0, 15.0, 6.0);
     let water = build_terrain_vertex(&seabed, None, Some(&layers));
     assert_eq!(water.tex_mode, TEX_MODE_COLOR);
+}
+
+#[test]
+fn terrain_quad_uses_one_atlas_selection_for_both_triangles() {
+    let hf = serde_yml::from_str(
+        r#"{"tilepointWidth":2,"tilepointHeight":2,"mapWidth":1,"mapHeight":1,
+        "heights":[4,4,4,4],"groundTextures":[0,1,1,0],"groundVariations":[3,0,0,0]}"#,
+    )
+    .unwrap();
+    let terrain = TerrainMesh::from_heightfield(&hf).unwrap();
+    let mut scene = Scene::default();
+    scene.set_terrain_texture_layers(Some(test_layers()));
+    let atlas = w3_content::RgbaImage {
+        width: 512,
+        height: 256,
+        pixels: Vec::new(),
+    };
+    scene.set_terrain_tiles(Some(vec![atlas; 6]));
+    let vertices = scene.build_vertices(&terrain);
+    assert_eq!(vertices.len(), 6);
+    assert!(
+        vertices
+            .iter()
+            .all(|v| v.tex_mode == TEX_MODE_TERRAIN_ATLAS)
+    );
+    assert!(vertices.iter().all(|v| v.color
+        == [
+            10.0 * 64.0 + 32.0 + 19.0,
+            11.0 * 64.0 + 32.0 + 9.0,
+            -1.0,
+            -1.0
+        ]));
+    assert_eq!(
+        vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+        [
+            [0.0, 1.0],
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [1.0, 1.0],
+            [0.0, 0.0],
+            [1.0, 0.0]
+        ]
+    );
 }
 
 #[test]

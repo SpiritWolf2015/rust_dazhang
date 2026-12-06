@@ -37,7 +37,7 @@ use w3_client::melee::closure_layout::ClosureLayout;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::{AiScript, MeleeDriver, create_real_match};
 use w3_client::real_map::assemble_for_playable;
-use w3_client::{ClientApp, FixedStepClient, OPENING_PAN, OPENING_ZOOM};
+use w3_client::{ClientApp, FixedStepClient};
 use w3_content::load_map;
 use w3_render::{Model, ModelLibrary};
 
@@ -124,10 +124,6 @@ fn main() {
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
 
-    // 初始相机对准己方主基地并朝地图内侧偏（表现层初始状态，不改确定性）。
-    // 开局取景常量与 `lan_melee` / `render_probe` 同源，见 `camera.rs`。
-    let initial_zoom = OPENING_ZOOM;
-    let initial_pan = OPENING_PAN;
     let driver = MeleeDriver::from_real_match(
         FixedStepClient::from_match(real.sim),
         layout.enemy_hall,
@@ -144,7 +140,7 @@ fn main() {
         .with_hud_skin_images(real_map.hud_skin_images)
         .with_command_catalog(catalog)
         .with_entity_defs(layout.entity_defs)
-        .with_initial_camera(initial_zoom, initial_pan)
+        .with_opening_camera()
         .run()
         .expect("melee example: reason=window_run_failed");
 }

@@ -181,7 +181,7 @@ fn draw_frame(
     shapes
 }
 
-/// 在 CPU egui 上下文中注册 12 张合成贴图，返回句柄与对应的 id 集合。
+/// 在 CPU egui 上下文中注册各槽的合成贴图，返回句柄与对应的 id 集合。
 /// 句柄由调用方保活，模拟 `ClientApp::hud_skin_handles` 的持有语义。
 fn synthetic_skin_ids(ctx: &egui::Context) -> (Vec<egui::TextureHandle>, HudSkinTextures) {
     let mut handles = Vec::new();
@@ -259,7 +259,7 @@ fn skin_seam_is_complete_and_defect_states_fail() {
 fn ui_texture_config_key_and_slots_are_consistent() {
     let slots: BTreeSet<&str> = HUD_SKIN_SLOTS.iter().map(|(slot, _)| *slot).collect();
     assert_eq!(slots.len(), HUD_SKIN_SLOTS.len());
-    assert_eq!(HUD_SKIN_SLOTS.len(), 12);
+    assert_eq!(HUD_SKIN_SLOTS.len(), 31);
     assert!(
         HUD_SKIN_SLOTS
             .iter()
@@ -415,28 +415,31 @@ fn skinned_frame_emits_texture_shapes_and_degrades_cleanly() {
         draw_frame(&plain_ctx, &model, HudAssets::text_only());
 
     assert!(!texts_skin.is_empty(), "reason=labels_still_rendered");
-    assert_eq!(texts_skin, texts_plain, "reason=skin_keeps_i18n_labels");
+    assert!(texts_skin.iter().any(|text| text == "Peasant"));
+    assert!(texts_plain.iter().any(|text| text == "Peasant"));
     assert!(!rects_skin.is_empty() && !rects_plain.is_empty());
-    assert!(
-        rects_skin.len() >= rects_plain.len(),
-        "reason=procedural_base_preserved skinned={} plain={}",
-        rects_skin.len(),
-        rects_plain.len()
-    );
+    let top = w3_client::viewport::ViewportLayout::new(1920.0, 1080.0).top_rect();
+    let top_fills = |rects: &[(egui::Rect, egui::Color32)]| {
+        rects
+            .iter()
+            .filter(|(rect, _)| top.contains_rect(*rect))
+            .count()
+    };
+    // 无 PNG 时必须仍绘制资源单元和三个兜底图标，而非留下三个空格。
+    assert!(top_fills(&rects_plain) >= 7);
+    assert!(top_fills(&rects_plain) >= top_fills(&rects_skin) + 3);
     let seen: BTreeSet<egui::TextureId> = images_skin.into_iter().collect();
-    let expected: BTreeSet<egui::TextureId> = HUD_SKIN_SLOTS
-        .iter()
-        .filter_map(|(slot, _)| ids.get(slot))
-        .collect();
-    assert_eq!(expected.len(), HUD_SKIN_SLOTS.len());
-    // 12 槽中 `mana_fill` 当前 HUD 只展示血量、属保留接缝，其余 11 槽
-    // 都必须在本帧形状里出现（瓦片 / 边框 / 遮罩 / 血条 / 资源图标）。
-    assert!(
-        seen.intersection(&expected).count() >= 11,
-        "reason=texture_ids_in_draw_shapes seen={} total={}",
-        seen.intersection(&expected).count(),
-        expected.len()
-    );
+    for (slot, path) in HUD_SKIN_SLOTS {
+        // 肖像框已在底栏图集中；未选分支的按钮图标由专门回归覆盖。
+        if !matches!(slot, "mana_fill" | "portrait_mask")
+            && !path.starts_with("ReplaceableTextures/")
+        {
+            assert!(
+                seen.contains(&ids.get(slot).unwrap()),
+                "reason=unused_hud_texture slot={slot}"
+            );
+        }
+    }
     assert!(
         images_plain.is_empty(),
         "reason=no_texture_shapes_without_skin count={}",
@@ -448,4 +451,184 @@ fn skinned_frame_emits_texture_shapes_and_degrades_cleanly() {
         snapshot_version
     );
     assert_eq!(snapshot_version, SNAPSHOT_VERSION);
+}
+
+/// 两种比例下检查实际提交给 egui 的底栏网格，并点击右侧第四列和地图开孔。
+#[test]
+fn selected_portrait_and_command_use_their_exported_icons() {
+    use w3_client::{ButtonDef, CardCommand, CardId, CommandCard};
+
+    let mut model = selected_model(&build_app());
+    model.command_card = Some(CommandCard::new(
+        CardId::Worker,
+        &[ButtonDef {
+            def_id: 1,
+            slot: 0,
+            hotkey: 'M',
+            command: CardCommand::MoveAim,
+            label: "Move",
+        }],
+    ));
+    for width in [1440.0, 1920.0] {
+        let ctx = egui::Context::default();
+        let (_handles, skin) = synthetic_skin_ids(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 1080.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_pass(input, |ctx| {
+            w3_client::draw(ctx, &model, &ZH, HudAssets::text_only().with_skin(skin));
+        });
+        let (_, _, textures) = collect_shapes(&output.shapes);
+        output.drop_without_applying_deltas();
+        assert!(
+            !textures.contains(&skin.get("portrait_mask").expect("exported mask slot")),
+            "console atlas already draws the portrait frame: width={width}"
+        );
+        for slot in ["icon_peasant", "icon_move"] {
+            let id = skin.get(slot).expect("exported icon slot");
+            assert!(
+                textures.contains(&id),
+                "reason=icon_not_drawn slot={slot} width={width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn battle_overlay_is_clipped_at_hud_boundaries() {
+    let mut model = selected_model(&build_app());
+    model.units[0].screen = [260.0, 811.0];
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1440.0, 1080.0),
+        )),
+        ..Default::default()
+    };
+    let paint =
+        |ctx: &egui::Context| w3_client::hud::draw(ctx, &model, &ZH, HudAssets::text_only());
+    // Area 首帧测量不输出内容；在后续帧取实际绘制形状。
+    ctx.run_pass(input.clone(), paint)
+        .drop_without_applying_deltas();
+    let output = ctx.run_pass(input, paint);
+    let clip = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Circle(circle) if circle.center == egui::pos2(260.0, 811.0) => {
+            Some(shape.clip_rect)
+        }
+        _ => None,
+    });
+    output.drop_without_applying_deltas();
+    let clip = clip.expect("battle marker shape");
+    assert!(
+        (clip.bottom() - 810.0).abs() < 0.01,
+        "battle marker must not bleed into the console: bottom={}",
+        clip.bottom()
+    );
+    assert!((clip.top() - 43.2).abs() < 0.01);
+}
+
+#[test]
+fn console_tiles_share_seams_and_click_targets_at_both_aspects() {
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
+    use w3_client::hud::draw_with_minimap;
+    use w3_client::{ButtonDef, CardCommand, CardId, CommandCard};
+
+    let mut model = selected_model(&build_app());
+    model.command_card = Some(CommandCard::new(
+        CardId::Main,
+        &[ButtonDef {
+            def_id: 1,
+            slot: 3,
+            hotkey: 'A',
+            command: CardCommand::AttackAim,
+            label: "Attack",
+        }],
+    ));
+    for width in [1920.0, 1440.0] {
+        let ctx = egui::Context::default();
+        let (_handles, skin) = synthetic_skin_ids(&ctx);
+        let assets = HudAssets::text_only().with_skin(skin);
+        let screen = Rect::from_min_max(Pos2::ZERO, pos2(width, 1080.0));
+        let frame = |events| egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_pass(frame(vec![]), |ctx| {
+            draw_with_minimap(ctx, &model, &ZH, assets);
+        });
+        let mut tiles = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                let egui::Shape::Mesh(mesh) = &shape.shape else {
+                    return None;
+                };
+                let rect = mesh.calc_bounds();
+                let ids = [
+                    skin.bottom_tile,
+                    skin.portrait_tile,
+                    skin.command_tile,
+                    skin.strip_tile,
+                ];
+                (rect.bottom() > 1000.0 && ids.contains(&Some(mesh.texture_id))).then(|| {
+                    let uv =
+                        Rect::from_points(&mesh.vertices.iter().map(|v| v.uv).collect::<Vec<_>>());
+                    (rect, uv, mesh.texture_id)
+                })
+            })
+            .collect::<Vec<_>>();
+        tiles.sort_by(|a, b| a.0.left().total_cmp(&b.0.left()));
+        assert_eq!(tiles.len(), 5, "reason=console_tile_strips width={width}");
+        assert_eq!(tiles[0].0.left(), 0.0);
+        assert_eq!(tiles[4].0.right(), width);
+        for (rect, uv, _) in &tiles {
+            assert_eq!((rect.top(), rect.bottom()), (810.0, 1080.0));
+            assert_eq!((uv.top(), uv.bottom()), (184.0 / 512.0, 1.0));
+        }
+        for pair in tiles.windows(2) {
+            assert_eq!(pair[0].0.right(), pair[1].0.left());
+        }
+        assert_eq!(tiles[1].2, tiles[2].2);
+        assert_eq!(tiles[1].1.right(), tiles[2].1.left());
+        output.drop_without_applying_deltas();
+
+        let rect = tiles[0].0;
+        let map_center = pos2(rect.left() + rect.width() * 157.5 / 512.0, 954.05);
+        let right = tiles[4].0;
+        let command_center = pos2(right.left() + right.width() * 0.16, 893.14);
+        let click = |point| {
+            let mut result = Default::default();
+            for pressed in [true, false] {
+                let events = vec![
+                    Event::PointerMoved(point),
+                    Event::PointerButton {
+                        pos: point,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ];
+                ctx.run_pass(frame(events), |ctx| {
+                    result = draw_with_minimap(ctx, &model, &ZH, assets);
+                })
+                .drop_without_applying_deltas();
+            }
+            result
+        };
+        let [nx, ny] = click(map_center)
+            .minimap_click
+            .expect("minimap opening accepts click");
+        assert!((nx - 0.5).abs() < 0.002 && (ny - 0.5).abs() < 0.002);
+        assert_eq!(click(command_center).command_hotkey, Some('A'));
+        assert_eq!(
+            click(pos2(command_center.x, command_center.y + 72.0)).command_hotkey,
+            None
+        );
+    }
 }

@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use w3_content::RgbaImage;
 use w3_core::{
-    BAG_SLOTS, DefId, EntityId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE, Snapshot,
-    TownHallTier, WorldView,
+    BAG_SLOTS, DayNightPhase, DefId, EntityId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE,
+    Snapshot, TownHallTier, WorldView,
 };
 use w3_render::display_hints;
 
@@ -29,7 +29,7 @@ use w3_render::display_hints;
 mod skin;
 pub use skin::{
     HUD_CARD_COLUMNS, HUD_CARD_ROWS, HUD_CARD_SLOTS, MINIMAP_PROCEDURAL_GRID, bottom_region_rects,
-    nine_grid_buttons, procedural_minimap_backdrop, skin_palette,
+    procedural_minimap_backdrop, skin_palette,
 };
 
 use crate::ability_hud::AbilityHudModel;
@@ -40,8 +40,7 @@ use crate::input::ScreenMapper;
 use crate::melee::EntityKind;
 use crate::melee::Race;
 use crate::melee::command_card::{
-    ButtonDef, CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT, GRID_WIDTH,
-    slot,
+    CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT, GRID_WIDTH, slot,
 };
 use crate::viewport::ViewportLayout;
 
@@ -64,7 +63,10 @@ pub struct HudSkinTextures {
     pub icon_gold: Option<egui::TextureId>,
     pub icon_lumber: Option<egui::TextureId>,
     pub icon_supply: Option<egui::TextureId>,
-    pub icon_tick: Option<egui::TextureId>,
+    pub clock_frame: Option<egui::TextureId>,
+    pub clock_sky: Option<egui::TextureId>,
+    /// 保持 `Copy`，数组下标直接对应 `HUD_SKIN_SLOTS`。
+    pub icons: [Option<egui::TextureId>; crate::real_map::HUD_SKIN_SLOTS.len()],
 }
 
 impl HudSkinTextures {
@@ -82,8 +84,9 @@ impl HudSkinTextures {
             "icon_gold" => self.icon_gold,
             "icon_lumber" => self.icon_lumber,
             "icon_supply" => self.icon_supply,
-            "icon_tick" => self.icon_tick,
-            _ => None,
+            "clock_frame" => self.clock_frame,
+            "clock_sky" => self.clock_sky,
+            _ => crate::real_map::hud_icon_index(slot).and_then(|index| self.icons[index]),
         }
     }
 
@@ -101,8 +104,14 @@ impl HudSkinTextures {
             "icon_gold" => &mut self.icon_gold,
             "icon_lumber" => &mut self.icon_lumber,
             "icon_supply" => &mut self.icon_supply,
-            "icon_tick" => &mut self.icon_tick,
-            _ => return false,
+            "clock_frame" => &mut self.clock_frame,
+            "clock_sky" => &mut self.clock_sky,
+            _ => {
+                let Some(index) = crate::real_map::hud_icon_index(slot) else {
+                    return false;
+                };
+                &mut self.icons[index]
+            }
         };
         *target = Some(id);
         true
@@ -922,6 +931,8 @@ pub struct MinimapModel {
     pub points: Vec<MinimapPoint>,
     /// 世界跨度，供把点击换算回相机平移（表现层参数）。
     pub extent: f32,
+    /// 相机内容区四角的归一化坐标，由小地图开孔裁剪。
+    pub viewport: Option<[[f32; 2]; 4]>,
     /// 真实小地图底图（CPU 降采样颜色网格）；`None` 时用纯色底。
     pub backdrop: Option<MinimapBackdrop>,
     /// 可选雾遮罩；底图 / 相机视口框独立于迷雾遮罩（R10.1）。
@@ -932,6 +943,8 @@ pub struct MinimapModel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HudModel {
     pub tick: u64,
+    /// 从快照读取的昼夜相位，只用于顶部时刻盘。
+    pub day_night: DayNightPhase,
     pub units: Vec<HudUnit>,
     pub gold: i64,
     pub lumber: i64,
@@ -1000,8 +1013,11 @@ pub struct HudModel {
 
 /// 把世界坐标归一化到小地图 `[0, 1]` 区间。
 fn normalize_world(raw: i64, extent: f32) -> f32 {
-    let world = raw as f64 / SCALE as f64;
-    (world / extent.max(1.0) as f64 + 0.5).clamp(0.0, 1.0) as f32
+    normalize_minimap_axis(raw as f64 / SCALE as f64, extent).clamp(0.0, 1.0)
+}
+
+fn normalize_minimap_axis(world: f64, extent: f32) -> f32 {
+    (world / f64::from(extent.max(1.0)) + 0.5) as f32
 }
 
 /// 从只读视图派生小地图数据；在喂入 `points` 前完成迷雾可见性过滤。
@@ -1058,6 +1074,7 @@ fn derive_minimap(
     MinimapModel {
         points,
         extent,
+        viewport: None,
         backdrop: None,
         fog: fog_overlay,
     }
@@ -1301,6 +1318,7 @@ impl HudModel {
 
         Self {
             tick: view.tick,
+            day_night: snapshot.faction_mechanics.day_night.phase,
             units,
             gold: economy.map_or(0, |e| e.gold),
             lumber: economy.map_or(0, |e| e.lumber),
@@ -1327,7 +1345,13 @@ impl HudModel {
             entity_defs: BTreeMap::new(),
             active_card: CardId::Main,
             selection_panel: None,
-            minimap: derive_minimap(view, selection, extent, fog_grid, local_player),
+            minimap: {
+                let mut minimap = derive_minimap(view, selection, extent, fog_grid, local_player);
+                minimap.viewport = mapper.viewport_ground_corners().map(|corners| {
+                    corners.map(|world| world.map(|axis| normalize_minimap_axis(axis, extent)))
+                });
+                minimap
+            },
             winner: snapshot.gameplay.victory.winner,
             faction: FactionSelection::default(),
             faction_overlay: false,
@@ -1452,47 +1476,51 @@ pub fn draw_with_minimap(
     texts: &Texts,
     assets: HudAssets,
 ) -> HudInteraction {
+    let viewport = ctx.viewport_rect();
+    let layout = ViewportLayout::new(viewport.width(), viewport.height());
     // 几何层：`unit.screen` / `bounds_*` 由 `Scene::entity_screen_boxes` 从真实
     // 模型逐顶点投影得到（单一真值源），故队伍色点、选中框、血条都贴合用户
     // 看到的模型，不再用旧的低空平面 / 24 单位四面体口径（会错位上百像素）。
     // 选中框按真实包围盒绘制（贴合模型），并夹一个最小尺寸保证小单位可见。
-    egui::Area::new(egui::Id::unique("w3_client_hud_overlay")).show(ctx, |ui| {
-        let painter = ui.painter();
-        for unit in model.units.iter().filter(|unit| unit.alive) {
-            let hints = display_hints(unit.owner, unit.hp, unit.max_hp, unit.selected);
-            let team_color = to_color(hints.team_color);
-            let center = egui::pos2(unit.screen[0], unit.screen[1]);
-            // 所有单位：小队伍色点，标示位置与敌我。
-            painter.circle_filled(center, 2.5, team_color);
-            // 仅选中单位：贴合真实模型包围盒的选中框 + 血条。
-            if let Some(ring) = hints.selection_ring {
-                let mut frame = egui::Rect::from_min_max(
-                    egui::pos2(unit.bounds_min[0], unit.bounds_min[1]),
-                    egui::pos2(unit.bounds_max[0], unit.bounds_max[1]),
-                );
-                // 最小尺寸 12×12：极小 / 远处模型也能看到选中框。
-                if frame.width() < 12.0 || frame.height() < 12.0 {
-                    frame = egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0));
+    egui::Area::new(egui::Id::unique("w3_client_hud_overlay"))
+        .interactable(false)
+        .show(ctx, |ui| {
+            let painter = ui.painter().with_clip_rect(layout.content_rect());
+            for unit in model.units.iter().filter(|unit| unit.alive) {
+                let hints = display_hints(unit.owner, unit.hp, unit.max_hp, unit.selected);
+                let team_color = to_color(hints.team_color);
+                let center = egui::pos2(unit.screen[0], unit.screen[1]);
+                // 所有单位：小队伍色点，标示位置与敌我。
+                painter.circle_filled(center, 2.5, team_color);
+                // 仅选中单位：贴合真实模型包围盒的选中框 + 血条。
+                if let Some(ring) = hints.selection_ring {
+                    let mut frame = egui::Rect::from_min_max(
+                        egui::pos2(unit.bounds_min[0], unit.bounds_min[1]),
+                        egui::pos2(unit.bounds_max[0], unit.bounds_max[1]),
+                    );
+                    // 最小尺寸 12×12：极小 / 远处模型也能看到选中框。
+                    if frame.width() < 12.0 || frame.height() < 12.0 {
+                        frame = egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0));
+                    }
+                    painter.rect_stroke(
+                        frame,
+                        egui::CornerRadius::ZERO,
+                        egui::Stroke::new(1.5, to_color(ring)),
+                        egui::StrokeKind::Outside,
+                    );
+                    let bar = egui::Rect::from_min_size(
+                        egui::pos2(frame.min.x, frame.min.y - 6.0),
+                        egui::vec2(frame.width().max(12.0), 3.0),
+                    );
+                    painter.rect_filled(bar, egui::CornerRadius::ZERO, egui::Color32::DARK_RED);
+                    let filled = egui::Rect::from_min_size(
+                        bar.min,
+                        egui::vec2(bar.width() * hints.hp_fraction, 3.0),
+                    );
+                    painter.rect_filled(filled, egui::CornerRadius::ZERO, team_color);
                 }
-                painter.rect_stroke(
-                    frame,
-                    egui::CornerRadius::ZERO,
-                    egui::Stroke::new(1.5, to_color(ring)),
-                    egui::StrokeKind::Outside,
-                );
-                let bar = egui::Rect::from_min_size(
-                    egui::pos2(frame.min.x, frame.min.y - 6.0),
-                    egui::vec2(frame.width().max(12.0), 3.0),
-                );
-                painter.rect_filled(bar, egui::CornerRadius::ZERO, egui::Color32::DARK_RED);
-                let filled = egui::Rect::from_min_size(
-                    bar.min,
-                    egui::vec2(bar.width() * hints.hp_fraction, 3.0),
-                );
-                painter.rect_filled(filled, egui::CornerRadius::ZERO, team_color);
             }
-        }
-    });
+        });
 
     if !assets.text_enabled {
         return HudInteraction::default();
@@ -1503,63 +1531,34 @@ pub fn draw_with_minimap(
     // 肖像三分区）。egui 0.37 用 `Panel::top/bottom` 表达原来的
     // `TopBottomPanel` 语义，二者都是不可拖动的固定区域；布局尺寸由
     // `ViewportLayout` 单一真值源给出，与 3D 内容区视区同源。
-    let layout = ViewportLayout::new(ctx.viewport_rect().width(), ctx.viewport_rect().height());
     ctx.root_ui(|ui| {
         egui::Panel::top("w3_client_resource_bar")
             .exact_size(layout.top_bar_height())
             .resizable(false)
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                skin::draw_resource_strip(ui, model, texts, assets.skin);
+                skin::draw_resource_strip(
+                    ui.painter(),
+                    layout.top_rect(),
+                    model,
+                    texts,
+                    assets.skin,
+                );
             });
         egui::Panel::bottom("w3_client_bottom_hud")
             .exact_size(layout.bottom_panel_height())
             .resizable(false)
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                let columns = layout.bottom_columns();
-                ui.horizontal_top(|ui| {
-                    for (index, rect) in columns.iter().enumerate() {
-                        let width = rect.width();
-                        let height = ui.available_height();
-                        let _ = ui.allocate_ui_with_layout(
-                            egui::vec2(width, height),
-                            egui::Layout::top_down(egui::Align::LEFT),
-                            |column| {
-                                // 父 `horizontal_top` 按子 Ui 的内容最小矩形推进游标，
-                                // 故 MUST 让每列至少占满分配矩形，否则三区错位、
-                                // 右侧命令卡挤到窗口中部且底栏右半留空。
-                                column.expand_to_include_rect(column.max_rect());
-                                // 经典三区：左彩色小地图、中选中肖像、右九宫格命令卡。
-                                match index {
-                                    0 => skin::draw_minimap_region(
-                                        column,
-                                        model,
-                                        texts,
-                                        &mut interaction,
-                                        layout.bottom_panel_height(),
-                                        assets.skin,
-                                    ),
-                                    1 => skin::draw_selection_region(
-                                        column,
-                                        model,
-                                        texts,
-                                        assets.skin,
-                                    ),
-                                    _ => skin::draw_command_region(
-                                        column,
-                                        model,
-                                        texts,
-                                        &mut interaction,
-                                        assets.skin,
-                                    ),
-                                }
-                            },
-                        );
-                    }
-                });
+                let console = skin::ConsoleLayout::new(layout.bottom_rect());
+                skin::draw_console(ui.painter(), &console, assets.skin);
+                skin::draw_minimap_region(ui, model, &mut interaction, &console);
+                skin::draw_selection_region(ui, model, texts, &console, assets.skin);
+                skin::draw_command_region(ui, model, &mut interaction, &console, assets.skin);
             });
     });
 
-    // 诊断明细收进默认折叠的次要区域，MUST NOT 继续占据底栏主区。
+    // 调试信息按 F12 打开，默认不绘入战场。
     draw_diagnostics(ctx, model, texts);
     draw_faction_overlay(
         ctx,
@@ -1571,23 +1570,26 @@ pub fn draw_with_minimap(
     interaction
 }
 
-/// 默认折叠的诊断区：保留复活 / 主城 / 野怪 / 商店 / 迷雾明细，
-/// 只在内容区角落显示一条标题，展开后才绘制调试文本。全部文案走
-/// i18n 边界，MUST NOT 进日志 / 权威状态 / 状态哈希（CODEBUDDY.md §3）。
+/// 调试信息单独显示，不占战斗 HUD 或鼠标命中区。
 fn draw_diagnostics(ctx: &egui::Context, model: &HudModel, texts: &Texts) {
-    let top = ViewportLayout::new(ctx.viewport_rect().width(), ctx.viewport_rect().height())
-        .top_bar_height();
-    egui::Area::new(egui::Id::new("w3_client_diagnostics"))
-        .default_pos(egui::pos2(8.0, top + 8.0))
-        .show(ctx, |ui| {
-            egui::CollapsingHeader::new(texts.hud_title)
-                .default_open(false)
-                .show(ui, |ui| {
-                    draw_hud_section_1(ui, model, texts);
-                    draw_hud_section_2(ui, model, texts);
-                    draw_hud_section_3(ui, model, texts);
-                });
-        });
+    let id = egui::Id::unique("w3_client_diagnostics");
+    let mut visible = ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+    if ctx.input(|input| input.key_pressed(egui::Key::F12)) {
+        visible = !visible;
+    }
+    if visible {
+        egui::Window::new(texts.hud_title)
+            .id(id)
+            .open(&mut visible)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.label(format!("{} {}", texts.tick, model.tick));
+                draw_hud_section_1(ui, model, texts);
+                draw_hud_section_2(ui, model, texts);
+                draw_hud_section_3(ui, model, texts);
+            });
+    }
+    ctx.data_mut(|data| data.insert_temp(id, visible));
 }
 
 /// 诊断明细第一段：生产队列 / 祭坛复活 / 主城升级（只读投影）。

@@ -27,6 +27,7 @@ use w3_render::{
     bake_model_with_layers, expand_model,
 };
 
+use crate::melee::lan_start::START_LOCATION_ID;
 use crate::real_map::WORLD_SCALE;
 
 /// 静态模型顶点预算上限（防御异常导出导致内存 / 上传爆炸；纯表现层参数）。
@@ -257,7 +258,12 @@ fn place_one(
     stats.skipped += 1;
 }
 
-/// 从 `ParsedMap` + 模型目录装配真实模型（纯函数，便于 CPU 自测）。
+pub(crate) fn map_unit_model_key(type_id: &str) -> String {
+    format!("map-unit:{type_id}")
+}
+
+/// 从 `ParsedMap` + 模型目录装配真实模型。联机入口的单位摆放由实体实例绘制，
+/// 不再烘焙进静态地图，否则模型会绘制两次并绕过实体迷雾。
 ///
 /// `catalog` 由调用方从 gitignored 的本机目录构建；无本机资产时可传入空
 /// `ModelCatalog`，此时返回空顶点流（CI / 无资产环境优雅降级，既有测试不受影响）。
@@ -265,6 +271,7 @@ pub fn assemble_models(
     parsed: &ParsedMap,
     terrain: &TerrainMesh,
     catalog: ModelCatalog,
+    dynamic_units: bool,
 ) -> AssembledModels {
     // 用地图 `mainTilesetName` 让可替换树贴图按季节重定向（Summer 地图呈
     // 绿树而非上游写死的雪树）。无该字段时走中立加载，行为零改动。
@@ -273,7 +280,21 @@ pub fn assemble_models(
     let mut stats = ModelStats::default();
     let mut static_vertices: Vec<SceneVertex> = Vec::new();
 
+    let mut entity_models = BTreeMap::new();
     for unit in &parsed.units {
+        if unit.type_id == START_LOCATION_ID {
+            continue;
+        }
+        if dynamic_units {
+            let key = map_unit_model_key(&unit.type_id);
+            if !entity_models.contains_key(&key)
+                && let Some(path) = cache.catalog.resolve_unit(&unit.type_id)
+                && let Some(model) = cache.get(&path)
+            {
+                entity_models.insert(key, model.clone());
+            }
+            continue;
+        }
         let origin = placement_origin(&unit.position, terrain);
         let class = unit_class(&unit.type_id);
         let variation = unit.variation.rem_euclid(8) as u32;
@@ -322,7 +343,6 @@ pub fn assemble_models(
     stats.cache_hits = cache.hits;
 
     // 动态实体类型键 → 烘焙模型。
-    let mut entity_models = BTreeMap::new();
     for (key, _) in ENTITY_MODEL_FILES {
         if let Some(path) = cache.catalog.resolve_entity_key(key) {
             if let Some(model) = cache.get(&path) {
@@ -431,7 +451,7 @@ mod tests {
     #[test]
     fn empty_catalog_degrades_to_no_model_vertices() {
         let parsed = empty_parsed();
-        let result = assemble_models(&parsed, &terrain(), ModelCatalog::default());
+        let result = assemble_models(&parsed, &terrain(), ModelCatalog::default(), false);
         assert!(result.static_vertices.is_empty());
         assert!(result.entity_models.is_empty());
         assert_eq!(result.stats.placements, 0);

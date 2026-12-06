@@ -508,7 +508,8 @@ fn lan_example_binds_segments(src: &str) -> bool {
     src.contains("RuntimeModelPlan::from_faction(")
         && src.contains("plan.bind_seats(&mut library)")
         && src.contains("library.bind_seat(0, keys.unit, keys.building)")
-        && src.contains("bind_opening_entities(&mut library, &opening.commands)")
+        && src.contains("bind_opening_entities(")
+        && src.contains(".with_start_locations(start_locations)")
         && src.contains(".with_entity_models(real_map.entity_models)")
         && src.contains(".with_command_catalog(catalog)")
         && !src.contains("with_faction_selection")
@@ -608,7 +609,7 @@ fn lan_defect_state_fails_model_binding_criterion() {
     assert!(!lan_example_binds_segments(&no_owner_zero));
     // 缺陷态 3'：去掉 frame-0 精确 `EntityId → key` 绑定，主城会按
     // `speed>0` 被段绑定误判成农民。
-    let no_exact = src.replace("bind_opening_entities(&mut library, &opening.commands)", "");
+    let no_exact = src.replace("bind_opening_entities(", "");
     assert_ne!(no_exact, src, "替换必须真的改到源码");
     assert!(!lan_example_binds_segments(&no_exact));
     let overlay = src.replace(
@@ -716,9 +717,14 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
     let commands = opening_command_stream();
     let mut library = lan_model_library();
     assert_eq!(
-        bind_opening_entities(&mut library, &commands)
-            .expect("lan_start tests: reason=valid_opening_bindings"),
-        12
+        bind_opening_entities(
+            &mut library,
+            &commands,
+            &start_map().units,
+            &Default::default()
+        )
+        .expect("lan_start tests: reason=valid_opening_bindings"),
+        (12, BTreeSet::from([1, 8]))
     );
     assert!(opening_exact_binding_criterion(&library));
     assert!(lan_binding_criterion(&library, &entity_model_key_set()));
@@ -746,7 +752,7 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
     );
     // 显式失败不静默降级：空命令流 / 缺主城命令 MUST 返回英文错误。
     assert!(
-        bind_opening_entities(&mut unbound, &[])
+        bind_opening_entities(&mut unbound, &[], &[], &Default::default())
             .expect_err("reason=empty_stream_must_fail")
             .contains("reason=incomplete_opening_bindings")
     );
@@ -756,7 +762,7 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
         .filter(|command| !matches!(command.kind, CommandKind::Spawn { unit_def, .. } if unit_def == w3_app::definition_id(TOWN_HALL_ID)))
         .collect();
     assert!(
-        bind_opening_entities(&mut unbound, &no_hall)
+        bind_opening_entities(&mut unbound, &no_hall, &[], &Default::default())
             .expect_err("reason=missing_hall_must_fail")
             .contains("reason=incomplete_opening_bindings")
     );

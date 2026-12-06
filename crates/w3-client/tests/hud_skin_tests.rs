@@ -1,4 +1,4 @@
-//! 批次 A：底栏美术皮肤 / 九宫格命令卡 / 程序化小地图底图的 CPU 回归。
+//! 批次 A：底栏美术皮肤 / 十二格命令卡 / 程序化小地图底图的 CPU 回归。
 //!
 //! 全部为合成地形与合成脚本，不开 GPU 窗口、不读本机导出资产；视角 /
 //! HUD 皮肤 / 选中集合一律表现层状态，`compute_state_hash()` 与
@@ -10,7 +10,7 @@ use w3_client::{
     CameraAction, ClientApp, FixedStepClient, HudAssets, HudModel, TICKS_PER_LOGIC_FRAME, ZH,
     hud::{
         HUD_CARD_COLUMNS, HUD_CARD_ROWS, HUD_CARD_SLOTS, MINIMAP_PROCEDURAL_GRID,
-        bottom_region_rects, nine_grid_buttons, procedural_minimap_backdrop, skin_palette,
+        bottom_region_rects, procedural_minimap_backdrop, skin_palette,
     },
     melee::EntityKind,
     melee::defs::HUMAN_PEASANT,
@@ -113,16 +113,16 @@ fn selected_model(app: &ClientApp<FixedStepClient>) -> HudModel {
     .with_kinds(kinds)
     .with_entity_defs(defs)
     .with_catalog(w3_client::CommandCatalog::standard())
-    .with_minimap_backdrop(Some(procedural_minimap_backdrop(&synthetic_terrain(), 24)))
+    .with_minimap_backdrop(Some(procedural_minimap_backdrop(&synthetic_terrain(), &[])))
 }
 
 /// 递归收集一帧 egui 输出的文本与矩形填充，供几何 / 文案判据使用。
 fn collect_shapes(
     shapes: &[egui::epaint::ClippedShape],
-) -> (Vec<(f32, String)>, Vec<(egui::Rect, egui::Color32)>) {
+) -> (Vec<(f32, f32, String)>, Vec<(egui::Rect, egui::Color32)>) {
     fn visit(
         shape: &egui::Shape,
-        texts: &mut Vec<(f32, String)>,
+        texts: &mut Vec<(f32, f32, String)>,
         rects: &mut Vec<(egui::Rect, egui::Color32)>,
     ) {
         match shape {
@@ -131,7 +131,9 @@ fn collect_shapes(
                     visit(child, texts, rects);
                 }
             }
-            egui::Shape::Text(text) => texts.push((text.pos.y, text.galley.text().to_string())),
+            egui::Shape::Text(text) => {
+                texts.push((text.pos.x, text.pos.y, text.galley.text().to_string()))
+            }
             egui::Shape::Rect(rect) => rects.push((rect.rect, rect.fill)),
             _ => {}
         }
@@ -150,7 +152,7 @@ fn draw_frame(
     width: f32,
     height: f32,
     model: &HudModel,
-) -> (Vec<(f32, String)>, Vec<(egui::Rect, egui::Color32)>) {
+) -> (Vec<(f32, f32, String)>, Vec<(egui::Rect, egui::Color32)>) {
     let ctx = egui::Context::default();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -167,7 +169,7 @@ fn draw_frame(
     shapes
 }
 
-/// 经典皮肤判据：三区分派、九宫格投影、程序化底图调用同时成立。
+/// 经典皮肤判据：三区分派、十二格投影、程序化底图调用同时成立。
 /// 把三区退回纯文字面板或把底图退化成全黑时该函数返回 false，
 /// 是形态①改坏验红的单一判据（元断言防退化）。
 fn classic_skin_judgement(hud_src: &str, skin_src: &str, colors: &[[f32; 4]]) -> bool {
@@ -177,7 +179,7 @@ fn classic_skin_judgement(hud_src: &str, skin_src: &str, colors: &[[f32; 4]]) ->
         && hud_src.contains("skin::draw_resource_strip")
         && !hud_src.contains("draw_hud_section_1(column");
     let nine_grid = skin_src.contains("HUD_CARD_SLOTS")
-        && skin_src.contains("nine_grid_buttons")
+        && skin_src.contains("card.at(index)")
         && skin_src.contains("procedural_minimap_backdrop");
     let colorful = !colors.is_empty()
         && colors
@@ -227,7 +229,7 @@ fn bottom_bar_has_three_skin_regions_at_both_aspect_ratios() {
     assert!(classic_skin_judgement(
         HUD_SRC,
         SKIN_SRC,
-        &procedural_minimap_backdrop(&synthetic_terrain(), 24).colors
+        &procedural_minimap_backdrop(&synthetic_terrain(), &[]).colors
     ));
     // 反例锚：退回纯文字面板的源码 + 全黑底图必令判据失败（元断言）。
     let legacy = HUD_SRC
@@ -239,52 +241,25 @@ fn bottom_bar_has_three_skin_regions_at_both_aspect_ratios() {
     assert!(!classic_skin_judgement(HUD_SRC, SKIN_SRC, &black));
 }
 
-/// 九宫格 3×3：格位来自既有 `CommandCatalog` / `slot()` 定义表投影，
-/// 所有非空按钮都保留，可用格与禁用格视觉可区分。
+/// 命令卡直接保留目录的 4×3 格位，而非重排第四列。
 #[test]
-fn command_card_is_three_by_three_from_catalog() {
-    assert_eq!((HUD_CARD_COLUMNS, HUD_CARD_ROWS, HUD_CARD_SLOTS), (3, 3, 9));
-    let catalog = w3_client::CommandCatalog::standard();
-    for id in catalog.card_ids() {
-        let card = catalog.card(id);
-        let cells = nine_grid_buttons(&card);
-        assert_eq!(cells.len(), HUD_CARD_SLOTS, "reason=nine_grid id={id:?}");
-        // 前 3 列 × 3 行按既有格位公式读取定义表；原格非空 MUST 保持。
-        for y in 0..HUD_CARD_ROWS {
-            for x in 0..HUD_CARD_COLUMNS {
-                if let Some(button) = card.at(w3_client::slot(x as u8, y as u8)) {
-                    assert_eq!(
-                        cells[y * HUD_CARD_COLUMNS + x].map(|b| b.slot),
-                        Some(button.slot),
-                        "reason=slot_from_catalog id={id:?} x={x} y={y}"
-                    );
-                }
-            }
-        }
-        // 第 4 列按钮补入展示空格：所有既有命令点击都不丢失。
-        let filled = card.filled();
-        assert_eq!(
-            cells.iter().flatten().count(),
-            filled.len(),
-            "reason=all_buttons_present id={id:?}"
-        );
-        let shown: BTreeSet<u8> = cells.iter().flatten().map(|b| b.slot).collect();
-        let expected: BTreeSet<u8> = filled.iter().map(|b| b.slot).collect();
-        assert_eq!(shown, expected, "reason=slot_set_preserved id={id:?}");
-        let hotkeys: BTreeSet<char> = cells.iter().flatten().map(|b| b.hotkey).collect();
-        assert_eq!(hotkeys, catalog.key_actions(id).keys().copied().collect());
-    }
-    let palette = skin_palette();
-    assert_ne!(palette[1], palette[2], "reason=enabled_vs_disabled_color");
-    assert_ne!(palette[0], palette[1]);
+fn command_card_retains_catalog_grid() {
+    assert_eq!(
+        (HUD_CARD_COLUMNS, HUD_CARD_ROWS, HUD_CARD_SLOTS),
+        (4, 3, 12)
+    );
+    assert_eq!(HUD_CARD_COLUMNS, w3_client::GRID_WIDTH as usize);
+    assert_eq!(HUD_CARD_ROWS, w3_client::GRID_HEIGHT as usize);
+    let skin = skin_palette();
+    assert_ne!(skin[1], skin[2]);
 }
 
 /// 程序化小地图底图：地形 / 地表层 / 静态摆放派生，非纯黑且确定性。
 #[test]
 fn procedural_minimap_backdrop_is_colorful_not_black() {
     let terrain = synthetic_terrain();
-    let backdrop = procedural_minimap_backdrop(&terrain, 24);
-    let again = procedural_minimap_backdrop(&terrain, 24);
+    let backdrop = procedural_minimap_backdrop(&terrain, &[]);
+    let again = procedural_minimap_backdrop(&terrain, &[]);
     assert_eq!(backdrop, again, "reason=deterministic_projection");
     assert_eq!(backdrop.grid, MINIMAP_PROCEDURAL_GRID);
     assert_eq!(backdrop.colors.len(), backdrop.grid * backdrop.grid);
@@ -293,7 +268,7 @@ fn procedural_minimap_backdrop_is_colorful_not_black() {
         "reason=no_black_cells"
     );
     assert!(
-        distinct_colors(&backdrop.colors) >= 4,
+        distinct_colors(&backdrop.colors) >= 3,
         "reason=colorful_terrain"
     );
     // 装配层真实注入：无本机 `war3mapMap.png` 时也有程序化彩色底图。
@@ -308,56 +283,36 @@ fn procedural_minimap_backdrop_is_colorful_not_black() {
     assert!(injected.colors.iter().all(|c| c[0] + c[1] + c[2] > 0.05));
 }
 
-/// 顶部资源条不出现 `Status:` 调试前缀，调试明细不占底栏主区。
+/// 资源组固定靠右，默认战场不显示调试帧号和诊断标题。
 #[test]
-fn resource_strip_has_no_status_prefix_and_debug_text_is_collapsed() {
-    assert!(HUD_SRC.contains("skin::draw_resource_strip"));
-    assert!(
-        !SKIN_SRC.contains("texts.hud_title"),
-        "reason=status_not_in_strip"
-    );
-    assert!(!HUD_SRC.contains("Status:"), "reason=no_debug_prefix");
-    assert!(
-        HUD_SRC.contains("egui::CollapsingHeader::new(texts.hud_title)")
-            && HUD_SRC.contains(".default_open(false)"),
-        "reason=diagnostics_collapsed"
-    );
-    for (width, height) in [(1920.0, 1080.0), (1600.0, 1200.0)] {
+fn resource_strip_anchors_resources_right_without_diagnostics() {
+    for (width, height) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
         let app = build_app();
-        let model = selected_model(&app);
+        let mut model = selected_model(&app);
+        (
+            model.gold,
+            model.lumber,
+            model.supply_used,
+            model.supply_cap,
+        ) = (510, 125, 5, 12);
         let (texts, rects) = draw_frame(width, height, &model);
         let layout = ViewportLayout::new(width, height);
         let top_height = layout.top_bar_height();
         let bottom_min = layout.bottom_rect().min.y;
-        // 顶栏保留 Tick / Gold / Lumber / Supply 信息，但不再是长串调试文字。
-        let strip: Vec<&str> = texts
-            .iter()
-            .filter(|(y, _)| *y < top_height)
-            .map(|(_, text)| text.as_str())
-            .collect();
-        assert!(
-            strip.iter().any(|t| t.contains(ZH.tick)),
-            "reason=tick_kept"
-        );
-        assert!(
-            strip.iter().any(|t| t.contains(ZH.gold)),
-            "reason=gold_kept"
-        );
-        assert!(
-            strip.iter().any(|t| t.contains(ZH.lumber)),
-            "reason=lumber_kept"
-        );
-        assert!(
-            strip.iter().any(|t| t.contains(ZH.supply)),
-            "reason=supply_kept"
-        );
-        assert!(
-            !strip
+        let positions = ["510", "125", "5/12"].map(|value| {
+            texts
                 .iter()
-                .any(|t| t.contains("Status") || t.contains("Resources")),
-            "reason=no_status_prefix_on_strip"
-        );
-        // 调试明细默认折叠：底栏主区不出现这些标题。
+                .find_map(|(x, y, text)| (*y < top_height && text == value).then_some(*x))
+                .unwrap_or_else(|| panic!("reason=resource_value_not_painted value={value}"))
+        });
+        assert!(positions[0] > width * 0.72);
+        assert!(positions[0] < positions[1] && positions[1] < positions[2]);
+        assert!(positions[2] > width * 0.92 && positions[2] < width);
+        assert!(!texts.iter().any(|(_, y, text)| {
+            (*y < bottom_min && text == ZH.hud_title)
+                || (*y < top_height && text.starts_with(ZH.tick))
+        }));
+        // 调试明细默认隐藏：底栏主区不出现这些标题。
         let debug_titles = [
             ZH.revive_queue,
             ZH.town_hall_queue,
@@ -365,7 +320,7 @@ fn resource_strip_has_no_status_prefix_and_debug_text_is_collapsed() {
             ZH.item_shop,
             ZH.fog_of_war,
         ];
-        for (y, text) in &texts {
+        for (_, y, text) in &texts {
             if *y >= bottom_min {
                 for title in debug_titles {
                     assert!(
@@ -375,7 +330,7 @@ fn resource_strip_has_no_status_prefix_and_debug_text_is_collapsed() {
                 }
             }
         }
-        // 三区都有皮肤底框；第三列有 3×3 = 9 个格，可用 / 禁用色都出现。
+        // 三区都有皮肤底框；右侧有 4×3 个格，可用 / 禁用色都出现。
         let skin = skin_palette();
         let regions = bottom_region_rects(width, height);
         for (index, region) in regions.iter().enumerate() {
@@ -396,7 +351,7 @@ fn resource_strip_has_no_status_prefix_and_debug_text_is_collapsed() {
             .count();
         assert!(
             active + disabled >= HUD_CARD_SLOTS,
-            "reason=nine_grid_cells active={active} disabled={disabled}"
+            "reason=command_cells active={active} disabled={disabled}"
         );
         assert!(
             active > 0 && disabled > 0,

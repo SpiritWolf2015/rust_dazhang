@@ -43,7 +43,6 @@ fn rooted_paths(paths: RealMapPaths, root: &Path) -> RealMapPaths {
 /// 入口是否把资产装配与全部 builder 接缝接上。
 fn asset_aware_entry(src: &str) -> bool {
     let required = [
-        "assemble_for_playable(&parsed, Path::new(\"config.toml\"))",
         ".with_static_markers(real_map.markers)",
         ".with_terrain_tiles(real_map.terrain_tiles)",
         ".with_terrain_texture_layers(real_map.terrain_texture_layers)",
@@ -53,7 +52,11 @@ fn asset_aware_entry(src: &str) -> bool {
         ".with_textures(Some(real_map.textures))",
         ".with_hud_skin_images(real_map.hud_skin_images)",
     ];
-    required.iter().all(|token| src.contains(token)) && !src.contains("assemble_from(&parsed)")
+    let config = "(&parsed, Path::new(\"config.toml\"))";
+    (src.contains(&format!("assemble_for_playable{config}"))
+        || src.contains(&format!("assemble_for_lan{config}")))
+        && required.iter().all(|token| src.contains(token))
+        && !src.contains("assemble_from(&parsed)")
 }
 
 const MELEE_SRC: &str = include_str!("../examples/melee.rs");
@@ -271,6 +274,198 @@ fn local_assets_produce_nonempty_texture_array() {
     }
 }
 
+#[test]
+fn lan_opening_models_fit_both_content_viewports() {
+    use w3_client::CameraState;
+    use w3_client::melee::lan_setup::LanOpening;
+    use w3_client::runtime_models::bind_opening_entities;
+    use w3_client::viewport::ViewportLayout;
+    use w3_core::{MatchConfig, RtsMatch};
+    use w3_render::{FrameInput, Model, ModelLibrary, Scene, ScreenProjection};
+
+    let root = workspace_root();
+    let config = root.join("config.toml");
+    let map_dir = root.join("local_data/maps/echoisles");
+    let table_dir = root.join("local_data/tables");
+    if !config.is_file()
+        || !map_dir.join("terrain-heightfield.yaml").is_file()
+        || !table_dir.is_dir()
+    {
+        eprintln!("skip=lan_opening_models_fit_both_content_viewports reason=no_local_export");
+        return;
+    }
+    let parsed = w3_content::load_map(&map_dir).expect("load opening map");
+    let paths = rooted_paths(load_paths(&config).expect("read asset paths"), &root);
+    let assets = assemble_with_assets(&parsed, &paths).expect("assemble opening map");
+    for key in ["peasant", "town-hall"] {
+        assert!(
+            !assets.entity_models[key].is_empty(),
+            "missing model: key={key}"
+        );
+    }
+    let defs = w3_app::load_export_definitions(&table_dir).expect("load definitions");
+    let injected = w3_app::inject_map_with_definitions(&parsed, &defs).expect("inject map");
+    let opening = LanOpening::from_injection_with_melee_start(
+        &injected,
+        &parsed,
+        &injected.definitions,
+        2,
+        0,
+    )
+    .expect("assemble frame zero");
+    let mut sim = RtsMatch::create_with_definitions(
+        MatchConfig {
+            seed: 0x5eed,
+            logic_fps: 30,
+            content_hash: injected.content_hash,
+        },
+        injected.world,
+        injected.definitions,
+    );
+    w3_net::apply_frame(&mut sim, &opening.commands, &opening.gameplay).expect("apply frame zero");
+    let mut library = ModelLibrary::default();
+    for key in ["peasant", "town-hall"] {
+        library.insert(key, Model::default());
+    }
+    let (_, start_locations) = bind_opening_entities(
+        &mut library,
+        &opening.commands,
+        &parsed.units,
+        &assets.entity_models,
+    )
+    .expect("bind opening models");
+    let mut view = sim.read_view();
+    view.entities
+        .retain(|entity| entity.owner == 0 && !start_locations.contains(&entity.id));
+    assert_eq!(
+        view.entities.len(),
+        6,
+        "opening needs one hall and five workers"
+    );
+    let mut scene = Scene::default();
+    scene.set_entity_models(assets.entity_models);
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &library,
+    );
+    assert_opening_selection_cards(sim, &assets.terrain, &start_locations);
+    for (w, h) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
+        let [x, y, width, height] = ViewportLayout::new(w, h).content_physical(1.0);
+        let mut state = CameraState::new(width as f32 / height as f32);
+        state.set_opening_view();
+        let projection = ScreenProjection::with_viewport(
+            &state.camera(),
+            &assets.terrain,
+            width as f32,
+            height as f32,
+            [x as f32, y as f32],
+        );
+        let terrain = &assets.terrain;
+        let (eye, _) = state.camera().eye_and_target(terrain);
+        assert!(eye[1] > 20.0 + w3_render::CAMERA_NEAR_PLANE);
+        // 平面边界是快速几何判据，地形遮挡仍由真窗口核对。
+        for corner in [
+            [x, y],
+            [x + width, y],
+            [x, y + height],
+            [x + width, y + height],
+        ] {
+            let world = projection.screen_to_world(corner.map(f64::from)).unwrap();
+            for (axis, samples) in [terrain.columns, terrain.rows].into_iter().enumerate() {
+                let low = f64::from(terrain.origin[axis]);
+                let high = low + f64::from(terrain.cell_size) * f64::from(samples - 1);
+                assert!(
+                    (low..=high).contains(&world[axis]),
+                    "ground-plane corner crosses map: viewport={w}:{h} corner={corner:?} world={world:?}"
+                );
+            }
+        }
+        let boxes = scene.entity_screen_boxes(terrain, &projection);
+        assert_eq!(boxes.len(), 6, "content aspect {w}:{h}");
+        let pad = f64::from(height) * 0.04;
+        for entity in &view.entities {
+            let (min, max) = boxes[&entity.id];
+            assert!(
+                min[0] >= f64::from(x) + pad
+                    && min[1] >= f64::from(y) + pad
+                    && max[0] <= f64::from(x + width) - pad
+                    && max[1] <= f64::from(y + height) - pad,
+                "model intersects content edge: viewport={w}:{h} id={} min={min:?} max={max:?}",
+                entity.id,
+            );
+        }
+    }
+}
+
+/// 用 LAN 首帧快照直接装配 HUD 和输入，故意不提供预测的实体关联。
+fn assert_opening_selection_cards(
+    sim: w3_core::RtsMatch,
+    terrain: &w3_render::TerrainMesh,
+    start_locations: &std::collections::BTreeSet<u64>,
+) {
+    use w3_client::app::StepDriver;
+    use w3_client::{CardId, ClientApp, CommandCatalog, FixedStepClient, InputAction};
+    use w3_core::SCALE;
+    use w3_render::ModelLibrary;
+
+    let snapshot = sim.capture_snapshot();
+    let catalog = CommandCatalog::for_lan_opening(sim.definitions()).expect("command catalog");
+    let mut app = ClientApp::new(
+        FixedStepClient::from_match(sim),
+        terrain.clone(),
+        ModelLibrary::default(),
+        0,
+    )
+    .with_command_catalog(catalog)
+    .with_start_locations(start_locations.clone())
+    .with_fog_local_player(0)
+    .with_opening_camera();
+
+    for (key, label, main, hotkey, submenu) in [
+        ("htow", "Town Hall", CardId::Producer, 't', CardId::Train),
+        ("hpea", "Peasant", CardId::Worker, 'b', CardId::Build),
+    ] {
+        let def = w3_app::definition_id(key);
+        let position = snapshot
+            .positions
+            .iter()
+            .find(|pos| pos.owner == 0 && pos.def_id == def)
+            .expect("opening unit");
+        let point = app.screen_mapper().entity_screen_center(
+            position.entity,
+            [
+                position.x as f64 / SCALE as f64,
+                position.y as f64 / SCALE as f64,
+            ],
+        );
+        app.apply_input(InputAction::SelectStart(point))
+            .expect("start selection");
+        app.apply_input(InputAction::SelectEnd(point))
+            .expect("finish selection");
+        assert!(app.input().selection().contains(&position.entity));
+        let model = app.hud_model();
+        assert_eq!(model.command_card.unwrap().id, main, "key={key}");
+        assert_eq!(model.selection_panel.unwrap().label, label);
+        let commands = app
+            .apply_input(InputAction::Hotkey(hotkey))
+            .expect("open submenu");
+        assert!(
+            commands.is_empty(),
+            "submenu must not submit gameplay commands"
+        );
+        assert_eq!(
+            app.hud_model().command_card.unwrap().id,
+            submenu,
+            "key={key}"
+        );
+        // 不按 Esc：下一次改选应自动离开上一个单位的子菜单。
+    }
+    assert_eq!(app.driver().snapshot(), snapshot);
+}
+
 const APP_SRC: &str = include_str!("../src/app.rs");
 
 /// 联机开局镜头对准 `sloc` owner=0 的己方基地，迷雾 / HUD 的本地视角
@@ -285,7 +480,7 @@ fn lan_window_aligns_fog_local_player_to_opening_seat() {
     );
     assert_eq!(
         APP_SRC.matches("self.fog_local_player").count(),
-        4,
+        3,
         "reason=fog_and_hud_must_share_single_local_player"
     );
     assert!(
@@ -295,8 +490,7 @@ fn lan_window_aligns_fog_local_player_to_opening_seat() {
     // 元断言：反例只去掉对齐调用，其余装配链保持完整，判据非恒真。
     let legacy = LAN_MELEE_SRC.replace(".with_fog_local_player(0)", "");
     assert!(
-        !legacy.contains(".with_fog_local_player(0)")
-            && legacy.contains(".with_initial_camera(initial_zoom, initial_pan)"),
+        !legacy.contains(".with_fog_local_player(0)") && legacy.contains(".with_opening_camera()"),
         "reason=counterexample_has_discriminating_power"
     );
 }

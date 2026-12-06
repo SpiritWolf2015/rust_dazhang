@@ -354,13 +354,14 @@ fn build_materials(
                 J::Obj(vec![("index", J::Int(tex_index as i64))]),
             ));
         }
+        let mut extras = vec![("wc3FilterMode", J::Int(mat.filter_mode as i64))];
+        if mat.team_color_underlay {
+            extras.push(("wc3TeamColorUnderlay", J::Bool(true)));
+        }
         let mut fields = vec![
             ("name", J::Str(format!("material_{i}"))),
             ("pbrMetallicRoughness", J::Obj(pbr_fields)),
-            (
-                "extras",
-                J::Obj(vec![("wc3FilterMode", J::Int(mat.filter_mode as i64))]),
-            ),
+            ("extras", J::Obj(extras)),
         ];
         if mat.filter_mode == 1 {
             fields.push(("alphaMode", J::Str("MASK".to_string())));
@@ -398,10 +399,12 @@ fn build_meshes(model: &MdxModel, geom: &Geom, materials_len: usize) -> Vec<J> {
         if materials_len > 0 {
             fields.push(("material", J::Int(mi.min(materials_len - 1) as i64)));
         }
-        meshes.push(J::Obj(vec![
-            ("name", J::Str(format!("geoset_{g}"))),
-            ("primitives", J::Arr(vec![J::Obj(fields)])),
-        ]));
+        let mut mesh = vec![("name", J::Str(format!("geoset_{g}")))];
+        if model.hidden_in_stand.get(g) == Some(&true) {
+            mesh.push(("extras", J::Obj(vec![("wc3HiddenInStand", J::Bool(true))])));
+        }
+        mesh.push(("primitives", J::Arr(vec![J::Obj(fields)])));
+        meshes.push(J::Obj(mesh));
     }
     meshes
 }

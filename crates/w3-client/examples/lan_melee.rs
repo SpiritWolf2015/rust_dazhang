@@ -18,7 +18,7 @@
 //!   起始点派生双方主城 / 农民，并对全部开局 Spawn 做装配层呈现对齐投影；
 //!   player 1 经 `ClientSession::submit_input` 上行同一 `CommandBatch`，
 //!   各端 `apply_frame` 执行；AI 席位由 `SetAi{enabled:true}` 启用 `run_ai`。
-//! - 表现层：`real_map::assemble_for_playable` 与权威装配共用同一份
+//! - 表现层：`real_map::assemble_for_lan` 与权威装配共用同一份
 //!   `ParsedMap`，本机 `config.toml` 只提供地表 / 水面贴图、小地图与真实
 //!   glTF 模型路径，注入既有 builder 链上传真 GPU 纹理管线；纯只读，
 //!   MUST NOT 进权威状态 / 哈希 / 快照。
@@ -31,14 +31,14 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
+use w3_client::ClientApp;
 use w3_client::faction::FactionSelection;
 use w3_client::melee::AI_PLAYER;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
-use w3_client::real_map::assemble_for_playable;
+use w3_client::real_map::assemble_for_lan;
 use w3_client::runtime_models::{LAN_OPENING_SEAT_KEYS, RuntimeModelPlan, bind_opening_entities};
-use w3_client::{ClientApp, OPENING_PAN, OPENING_ZOOM};
 use w3_content::load_map;
 use w3_net::transport::{Endpoint, UdpTransport};
 use w3_net::{ClientSession, Transport};
@@ -77,11 +77,10 @@ fn main() {
         panic!("lan_melee: reason=load_map_failed error={error}");
     });
     // 贴图 / 模型 / 小地图从本机 config.toml 注入，地图几何与权威层同源。
-    let real_map =
-        assemble_for_playable(&parsed, Path::new("config.toml")).unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "real map assets assemble failed: error={}", error);
-            panic!("lan_melee: reason=assemble_for_playable_failed error={error}");
-        });
+    let real_map = assemble_for_lan(&parsed, Path::new("config.toml")).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "real map assets assemble failed: error={}", error);
+        panic!("lan_melee: reason=assemble_for_lan_failed error={error}");
+    });
 
     // 权威注入：真实摆放 + FNV 冻结定义 + 组合内容身份，两端同源。
     let defs = w3_app::load_export_definitions(defs_dir).unwrap_or_else(|error| {
@@ -101,11 +100,10 @@ fn main() {
     );
 
     // 命令卡目录由当前对局 FrozenDefinitions 派生，类别不足显式失败。
-    let catalog =
-        CommandCatalog::from_definitions(&injection.definitions).unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
-            panic!("lan_melee: reason=command_catalog_failed error={error}");
-        });
+    let catalog = CommandCatalog::for_lan_opening(&injection.definitions).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
+        panic!("lan_melee: reason=command_catalog_failed error={error}");
+    });
 
     // 参数化 UDP 绑定：跨机 LAN 可达，不回落 127.0.0.1 硬编码。
     let transport = UdpTransport::bind(bind).unwrap_or_else(|error| {
@@ -188,15 +186,18 @@ fn main() {
     // `EntityId → key` 绑定把主城绑到 `town-hall`、农民绑到 `peasant`。
     // 只覆盖装配期 frame-0 实体，运行时 Train / Build 仍走段绑定；
     // 纯表现层只读数据，不进权威状态 / 哈希 / 快照（ADR 0002）。
-    let bound = bind_opening_entities(&mut library, &opening.commands).unwrap_or_else(|error| {
+    let (bound, start_locations) = bind_opening_entities(
+        &mut library,
+        &opening.commands,
+        &parsed.units,
+        &real_map.entity_models,
+    )
+    .unwrap_or_else(|error| {
         log::error!(target: "w3_client", "opening entity bindings failed: error={}", error);
         panic!("lan_melee: reason=opening_entity_bindings_failed error={error}");
     });
     log::info!(target: "w3_client", "opening entity bindings assembled: bound={}", bound);
 
-    // 与 `melee` 共用开局取景常量：对准己方主基地、朝地图内侧偏。
-    let initial_zoom = OPENING_ZOOM;
-    let initial_pan = OPENING_PAN;
     ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
         .with_static_markers(real_map.markers)
         .with_terrain_tiles(real_map.terrain_tiles)
@@ -207,11 +208,12 @@ fn main() {
         .with_textures(Some(real_map.textures))
         .with_hud_skin_images(real_map.hud_skin_images)
         .with_command_catalog(catalog)
+        .with_start_locations(start_locations)
         .with_fog_local_player(0)
         // `sloc` owner 投影席位 0 / 1 与联机 `<player-id>` 1 / 2 不重合；
         // 相机对准 owner=0 己方基地，迷雾 / HUD 的本地视角须同步对齐，
         // 否则己方主城与农民被判为「非己方且不在 VISIBLE 格」而不呈现。
-        .with_initial_camera(initial_zoom, initial_pan)
+        .with_opening_camera()
         .run()
         .expect("lan_melee: reason=window_run_failed");
 }

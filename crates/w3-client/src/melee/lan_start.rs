@@ -30,7 +30,7 @@ use w3_content::ParsedMap;
 use w3_core::{Command, CommandKind, Frame, FrozenDefinitions, SimFixed};
 
 /// 起始点摆放的 `typeId`（导出表 FourCC）。
-const START_LOCATION_ID: &str = "sloc";
+pub(crate) const START_LOCATION_ID: &str = "sloc";
 /// 主城 / 农民摆放的 `typeId`；`unit_def` 由 `definition_id` 走 FNV-1a 冻结。
 /// `runtime_models::bind_opening_entities` 复用同一对键反查 frame-0 命令，
 /// 保证精确 `EntityId → 模型键` 绑定与开局命令口径同源。

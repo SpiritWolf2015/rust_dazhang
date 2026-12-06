@@ -227,12 +227,13 @@ impl Camera {
         let distance = extent * camera_preset_distance_scale(preset) / self.zoom.max(0.05);
         let (sin, cos) = self.yaw.sin_cos();
         let [hx, hz] = CAMERA_HORIZONTAL;
+        let ground = terrain.height_at_world(cx, cz);
         let eye = [
             cx + distance * (hx * cos + hz * sin),
-            distance * camera_preset_height_factor(preset),
+            ground + distance * camera_preset_height_factor(preset),
             cz + distance * (-hx * sin + hz * cos),
         ];
-        (eye, [cx, 0.0, cz])
+        (eye, [cx, ground, cz])
     }
 
     /// 生成 MVP；几何常量表达经典六档 AOA / FOV / Distance / NearZ / FarZ

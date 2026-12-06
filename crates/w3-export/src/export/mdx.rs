@@ -57,7 +57,7 @@ pub struct MdxGeoset {
     pub uvs: Vec<[f32; 2]>,
     /// 三角形索引（由 `PVTX` 的 u16 提升）。
     pub indices: Vec<u32>,
-    /// 材质索引（`MATS` 首项）。
+    /// 材质索引（`MATS` 矩阵索引表之后的独立字段）。
     pub material_index: u32,
     /// 每顶点的矩阵组号（`GNDX`）。
     pub vertex_groups: Vec<u32>,
@@ -93,7 +93,7 @@ pub struct MdxAttachment {
     pub attachment_id: i32,
 }
 
-/// 一个材质（取 `LAYS` 首层）。`texture_path` 由 `parse_mdx` 读完 `TEXS` 后回填。
+/// 静态材质：首层决定混合模式，队伍色底层可叠加一张漫反射贴图。
 #[derive(Clone, Debug, PartialEq)]
 pub struct MdxMaterial {
     /// 混合模式（`extras.wc3FilterMode`）。
@@ -104,6 +104,8 @@ pub struct MdxMaterial {
     pub texture_id: i32,
     /// 归一化后的贴图相对路径（`.png`、`/` 分隔）。
     pub texture_path: String,
+    /// 首层是可替换队伍色，贴图透明处显示实体所属队伍的颜色。
+    pub team_color_underlay: bool,
 }
 
 impl Default for MdxMaterial {
@@ -113,6 +115,7 @@ impl Default for MdxMaterial {
             shading_flags: 0,
             texture_id: -1,
             texture_path: String::new(),
+            team_color_underlay: false,
         }
     }
 }
@@ -134,6 +137,8 @@ pub struct MdxModel {
     pub textures: Vec<String>,
     /// 材质（按 `MTLS` 记录顺序）。
     pub materials: Vec<MdxMaterial>,
+    /// 能由基础 `Stand` 首帧确定为隐藏的网格；原始几何仍保留。
+    pub(crate) hidden_in_stand: Vec<bool>,
     /// 枢轴点（WC3 Z-up 原始值）。
     pub pivots: Vec<[f32; 3]>,
 }
@@ -236,33 +241,117 @@ pub fn parse_mdx(data: &[u8]) -> Result<MdxModel, ExportError> {
         return Err(bad("bad MDLX magic"));
     }
     let mut model = MdxModel::default();
+    let mut geoset_anims = Vec::new();
+    let mut material_layers = Vec::new();
+    let mut team_color_slots = Vec::new();
     while let Some(chunk) = next_chunk(&mut r)? {
         match &chunk.tag[..] {
             b"VERS" => parse_vers(chunk.payload)?,
             b"MODL" => parse_modl(chunk.payload, &mut model)?,
             b"SEQS" => parse_seqs(chunk.payload, &mut model)?,
-            b"TEXS" => parse_texs(chunk.payload, &mut model)?,
-            b"MTLS" => parse_mtls(chunk.payload, &mut model)?,
+            b"TEXS" => parse_texs(chunk.payload, &mut model, &mut team_color_slots)?,
+            b"MTLS" => parse_mtls(chunk.payload, &mut material_layers)?,
             b"GEOS" => parse_geos(chunk.payload, &mut model)?,
+            b"GEOA" => geoset_anims.push(chunk.payload),
             b"BONE" => parse_bone(chunk.payload, &mut model)?,
             b"ATCH" => parse_atch(chunk.payload, &mut model)?,
             b"PIVT" => parse_pivt(chunk.payload, &mut model)?,
-            _ => {} // HELP / GLBS / GEOA 等未知 chunk 按 size 跳过，绝不臆造
+            _ => {} // HELP / GLBS 等未知 chunk 按 size 跳过，绝不臆造
         }
     }
     // 贴图路径在全部 chunk 读完后回填，避免受 chunk 顺序影响。
-    for material in &mut model.materials {
-        material.texture_path = if material.texture_id >= 0 {
-            model
-                .textures
-                .get(material.texture_id as usize)
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
+    model.materials = material_layers
+        .into_iter()
+        .map(|layers| resolve_material(layers, &model.textures, &team_color_slots))
+        .collect();
+    if let Some(stand) = model
+        .sequences
+        .iter()
+        .find(|seq| seq.name.eq_ignore_ascii_case("Stand"))
+    {
+        model.hidden_in_stand = vec![false; model.geosets.len()];
+        for payload in geoset_anims {
+            mark_hidden_geosets(payload, stand, &mut model.hidden_in_stand)?;
+        }
     }
     Ok(model)
+}
+
+/// 解析 GEOA 固定头与透明度轨道。静态呈现只采基础 Stand，不播放动画。
+fn mark_hidden_geosets(
+    payload: &[u8],
+    stand: &MdxSequence,
+    hidden: &mut [bool],
+) -> Result<(), ExportError> {
+    let mut chunk = Reader::new(payload);
+    while chunk.remaining() != 0 {
+        let size = (chunk.u32()? as usize)
+            .checked_sub(4)
+            .ok_or_else(|| bad("invalid GEOA record size"))?;
+        let mut record = Reader::new(chunk.take(size)?);
+        let alpha = record.f32()?;
+        record.take(16)?; // flags 与 RGB
+        let id = record.u32()? as usize;
+        let mut stand_alpha = Some(alpha);
+        while record.remaining() != 0 {
+            let width = match record.take(4)? {
+                b"KGAO" => 4,
+                b"KGAC" => 12,
+                _ => break,
+            };
+            let count = record.u32()? as usize;
+            let interpolation = record.u32()?;
+            let global_sequence = record.i32()?;
+            let stride = 4 + width * if interpolation > 1 { 3 } else { 1 };
+            let len = count
+                .checked_mul(stride)
+                .ok_or_else(|| bad("GEOA track size overflow"))?;
+            let keys = record.take(len)?;
+            if width == 4 {
+                stand_alpha =
+                    stand_track_alpha(keys, stride, stand, interpolation, global_sequence)?;
+            }
+        }
+        if let Some(value) = hidden.get_mut(id) {
+            *value = stand_alpha.is_some_and(|alpha| alpha <= 0.0);
+        }
+    }
+    Ok(())
+}
+
+fn stand_track_alpha(
+    keys: &[u8],
+    stride: usize,
+    stand: &MdxSequence,
+    interpolation: u32,
+    global_sequence: i32,
+) -> Result<Option<f32>, ExportError> {
+    if global_sequence != -1 {
+        return Ok(None);
+    }
+    let mut first = None;
+    let mut constant = true;
+    for key in keys.chunks_exact(stride) {
+        let mut key = Reader::new(key);
+        let frame = key.i32()?;
+        let value = key.f32()?;
+        if (stand.start..=stand.end).contains(&frame) {
+            if let Some((_, initial)) = first {
+                constant &= value == initial;
+            } else {
+                first = Some((frame, value));
+            }
+        }
+    }
+    // 没有区间内关键帧时 KGAO 的默认透明度为 1；不能串用建造、升级等序列的关键帧。
+    // 首帧无法确定的插值不隐藏网格，静态管线不模拟全局序列或跨帧插值。
+    Ok(match first {
+        None => Some(1.0),
+        Some((frame, value)) if frame == stand.start || interpolation == 0 || constant => {
+            Some(value)
+        }
+        _ => None,
+    })
 }
 
 /// `VERS`：版本只读取、不强制（不同版本 layout 由子解析器自适应）。
@@ -310,8 +399,8 @@ fn parse_seqs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
 ///
 /// 证据：只读参考项目 `tools/asset-convert/src/mdx-materials.js:9-23` 的
 /// `REPLACEABLE_DEFAULTS`；只取格式语义事实，自研 Rust 实现、不复制代码。
-/// `1` / `2`（TeamColor / TeamGlow）由运行时按 owner 重染，导出层不生成
-/// 占位贴图，与上游 glTF 一致；未知 id 返回 `None`，显式不臆造。
+/// `1`（TeamColor）保留语义供渲染器按 owner 配色，不生成占位贴图；
+/// `2`（TeamGlow）与未知 id 不生成默认贴图。
 fn replaceable_texture(id: u32) -> Option<&'static str> {
     match id {
         11 => Some("ReplaceableTextures/Cliff/Cliff0.blp"),
@@ -330,7 +419,11 @@ fn replaceable_texture(id: u32) -> Option<&'static str> {
 /// 另有 272 字节口径（`textureId/flags/replaceableId[12] + path[260]`）。两种步长
 /// 都接受，path 从两个候选起点各取一次、取较长者，避免硬编码偏移 / 260 越界。
 /// path 为空时按 `replaceableId` 取默认贴图，再统一归一化后缀与分隔符。
-fn parse_texs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
+fn parse_texs(
+    payload: &[u8],
+    model: &mut MdxModel,
+    team_color_slots: &mut Vec<bool>,
+) -> Result<(), ExportError> {
     let rec = if payload.len() % 268 == 0 {
         268
     } else if payload.len() % 272 == 0 {
@@ -359,6 +452,7 @@ fn parse_texs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
             normalize_texture_path(&path)
         };
         model.textures.push(resolved);
+        team_color_slots.push(path.is_empty() && id == 1);
     }
     Ok(())
 }
@@ -388,19 +482,17 @@ fn mtls_records(payload: &[u8]) -> Option<Vec<&[u8]>> {
     walk(payload).or_else(|| payload.get(4..).and_then(walk))
 }
 
-fn parse_mtls(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
+fn parse_mtls(payload: &[u8], materials: &mut Vec<Vec<MdxMaterial>>) -> Result<(), ExportError> {
     let records =
         mtls_records(payload).ok_or_else(|| bad("MTLS: inclusiveSize layout is inconsistent"))?;
     for record in records {
-        model.materials.push(parse_first_layer(record)?);
+        materials.push(parse_layers(record)?);
     }
     Ok(())
 }
 
-/// 在一个材质记录内定位 `LAYS`：其后依次是 numLayers、首层的
-/// inclusiveSize（28）与 filterMode / shadingFlags / textureId。首层缺失时
-/// 登记默认材质，不臆造数值。
-fn parse_first_layer(record: &[u8]) -> Result<MdxMaterial, ExportError> {
+/// 按 inclusiveSize 消费每个 LAYS 记录，跳过该层动画轨道等不参与静态呈现的字段。
+fn parse_layers(record: &[u8]) -> Result<Vec<MdxMaterial>, ExportError> {
     let mut lays = None;
     let mut probe = 0usize;
     while probe + 4 <= record.len() {
@@ -411,24 +503,52 @@ fn parse_first_layer(record: &[u8]) -> Result<MdxMaterial, ExportError> {
         probe += 4;
     }
     let Some(offset) = lays else {
-        return Ok(MdxMaterial::default());
+        return Ok(Vec::new());
     };
-    let mut r = Reader::new(record);
-    r.take(offset + 4)?; // 跳过 inclusiveSize / flags 前缀与 "LAYS" 字面标记
+    let mut r = Reader::new(&record[offset + 4..]);
     let num_layers = r.u32()?;
-    if num_layers == 0 {
-        return Ok(MdxMaterial::default());
+    let mut layers = Vec::new();
+    for _ in 0..num_layers {
+        let bytes = (r.u32()? as usize)
+            .checked_sub(4)
+            .ok_or_else(|| bad("invalid material layer size"))?;
+        let mut layer = Reader::new(r.take(bytes)?);
+        layers.push(MdxMaterial {
+            filter_mode: layer.u32()?,
+            shading_flags: layer.u32()?,
+            texture_id: layer.i32()?,
+            ..MdxMaterial::default()
+        });
     }
-    let _layer_size = r.u32()?; // 首层 inclusiveSize，仅用于定位
-    let filter_mode = r.u32()?;
-    let shading_flags = r.u32()?;
-    let texture_id = r.i32()?;
-    Ok(MdxMaterial {
-        filter_mode,
-        shading_flags,
-        texture_id,
-        texture_path: String::new(),
-    })
+    Ok(layers)
+}
+
+fn resolve_material(
+    layers: Vec<MdxMaterial>,
+    textures: &[String],
+    team_color_slots: &[bool],
+) -> MdxMaterial {
+    let mut layers = layers.into_iter();
+    let mut material = layers.next().unwrap_or_default();
+    let base_id = material.texture_id as usize;
+    material.team_color_underlay =
+        material.filter_mode <= 1 && team_color_slots.get(base_id) == Some(&true);
+    if material.team_color_underlay {
+        // 只合成经典队伍色底层及其 Alpha 混合漫反射层，不把发光等特效当实体材质。
+        if let Some(overlay) = layers.find(|layer| {
+            layer.filter_mode == 2
+                && textures
+                    .get(layer.texture_id as usize)
+                    .is_some_and(|path| !path.is_empty())
+        }) {
+            material.texture_id = overlay.texture_id;
+        }
+    }
+    material.texture_path = textures
+        .get(material.texture_id as usize)
+        .cloned()
+        .unwrap_or_default();
+    material
 }
 
 /// GEOS 内部 chunk 类型。
@@ -500,8 +620,8 @@ fn uvas_is_layer_count(record: &[u8], cursor: usize) -> bool {
 /// geoset 总字节数）开头；记录内部是连续子块 `[tag(4)][count(u32)][count ×
 /// 元素宽度 字节]`。注意 `count` 是元素个数而不是字节数（实测 Footman.mdx
 /// 首个 geoset `VRTX` 的 count=447 表示 447 个 f32×3 顶点、共 5364 字节）；
-/// 按字节数切会把顶点数组拦腰截断。记录末尾几个字节是填充，遇到非已知 tag
-/// 即停止本记录，不臆造。
+/// 按字节数切会把顶点数组拦腰截断。真实经典格式在 MATS 矩阵索引表后
+/// 还有未加 tag 的材质编号、选择字段、包围范围与序列范围，再接 UVAS。
 fn parse_geos(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
     let mut pos = 0usize;
     while pos + 4 <= payload.len() {
@@ -526,19 +646,6 @@ fn parse_geos(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
                 record[cursor + 7],
             ]) as usize;
             let Some(kind) = classify_geoset_tag(tag) else {
-                // 真实 1.27a（LordaeronTree0.mdx）在 `MATS` 与 `UVAS` 之间有
-                // 对齐填充与一段非子块的原始顶点数据，顺序解析无法跨过。
-                // 只在剩余 record 内定位「UVAS 层数标记 + 紧随 UVBS」这一
-                // 已知格式组合继续解析 UV；其它未知 tag 仍按既有口径停止，
-                // 不臆造布局。
-                let uv_start = (cursor..record.len().saturating_sub(12)).find(|&i| {
-                    record.get(i..i + 4) == Some(&b"UVAS"[..])
-                        && record.get(i + 8..i + 12) == Some(&b"UVBS"[..])
-                });
-                if let Some(offset) = uv_start {
-                    cursor = offset;
-                    continue;
-                }
                 break;
             };
             let width = if matches!(kind, GeosetTag::Uvas) && uvas_is_layer_count(record, cursor) {
@@ -557,11 +664,30 @@ fn parse_geos(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
             }
             apply_geoset_chunk(kind, &record[cursor + 8..end], &mut builder)?;
             cursor = end;
+            if matches!(kind, GeosetTag::Mats)
+                && let Some((material, uv_offset)) = geoset_classic_tail(&record[end..])
+            {
+                builder.material_index = material;
+                cursor += uv_offset;
+            }
         }
         model.geosets.push(finalize_geoset(builder)?);
         pos += inclusive;
     }
     Ok(())
+}
+
+/// MATS 后的固定字段共 44 字节，每个序列范围 28 字节。用边界处的
+/// UVAS 识别真实尾部，保留不带尾部的最小三角形夹具。
+fn geoset_classic_tail(tail: &[u8]) -> Option<(u32, usize)> {
+    let ranges = u32::from_le_bytes(tail.get(40..44)?.try_into().ok()?) as usize;
+    let uv_offset = 44usize.checked_add(ranges.checked_mul(28)?)?;
+    let uv_tag = tail.get(uv_offset..)?.get(..4)?;
+    if uv_tag != b"UVAS" {
+        return None;
+    }
+    let material = u32::from_le_bytes(tail[..4].try_into().ok()?);
+    Some((material, uv_offset))
 }
 
 /// 把一个 GEOS 子 chunk 累积进当前 geoset；尺寸非元素宽度整数倍显式报错。
@@ -645,10 +771,6 @@ fn apply_geoset_chunk(
         GeosetTag::Mats => {
             if data.len() % 4 != 0 {
                 return Err(bad("MATS size is not a multiple of 4"));
-            }
-            if data.len() >= 4 {
-                let mut r = Reader::new(data);
-                b.material_index = r.u32()?;
             }
         }
     }

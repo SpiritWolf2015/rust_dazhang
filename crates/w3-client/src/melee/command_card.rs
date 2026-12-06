@@ -469,6 +469,17 @@ impl CommandCatalog {
         Ok(catalog)
     }
 
+    /// 用现有 LAN 人族开局夹具的工人定义补足命令卡分类。经典导出表未必提供
+    /// 可选的 isWorker 行；此处仅补客户端卡片，不改冻结定义或网络身份。
+    pub fn for_lan_opening(defs: &FrozenDefinitions) -> Result<Self, String> {
+        let mut catalog = Self::from_definitions(defs)?;
+        let worker = w3_app::definition_id(super::lan_start::WORKER_ID);
+        if defs.units().contains_key(&worker) {
+            catalog.def_kinds.insert(worker, CardKind::Worker);
+        }
+        Ok(catalog)
+    }
+
     fn command_card_shop() -> CommandCard {
         use CardCommand as C;
         CommandCard::new(

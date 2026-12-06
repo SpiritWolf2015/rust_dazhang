@@ -14,7 +14,10 @@ use std::collections::BTreeMap;
 
 use w3_content::{GeosetFilter, ModelMesh, RgbaImage, SubMesh};
 
-use crate::scene::{SceneVertex, TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEXTURE};
+use crate::model::team_color;
+use crate::scene::{
+    SceneVertex, TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEAM_COLOR, TEX_MODE_TEXTURE,
+};
 
 /// glTF → 玩法世界坐标缩放：与 `real_map` 的 `WORLD_SCALE = 2/128` 一致。
 /// glTF `POSITION` 是 WC3 模型单位（1 tile = 128），玩法世界 1 tile = 2。
@@ -24,8 +27,7 @@ pub const MODEL_WORLD_SCALE: f32 = 2.0 / 128.0;
 ///
 /// WC3 模型按 `MODEL_WORLD_SCALE` 换算后是真实比例（农民约 2 世界单位、主城
 /// 约 18），但既有玩法世界把整张 EI 地图压到 256 单位跨度、默认 `zoom=1` 相机
-/// 俯瞰全图时，2 单位的农民只有几个像素，肉眼无法分辨是不是模型。此前程序化
-/// 四面体用 `UNIT_MARKER_SIZE=24` 是刻意放大的占位符，反而显眼。
+/// 俯瞰全图时，2 单位的农民只有几个像素，肉眼无法辨认。
 ///
 /// 为让真实 WC3 模型在 RTS 局部视角下清晰可辨，静态摆放与动态单位装配统一
 /// 乘此系数（纯表现层，不进权威状态 / 哈希 / 快照）。2.0 由离线离屏渲染对比
@@ -95,6 +97,8 @@ pub struct BakedTriangle {
     pub tex_layer: f32,
     /// [`TEX_MODE_COLOR`] / [`TEX_MODE_TEXTURE`] / [`TEX_MODE_ALPHA_TEST`]。
     pub tex_mode: f32,
+    /// 展开实例时按队伍注入底色。
+    pub team_color_underlay: bool,
 }
 
 impl BakedTriangle {
@@ -107,6 +111,7 @@ impl BakedTriangle {
             uv: [[0.0, 0.0]; 3],
             tex_layer: -1.0,
             tex_mode: TEX_MODE_COLOR,
+            team_color_underlay: false,
         }
     }
 }
@@ -146,6 +151,8 @@ fn bake_submesh(sub: &SubMesh, tex_layer: f32, out: &mut Vec<BakedTriangle>) {
     let textured = tex_layer >= 0.0 && sub.texture.is_some();
     let tex_mode = if !textured {
         TEX_MODE_COLOR
+    } else if sub.team_color_underlay {
+        TEX_MODE_TEAM_COLOR
     } else if sub.alpha_cutoff > 0.0 || sub.filter_mode == GeosetFilter::Mask {
         TEX_MODE_ALPHA_TEST
     } else {
@@ -211,6 +218,7 @@ fn bake_submesh(sub: &SubMesh, tex_layer: f32, out: &mut Vec<BakedTriangle>) {
             uv,
             tex_layer: if textured { tex_layer } else { -1.0 },
             tex_mode,
+            team_color_underlay: sub.team_color_underlay,
         });
     }
 }
@@ -297,6 +305,15 @@ pub fn gltf_to_world(local: [f32; 3], transform: &ModelTransform) -> [f32; 3] {
 /// 法线同步随 yaw 旋转，保证光照方向正确；纹理三角形按 UV / 层 / 模式输出
 /// `textured` 顶点，让片元着色器逐像素采样贴图（树冠 alpha test）。
 pub fn expand_model(model: &BakedModel, transform: &ModelTransform) -> Vec<SceneVertex> {
+    expand_model_with_team(model, transform, 0)
+}
+
+/// 展开动态模型，只有标记为队伍色底层的材质使用实例归属。
+pub(crate) fn expand_model_with_team(
+    model: &BakedModel,
+    transform: &ModelTransform,
+    owner: u8,
+) -> Vec<SceneVertex> {
     let (sin, cos) = transform.yaw.sin_cos();
     let mut vertices = Vec::with_capacity(model.triangles.len() * 3);
     for tri in &model.triangles {
@@ -304,13 +321,18 @@ pub fn expand_model(model: &BakedModel, transform: &ModelTransform) -> Vec<Scene
             let n = tri.normal[k];
             let position = gltf_to_world(tri.position[k], transform);
             let normal = [n[0] * cos - n[2] * sin, n[1], n[0] * sin + n[2] * cos];
+            let color = if tri.team_color_underlay {
+                team_color(owner)
+            } else {
+                tri.color[k]
+            };
             let vertex = if tri.tex_mode == TEX_MODE_COLOR || tri.tex_layer < 0.0 {
-                SceneVertex::colored(position, normal, tri.color[k], -1.0)
+                SceneVertex::colored(position, normal, color, -1.0)
             } else {
                 SceneVertex::textured(
                     position,
                     normal,
-                    tri.color[k],
+                    color,
                     tri.uv[k],
                     tri.tex_layer,
                     tri.tex_mode,
@@ -343,12 +365,35 @@ mod tests {
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
             indices: vec![0, 1, 2],
             base_color: [1.0, 1.0, 1.0, 1.0],
+            team_color_underlay: false,
             alpha_cutoff: 0.0,
             double_sided: false,
             filter_mode: GeosetFilter::Opaque,
             texture: None,
             texture_uri: None,
         }
+    }
+
+    #[test]
+    fn team_color_underlay_uses_instance_owner_without_tinting_other_materials() {
+        let mut team_part = simple_submesh();
+        team_part.team_color_underlay = true;
+        team_part.texture = Some(RgbaImage {
+            width: 1,
+            height: 1,
+            pixels: vec![180, 90, 30, 0],
+        });
+        let mesh = ModelMesh {
+            submeshes: vec![team_part, simple_submesh()],
+            node_scale: [1.0; 3],
+        };
+        let baked = bake_model_with_layers(&mesh, &[0.0, -1.0]);
+        let red = expand_model_with_team(&baked, &ModelTransform::default(), 0);
+        let blue = expand_model_with_team(&baked, &ModelTransform::default(), 1);
+        assert_eq!(red[0].tex_mode, TEX_MODE_TEAM_COLOR);
+        assert_eq!(red[0].color, team_color(0));
+        assert_eq!(blue[0].color, team_color(1));
+        assert_eq!(red[3].color, blue[3].color);
     }
 
     #[test]

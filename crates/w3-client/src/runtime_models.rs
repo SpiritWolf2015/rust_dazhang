@@ -58,12 +58,16 @@
 //! 装配期 frame-0 的 12 个实体已有精确 `EntityId → DefId` 关联，可按精确
 //! DefId 查表，不受此限制。
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use w3_content::UnitPlacement;
 use w3_core::{Command, CommandKind, DefId};
-use w3_render::ModelLibrary;
+use w3_render::{BakedModel, ModelLibrary};
 
 use crate::faction::FactionSelection;
 use crate::melee::Race;
-use crate::melee::lan_start::{COMMANDS_PER_SEAT, TOWN_HALL_ID, WORKER_ID};
+use crate::melee::lan_start::{COMMANDS_PER_SEAT, START_LOCATION_ID, TOWN_HALL_ID, WORKER_ID};
+use crate::model_assembly::map_unit_model_key;
 
 /// 五段的起始编号（编译期整数常量）：人族 `1xx`、兽族 `2xx`、
 /// 不死 `3xx`（P9）、暗夜 `4xx`（P9）、中立 `9xx`。
@@ -210,12 +214,14 @@ pub const LAN_OPENING_SEAT_KEYS: FactionModelKeys = FactionModelKeys {
 /// `w3_content::ENTITY_MODEL_FILES`（`bind_seats` 已插入占位），
 /// MUST NOT 进 FNV-1a 状态哈希 / 快照（ADR 0002）。
 ///
-/// 缺主城 / 农民定义键、数量不成比例、命令混入非 `Spawn` 时以英文
-/// `key=value` 显式报错，不静默降级。
+/// 摆放命令按注入器的 `sequence=index+1` 绑定原版类型；返回的起始点 ID
+/// 只用于过滤表现层视图，因为 `sloc` 并不是可见实体。
 pub fn bind_opening_entities(
     library: &mut ModelLibrary,
     commands: &[Command],
-) -> Result<usize, String> {
+    placements: &[UnitPlacement],
+    models: &BTreeMap<String, BakedModel>,
+) -> Result<(usize, BTreeSet<u64>), String> {
     let hall_def = w3_app::definition_id(TOWN_HALL_ID);
     let worker_def = w3_app::definition_id(WORKER_ID);
     let mut ordered: Vec<&Command> = commands.iter().collect();
@@ -229,12 +235,14 @@ pub fn bind_opening_entities(
     });
     let mut halls = 0usize;
     let mut workers = 0usize;
+    let mut start_locations = BTreeSet::new();
     for (index, command) in ordered.iter().enumerate() {
         let CommandKind::Spawn { unit_def, .. } = command.kind else {
             return Err(format!(
                 "bind_opening_entities: reason=unexpected_command_kind index={index}"
             ));
         };
+        let entity_id = index as u64 + 1;
         let key = if unit_def == hall_def {
             halls += 1;
             LAN_OPENING_SEAT_KEYS.building
@@ -242,10 +250,23 @@ pub fn bind_opening_entities(
             workers += 1;
             LAN_OPENING_SEAT_KEYS.unit
         } else {
+            if let Some(placement) = command
+                .sequence
+                .checked_sub(1)
+                .and_then(|i| placements.get(i as usize))
+            {
+                if placement.type_id == START_LOCATION_ID {
+                    start_locations.insert(entity_id);
+                } else {
+                    let key = map_unit_model_key(&placement.type_id);
+                    if models.contains_key(&key) {
+                        library.insert_placeholder(&key);
+                    }
+                    library.bind_entity(entity_id, &key);
+                }
+            }
             continue;
         };
-        let entity_id = u64::try_from(index + 1)
-            .map_err(|_| "bind_opening_entities: reason=entity_id_overflow".to_string())?;
         library.bind_entity(entity_id, key);
     }
     let expected_workers = halls
@@ -256,7 +277,7 @@ pub fn bind_opening_entities(
             "bind_opening_entities: reason=incomplete_opening_bindings halls={halls} workers={workers} expected_workers={expected_workers}"
         ));
     }
-    Ok(halls + workers)
+    Ok((halls + workers, start_locations))
 }
 
 /// R-1 已批准「本期不映射真实网格」的八类精确 DefId（A 组夹具等价
@@ -518,7 +539,9 @@ mod tests {
         );
         let commands = opening_fixture_commands();
         assert_eq!(
-            bind_opening_entities(&mut library, &commands).expect("valid opening bindings"),
+            bind_opening_entities(&mut library, &commands, &[], &BTreeMap::new())
+                .expect("valid opening bindings")
+                .0,
             6
         );
         // `EntityId` 由稳定键排序推出：主城 sequence=10000 → id=1。
@@ -545,8 +568,10 @@ mod tests {
             "reason=hall_must_be_misresolved_without_exact_binding"
         );
         // 显式失败：命令混入非 Spawn / 缺主城不静默降级。
-        assert!(bind_opening_entities(&mut unbound, &[]).is_err());
-        assert!(bind_opening_entities(&mut unbound, &commands[1..]).is_err());
+        assert!(bind_opening_entities(&mut unbound, &[], &[], &BTreeMap::new()).is_err());
+        assert!(
+            bind_opening_entities(&mut unbound, &commands[1..], &[], &BTreeMap::new()).is_err()
+        );
     }
 
     #[test]

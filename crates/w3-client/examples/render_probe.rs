@@ -70,6 +70,7 @@ fn main() {
     // 与真窗口 `resumed` 一致：Resize 更新 aspect，set_initial_view 设局部视角。
     let mut state = CameraState::new(aspect);
     state.apply(CameraAction::Resize(width, height));
+    state.set_opening_view();
     state.set_initial_view(zoom, pan);
     let view_proj: Camera = state.camera();
     // "no-occlusion" 模式输出剔除前基线，其余模式与真窗口一样做遮挡剔除。

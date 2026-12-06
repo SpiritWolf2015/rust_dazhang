@@ -1,6 +1,6 @@
 // 场景着色器：地形（CPU 顶点色）与模型（GPU 纹理数组采样）共用一条管线，
 // CPU 端已展开为非索引三角形。顶点 tex_mode 决定片元走顶点色还是纹理采样：
-//   0 = 顶点色；1 = 纹理不透明；2 = 纹理 + alpha test（树叶 / 旗帜镂空）。
+//   0 = 顶点色；1 = 纹理不透明；2 = alpha test；3 = 队伍底色；4 = 地表图集。
 // 纹理为 texture_2d_array，每层一张 256×256 RGBA8（地表 tileset / 模型贴图）。
 // 用 textureSampleLevel（显式 LOD）而非 textureSample：前者不依赖导数，可安全
 // 用于含 discard 的分支，避免 WGSL 非均匀控制流约束。
@@ -43,15 +43,41 @@ fn vs_main(input : VertexInput) -> VertexOutput {
     return output;
 }
 
+// 双宽图集按左右两个 4×4 区域编号。采样限制在图块的首末像素中心，避免串到邻块。
+fn sample_ground_atlas(packed : f32, uv : vec2<f32>) -> vec4<f32> {
+    let selection = i32(round(packed));
+    let tile = selection & 31;
+    let columns = select(4, 8, (selection & 32) != 0);
+    let col = (tile & 3) + ((tile & 16) >> 2);
+    let row = (tile & 15) >> 2;
+    let grid = vec2<f32>(f32(columns), 4.0);
+    let pixel = 0.5 / vec2<f32>(textureDimensions(textures, 0));
+    let low = vec2<f32>(f32(col), f32(row)) / grid + pixel;
+    let high = low + 1.0 / grid - 2.0 * pixel;
+    return textureSampleLevel(textures, tex_sampler, mix(low, high, uv), selection >> 6, 0.0);
+}
+
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
     let light_dir = normalize(vec3<f32>(0.4, 1.0, 0.3));
     let diffuse = 0.45 + 0.55 * max(dot(normalize(input.normal), light_dir), 0.0);
 
+    if (input.tex_mode == 4) {
+        var ground = sample_ground_atlas(input.color.x, input.uv).rgb;
+        for (var i = 1u; i < 4u; i++) {
+            if (input.color[i] < 0.0) { break; }
+            let overlay = sample_ground_atlas(input.color[i], input.uv);
+            ground = mix(ground, overlay.rgb, overlay.a);
+        }
+        return vec4<f32>(ground * diffuse, 1.0);
+    }
     var albedo = input.color;
     // 纹理采样模式（1 或 2）：按层取贴图颜色，乘以顶点调制色。
     if (input.tex_mode > 0 && input.tex_layer >= 0) {
         let sampled = textureSampleLevel(textures, tex_sampler, input.uv, input.tex_layer, 0.0);
+        if (input.tex_mode == 3) {
+            return vec4<f32>(mix(input.color.rgb, sampled.rgb, sampled.a) * diffuse, 1.0);
+        }
         // alpha test：树叶 / 旗帜等 MASK 材质丢弃透明片元，呈现镂空树冠，
         // 而不是实心色块或被误删成细杆。
         if (input.tex_mode > 1 && sampled.a < 0.5) {

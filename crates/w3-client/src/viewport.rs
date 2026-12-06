@@ -116,6 +116,12 @@ impl ViewportLayout {
         })
     }
 
+    /// 物理鼠标坐标是否位于实际场景视口（不包含顶栏或底栏）。
+    pub(crate) fn contains_scene_pointer(&self, point: [f64; 2], scale: f32) -> bool {
+        let [x, y, width, height] = self.content_physical(scale).map(f64::from);
+        point[0] >= x && point[0] < x + width && point[1] >= y && point[1] < y + height
+    }
+
     /// 内容区宽高比：交给 `CameraAction::Resize` 与 `Camera::matrix`。
     pub fn aspect(&self) -> f32 {
         let content = self.content_rect();

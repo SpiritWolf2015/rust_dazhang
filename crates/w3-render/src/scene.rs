@@ -13,7 +13,7 @@ use w3_core::{ANGLE_SCALE, Event, EventKind, SCALE, WorldView};
 use crate::gpu::{CAMERA_NEAR_PLANE, Camera};
 use crate::model::{ModelLibrary, REASON_ASSET_MISSING, team_color};
 use crate::model_geometry::{
-    BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model,
+    BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model_with_team,
 };
 use crate::terrain::{TerrainMesh, TerrainVertex};
 
@@ -57,6 +57,10 @@ pub struct RenderFogVisibility {
 pub const TEX_MODE_COLOR: f32 = 0.0;
 pub const TEX_MODE_TEXTURE: f32 = 1.0;
 pub const TEX_MODE_ALPHA_TEST: f32 = 2.0;
+/// 纹理 alpha 在实体队伍色和漫反射 RGB 间混合，输出仍不透明。
+pub(crate) const TEX_MODE_TEAM_COLOR: f32 = 3.0;
+/// 地表图集的底层与四角过渡层。
+const TEX_MODE_TERRAIN_ATLAS: f32 = 4.0;
 
 /// 镜头遮挡剔除的视线通道半径（世界单位）。
 ///
@@ -464,6 +468,75 @@ fn is_water_vertex(vertex: &TerrainVertex) -> bool {
     vertex.water > vertex.position[1] + WATER_VISIBLE_MARGIN
 }
 
+/// 每个地块由四角共同选定底层与过渡块；两个三角形复用同一组选择。
+fn append_terrain_atlas_quad(
+    out: &mut Vec<SceneVertex>,
+    terrain: &TerrainMesh,
+    indices: &[u32],
+    tiles: &[RgbaImage],
+    layers: &TerrainTextureLayers,
+) -> bool {
+    let [a, c, b, _, _, d] = *indices else {
+        return false;
+    };
+    let corners = [a, b, c, d].map(|index| &terrain.vertices[index as usize]);
+    if corners.iter().any(|v| is_water_vertex(v)) {
+        return false;
+    }
+    let surfaces = corners.map(|v| v.surface as usize);
+    let mut ordered = surfaces;
+    ordered.sort_unstable();
+    let mut packed = [-1.0; 4];
+    let mut slot = 0;
+    for (i, &surface) in ordered.iter().enumerate() {
+        if i > 0 && surface == ordered[i - 1] {
+            continue;
+        }
+        let (Some(image), Some(&layer)) = (tiles.get(surface), layers.ground.get(surface)) else {
+            return false;
+        };
+        if layer < 0.0 || image.height < 4 || image.height % 4 != 0 {
+            return false;
+        }
+        let extended = match image.width / image.height {
+            1 if image.width == image.height => false,
+            2 if image.width == 2 * image.height => true,
+            _ => return false,
+        };
+        let cell = if slot == 0 {
+            match (extended, corners[0].ground_variation) {
+                (true, variation @ 0..=15) => 16 + variation,
+                (true, 16) | (false, 1..) => 15,
+                _ => 0,
+            }
+        } else {
+            surfaces
+                .iter()
+                .zip([2, 1, 8, 4])
+                .filter(|(corner, _)| **corner == surface)
+                .map(|(_, bit)| bit)
+                .sum()
+        };
+        // 每个数组层占 64 个编码，32 区分横向双图集，低 5 位是图块索引。
+        packed[slot] = layer * 64.0 + if extended { 32.0 } else { 0.0 } + cell as f32;
+        slot += 1;
+    }
+    let uv = [[0.0, 1.0], [1.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
+    for index in [0, 2, 1, 1, 2, 3] {
+        let v = corners[index];
+        out.push(SceneVertex::textured(
+            v.position,
+            v.normal,
+            packed,
+            uv[index],
+            layers.ground[surfaces[0]],
+            TEX_MODE_TERRAIN_ATLAS,
+            v.surface,
+        ));
+    }
+    true
+}
+
 /// 地形顶点：真 GPU 纹理管线路径下按水/陆分流到 `textured` 顶点，交由片元
 /// 着色器按世界 XZ 逐像素平铺采样 `texture_2d_array`（清晰地表 / 水面贴图）；
 /// 无贴图数组时回退 CPU 逐顶点颜色 [`terrain_color`]（CI / 既有入口零改动）。
@@ -589,7 +662,8 @@ pub fn display_hints(team: u8, hp: i64, max_hp: i64, selected: bool) -> DisplayH
     }
 }
 
-pub const UNIT_MARKER_SIZE: f32 = 24.0;
+/// 缺失真实网格时的占位半径（世界单位），与局部战场模型同量级。
+pub const UNIT_MARKER_SIZE: f32 = 2.0;
 
 /// 压入一个三角形（单位几何统一入口），应用给定队伍色。
 fn push_triangle(
@@ -1177,12 +1251,19 @@ impl Scene {
                 + (self.instances.len() + self.static_markers.len()) * 12,
         );
         let layers = self.terrain_texture_layers.as_ref();
-        for &index in &terrain.indices {
-            let vertex = &terrain.vertices[index as usize];
-            // 真 GPU 纹理管线：有层索引时地形走 `textured` 顶点，由片元着色器
-            // 按世界 XZ 逐像素平铺采样地表 / 水面贴图；无层索引（CI / 旧入口）
-            // 回退 CPU 顶点色 `terrain_color`，既有测试零改动。
-            vertices.push(build_terrain_vertex(vertex, tiles, layers));
+        for quad in terrain.indices.chunks(6) {
+            if let (Some(tiles), Some(layers)) = (tiles, layers) {
+                if append_terrain_atlas_quad(&mut vertices, terrain, quad, tiles, layers) {
+                    continue;
+                }
+            }
+            for &index in quad {
+                vertices.push(build_terrain_vertex(
+                    &terrain.vertices[index as usize],
+                    tiles,
+                    layers,
+                ));
+            }
         }
         // 静态摆放先于动态单位，保证 readback 顺序稳定。
         if self.static_model_vertices.is_empty() {
@@ -1227,7 +1308,7 @@ impl Scene {
                     yaw: instance.facing,
                     scale: MODEL_DISPLAY_SCALE * ENTITY_DISPLAY_SCALE,
                 };
-                return expand_model(model, &transform);
+                return expand_model_with_team(model, &transform, instance.team);
             }
         }
         // 真实网格缺失（本机资产缺失 / 键未烘焙）：保留程序化标记作为最后
@@ -1244,7 +1325,7 @@ impl Scene {
     /// 作为 HUD 单位标记 / 选中框 / 框选命中的单一真值源。
     ///
     /// 背景：旧 `ScreenProjection::world_to_screen` / `unit_screen_bounds`
-    /// 按程序化四面体 `UNIT_MARKER_SIZE=24` 的固定低空平面（y=19.2）估算，
+    /// 按程序化四面体的固定高度平面估算，
     /// 与阶段 3 起放大 4× 且贴地（y≈地形高）的真实 glTF 模型严重错位；
     /// zoom 拉近后偏差放大到上百像素、包围盒近全屏，导致「选框不贴合、
     /// 选不上」。本方法直接投影 `instance_vertices` 的真实顶点，天然贴合

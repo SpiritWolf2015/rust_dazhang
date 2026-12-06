@@ -20,6 +20,8 @@ pub struct TerrainVertex {
     pub normal: [f32; 3],
     /// 地表纹理索引（来自 `groundTextures`）。
     pub surface: f32,
+    /// 地表图集变体（来自 `groundVariations`）。
+    pub ground_variation: i64,
     /// 悬崖纹理索引（来自 `cliffTextures`）。
     pub cliff: f32,
     /// 层高（来自 `layerHeights`）。
@@ -34,6 +36,7 @@ impl Default for TerrainVertex {
             position: [0.0; 3],
             normal: [0.0, 1.0, 0.0],
             surface: 0.0,
+            ground_variation: 0,
             cliff: 0.0,
             layer: 0.0,
             water: 0.0,
@@ -133,6 +136,7 @@ impl TerrainMesh {
                     ],
                     normal: compute_normal(hf, ix, iy, columns, rows, cell),
                     surface: read_i64(&hf.ground_textures, index),
+                    ground_variation: hf.ground_variations.get(index).copied().unwrap_or(0),
                     cliff: read_i64(&hf.cliff_textures, index),
                     layer: read_i64(&hf.layer_heights, index),
                     water: read_f64(&hf.water_heights, index),

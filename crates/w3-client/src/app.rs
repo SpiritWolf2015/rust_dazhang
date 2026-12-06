@@ -19,7 +19,7 @@
 //! - HUD 只读，选中集合 / 相机位姿 / 累加器余数一律表现层专属。
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -203,12 +203,14 @@ pub struct ClientApp<P: StepDriver> {
     scene: Scene,
     terrain: TerrainMesh,
     library: ModelLibrary,
+    start_locations: BTreeSet<u64>,
     camera: CameraState,
     input: InputState,
     hud_assets: HudAssets,
     texts: Texts,
     /// 真实小地图底图的 CPU 降采样颜色网格（纯表现层，注入后 HUD 只读绘制）。
     minimap_backdrop: Option<MinimapBackdrop>,
+    terrain_minimap_backdrop: Option<MinimapBackdrop>,
     /// 装配层注入的实体类型标签（表现层专属，不进权威状态 / 哈希 / 快照）。
     entity_kinds: BTreeMap<u64, EntityKind>,
     /// 装配层注入的可移动性只读映射（由 client 侧冻结定义 `speed_raw`
@@ -280,11 +282,13 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             scene: Scene::default(),
             terrain,
             library,
+            start_locations: BTreeSet::new(),
             camera: CameraState::default(),
             input: InputState::default(),
             hud_assets: HudAssets::degraded(),
             texts: ZH,
             minimap_backdrop: None,
+            terrain_minimap_backdrop: None,
             entity_kinds: BTreeMap::new(),
             // 默认空映射：群体 Move 前由 `input::effective_movability` 从只读
             // 视图 `EntityView.speed` 现算兜底，所有实体都有可移动性判据，
@@ -366,6 +370,20 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self
     }
 
+    /// 过滤联机开局中的逻辑起始点，只作用于渲染、迷雾以及输入的实体视图。
+    pub fn with_start_locations(mut self, ids: BTreeSet<u64>) -> Self {
+        self.start_locations = ids;
+        self
+    }
+
+    fn presentation_view(&self, mut view: WorldView) -> WorldView {
+        if !self.start_locations.is_empty() {
+            view.entities
+                .retain(|entity| !self.start_locations.contains(&entity.id));
+        }
+        view
+    }
+
     /// 对齐迷雾 / HUD 的本地视角 `PlayerId` 到真实导出地图的起始席位。
     ///
     /// `sloc` owner 投影席位为 0 / 1，与联机 session 的 `<player-id>` 1 / 2
@@ -431,6 +449,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// 注入导出地图的静态摆放（真实地图入口用，纯表现层）。
     /// `consume` 不触碰这些标记；既有入口不受影响。
     pub fn with_static_markers(mut self, markers: Vec<StaticMarker>) -> Self {
+        self.terrain_minimap_backdrop =
+            Some(hud::procedural_minimap_backdrop(&self.terrain, &markers));
         self.scene.set_static_markers(markers);
         self
     }
@@ -560,6 +580,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self
     }
 
+    /// 设置与可玩入口共用的开局镜头，不改变驱动或逻辑帧。
+    pub fn with_opening_camera(mut self) -> Self {
+        self.camera.set_opening_view();
+        self
+    }
+
     /// 运行 winit 事件循环直到关闭或达到 `max_frames`。
     pub fn run(mut self) -> Result<(), RenderError> {
         let event_loop = EventLoop::builder()
@@ -629,32 +655,48 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// 地表层与静态摆放密度派生程序化彩色底图。纯表现层派生，MUST NOT 进
     /// 权威状态 / 状态哈希 / 快照（ADR 0002 §5），不读任何资产文件。
     fn minimap_backdrop(&self) -> Option<MinimapBackdrop> {
-        self.minimap_backdrop.clone().or_else(|| {
-            Some(hud::procedural_minimap_backdrop(
-                &self.terrain,
-                self.scene.static_marker_count(),
-            ))
-        })
+        self.minimap_backdrop
+            .clone()
+            .or_else(|| self.terrain_minimap_backdrop.clone())
+            .or_else(|| Some(hud::procedural_minimap_backdrop(&self.terrain, &[])))
     }
 
     /// 只读当前 HUD 展示数据；不改变任何权威状态。
     pub fn hud_model(&self) -> HudModel {
-        let view = self.driver.view();
+        let view = self.presentation_view(self.driver.view());
         let snapshot = self.driver.snapshot();
         let fog = self.observe_fog(&view, &snapshot, &self.last_events);
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);
+        self.collect_hud_model(&view, &snapshot, &self.last_events, &mapper, &fog)
+    }
+
+    fn collect_hud_model(
+        &self,
+        view: &WorldView,
+        snapshot: &Snapshot,
+        events: &[Event],
+        mapper: &ScreenMapper,
+        fog: &FogGrid,
+    ) -> HudModel {
+        let defs = self.presentation_entity_defs(snapshot);
+        let mut kinds = self.entity_kinds.clone();
+        for (&id, &def) in &defs {
+            if let Some(kind) = EntityKind::from_opening_definition(def) {
+                kinds.entry(id).or_insert(kind);
+            }
+        }
         let mut model = HudModel::collect_with_fog(
-            &view,
-            &snapshot,
+            view,
+            snapshot,
             self.input.selection(),
-            &self.last_events,
-            &mapper,
+            events,
+            mapper,
             self.fog_local_player,
-            &fog,
+            fog,
         )
-        .with_kinds(self.entity_kinds.clone())
-        .with_entity_defs(self.entity_defs.clone())
+        .with_kinds(kinds)
+        .with_entity_defs(defs)
         .with_active_card(self.input.current_card())
         .with_minimap_backdrop(self.minimap_backdrop())
         .with_faction(self.faction)
@@ -663,6 +705,18 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             model = model.with_catalog(catalog.clone());
         }
         model
+    }
+
+    /// 真实定义目录读取当前只读快照，包括首帧后新增的实体；不预测编号。
+    fn presentation_entity_defs(&self, snapshot: &Snapshot) -> BTreeMap<u64, DefId> {
+        let mut defs = self.entity_defs.clone();
+        if self.command_catalog.is_some() {
+            defs.extend(snapshot.positions.iter().filter_map(|pos| {
+                (pos.def_id != 0 && !self.start_locations.contains(&pos.entity))
+                    .then_some((pos.entity, pos.def_id))
+            }));
+        }
+        defs
     }
 
     /// 最近一次显式错误（输入 / 命令提交失败），供验收读取。
@@ -684,10 +738,14 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
     /// 应用一个归一化输入动作（验收与 winit 事件共用同一路径）。
     pub fn apply_input(&mut self, action: InputAction) -> Result<Vec<ClientCommand>, ClientError> {
-        let view = self.driver.view();
+        let view = self.presentation_view(self.driver.view());
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);
         let events = self.last_events.clone();
+        if self.command_catalog.is_some() && !matches!(action, InputAction::SelectDrag(_)) {
+            let defs = self.presentation_entity_defs(&self.driver.snapshot());
+            self.input.set_entity_defs(defs);
+        }
         let commands = self
             .input
             .apply(action, &view, &mapper, &events, &self.movability)
@@ -847,6 +905,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
         // 只交出当前只读视图与事件拷贝；逻辑帧推进绝不在此发生。
         let (view, events) = self.driver.next_frame();
+        let view = self.presentation_view(view);
         let snapshot = self.driver.snapshot();
         // 迷雾只由整数帧号与只读输入派生；随后把两组编号交给 `Scene`。
         let fog = self.observe_fog(&view, &snapshot, &events);
@@ -871,24 +930,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);
-        let mut hud_model = HudModel::collect_with_fog(
-            &view,
-            &snapshot,
-            self.input.selection(),
-            &events,
-            &mapper,
-            self.fog_local_player,
-            &fog,
-        )
-        .with_kinds(self.entity_kinds.clone())
-        .with_entity_defs(self.entity_defs.clone())
-        .with_active_card(self.input.current_card())
-        .with_minimap_backdrop(self.minimap_backdrop())
-        .with_faction(self.faction)
-        .with_faction_overlay(self.faction_overlay);
-        if let Some(catalog) = &self.command_catalog {
-            hud_model = hud_model.with_catalog(catalog.clone());
-        }
+        let hud_model = self.collect_hud_model(&view, &snapshot, &events, &mapper, &fog);
         self.last_events = events.clone();
 
         let texts = self.texts;
@@ -1034,8 +1076,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// 把未被 egui 消费的 winit 事件归一化为输入 / 相机动作。
     fn route_game_event(&mut self, event: &WindowEvent) {
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = [position.x, position.y];
+            WindowEvent::CursorMoved { .. } => {
                 if self.dragging
                     && self
                         .apply_input(InputAction::SelectDrag(self.cursor))
@@ -1232,12 +1273,31 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        // egui 优先消费；未消费的事件才交给游戏输入 / 相机。
+        // egui 总能收到鼠标事件；游戏鼠标另外按实际场景矩形判定。
         let consumed = match (&self.window, &mut self.egui_state) {
             (Some(window), Some(state)) => state.on_window_event(window.as_ref(), &event).consumed,
             _ => false,
         };
-        if !consumed {
+        let route = match &event {
+            // 即使光标已经移到 HUD，也不能保留上一次在场景内的坐标。
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = [position.x, position.y];
+                !consumed || self.dragging
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } if self.dragging => true,
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
+                !consumed
+                    && self
+                        .viewport_layout()
+                        .contains_scene_pointer(self.cursor, self.pixels_per_point() as f32)
+            }
+            _ => !consumed,
+        };
+        if route {
             self.route_game_event(&event);
         }
         match event {

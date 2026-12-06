@@ -51,7 +51,9 @@ fn sample_model() -> MdxModel {
             shading_flags: 16,
             texture_id: 0,
             texture_path: "Textures/Footman.png".into(),
+            team_color_underlay: false,
         }],
+        hidden_in_stand: Vec::new(),
         pivots: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
     }
 }

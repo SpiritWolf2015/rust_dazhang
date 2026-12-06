@@ -172,6 +172,60 @@ fn replaceable_texture_ids_resolve_to_default_paths() {
 }
 
 #[test]
+fn layered_team_color_material_keeps_diffuse_texture() {
+    let mut data = b"MDLX".to_vec();
+    let mut mtls = material(0, 0, 0);
+    mtls.extend_from_slice(&material(2, 0, 1)[20..]);
+    mtls[..4].copy_from_slice(&76u32.to_le_bytes());
+    mtls[16..20].copy_from_slice(&2u32.to_le_bytes());
+    data.extend_from_slice(&chunk(b"MTLS", &mtls));
+    let texs = [replaceable_tex_record(1), tex_record("Textures/Roof.blp")].concat();
+    data.extend_from_slice(&chunk(b"TEXS", &texs));
+    let model = parse_mdx(&data).unwrap();
+    assert_eq!(model.materials[0].texture_path, "Textures/Roof.png");
+    let doc = super::super::gltf::render_gltf(&model, "sample.mdx").unwrap();
+    let json = String::from_utf8(doc.json).unwrap();
+    assert!(json.contains("\"wc3TeamColorUnderlay\":true"));
+    assert!(json.contains("\"wc3FilterMode\":0"));
+}
+
+#[test]
+fn stand_export_marks_only_hidden_geosets() {
+    let mut data = b"MDLX".to_vec();
+    let sequences = [
+        seq_record("Birth", 0, 99),
+        seq_record("Stand", 100, 199),
+        seq_record("Stand Upgrade First", 200, 299),
+    ]
+    .concat();
+    data.extend_from_slice(&chunk(b"SEQS", &sequences));
+    data.extend_from_slice(&chunk(b"GEOS", &triangle_geoset().repeat(3)));
+    let mut animations = Vec::new();
+    for (geoset_id, keys) in [
+        (0u32, &[(10u32, 1.0f32), (100, 0.0)][..]),
+        (1, &[(10, 0.0), (200, 0.0)][..]),
+    ] {
+        animations.extend((44 + 8 * keys.len() as u32).to_le_bytes());
+        animations.extend(1.0f32.to_le_bytes());
+        animations.extend([0; 16]);
+        animations.extend(geoset_id.to_le_bytes());
+        animations.extend(b"KGAO");
+        animations.extend(u32_bytes(&[keys.len() as u32, 0, u32::MAX]));
+        for &(frame, alpha) in keys {
+            animations.extend(frame.to_le_bytes());
+            animations.extend(alpha.to_le_bytes());
+        }
+    }
+    data.extend_from_slice(&chunk(b"GEOA", &animations));
+    let model = parse_mdx(&data).unwrap();
+    let doc = super::super::gltf::render_gltf(&model, "sample.mdx").unwrap();
+    let json = String::from_utf8(doc.json).unwrap();
+    assert_eq!(json.matches("\"wc3HiddenInStand\":true").count(), 1);
+    assert!(json.contains("\"name\":\"geoset_0\",\"extras\":{\"wc3HiddenInStand\":true}"));
+    assert!(json.contains("\"name\":\"geoset_2\""));
+}
+
+#[test]
 fn valid_sample_parses_all_chunks() {
     let model = parse_mdx(&sample()).expect("reason=sample_must_parse");
     assert_eq!(model.name, "Footman");
@@ -328,10 +382,10 @@ fn real_uvas_layer_count_then_uvbs_provides_uvs() {
         sub(b"NRMS", 3, &f32_bytes(&[[0.0, 1.0, 0.0]; 3])),
         sub(b"MTGC", 1, &1u32.to_le_bytes()),
         sub(b"MATS", 1, &u32_bytes(&[0])),
-        // 真实 1.27a 在 MATS 与 UVAS 之间有全 0 填充 + 一段非子块的原始
-        // 顶点数据；解析器须按已知 UVAS/UVBS 组合定位，不能顺序 break。
-        vec![0u8; 8],
-        vec![0x42u8; 16],
+        // MATS 是矩阵索引表；真正的材质编号在它的负载之后，随后是
+        // selectionGroup、selectionFlags、范围（28 字节）与序列范围计数。
+        u32_bytes(&[2, 0, 0]),
+        vec![0u8; 32],
         sub(b"UVAS", 1, &[]),
         sub(
             b"UVBS",
@@ -345,6 +399,10 @@ fn real_uvas_layer_count_then_uvbs_provides_uvs() {
     let mut rebuilt = b"MDLX".to_vec();
     rebuilt.extend_from_slice(&chunk(b"GEOS", &geos));
     let model = parse_mdx(&rebuilt).expect("reason=real_uv_layout_must_parse");
+    assert_eq!(
+        model.geosets[0].material_index, 2,
+        "reason=material_follows_matrix_indices"
+    );
     assert_eq!(model.geosets[0].uvs.len(), 3);
     assert_eq!(model.geosets[0].uvs[0], [0.25, 0.75]);
     assert_eq!(model.geosets[0].uvs[2], [0.75, 0.25]);

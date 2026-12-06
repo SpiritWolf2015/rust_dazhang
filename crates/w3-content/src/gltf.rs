@@ -140,6 +140,15 @@ fn default_mode() -> u32 {
 struct GltfMesh {
     #[serde(default)]
     primitives: Vec<GltfPrimitive>,
+    #[serde(default)]
+    extras: GltfMeshExtras,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GltfMeshExtras {
+    #[serde(default)]
+    wc3_hidden_in_stand: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -162,6 +171,8 @@ struct GltfPbr {
 struct GltfMaterialExtras {
     #[serde(default)]
     wc3_filter_mode: Option<u32>,
+    #[serde(default)]
+    wc3_team_color_underlay: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -283,6 +294,8 @@ pub struct SubMesh {
     pub indices: Vec<u32>,
     /// 材质的 baseColorFactor（缺省白色）。
     pub base_color: [f32; 4],
+    /// 贴图透明处使用实体队伍色，而非丢弃片元。
+    pub team_color_underlay: bool,
     /// `alphaMode=MASK` 的阈值（缺省 0.5）；`OPAQUE`/`BLEND` 为 0。
     pub alpha_cutoff: f32,
     pub double_sided: bool,
@@ -506,6 +519,7 @@ fn parse_submesh(
         _ => 0.0,
     };
     let double_sided = material.is_some_and(|m| m.double_sided);
+    let team_color_underlay = material.is_some_and(|m| m.extras.wc3_team_color_underlay);
 
     // 贴图 URI：material.pbr.baseColorTexture.index → textures[].source → images[].uri。
     let texture_uri = material
@@ -537,7 +551,11 @@ fn parse_submesh(
     // 三角形、没有贴图 URI、包围盒却远大于实体 geoset，放大后变成刺眼的
     // 纯色大四边形（例如主城旁的紫色 / 灰白块）。标为 GroundDecal 让
     // `bake_submesh` 按非实体过滤；带贴图或顶点数更多的真实 geoset 不受影响。
-    if texture_uri.is_none() && positions.len() == 4 && filter_mode.is_entity() {
+    if texture_uri.is_none()
+        && !team_color_underlay
+        && positions.len() == 4
+        && filter_mode.is_entity()
+    {
         filter_mode = GeosetFilter::GroundDecal;
     }
 
@@ -562,6 +580,7 @@ fn parse_submesh(
         uvs,
         indices,
         base_color,
+        team_color_underlay,
         alpha_cutoff,
         double_sided,
         filter_mode,
@@ -599,6 +618,9 @@ pub fn parse_gltf(json: &str, buffers: &[Vec<u8>]) -> Result<ModelMesh, GltfErro
 
     let mut submeshes = Vec::new();
     for mesh in &doc.meshes {
+        if mesh.extras.wc3_hidden_in_stand {
+            continue;
+        }
         for primitive in &mesh.primitives {
             submeshes.push(parse_submesh(&doc, buffers, primitive)?);
         }
@@ -791,6 +813,29 @@ mod tests {
             "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1,1,1,1]}}]
         }"#;
         (json.to_string(), bin)
+    }
+
+    #[test]
+    fn static_meshes_skip_only_geosets_hidden_in_stand() {
+        let (json, bin) = minimal_gltf();
+        let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let meshes = doc["meshes"].as_array_mut().unwrap();
+        let mut hidden = meshes[0].clone();
+        hidden["extras"] = serde_json::json!({"wc3HiddenInStand": true});
+        meshes.push(hidden);
+        assert_eq!(
+            parse_gltf(&doc.to_string(), &[bin.clone()])
+                .unwrap()
+                .triangle_count(),
+            1
+        );
+        doc["meshes"][1]["extras"]["wc3HiddenInStand"] = false.into();
+        assert_eq!(
+            parse_gltf(&doc.to_string(), &[bin])
+                .unwrap()
+                .triangle_count(),
+            2
+        );
     }
 
     #[test]

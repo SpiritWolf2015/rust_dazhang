@@ -93,6 +93,20 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
+    /// 当前 LAN 人族开局及地图金矿的已知展示标签，未知定义保留通用标签。
+    pub(crate) fn from_opening_definition(def: DefId) -> Option<Self> {
+        use super::lan_start::{TOWN_HALL_ID, WORKER_ID};
+        if def == w3_app::definition_id(TOWN_HALL_ID) {
+            Some(Self::TownHall)
+        } else if def == w3_app::definition_id(WORKER_ID) {
+            Some(Self::Peasant)
+        } else if def == w3_app::definition_id("ngol") {
+            Some(Self::GoldMine)
+        } else {
+            None
+        }
+    }
+
     /// 呈现层模型键；`ModelLibrary::bind_entity` 用它按类型选择几何。
     pub fn model_key(self) -> &'static str {
         match self {

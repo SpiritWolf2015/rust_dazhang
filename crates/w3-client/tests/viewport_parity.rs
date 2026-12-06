@@ -188,6 +188,25 @@ fn resize_never_steps_and_keeps_state_hash_and_snapshot() {
     );
 }
 
+#[test]
+fn minimap_viewport_tracks_pan_and_zoom_without_advancing_simulation() {
+    let mut app = build_app();
+    let before = app.hud_model().minimap.viewport.expect("initial viewport");
+    let hash_before = hash(&app);
+    let snap_before = snapshot_bytes(&app);
+    app.apply_camera(CameraAction::Pan([32.0, 0.0]));
+    let panned = app.hud_model().minimap.viewport.unwrap();
+    for (a, b) in before.into_iter().zip(panned) {
+        assert!((b[0] - a[0] - 0.125).abs() < 0.001);
+        assert!((b[1] - a[1]).abs() < 0.001);
+    }
+    app.apply_camera(CameraAction::Zoom(1.0));
+    let zoomed = app.hud_model().minimap.viewport.unwrap();
+    assert!((zoomed[1][0] - zoomed[0][0]).abs() < (panned[1][0] - panned[0][0]).abs());
+    assert_eq!(hash(&app), hash_before);
+    assert_eq!(snapshot_bytes(&app), snap_before);
+}
+
 /// 逐帧相机操作（平移 / 缩放 / 旋转 / 变尺寸）与两种刷新率对照：
 /// 帧号、`compute_state_hash()`、快照字节逐帧一致，视角状态不进权威状态。
 #[test]

@@ -34,6 +34,7 @@ use w3_render::{
     BakedModel, SceneVertex, StaticMarker, StaticShape, TerrainMesh, TerrainTextureLayers,
 };
 
+use crate::melee::lan_start::START_LOCATION_ID;
 use crate::model_assembly::{AssembledModels, ModelStats, assemble_models};
 
 /// 上游导出的瓦片边长（Echo Isles `tileSize=128`）。
@@ -51,7 +52,6 @@ const TREE_COLOR: [f32; 4] = [0.16, 0.42, 0.18, 1.0];
 const ROCK_COLOR: [f32; 4] = [0.48, 0.47, 0.44, 1.0];
 const GOLD_COLOR: [f32; 4] = [0.92, 0.75, 0.16, 1.0];
 const STONE_COLOR: [f32; 4] = [0.62, 0.58, 0.50, 1.0];
-const START_COLOR: [f32; 4] = [0.20, 0.80, 0.90, 1.0];
 
 /// 本机导出路径（来自 gitignored `config.toml`）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,10 +80,9 @@ pub struct RealMapPaths {
 
 /// 本机自研导出的 HUD 皮肤贴图槽位与相对 `ui_texture_dir` 的路径。
 ///
-/// 导出器只产 PNG、不产 FDF 布局，故槽名是按贴图视觉语义做的近似分工
-/// （`[待核]` 拼接口径，不冒充 1:1 FDF 布局）。全部为纯表现层 CPU 数据，
+/// 导出器只产 PNG；绘制层按控制台的分片裁切四张皮肤，不读取 FDF。全部为纯表现层 CPU 数据，
 /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 §5）。
-pub const HUD_SKIN_SLOTS: [(&str, &str); 12] = [
+pub const HUD_SKIN_SLOTS: [(&str, &str); 31] = [
     ("bottom_tile", "Console/Human/HumanUITile01.png"),
     ("portrait_tile", "Console/Human/HumanUITile02.png"),
     ("command_tile", "Console/Human/HumanUITile03.png"),
@@ -102,8 +101,81 @@ pub const HUD_SKIN_SLOTS: [(&str, &str); 12] = [
     ("icon_lumber", "Feedback/Resources/ResourceLumber.png"),
     ("icon_supply", "Feedback/Resources/ResourceSupply.png"),
     (
-        "icon_tick",
+        "clock_frame",
         "Console/Human/HumanUITile-TimeIndicatorFrame.png",
+    ),
+    ("clock_sky", "Console/Human/HumanUITile-TimeIndicator.png"),
+    (
+        "icon_move",
+        "ReplaceableTextures/CommandButtons/BTNMove.png",
+    ),
+    (
+        "icon_attack",
+        "ReplaceableTextures/CommandButtons/BTNAttack.png",
+    ),
+    (
+        "icon_stop",
+        "ReplaceableTextures/CommandButtons/BTNStop.png",
+    ),
+    (
+        "icon_patrol",
+        "ReplaceableTextures/CommandButtons/BTNPatrol.png",
+    ),
+    (
+        "icon_hold",
+        "ReplaceableTextures/CommandButtons/BTNHoldPosition.png",
+    ),
+    (
+        "icon_gather",
+        "ReplaceableTextures/CommandButtons/BTNGatherGold.png",
+    ),
+    (
+        "icon_build",
+        "ReplaceableTextures/CommandButtons/BTNHumanBuild.png",
+    ),
+    (
+        "icon_cancel",
+        "ReplaceableTextures/CommandButtons/BTNCancel.png",
+    ),
+    (
+        "icon_peasant",
+        "ReplaceableTextures/CommandButtons/BTNPeasant.png",
+    ),
+    (
+        "icon_town_hall",
+        "ReplaceableTextures/CommandButtons/BTNTownHall.png",
+    ),
+    (
+        "icon_footman",
+        "ReplaceableTextures/CommandButtons/BTNFootman.png",
+    ),
+    (
+        "icon_rifleman",
+        "ReplaceableTextures/CommandButtons/BTNRifleman.png",
+    ),
+    (
+        "icon_farm",
+        "ReplaceableTextures/CommandButtons/BTNFarm.png",
+    ),
+    (
+        "icon_barracks",
+        "ReplaceableTextures/CommandButtons/BTNHumanBarracks.png",
+    ),
+    (
+        "icon_smithy",
+        "ReplaceableTextures/CommandButtons/BTNBlacksmith.png",
+    ),
+    (
+        "icon_altar",
+        "ReplaceableTextures/CommandButtons/BTNAltarOfKings.png",
+    ),
+    (
+        "icon_mortar",
+        "ReplaceableTextures/CommandButtons/BTNMortarTeam.png",
+    ),
+    (
+        "icon_paladin",
+        "ReplaceableTextures/CommandButtons/BTNHeroPaladin.png",
     ),
 ];
 
@@ -120,9 +192,9 @@ pub struct HudSkinImages {
     pub portrait_tile: Option<RgbaImage>,
     /// 右侧命令卡分区的格框瓦片。
     pub command_tile: Option<RgbaImage>,
-    /// 顶部资源条 / 边缘装饰的窄瓦片。
+    /// 控制台最右端的窄瓦片，补全命令卡第四列。
     pub strip_tile: Option<RgbaImage>,
-    /// 九宫格可用按钮的边框贴图。
+    /// 可用命令按钮的边框贴图。
     pub button_border: Option<RgbaImage>,
     /// 肖像区的遮罩 / 装饰框。
     pub portrait_mask: Option<RgbaImage>,
@@ -136,8 +208,12 @@ pub struct HudSkinImages {
     pub icon_lumber: Option<RgbaImage>,
     /// 人口图标。
     pub icon_supply: Option<RgbaImage>,
-    /// 帧号 / 时刻图标。
-    pub icon_tick: Option<RgbaImage>,
+    /// 顶部时刻盘框。
+    pub clock_frame: Option<RgbaImage>,
+    /// 昼夜时刻盘的天空图集。
+    pub clock_sky: Option<RgbaImage>,
+    /// 控制台动作和静态肖像共用的本机按钮图标。
+    icons: BTreeMap<&'static str, RgbaImage>,
 }
 
 impl HudSkinImages {
@@ -155,8 +231,9 @@ impl HudSkinImages {
             "icon_gold" => self.icon_gold.as_ref(),
             "icon_lumber" => self.icon_lumber.as_ref(),
             "icon_supply" => self.icon_supply.as_ref(),
-            "icon_tick" => self.icon_tick.as_ref(),
-            _ => None,
+            "clock_frame" => self.clock_frame.as_ref(),
+            "clock_sky" => self.clock_sky.as_ref(),
+            _ => self.icons.get(slot),
         }
     }
 
@@ -174,8 +251,15 @@ impl HudSkinImages {
             "icon_gold" => &mut self.icon_gold,
             "icon_lumber" => &mut self.icon_lumber,
             "icon_supply" => &mut self.icon_supply,
-            "icon_tick" => &mut self.icon_tick,
-            _ => return false,
+            "clock_frame" => &mut self.clock_frame,
+            "clock_sky" => &mut self.clock_sky,
+            _ => {
+                let Some(index) = hud_icon_index(slot) else {
+                    return false;
+                };
+                self.icons.insert(HUD_SKIN_SLOTS[index].0, image);
+                return true;
+            }
         };
         *target = Some(image);
         true
@@ -217,10 +301,18 @@ impl HudSkinImages {
             "icon_gold" => self.icon_gold.take(),
             "icon_lumber" => self.icon_lumber.take(),
             "icon_supply" => self.icon_supply.take(),
-            "icon_tick" => self.icon_tick.take(),
-            _ => None,
+            "clock_frame" => self.clock_frame.take(),
+            "clock_sky" => self.clock_sky.take(),
+            _ => self.icons.remove(slot),
         }
     }
+}
+
+/// 按钮槽与固定皮肤槽共用路径表，避免装配和上传分别登记。
+pub(crate) fn hud_icon_index(slot: &str) -> Option<usize> {
+    HUD_SKIN_SLOTS
+        .iter()
+        .position(|(name, path)| *name == slot && path.starts_with("ReplaceableTextures/"))
 }
 
 /// 从本机 `ui_texture_dir` 逐张读取 HUD 皮肤 PNG。
@@ -232,7 +324,11 @@ impl HudSkinImages {
 pub fn load_hud_skin_images(dir: &Path) -> HudSkinImages {
     let mut images = HudSkinImages::default();
     for (slot, relative) in HUD_SKIN_SLOTS {
-        let path = dir.join(relative);
+        let path = if relative.starts_with("ReplaceableTextures/") {
+            dir.parent().unwrap_or(dir).join(relative)
+        } else {
+            dir.join(relative)
+        };
         match load_rgba(&path) {
             Ok(image) => {
                 images.set(slot, image);
@@ -377,7 +473,6 @@ fn scale_heightfield(source: &TerrainHeightfield) -> TerrainHeightfield {
 fn unit_marker(unit: &UnitPlacement) -> StaticMarker {
     let (shape, color, size) = match unit.type_id.as_str() {
         "ngol" => (StaticShape::GoldMine, GOLD_COLOR, MARKER_SIZE * 1.4),
-        "sloc" => (StaticShape::StartLocation, START_COLOR, MARKER_SIZE * 1.2),
         // 中立建筑 / 野怪建筑（ntav 酒馆、ngme 地精商店等）。
         id if id.starts_with('n') => (StaticShape::Building, STONE_COLOR, MARKER_SIZE * 1.3),
         // 人族建筑（htow 主城、hbar 兵营等）。
@@ -414,6 +509,10 @@ fn doodad_marker(doodad: &DoodadPlacement) -> StaticMarker {
 
 /// 从 `ParsedMap` 装配真实地图（纯函数，便于 CPU 自测）。
 pub fn assemble_from(parsed: &ParsedMap) -> Result<RealMap, RealMapError> {
+    assemble_map_geometry(parsed, false)
+}
+
+fn assemble_map_geometry(parsed: &ParsedMap, dynamic_units: bool) -> Result<RealMap, RealMapError> {
     let scaled = scale_heightfield(&parsed.heightfield);
     let terrain =
         TerrainMesh::from_heightfield(&scaled).map_err(|error| RealMapError::Terrain {
@@ -421,8 +520,14 @@ pub fn assemble_from(parsed: &ParsedMap) -> Result<RealMap, RealMapError> {
         })?;
 
     let mut markers = Vec::with_capacity(parsed.units.len() + parsed.doodads.len());
-    for unit in &parsed.units {
-        markers.push(unit_marker(unit));
+    if !dynamic_units {
+        markers.extend(
+            parsed
+                .units
+                .iter()
+                .filter(|unit| unit.type_id != START_LOCATION_ID)
+                .map(unit_marker),
+        );
     }
     for doodad in &parsed.doodads {
         markers.push(doodad_marker(doodad));
@@ -488,7 +593,15 @@ pub fn assemble_with_assets(
     parsed: &ParsedMap,
     paths: &RealMapPaths,
 ) -> Result<RealMap, RealMapError> {
-    let mut map = assemble_from(parsed)?;
+    assemble_map_assets(parsed, paths, false)
+}
+
+fn assemble_map_assets(
+    parsed: &ParsedMap,
+    paths: &RealMapPaths,
+    dynamic_units: bool,
+) -> Result<RealMap, RealMapError> {
+    let mut map = assemble_map_geometry(parsed, dynamic_units)?;
     if let Some(dir) = &paths.tileset_dir {
         map.terrain_tiles = Some(load_tileset(dir).map_err(|error| RealMapError::Texture {
             path: dir.clone(),
@@ -509,7 +622,8 @@ pub fn assemble_with_assets(
                 path: models_dir.clone(),
                 message: error.to_string(),
             })?;
-        let assembled: AssembledModels = assemble_models(&parsed, &map.terrain, catalog);
+        let assembled: AssembledModels =
+            assemble_models(parsed, &map.terrain, catalog, dynamic_units);
         map.static_model_vertices = assembled.static_vertices;
         map.entity_models = assembled.entity_models;
         map.textures = assembled.textures;
@@ -567,14 +681,27 @@ pub fn assemble_for_playable(
     parsed: &ParsedMap,
     config_path: &Path,
 ) -> Result<RealMap, RealMapError> {
+    assemble_playable_map(parsed, config_path, false)
+}
+
+/// 联机地图单位已进入首帧实体流，静态几何只装配装饰物。
+pub fn assemble_for_lan(parsed: &ParsedMap, config_path: &Path) -> Result<RealMap, RealMapError> {
+    assemble_playable_map(parsed, config_path, true)
+}
+
+fn assemble_playable_map(
+    parsed: &ParsedMap,
+    config_path: &Path,
+    dynamic_units: bool,
+) -> Result<RealMap, RealMapError> {
     let paths = match load_paths(config_path) {
         Ok(paths) => paths,
         Err(error) => {
             log::warn!(target: "w3_client", "local assets unavailable: error={} fallback=vertex_color", error);
-            return assemble_from(parsed);
+            return assemble_map_geometry(parsed, dynamic_units);
         }
     };
-    assemble_with_assets(parsed, &paths)
+    assemble_map_assets(parsed, &paths, dynamic_units)
 }
 
 #[cfg(test)]
@@ -706,7 +833,7 @@ mod tests {
     fn assemble_preserves_topology_and_scales_geometry() {
         let map = assemble_from(&fixture()).expect("fixture assembles");
         assert_eq!(map.terrain.vertices.len(), 15);
-        assert_eq!(map.markers.len(), 5);
+        assert_eq!(map.markers.len(), 4);
         // 缩放后瓦片边长与玩法世界对齐。
         assert!((map.terrain.cell_size - WORLD_TILE_SIZE as f32).abs() < 1.0e-6);
         // 高度按缩放比变换，索引数组保持原值。
@@ -716,9 +843,16 @@ mod tests {
         // 静态摆放坐标同步缩放，且分类正确。
         assert!(map.markers.iter().any(|m| m.shape == StaticShape::GoldMine));
         assert!(
-            map.markers
+            !map.markers
                 .iter()
                 .any(|m| m.shape == StaticShape::StartLocation)
+        );
+        let lan = assemble_map_geometry(&fixture(), true).unwrap();
+        assert_eq!(lan.markers.len(), 2);
+        assert!(
+            lan.markers
+                .iter()
+                .all(|m| matches!(m.shape, StaticShape::Tree | StaticShape::Rock))
         );
         assert!(map.markers.iter().any(|m| m.shape == StaticShape::Building));
         assert!(map.markers.iter().any(|m| m.shape == StaticShape::Tree));
@@ -830,7 +964,7 @@ mod tests {
         let slots: std::collections::BTreeSet<&str> =
             HUD_SKIN_SLOTS.iter().map(|(slot, _)| *slot).collect();
         assert_eq!(slots.len(), HUD_SKIN_SLOTS.len());
-        assert_eq!(HUD_SKIN_SLOTS.len(), 12);
+        assert_eq!(HUD_SKIN_SLOTS.len(), 31);
         assert!(
             HUD_SKIN_SLOTS
                 .iter()

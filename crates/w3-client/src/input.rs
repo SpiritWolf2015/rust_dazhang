@@ -198,6 +198,19 @@ impl ScreenMapper {
         self
     }
 
+    /// 当前内容区在地面基准平面上的四角，用于小地图视野框。
+    pub(crate) fn viewport_ground_corners(&self) -> Option<[[f64; 2]; 4]> {
+        let projection = self.projection?;
+        let [x, y] = projection.viewport_offset().map(f64::from);
+        let [w, h] = projection.viewport_size().map(f64::from);
+        Some([
+            projection.screen_to_world([x, y])?,
+            projection.screen_to_world([x + w, y])?,
+            projection.screen_to_world([x + w, y + h])?,
+            projection.screen_to_world([x, y + h])?,
+        ])
+    }
+
     /// 注入窗口缩放比：winit 鼠标与 GPU 交换链是物理像素，egui HUD 是
     /// 逻辑像素；HUD 绘制前 MUST 经 `to_logical` 换算，否则高 DPI 下
     /// 选中框 / 血条会整体偏移 `pixels_per_point` 倍。
@@ -798,6 +811,9 @@ impl InputState {
             InputAction::SelectEnd(point) => {
                 self.drag_current = Some(point);
                 self.commit_selection(view, mapper);
+                // 新选中结果必须立即生效，不能沿用上一个实体的子菜单或键表。
+                self.submenu_stack.clear();
+                self.refresh_card();
                 // 选中是表现层状态：不生成命令、哈希不变。
                 Ok(Vec::new())
             }

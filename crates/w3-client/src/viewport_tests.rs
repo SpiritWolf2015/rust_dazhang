@@ -9,8 +9,8 @@ const APP_SRC: &str = include_str!("app.rs");
 fn hud_uses_fixed_panels_not_floating_main_window() {
     assert!(HUD_SRC.contains("egui::Panel::top(\"w3_client_resource_bar\")"));
     assert!(HUD_SRC.contains("egui::Panel::bottom(\"w3_client_bottom_hud\")"));
-    assert!(HUD_SRC.contains("ViewportLayout::new(ctx.viewport_rect()"));
-    assert!(!HUD_SRC.contains("egui::Window::new(texts.hud_title)"));
+    assert!(HUD_SRC.contains("ViewportLayout::new("));
+    assert!(HUD_SRC.contains("input.key_pressed(egui::Key::F12)"));
     // 选族 overlay 与只读 HudModel 派生不退化。
     assert!(HUD_SRC.contains("egui::Window::new(texts.faction_title)"));
     assert!(APP_SRC.contains("HudModel::collect_with_fog("));
@@ -92,4 +92,21 @@ fn headless_layout_has_no_hud_deduction() {
     assert_eq!(layout.bottom_panel_height(), 0.0);
     assert_eq!(layout.content_rect().height(), 720.0);
     assert_eq!(layout.content_physical(1.0), [0, 0, 1280, 720]);
+}
+
+/// 鼠标使用与交换链相同的物理像素边界，不将命令卡和小地图点击路由到战场。
+#[test]
+fn scene_pointer_excludes_both_hud_bands_at_native_and_scaled_dpi() {
+    for (width, height, scale) in [(1920, 1080, 1.0), (2160, 1620, 1.5)] {
+        let layout = ViewportLayout::from_physical(width, height, scale);
+        let [_, top, _, content] = layout.content_physical(scale);
+        let x = f64::from(width) * 0.9;
+        let top = f64::from(top);
+        let bottom = top + f64::from(content);
+        assert!(!layout.contains_scene_pointer([x, top - 1.0], scale));
+        assert!(layout.contains_scene_pointer([x, top], scale));
+        assert!(layout.contains_scene_pointer([x, bottom - 1.0], scale));
+        assert!(!layout.contains_scene_pointer([x, bottom], scale));
+        assert!(!layout.contains_scene_pointer([x, f64::from(height) * 0.88], scale));
+    }
 }

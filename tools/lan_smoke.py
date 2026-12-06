@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""本机 Melee 联机冒烟启动器（p25 显式 Melee 入口，供人工验收复跑 / 证据采集）。
+
+用法（在仓库根目录）：
+    python tools/lan_smoke.py
+    python tools/lan_smoke.py --windows 1                 # 真人对 AI
+    python tools/lan_smoke.py --windows 2 --labels 2,1   # 双真人反序标签
+    python tools/lan_smoke.py --windows 2 --labels 1,1   # 双真人相同标签
+    python tools/lan_smoke.py --port 9000 --map-dir <dir> --defs-dir <dir>
+
+只有一台机器时用回环地址同时拉起显式 Melee Relay 与可玩窗口；`--windows`
+是**真人数**：1 为 `1=真人, 2=AI`，2 为 `1=真人, 2=真人`：
+    cargo run -p w3-relay -- 127.0.0.1:<port> <windows> --melee
+    cargo run -p w3-client --example lan_melee -- 127.0.0.1:0 127.0.0.1:<port> <label> <map-dir> <defs-dir>
+
+`<label>` 只是兼容 CLI 标签，席位由配置 Relay 的合法 Welcome 按登记顺序授予；
+`--labels` 可给反序或相同标签，验证身份与标签解耦（design D1 / Q2）。启动
+顺序为 Hello → Welcome 绑定本席 → Ready 确认同一冻结开局 → 仅席 1 上行完整
+帧 0 → Relay 唯一封存并广播（design D3 / D4），不再走普通 Relay 的
+「登记齐即起帧」或空输入补齐语义。
+
+**如实标注的已知限制**：真实 Echo Isles 数据下，Relay 启动期限 90 tick ≈ 3 s
+短于资产装配 ≈ 15 s，且帧 0 批实测 3914 B 超过单包预算 1175 B（`design.md:34`
+明确超限失败、不分片）。本脚本只做进程编排与日志聚合以采集证据，MUST NOT
+据此宣称同机双窗口 / 真人对 AI 验收通过；跨机 LAN、完整一局、视觉对齐与
+跨平台确定性仍属「未执行 / 待人工」（§14 第 5 条 / P5）。
+
+`<map-dir>` / `<defs-dir>` 默认从 gitignored 的 `config.toml` 读取 `map_dir` /
+`slk_dir` 两个键（与 `crates/w3-client/src/real_map.rs::load_paths` 同口径的极简解析），
+导出数据留玩家本机、绝不入库（ADR 0001）。脚本只负责进程编排与日志聚合，
+不驱动模拟、不读墙钟决定帧序、不写任何仓库文件；运行输出一律英文。
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+# 日志中值得单独提示的关键字（英文 key=value 日志，CODEBUDDY.md §3）。
+WATCH_TOKENS = (
+    "listening:",
+    "lan match assembled",
+    "welcome bound seat",
+    "melee frame zero sealed",
+    "melee session failed",
+    "welcome timeout",
+    "opening batch exceeds udp budget",
+    "registration rejected",
+    "frame input timeout",
+    "network poll failed",
+    "reason=window_run_failed",
+    "reason=opening_uplink_failed",
+)
+# 首次 cargo 编译可能很慢；等待就绪日志的上限（脚本层节流，不进模拟状态）。
+READY_TIMEOUT_SECONDS = 600
+# `lan_melee` 把 CLI 标签解析成 u8，越界会在窗口内显式失败。
+MAX_LABEL = 255
+
+
+def read_config_keys() -> dict[str, str]:
+    """按 `key = "value"` 极简解析 config.toml，忽略注释 / 分段 / 未知键。"""
+    path = Path("config.toml")
+    if not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"')
+        if key and value:
+            values[key] = value
+    return values
+
+
+def usable(map_dir: str, defs_dir: str) -> bool:
+    """检查目录是否含本项目 w3-export 产出的 YAML 必需文件（非上游 JSON）。"""
+    m = Path(map_dir)
+    d = Path(defs_dir)
+    return (
+        (m / "terrain-heightfield.yaml").is_file()
+        and (m / "units.yaml").is_file()
+        and (d / "Units" / "UnitData.yaml").is_file()
+        and (d / "Misc" / "UnitRoles.yaml").is_file()
+    )
+
+
+def probe_local_data() -> tuple[str, str]:
+    """回退探测 `local_data` 下可用的导出地图与 16 张 SLK 表。"""
+    maps = sorted(Path("local_data/maps").glob("*/terrain-heightfield.yaml"))
+    # 优先已端到端验证过的 echoisles（spawns=97 / definitions=1998）。
+    preferred = Path("local_data/maps/echoisles/terrain-heightfield.yaml")
+    chosen = preferred if preferred.is_file() else (maps[0] if maps else None)
+    map_dir = str(chosen.parent) if chosen else ""
+    return map_dir, "local_data/tables"
+
+
+def parse_labels(text: str, windows: int) -> list[int]:
+    """解析逗号分隔的非权威 CLI 标签；数量须与真人数一致、值须落在 u8。"""
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != windows:
+        raise ValueError(f"label count mismatch: labels={len(parts)} windows={windows}")
+    labels: list[int] = []
+    for part in parts:
+        try:
+            label = int(part)
+        except ValueError:
+            raise ValueError(f"invalid label: value={part} expected=integer") from None
+        if not 0 <= label <= MAX_LABEL:
+            raise ValueError(f"label out of range: value={label} max={MAX_LABEL}")
+        labels.append(label)
+    return labels
+
+
+def build_commands(
+    host: str,
+    port: int,
+    map_dir: str,
+    defs_dir: str,
+    windows: int = 2,
+    labels: list[int] | None = None,
+) -> list[list[str]]:
+    """按 relay → 各真人窗口顺序构造 p25 显式 Melee 命令。
+
+    `windows` 即 Relay 的真人数（1 真人对 AI、2 双真人）；`labels` 只作
+    非权威 CLI 标签，允许反序或相同，席位由 Welcome 授予、不由标签决定。
+    """
+    if windows not in (1, 2):
+        raise ValueError(f"invalid human count: value={windows} expected=1|2")
+    cli_labels = labels if labels is not None else list(range(1, windows + 1))
+    if len(cli_labels) != windows:
+        raise ValueError(
+            f"label count mismatch: labels={len(cli_labels)} windows={windows}"
+        )
+    relay_addr = f"{host}:{port}"
+    bind = f"{host}:0"
+    common = [
+        "cargo",
+        "run",
+        "-p",
+        "w3-client",
+        "--example",
+        "lan_melee",
+        "--",
+        bind,
+        relay_addr,
+    ]
+    commands = [
+        ["cargo", "run", "-p", "w3-relay", "--", relay_addr, str(windows), "--melee"]
+    ]
+    for label in cli_labels:
+        commands.append([*common, str(label), map_dir, defs_dir])
+    return commands
+
+
+def spawn(command: list[str]) -> subprocess.Popen:
+    """启动子进程并合并 stdout/stderr；显式 UTF-8 解码，不依赖宿主 locale。"""
+    kwargs = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "bufsize": 1,
+    }
+    if os.name == "nt":
+        # Windows：让 Ctrl+C 不直接把 SIGINT 传给子进程组，由脚本统一清理。
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    return subprocess.Popen(command, **kwargs)
+
+
+def pump(
+    proc: subprocess.Popen,
+    prefix: str,
+    ready: threading.Event,
+    ready_token: str,
+) -> None:
+    """逐行转发日志；命中就绪关键字或告警关键字时给出提示。"""
+    stream = proc.stdout
+    if stream is None:
+        return
+    for line in stream:
+        text = line.rstrip("\r\n")
+        if not text:
+            continue
+        print(f"[{prefix}] {text}", flush=True)
+        if ready_token in text:
+            ready.set()
+        for token in WATCH_TOKENS:
+            if token in text:
+                print(f"[NOTE] {prefix}: {token}", flush=True)
+                break
+
+
+def start_stage(
+    command: list[str],
+    prefix: str,
+    ready_token: str,
+    processes: list[subprocess.Popen],
+) -> bool:
+    """启动一个阶段并等待其就绪日志；子进程提前退出或超时均以英文报错。"""
+    print(f"[launch] {prefix}: {' '.join(command[:6])} ...", flush=True)
+    try:
+        proc = spawn(command)
+    except OSError as error:
+        print(f"[error] failed to start {prefix}: {error}", flush=True)
+        return False
+    processes.append(proc)
+    ready = threading.Event()
+    threading.Thread(
+        target=pump, args=(proc, prefix, ready, ready_token), daemon=True
+    ).start()
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while not ready.is_set():
+        code = proc.poll()
+        if code is not None:
+            print(
+                f"[error] {prefix} exited before readiness: code={code} token={ready_token}",
+                flush=True,
+            )
+            return False
+        if time.monotonic() >= deadline:
+            print(f"[error] {prefix} readiness timeout: token={ready_token}", flush=True)
+            return False
+        ready.wait(0.5)
+    return True
+
+
+def terminate_all(processes: list[subprocess.Popen]) -> None:
+    """退出时终止全部子进程；Windows 下额外兜底清理 cargo 派生的进程树。"""
+    for proc in processes:
+        if proc.poll() is not None:
+            continue
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            proc.terminate()
+    for proc in processes:
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="local Melee LAN smoke launcher")
+    parser.add_argument("--host", default="127.0.0.1", help="loopback host")
+    parser.add_argument("--port", type=int, default=9000, help="relay UDP port")
+    parser.add_argument("--map-dir", default="", help="override config.toml map_dir")
+    parser.add_argument("--defs-dir", default="", help="override config.toml slk_dir")
+    parser.add_argument(
+        "--windows",
+        type=int,
+        choices=(1, 2),
+        default=2,
+        help="1 = human vs AI, 2 = two humans (Melee human count)",
+    )
+    parser.add_argument(
+        "--labels",
+        default="",
+        help="comma-separated non-authoritative CLI labels, e.g. 2,1 or 1,1",
+    )
+    args = parser.parse_args()
+
+    try:
+        labels = parse_labels(args.labels, args.windows) if args.labels else None
+    except ValueError as error:
+        print(f"[error] invalid labels: {error}", flush=True)
+        return 2
+
+    config = read_config_keys()
+    map_dir = args.map_dir or config.get("map_dir", "")
+    defs_dir = args.defs_dir or config.get("slk_dir", "")
+    if not args.map_dir and not args.defs_dir and not usable(map_dir, defs_dir):
+        fallback_map, fallback_defs = probe_local_data()
+        if usable(fallback_map, fallback_defs):
+            print(
+                "[info] config.toml paths are upstream JSON export, falling back to local_data YAML",
+                flush=True,
+            )
+            map_dir, defs_dir = fallback_map, fallback_defs
+    if not usable(map_dir, defs_dir):
+        print(
+            "[error] map_dir / defs_dir missing YAML export: pass --map-dir / --defs-dir",
+            flush=True,
+        )
+        return 1
+
+    try:
+        commands = build_commands(
+            args.host, args.port, map_dir, defs_dir, args.windows, labels
+        )
+    except ValueError as error:
+        print(f"[error] invalid command layout: {error}", flush=True)
+        return 2
+
+    stages = [("relay", "listening:")] + [
+        (f"p{index + 1}", "welcome bound seat") for index in range(args.windows)
+    ]
+    processes: list[subprocess.Popen] = []
+    shown_labels = ",".join(str(label) for label in (labels or range(1, args.windows + 1)))
+    print(
+        f"[info] local smoke: host={args.host} port={args.port} "
+        f"windows={args.windows} human_players={args.windows} mode=melee "
+        f"labels={shown_labels} scope=non_authoritative_labels",
+        flush=True,
+    )
+    print(
+        "[info] known limit: startup deadline and frame zero UDP budget may fail "
+        "with real export data; evidence only, no acceptance claim",
+        flush=True,
+    )
+    order = " -> ".join(prefix for prefix, _ in stages)
+    print(f"[info] startup order {order}; press Ctrl+C to stop", flush=True)
+    try:
+        for command, (prefix, token) in zip(commands, stages):
+            if not start_stage(command, prefix, token, processes):
+                return 1
+        label = "one window" if args.windows == 1 else "two windows"
+        print(f"[ready] {label} up: operate the bound seat by keyboard+mouse", flush=True)
+        while True:
+            for proc, (prefix, _) in zip(processes, stages):
+                code = proc.poll()
+                if code is not None:
+                    print(f"[error] {prefix} exited early: code={code}", flush=True)
+                    return 1
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("[stop] interrupted by user", flush=True)
+        return 0
+    finally:
+        terminate_all(processes)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

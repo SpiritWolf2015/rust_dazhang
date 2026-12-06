@@ -103,7 +103,7 @@ fn egui_layout_draws_fixed_panels_and_keeps_state_unchanged() {
             ..Default::default()
         };
         let output = ctx.run_pass(input, |ctx| {
-            w3_client::draw(ctx, &model, &ZH, HudAssets { text_enabled: true });
+            w3_client::draw(ctx, &model, &ZH, HudAssets::text_only());
         });
         assert!(!output.shapes.is_empty(), "reason=fixed_panels_rendered");
         output.drop_without_applying_deltas();

@@ -1265,7 +1265,7 @@ fn hud_twelve_slot_card_and_labels_never_change_state_hash() {
         // 只读派生含 12 格命令卡的 HUD 并用 egui 绘制（纯 CPU）。
         let model = rendered.hud_model();
         let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            w3_client::draw(ctx, &model, &ZH, HudAssets { text_enabled: true });
+            w3_client::draw(ctx, &model, &ZH, HudAssets::text_only());
         });
         let _shapes = output.shapes.len();
         output.drop_without_applying_deltas();

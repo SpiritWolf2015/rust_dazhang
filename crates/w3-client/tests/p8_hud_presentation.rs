@@ -508,7 +508,7 @@ fn q1_faction_overlay_state_machine_and_command_card_link() {
             ctx,
             &model,
             &w3_client::ZH,
-            w3_client::HudAssets { text_enabled: true },
+            w3_client::HudAssets::text_only(),
         );
     });
     assert!(!output.shapes.is_empty(), "reason=overlay_shapes_rendered");

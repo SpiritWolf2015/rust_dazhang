@@ -141,6 +141,7 @@ fn main() {
         .with_static_model_vertices(real_map.static_model_vertices)
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))
+        .with_hud_skin_images(real_map.hud_skin_images)
         .with_command_catalog(catalog)
         .with_entity_defs(layout.entity_defs)
         .with_initial_camera(initial_zoom, initial_pan)

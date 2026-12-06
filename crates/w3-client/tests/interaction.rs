@@ -102,7 +102,7 @@ fn hud_lifecycle_keeps_state_hash_and_snapshot_bytes() {
         // rendered 一侧反复派生 HUD 数据并用 egui 绘制（纯 CPU，无 GPU）。
         let model = rendered.hud_model();
         let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            w3_client::draw(ctx, &model, &ZH, HudAssets { text_enabled: true });
+            w3_client::draw(ctx, &model, &ZH, HudAssets::text_only());
         });
         // 测试不接 GPU 后端，显式丢弃本帧纹理增量，满足 egui `TexturesDelta`
         // 的 Drop 契约（生产路径在 `ClientApp::render_one` 中真正消费）。
@@ -141,10 +141,7 @@ fn font_degradation_does_not_change_authoritative_state() {
         Err(HudAssetError::EmptyFontData)
     );
     // 启用 `default_fonts` 后内置字体数据非空，HUD 文字元素正常绘制。
-    assert_eq!(
-        HudAssets::prepare(&ctx),
-        Ok(HudAssets { text_enabled: true })
-    );
+    assert_eq!(HudAssets::prepare(&ctx), Ok(HudAssets::text_only()));
 
     // 降级路径：文字元素不绘制、几何元素仍呈现，权威状态不变。
     let mut degraded = build_app();
@@ -175,7 +172,7 @@ fn hud_assets_accept_available_font_definitions() {
     );
     assert_eq!(
         HudAssets::from_fonts(&ctx, fonts),
-        Ok(HudAssets { text_enabled: true })
+        Ok(HudAssets::text_only())
     );
 }
 

@@ -160,7 +160,7 @@ fn draw_frame(
         ..Default::default()
     };
     let output = ctx.run_pass(input, |ctx| {
-        w3_client::draw(ctx, model, &ZH, HudAssets { text_enabled: true });
+        w3_client::draw(ctx, model, &ZH, HudAssets::text_only());
     });
     let shapes = collect_shapes(&output.shapes);
     output.drop_without_applying_deltas();

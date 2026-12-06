@@ -73,6 +73,188 @@ pub struct RealMapPaths {
     /// 已配置但读取 / 解码失败 MUST 显式报 `RealMapError::Texture`，与其余
     /// 已配置资产口径一致，不静默回落。
     pub water_texture: Option<PathBuf>,
+    /// 可选：`local_data/textures/UI` 目录（本机自研导出的 HUD 皮肤 PNG）。
+    /// 未配置或单张解码失败时逐项降级为程序化皮肤，不阻断装配。
+    pub ui_texture_dir: Option<PathBuf>,
+}
+
+/// 本机自研导出的 HUD 皮肤贴图槽位与相对 `ui_texture_dir` 的路径。
+///
+/// 导出器只产 PNG、不产 FDF 布局，故槽名是按贴图视觉语义做的近似分工
+/// （`[待核]` 拼接口径，不冒充 1:1 FDF 布局）。全部为纯表现层 CPU 数据，
+/// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 §5）。
+pub const HUD_SKIN_SLOTS: [(&str, &str); 12] = [
+    ("bottom_tile", "Console/Human/HumanUITile01.png"),
+    ("portrait_tile", "Console/Human/HumanUITile02.png"),
+    ("command_tile", "Console/Human/HumanUITile03.png"),
+    ("strip_tile", "Console/Human/HumanUITile04.png"),
+    (
+        "button_border",
+        "Widgets/Console/Human/CommandButton/human-activebutton.png",
+    ),
+    ("portrait_mask", "Console/Human/HumanUIPortraitMask.png"),
+    ("hp_fill", "Feedback/HPBarConsole/human-healthbar-fill.png"),
+    (
+        "mana_fill",
+        "Feedback/ManaBarConsole/human-manabar-fill.png",
+    ),
+    ("icon_gold", "Feedback/Resources/ResourceGold.png"),
+    ("icon_lumber", "Feedback/Resources/ResourceLumber.png"),
+    ("icon_supply", "Feedback/Resources/ResourceSupply.png"),
+    (
+        "icon_tick",
+        "Console/Human/HumanUITile-TimeIndicatorFrame.png",
+    ),
+];
+
+/// HUD 皮肤贴图的具名集合（全部可选，缺失即程序化皮肤兜底）。
+///
+/// 每项是从本机 `local_data/` 运行时读出的 RGBA8 数据；仓库与提交里
+/// MUST NOT 出现任何 PNG（ADR 0001）。字段与 [`HUD_SKIN_SLOTS`] 一一对应，
+/// 便于在 egui 侧逐槽上传成 `TextureId` 后交给 [`crate::hud`] 只读绘制。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HudSkinImages {
+    /// 底栏小地图分区的石质瓦片。
+    pub bottom_tile: Option<RgbaImage>,
+    /// 中间肖像分区的拱形石框瓦片。
+    pub portrait_tile: Option<RgbaImage>,
+    /// 右侧命令卡分区的格框瓦片。
+    pub command_tile: Option<RgbaImage>,
+    /// 顶部资源条 / 边缘装饰的窄瓦片。
+    pub strip_tile: Option<RgbaImage>,
+    /// 九宫格可用按钮的边框贴图。
+    pub button_border: Option<RgbaImage>,
+    /// 肖像区的遮罩 / 装饰框。
+    pub portrait_mask: Option<RgbaImage>,
+    /// 血量条填充贴图。
+    pub hp_fill: Option<RgbaImage>,
+    /// 魔法条填充贴图（当前 HUD 只展示血量，保留接缝供后续只读呈现）。
+    pub mana_fill: Option<RgbaImage>,
+    /// 金币图标。
+    pub icon_gold: Option<RgbaImage>,
+    /// 木材图标。
+    pub icon_lumber: Option<RgbaImage>,
+    /// 人口图标。
+    pub icon_supply: Option<RgbaImage>,
+    /// 帧号 / 时刻图标。
+    pub icon_tick: Option<RgbaImage>,
+}
+
+impl HudSkinImages {
+    /// 按槽名只读取一张贴图；槽名不在 [`HUD_SKIN_SLOTS`] 内返回 `None`。
+    pub fn get(&self, slot: &str) -> Option<&RgbaImage> {
+        match slot {
+            "bottom_tile" => self.bottom_tile.as_ref(),
+            "portrait_tile" => self.portrait_tile.as_ref(),
+            "command_tile" => self.command_tile.as_ref(),
+            "strip_tile" => self.strip_tile.as_ref(),
+            "button_border" => self.button_border.as_ref(),
+            "portrait_mask" => self.portrait_mask.as_ref(),
+            "hp_fill" => self.hp_fill.as_ref(),
+            "mana_fill" => self.mana_fill.as_ref(),
+            "icon_gold" => self.icon_gold.as_ref(),
+            "icon_lumber" => self.icon_lumber.as_ref(),
+            "icon_supply" => self.icon_supply.as_ref(),
+            "icon_tick" => self.icon_tick.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// 按槽名写入一张贴图；未知槽名返回 false（不静默吞掉拼接口径错误）。
+    pub fn set(&mut self, slot: &str, image: RgbaImage) -> bool {
+        let target = match slot {
+            "bottom_tile" => &mut self.bottom_tile,
+            "portrait_tile" => &mut self.portrait_tile,
+            "command_tile" => &mut self.command_tile,
+            "strip_tile" => &mut self.strip_tile,
+            "button_border" => &mut self.button_border,
+            "portrait_mask" => &mut self.portrait_mask,
+            "hp_fill" => &mut self.hp_fill,
+            "mana_fill" => &mut self.mana_fill,
+            "icon_gold" => &mut self.icon_gold,
+            "icon_lumber" => &mut self.icon_lumber,
+            "icon_supply" => &mut self.icon_supply,
+            "icon_tick" => &mut self.icon_tick,
+            _ => return false,
+        };
+        *target = Some(image);
+        true
+    }
+
+    /// 已加载槽位数量（供装配 / 上传诊断，纯表现层）。
+    pub fn len(&self) -> usize {
+        HUD_SKIN_SLOTS
+            .iter()
+            .filter(|(slot, _)| self.get(slot).is_some())
+            .count()
+    }
+
+    /// 是否一张贴图都没有（无本机 UI 资产环境的程序化皮肤分支）。
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// 消费集合，按 [`HUD_SKIN_SLOTS`] 稳定顺序产出 `(槽名, 贴图)`。
+    pub fn into_entries(self) -> Vec<(&'static str, RgbaImage)> {
+        let mut images = self;
+        HUD_SKIN_SLOTS
+            .iter()
+            .filter_map(|(slot, _)| images.take(slot).map(|image| (*slot, image)))
+            .collect()
+    }
+
+    /// 按槽名搬出贴图（供 [`Self::into_entries`] 逐项搬出，不复制像素）。
+    fn take(&mut self, slot: &str) -> Option<RgbaImage> {
+        match slot {
+            "bottom_tile" => self.bottom_tile.take(),
+            "portrait_tile" => self.portrait_tile.take(),
+            "command_tile" => self.command_tile.take(),
+            "strip_tile" => self.strip_tile.take(),
+            "button_border" => self.button_border.take(),
+            "portrait_mask" => self.portrait_mask.take(),
+            "hp_fill" => self.hp_fill.take(),
+            "mana_fill" => self.mana_fill.take(),
+            "icon_gold" => self.icon_gold.take(),
+            "icon_lumber" => self.icon_lumber.take(),
+            "icon_supply" => self.icon_supply.take(),
+            "icon_tick" => self.icon_tick.take(),
+            _ => None,
+        }
+    }
+}
+
+/// 从本机 `ui_texture_dir` 逐张读取 HUD 皮肤 PNG。
+///
+/// 与地表 / 模型资产的「已配置但失败即报错」口径不同，HUD 皮肤是纯装饰：
+/// 单张缺失 / 解码失败以英文结构化 `key=value` 日志明确报告并只降级该槽，
+/// 其余槽继续加载；全部缺失即完全退化为既有程序化皮肤。MUST NOT 静默、
+/// MUST NOT panic、MUST NOT 反写模拟状态。
+pub fn load_hud_skin_images(dir: &Path) -> HudSkinImages {
+    let mut images = HudSkinImages::default();
+    for (slot, relative) in HUD_SKIN_SLOTS {
+        let path = dir.join(relative);
+        match load_rgba(&path) {
+            Ok(image) => {
+                images.set(slot, image);
+            }
+            Err(error) => {
+                log::warn!(
+                    target: "w3_client",
+                    "hud skin image unavailable: slot={} path={} reason=decode_failed error={} scope=presentation_only fallback=procedural_skin",
+                    slot,
+                    path.display(),
+                    error
+                );
+            }
+        }
+    }
+    log::info!(
+        target: "w3_client",
+        "hud skin images loaded: loaded={} total={} scope=presentation_only",
+        images.len(),
+        HUD_SKIN_SLOTS.len()
+    );
+    images
 }
 
 /// 装配错误；错误文本一律英文（CODEBUDDY.md §3）。
@@ -117,7 +299,7 @@ impl std::error::Error for RealMapError {}
 
 /// 极简解析 gitignored `config.toml` 的 `key = "value"` 行，忽略注释与未知键。
 /// 不引入 toml 依赖；只识别 map_dir / tileset_table / minimap_image /
-/// tileset_dir / models_dir / slk_dir / water_texture 七个键。
+/// tileset_dir / models_dir / slk_dir / water_texture / ui_texture_dir 八个键。
 pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
     let text = std::fs::read_to_string(config_path).map_err(|error| RealMapError::ConfigIo {
         path: config_path.to_path_buf(),
@@ -130,6 +312,7 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
     let mut models_dir = None;
     let mut slk_dir = None;
     let mut water_texture = None;
+    let mut ui_texture_dir = None;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
@@ -150,6 +333,7 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
             "models_dir" => models_dir = Some(PathBuf::from(value)),
             "slk_dir" => slk_dir = Some(PathBuf::from(value)),
             "water_texture" => water_texture = Some(PathBuf::from(value)),
+            "ui_texture_dir" => ui_texture_dir = Some(PathBuf::from(value)),
             _ => {}
         }
     }
@@ -165,6 +349,7 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
         models_dir,
         slk_dir,
         water_texture,
+        ui_texture_dir,
     })
 }
 
@@ -255,6 +440,7 @@ pub fn assemble_from(parsed: &ParsedMap) -> Result<RealMap, RealMapError> {
             pixels: Vec::new(),
         },
         terrain_texture_layers: None,
+        hud_skin_images: HudSkinImages::default(),
         model_stats: ModelStats::default(),
     })
 }
@@ -279,6 +465,10 @@ pub struct RealMap {
     /// 装配层把 6 张 tileset + 1 张水贴图追加到 `textures` 后生成，供
     /// `Scene::set_terrain_texture_layers` 注入，纯表现层数据。
     pub terrain_texture_layers: Option<TerrainTextureLayers>,
+    /// 本机自研导出的 HUD 皮肤贴图（空集合即程序化皮肤）。
+    /// 由 `ui_texture_dir` 逐张读取，仓库零资产；交给 `ClientApp` 上传成
+    /// egui `TextureHandle` 后只读绘制，MUST NOT 进权威状态 / 哈希 / 快照。
+    pub hud_skin_images: HudSkinImages,
     /// 模型装配统计（只读诊断）。
     pub model_stats: ModelStats,
 }
@@ -347,6 +537,10 @@ pub fn assemble_with_assets(
             None => -1.0,
         };
         map.terrain_texture_layers = Some(TerrainTextureLayers { ground, water });
+    }
+    // 皮肤是纯装饰：逐张装载、逐项失败仅降级对应槽，不阻断地形 / 模型装配。
+    if let Some(dir) = &paths.ui_texture_dir {
+        map.hud_skin_images = load_hud_skin_images(dir);
     }
     Ok(map)
 }
@@ -552,7 +746,7 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "# local export paths\nmap_dir = \"C:/maps/echoisles\"\ntileset_table = 'C:/slk/Terrain.yaml'\ntileset_dir = 'C:/converted/LordaeronSummer'\nwater_texture = 'C:/converted/Water/A_Water00.png'\nmodels_dir = 'C:/converted'\nslk_dir = 'C:/slk'\nunknown = 1\n",
+            "# local export paths\nmap_dir = \"C:/maps/echoisles\"\ntileset_table = 'C:/slk/Terrain.yaml'\ntileset_dir = 'C:/converted/LordaeronSummer'\nwater_texture = 'C:/converted/Water/A_Water00.png'\nui_texture_dir = 'C:/converted/UI'\nmodels_dir = 'C:/converted'\nslk_dir = 'C:/slk'\nunknown = 1\n",
         )
         .unwrap();
         let paths = load_paths(&path).unwrap();
@@ -571,6 +765,7 @@ mod tests {
         );
         assert_eq!(paths.models_dir, Some(PathBuf::from("C:/converted")));
         assert_eq!(paths.slk_dir, Some(PathBuf::from("C:/slk")));
+        assert_eq!(paths.ui_texture_dir, Some(PathBuf::from("C:/converted/UI")));
         assert_eq!(paths.minimap_image, None);
         std::fs::remove_file(&path).unwrap();
     }
@@ -616,6 +811,7 @@ mod tests {
             models_dir: None,
             slk_dir: None,
             water_texture: None,
+            ui_texture_dir: None,
         };
         let with_assets = assemble_with_assets(&parsed, &paths).unwrap();
         let pure = assemble_from(&parsed).unwrap();
@@ -626,5 +822,70 @@ mod tests {
         assert!(with_assets.terrain_tiles.is_none());
         assert!(with_assets.minimap_image.is_none());
         assert!(with_assets.static_model_vertices.is_empty());
+        assert!(with_assets.hud_skin_images.is_empty());
+    }
+
+    #[test]
+    fn hud_skin_slots_are_unique_stable_and_settable() {
+        let slots: std::collections::BTreeSet<&str> =
+            HUD_SKIN_SLOTS.iter().map(|(slot, _)| *slot).collect();
+        assert_eq!(slots.len(), HUD_SKIN_SLOTS.len());
+        assert_eq!(HUD_SKIN_SLOTS.len(), 12);
+        assert!(
+            HUD_SKIN_SLOTS
+                .iter()
+                .all(|(_, path)| path.ends_with(".png"))
+        );
+        let mut images = HudSkinImages::default();
+        assert!(images.is_empty());
+        for (slot, _) in HUD_SKIN_SLOTS {
+            assert!(images.get(slot).is_none());
+            assert!(images.set(
+                slot,
+                RgbaImage {
+                    width: 1,
+                    height: 1,
+                    pixels: vec![1, 2, 3, 4],
+                }
+            ));
+            assert!(images.get(slot).is_some());
+        }
+        assert_eq!(images.len(), HUD_SKIN_SLOTS.len());
+        assert!(!images.set(
+            "unknown",
+            RgbaImage {
+                width: 1,
+                height: 1,
+                pixels: vec![0; 4],
+            }
+        ));
+        let entries = images.clone().into_entries();
+        assert_eq!(entries.len(), HUD_SKIN_SLOTS.len());
+        assert_eq!(entries[0].0, HUD_SKIN_SLOTS[0].0);
+        assert_eq!(entries[11].0, HUD_SKIN_SLOTS[11].0);
+    }
+
+    #[test]
+    fn missing_hud_skin_directory_degrades_without_panic() {
+        // 不存在的目录：逐项显式降级，返回空集合，装配不中断（无本机资产环境）。
+        let dir = std::env::temp_dir().join("w3_client_missing_ui_skin_dir");
+        let images = load_hud_skin_images(&dir);
+        assert!(images.is_empty());
+        let parsed = fixture();
+        let mut paths = RealMapPaths {
+            map_dir: PathBuf::from("unused"),
+            tileset_table: None,
+            minimap_image: None,
+            tileset_dir: None,
+            models_dir: None,
+            slk_dir: None,
+            water_texture: None,
+            ui_texture_dir: Some(dir),
+        };
+        let map = assemble_with_assets(&parsed, &paths).unwrap();
+        assert!(map.hud_skin_images.is_empty());
+        paths.ui_texture_dir = None;
+        let pure = assemble_from(&parsed).unwrap();
+        assert_eq!(map.terrain.vertices, pure.terrain.vertices);
     }
 }

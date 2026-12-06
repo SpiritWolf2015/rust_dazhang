@@ -513,7 +513,7 @@ fn real_assembly_fog_hud_keeps_authoritative_state_isolated() {
     for _ in 0..24 {
         let hud = rendered.hud_model();
         let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            draw(ctx, &hud, &ZH, HudAssets { text_enabled: true });
+            draw(ctx, &hud, &ZH, HudAssets::text_only());
         });
         output.drop_without_applying_deltas();
         rendered.apply_camera(CameraAction::Pan([0.25, -0.25]));
@@ -887,7 +887,7 @@ fn reverse_validation_q9_formal_passes_authoritative_isolation_assertion() {
     let hud = hud_with_fog(&rendered);
     let ctx = egui::Context::default();
     let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-        draw(ctx, &hud, &ZH, HudAssets { text_enabled: true });
+        draw(ctx, &hud, &ZH, HudAssets::text_only());
     });
     output.drop_without_applying_deltas();
     assert!(

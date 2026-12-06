@@ -36,6 +36,7 @@ fn rooted_paths(paths: RealMapPaths, root: &Path) -> RealMapPaths {
         models_dir: paths.models_dir.map(|p| rooted(&p, root)),
         slk_dir: paths.slk_dir.map(|p| rooted(&p, root)),
         water_texture: paths.water_texture.map(|p| rooted(&p, root)),
+        ui_texture_dir: paths.ui_texture_dir.map(|p| rooted(&p, root)),
     }
 }
 
@@ -50,6 +51,7 @@ fn asset_aware_entry(src: &str) -> bool {
         ".with_static_model_vertices(real_map.static_model_vertices)",
         ".with_entity_models(real_map.entity_models)",
         ".with_textures(Some(real_map.textures))",
+        ".with_hud_skin_images(real_map.hud_skin_images)",
     ];
     required.iter().all(|token| src.contains(token)) && !src.contains("assemble_from(&parsed)")
 }
@@ -115,6 +117,7 @@ fn config_uses_only_self_exported_local_data() {
         paths.models_dir,
         paths.slk_dir,
         paths.water_texture,
+        paths.ui_texture_dir,
     ];
     for value in values.into_iter().flatten() {
         assert!(value.starts_with("local_data"), "path={}", value.display());
@@ -151,6 +154,11 @@ fn defect_states_fail_asset_aware_criterion() {
         !asset_aware_entry(&missing_layers),
         "缺地形贴图层接缝必失败"
     );
+
+    // HUD 皮肤注入是同一条装配链上的新接缝：去掉即必失败（形态①）。
+    let missing_skin = MELEE_SRC.replace(".with_hud_skin_images(real_map.hud_skin_images)", "");
+    assert_ne!(missing_skin, MELEE_SRC, "删除必须真的改到源码");
+    assert!(!asset_aware_entry(&missing_skin), "缺 HUD 皮肤接缝必失败");
 }
 
 #[test]

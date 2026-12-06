@@ -79,8 +79,8 @@ pub use fog::{
 };
 pub use hud::{
     CreepCampHudModel, CreepHudBar, FogHudModel, HudAssetError, HudAssets, HudItemBag,
-    HudItemShopFact, HudModel, HudReviveItem, HudTownPortalCast, HudUpgradeItem, ItemShopHudModel,
-    MinimapFog, MinimapModel, MinimapPoint, MinimapPointCategory, ReviveHudModel,
+    HudItemShopFact, HudModel, HudReviveItem, HudSkinTextures, HudTownPortalCast, HudUpgradeItem,
+    ItemShopHudModel, MinimapFog, MinimapModel, MinimapPoint, MinimapPointCategory, ReviveHudModel,
     TownHallUpgradeHudModel, draw,
 };
 pub use i18n::{Texts, ZH};

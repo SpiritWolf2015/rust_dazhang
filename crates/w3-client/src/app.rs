@@ -42,7 +42,7 @@ use crate::camera::{CameraAction, CameraState, PAN_STEP, YAW_STEP, ZOOM_STEP};
 use crate::client::FixedStepClient;
 use crate::faction::FactionSelection;
 use crate::fog::FogGrid;
-use crate::hud::{self, HudAssets, HudModel, MinimapBackdrop, minimap_backdrop};
+use crate::hud::{self, HudAssets, HudModel, HudSkinTextures, MinimapBackdrop, minimap_backdrop};
 use crate::i18n::{Texts, ZH};
 use crate::input::{
     AimState, ClientCommand, InputAction, InputError, InputState, LOCAL_PLAYER, MovabilityMap,
@@ -50,6 +50,7 @@ use crate::input::{
 };
 use crate::melee::EntityKind;
 use crate::melee::command_card::CommandCatalog;
+use crate::real_map::HudSkinImages;
 use crate::runtime_models::RuntimeModelPlan;
 use crate::viewport::ViewportLayout;
 
@@ -235,6 +236,12 @@ pub struct ClientApp<P: StepDriver> {
     pending_faction_selection: Option<FactionSelection>,
     /// 真实模型贴图数组（上传 GPU `texture_2d_array`，纯表现层）。
     textures: Option<w3_content::TextureArray>,
+    /// 装配层注入的本机 HUD 皮肤 PNG（上传前暂存的纯表现层 CPU 数据）。
+    /// 运行时读取玩家本机 `local_data/`，仓库零资产（ADR 0001）。
+    hud_skin_images: HudSkinImages,
+    /// 已上传的 egui 皮肤纹理句柄；`TextureHandle` drop 会释放纹理，
+    /// 故 MUST 由 `ClientApp` 持有到窗口结束，不能只在局部作用域借用。
+    hud_skin_handles: Vec<egui::TextureHandle>,
 
     window: Option<Arc<Window>>,
     gpu: Option<GpuContext>,
@@ -291,6 +298,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             pending_input_action: None,
             pending_faction_selection: None,
             textures: None,
+            hud_skin_images: HudSkinImages::default(),
+            hud_skin_handles: Vec::new(),
             window: None,
             gpu: None,
             egui_ctx: egui::Context::default(),
@@ -475,6 +484,68 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     pub fn with_textures(mut self, textures: Option<w3_content::TextureArray>) -> Self {
         self.textures = textures;
         self
+    }
+
+    /// 注入本机自研导出的 HUD 皮肤贴图（表现层 CPU 数据，仓库零资产）。
+    /// 真正上传 egui 纹理在窗口创建、`egui_ctx` 可用之后；
+    /// 未注入或全部解码失败时 [`HudSkinTextures::default`] 让 HUD 完全
+    /// 退化为既有程序化皮肤，不崩、不改权威状态 / 哈希 / 快照。
+    pub fn with_hud_skin_images(mut self, images: HudSkinImages) -> Self {
+        self.hud_skin_images = images;
+        self
+    }
+
+    /// 把暂存的 PNG 逐槽上传为 egui 纹理并返回可 `Copy` 的 id 集合。
+    ///
+    /// 逐项显式失败：维度 / 像素长度不符时以英文 `key=value` 日志报告并
+    /// 跳过该槽，MUST NOT panic（egui `ColorImage` 构造内部有 assert）。
+    /// 句柄存入 [`Self::hud_skin_handles`] 防止被 drop 释放纹理。
+    fn upload_hud_skin_textures(&mut self) -> HudSkinTextures {
+        let images = std::mem::take(&mut self.hud_skin_images);
+        let mut ids = HudSkinTextures::default();
+        for (slot, image) in images.into_entries() {
+            let (width, height) = (image.width as usize, image.height as usize);
+            let expected = match width.checked_mul(height).and_then(|n| n.checked_mul(4)) {
+                Some(expected) => expected,
+                None => {
+                    log::warn!(
+                        target: "w3_client",
+                        "hud skin texture rejected: slot={} reason=size_overflow width={} height={} scope=presentation_only fallback=procedural_skin",
+                        slot, width, height
+                    );
+                    continue;
+                }
+            };
+            if width == 0 || height == 0 || image.pixels.len() != expected {
+                log::warn!(
+                    target: "w3_client",
+                    "hud skin texture rejected: slot={} reason=invalid_rgba_dimensions width={} height={} pixels={} expected={} scope=presentation_only fallback=procedural_skin",
+                    slot, width, height, image.pixels.len(), expected
+                );
+                continue;
+            }
+            let color = egui::ColorImage::from_rgba_unmultiplied([width, height], &image.pixels);
+            let handle = self.egui_ctx.load_texture(
+                format!("w3_client_hud_skin_{slot}"),
+                color,
+                Default::default(),
+            );
+            let id = handle.id();
+            if !ids.set(slot, id) {
+                log::warn!(
+                    target: "w3_client",
+                    "hud skin texture rejected: slot={} reason=unknown_slot scope=presentation_only fallback=procedural_skin",
+                    slot
+                );
+            }
+            self.hud_skin_handles.push(handle);
+        }
+        log::info!(
+            target: "w3_client",
+            "hud skin textures uploaded: count={} scope=presentation_only",
+            ids.len()
+        );
+        ids
     }
 
     /// 设置初始相机（拉近到局部战场视角 + 平移到出生点，纯表现层）。
@@ -1142,11 +1213,13 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
             None,
             None,
         ));
+        // 皮肤纹理只在 `egui_ctx` 可用后上传，句柄留在 `ClientApp` 防释放。
+        let skin = self.upload_hud_skin_textures();
         self.hud_assets = match HudAssets::prepare(&self.egui_ctx) {
-            Ok(assets) => assets,
+            Ok(assets) => assets.with_skin(skin),
             Err(error) => {
                 log::warn!(target: "w3_client", "hud font unavailable: error={} element=text_labels fallback=skip_text", error);
-                HudAssets::degraded()
+                HudAssets::degraded().with_skin(skin)
             }
         };
         self.gpu = Some(gpu);

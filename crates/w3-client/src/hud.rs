@@ -8,10 +8,13 @@
 //!   `HudModel` 读取；
 //! - 实体类型标签由装配层注入，是表现层数据，MUST NOT 进入权威状态或哈希；
 //! - UI 文案来自 [`crate::i18n`]，MUST NOT 进入日志、权威状态或状态哈希；
-//! - 字体使用 egui 内置开源默认字体（`default_fonts`），不加载任何资产
+//! - 字体使用 egui 内置开源默认字体（`default_fonts`），不加载字体资产
 //!   文件（ADR 0001）；内置字体无 CJK 字形，故文案为 ASCII；
+//! - HUD 皮肤 PNG 由装配层从玩家本机 `local_data/` 运行时读取并上传成
+//!   egui 纹理，仓库零资产；[`HudSkinTextures`] 为空时完全退化为程序化
+//!   色块皮肤，MUST NOT 触碰权威状态 / 哈希 / 快照；
 //! - 字体 / 资源不可用时以英文结构化 `key=value` 日志报告并降级为不绘制
-//!   文字元素，MUST NOT 改变模拟推进。
+//!   对应元素，MUST NOT 改变模拟推进。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,10 +45,91 @@ use crate::melee::command_card::{
 };
 use crate::viewport::ViewportLayout;
 
-/// HUD 字体 / 资源；`text_enabled` 为 false 时降级为不绘制文字元素。
+/// 已上传 egui 的 HUD 皮肤纹理 id 集合（全部可选、保持 `Copy`）。
+///
+/// 真实 `TextureHandle` 由 `ClientApp` 持有以防被 drop 释放；这里只留
+/// `TextureId` 供绘制层 `painter.image(...)` 使用。字段与
+/// [`crate::real_map::HUD_SKIN_SLOTS`] 一一对应，无 id 的槽退化为既有
+/// 程序化皮肤。纯表现层，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002 §5）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HudSkinTextures {
+    pub bottom_tile: Option<egui::TextureId>,
+    pub portrait_tile: Option<egui::TextureId>,
+    pub command_tile: Option<egui::TextureId>,
+    pub strip_tile: Option<egui::TextureId>,
+    pub button_border: Option<egui::TextureId>,
+    pub portrait_mask: Option<egui::TextureId>,
+    pub hp_fill: Option<egui::TextureId>,
+    pub mana_fill: Option<egui::TextureId>,
+    pub icon_gold: Option<egui::TextureId>,
+    pub icon_lumber: Option<egui::TextureId>,
+    pub icon_supply: Option<egui::TextureId>,
+    pub icon_tick: Option<egui::TextureId>,
+}
+
+impl HudSkinTextures {
+    /// 按槽名取纹理 id；未知槽名返回 `None`。
+    pub fn get(&self, slot: &str) -> Option<egui::TextureId> {
+        match slot {
+            "bottom_tile" => self.bottom_tile,
+            "portrait_tile" => self.portrait_tile,
+            "command_tile" => self.command_tile,
+            "strip_tile" => self.strip_tile,
+            "button_border" => self.button_border,
+            "portrait_mask" => self.portrait_mask,
+            "hp_fill" => self.hp_fill,
+            "mana_fill" => self.mana_fill,
+            "icon_gold" => self.icon_gold,
+            "icon_lumber" => self.icon_lumber,
+            "icon_supply" => self.icon_supply,
+            "icon_tick" => self.icon_tick,
+            _ => None,
+        }
+    }
+
+    /// 按槽名登记纹理 id；未知槽名返回 false，不静默吞掉拼接口径错误。
+    pub fn set(&mut self, slot: &str, id: egui::TextureId) -> bool {
+        let target = match slot {
+            "bottom_tile" => &mut self.bottom_tile,
+            "portrait_tile" => &mut self.portrait_tile,
+            "command_tile" => &mut self.command_tile,
+            "strip_tile" => &mut self.strip_tile,
+            "button_border" => &mut self.button_border,
+            "portrait_mask" => &mut self.portrait_mask,
+            "hp_fill" => &mut self.hp_fill,
+            "mana_fill" => &mut self.mana_fill,
+            "icon_gold" => &mut self.icon_gold,
+            "icon_lumber" => &mut self.icon_lumber,
+            "icon_supply" => &mut self.icon_supply,
+            "icon_tick" => &mut self.icon_tick,
+            _ => return false,
+        };
+        *target = Some(id);
+        true
+    }
+
+    /// 已登记槽位数量；槽名以装配层单一真值源为准。
+    pub fn len(&self) -> usize {
+        crate::real_map::HUD_SKIN_SLOTS
+            .iter()
+            .filter(|(slot, _)| self.get(slot).is_some())
+            .count()
+    }
+
+    /// 是否完全没有皮肤纹理（纯程序化皮肤分支）。
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// HUD 字体 / 皮肤资源；`text_enabled` 为 false 时降级为不绘制文字元素。
+///
+/// `skin` 为空集合时完全退化为既有程序化色块皮肤，不读任何 PNG、不崩；
+/// `HudAssets` 保持 `Copy`，既有 `hud_assets()` 值拷贝调用点不受影响。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudAssets {
     pub text_enabled: bool,
+    pub skin: HudSkinTextures,
 }
 
 /// HUD 资源准备失败；错误文本一律英文（CODEBUDDY.md §3）。
@@ -77,7 +161,10 @@ impl HudAssets {
             return Err(HudAssetError::EmptyFontData);
         }
         ctx.set_fonts(fonts);
-        Ok(Self { text_enabled: true })
+        Ok(Self {
+            text_enabled: true,
+            skin: HudSkinTextures::default(),
+        })
     }
 
     /// 用 egui 内置默认字体准备 HUD：不加载任何文件、不引入资产。
@@ -85,10 +172,25 @@ impl HudAssets {
         Self::from_fonts(ctx, egui::FontDefinitions::default())
     }
 
+    /// 只有文字资源、无皮肤纹理的实例（CPU 回归与无本机资产环境用）。
+    pub fn text_only() -> Self {
+        Self {
+            text_enabled: true,
+            skin: HudSkinTextures::default(),
+        }
+    }
+
+    /// 注入已上传的皮肤纹理 id 集合（纯表现层，值拷贝）。
+    pub fn with_skin(mut self, skin: HudSkinTextures) -> Self {
+        self.skin = skin;
+        self
+    }
+
     /// 降级实例：文字元素不绘制，几何元素（框选 / 血条）仍可呈现。
     pub fn degraded() -> Self {
         Self {
             text_enabled: false,
+            skin: HudSkinTextures::default(),
         }
     }
 }
@@ -1407,7 +1509,7 @@ pub fn draw_with_minimap(
             .exact_size(layout.top_bar_height())
             .resizable(false)
             .show(ui, |ui| {
-                skin::draw_resource_strip(ui, model, texts);
+                skin::draw_resource_strip(ui, model, texts, assets.skin);
             });
         egui::Panel::bottom("w3_client_bottom_hud")
             .exact_size(layout.bottom_panel_height())
@@ -1434,13 +1536,20 @@ pub fn draw_with_minimap(
                                         texts,
                                         &mut interaction,
                                         layout.bottom_panel_height(),
+                                        assets.skin,
                                     ),
-                                    1 => skin::draw_selection_region(column, model, texts),
+                                    1 => skin::draw_selection_region(
+                                        column,
+                                        model,
+                                        texts,
+                                        assets.skin,
+                                    ),
                                     _ => skin::draw_command_region(
                                         column,
                                         model,
                                         texts,
                                         &mut interaction,
+                                        assets.skin,
                                     ),
                                 }
                             },

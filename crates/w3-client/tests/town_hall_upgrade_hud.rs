@@ -904,7 +904,7 @@ fn hud_redraw_keeps_state_hash_and_snapshot_bytes() {
             "reason=upgrade_queue_visible frame={frame}"
         );
         let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            draw(ctx, &model, &ZH, HudAssets { text_enabled: true });
+            draw(ctx, &model, &ZH, HudAssets::text_only());
         });
         let _drawn_shapes = output.shapes.len();
         output.drop_without_applying_deltas();

@@ -9,13 +9,20 @@
 //! 经典构图：左侧彩色小地图、中间选中肖像 / 状态、右侧 3×3 命令卡，
 //! 顶部细资源条；分区矩形仍由 [`ViewportLayout::bottom_columns`] 单一
 //! 真值源给出，本模块只在分区内部排版（p24 规格门拍板比例不动）。
+//!
+//! 皮肤贴图接缝：装配层把本机 `local_data/textures/UI` 的 PNG 上传成
+//! egui `TextureHandle`，只把可 `Copy` 的 [`HudSkinTextures`] 传进来。
+//! FDF 布局未导出，故瓦片到三区 / 按钮 / 图标的分工是**按视觉语义的近似
+//! 拼接**（`[待核]`），不冒充 1:1 经典布局；任一 id 缺失即该槽退化为
+//! 程序化色块，全部缺失时与既有程序化皮肤逐像素同构。贴图只产生 egui
+//! 绘制形状，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002 §5）。
 
 use egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use w3_render::{TerrainMesh, team_color};
 
 use super::{
-    ButtonDef, GRID_HEIGHT, GRID_WIDTH, HudInteraction, HudModel, MinimapBackdrop, MinimapFog,
-    ViewportLayout, compat_action, slot, to_color,
+    ButtonDef, GRID_HEIGHT, GRID_WIDTH, HudInteraction, HudModel, HudSkinTextures, MinimapBackdrop,
+    MinimapFog, ViewportLayout, compat_action, slot, to_color,
 };
 use crate::i18n::Texts;
 
@@ -61,8 +68,73 @@ const TERRAIN_COLORS: [[f32; 4]; 6] = [
 const WATER_COLOR: [f32; 4] = [0.10, 0.28, 0.55, 1.0];
 const TREE_BELT_COLOR: [f32; 4] = [0.07, 0.24, 0.10, 1.0];
 
-/// 给分区画程序化皮肤底框（亮上左、暗下右的斜角 + 金色细边）。
-fn skin_frame(painter: &egui::Painter, rect: Rect) {
+/// egui 纹理的整幅 UV（左上 0,0 到右下 1,1）。
+fn full_uv() -> Rect {
+    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+/// 在矩形上叠一张皮肤贴图；无纹理 id 时不绘制（该槽程序化皮肤兜底）。
+fn paint_skin(
+    painter: &egui::Painter,
+    rect: Rect,
+    texture: Option<egui::TextureId>,
+    tint: Color32,
+) {
+    if let Some(id) = texture {
+        painter.image(id, rect, full_uv(), tint);
+    }
+}
+
+/// 按横向比例裁切贴图（血量条按当前血量只取贴图左侧一段，不拉伸色带）。
+fn paint_skin_crop(
+    painter: &egui::Painter,
+    rect: Rect,
+    texture: Option<egui::TextureId>,
+    uv_max_x: f32,
+) {
+    if let Some(id) = texture {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(uv_max_x.clamp(0.0, 1.0), 1.0));
+        painter.image(id, rect, uv, Color32::WHITE);
+    }
+}
+
+/// 用 `human-activebutton.png` 的四条边给可用按钮叠边框，中心留空给热键
+/// 文案；贴图整体不透明，若整幅覆盖会遮住 i18n 标签，故只取边缘 UV。
+fn paint_button_border(painter: &egui::Painter, rect: Rect, texture: Option<egui::TextureId>) {
+    let Some(id) = texture else {
+        return;
+    };
+    let edge = 0.18;
+    let bw = rect.width() * edge;
+    let bh = rect.height() * edge;
+    let strips = [
+        (
+            Rect::from_min_size(rect.min, vec2(rect.width(), bh)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, edge)),
+        ),
+        (
+            Rect::from_min_size(pos2(rect.min.x, rect.max.y - bh), vec2(rect.width(), bh)),
+            Rect::from_min_max(pos2(0.0, 1.0 - edge), pos2(1.0, 1.0)),
+        ),
+        (
+            Rect::from_min_size(rect.min, vec2(bw, rect.height())),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(edge, 1.0)),
+        ),
+        (
+            Rect::from_min_size(pos2(rect.max.x - bw, rect.min.y), vec2(bw, rect.height())),
+            Rect::from_min_max(pos2(1.0 - edge, 0.0), pos2(1.0, 1.0)),
+        ),
+    ];
+    for (target, uv) in strips {
+        painter.image(id, target, uv, Color32::WHITE);
+    }
+}
+
+/// 给分区画程序化皮肤底框（亮上左、暗下右的斜角 + 金色细边），
+/// 再叠该分区的本机石质瓦片；无瓦片时程序化底框原样保留。
+///
+/// 拼接口径 `[待核]`：FDF 未导出，瓦片按视觉语义拉伸覆盖整区。
+fn skin_frame(painter: &egui::Painter, rect: Rect, tile: Option<egui::TextureId>) {
     painter.rect_filled(rect, CornerRadius::ZERO, SKIN_PANEL_BG);
     let bevel = 2.0;
     painter.rect_filled(
@@ -97,6 +169,7 @@ fn skin_frame(painter: &egui::Painter, rect: Rect) {
         Stroke::new(1.0, SKIN_GOLD),
         StrokeKind::Inside,
     );
+    paint_skin(painter, rect, tile, Color32::WHITE);
 }
 
 /// 由地形高度场 / 地表层 / 静态摆放密度派生程序化彩色小地图底图。
@@ -184,8 +257,14 @@ pub fn nine_grid_buttons(card: &super::CommandCard) -> [Option<ButtonDef>; HUD_C
     cells
 }
 
-/// 资源条单元：图标式色块 + i18n 标签 + 数值 + 竖直分隔。
-fn resource_cell(ui: &mut Ui, icon: Color32, label: &str, value: String) {
+/// 资源条单元：图标式色块（可叠本机图标 PNG）+ i18n 标签 + 数值 + 竖直分隔。
+fn resource_cell(
+    ui: &mut Ui,
+    icon: Color32,
+    icon_texture: Option<egui::TextureId>,
+    label: &str,
+    value: String,
+) {
     let (rect, _) = ui.allocate_exact_size(vec2(11.0, 11.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::ZERO, icon);
     ui.painter().rect_stroke(
@@ -194,6 +273,7 @@ fn resource_cell(ui: &mut Ui, icon: Color32, label: &str, value: String) {
         Stroke::new(1.0, SKIN_GOLD),
         StrokeKind::Inside,
     );
+    paint_skin(ui.painter(), rect, icon_texture, Color32::WHITE);
     ui.label(egui::RichText::new(format!("{} {}", label, value)).color(SKIN_TEXT));
     let available = ui.available_rect_before_wrap();
     ui.painter().line_segment(
@@ -207,7 +287,14 @@ fn resource_cell(ui: &mut Ui, icon: Color32, label: &str, value: String) {
 }
 
 /// 顶部细资源条：图标色块 / 分隔 / 对齐的观感，不绘制 `Status:` 调试前缀。
-pub(super) fn draw_resource_strip(ui: &mut Ui, model: &HudModel, texts: &Texts) {
+/// 左端叠本机窄瓦片作装饰条，四格图标可叠本机导出 PNG；纹理缺失时
+/// 程序化色块 / 金线完全不变（拼接口径 `[待核]`）。
+pub(super) fn draw_resource_strip(
+    ui: &mut Ui,
+    model: &HudModel,
+    texts: &Texts,
+    skin: HudSkinTextures,
+) {
     let rect = ui.available_rect_before_wrap();
     ui.painter()
         .rect_filled(rect, CornerRadius::ZERO, SKIN_PANEL_BG);
@@ -216,14 +303,35 @@ pub(super) fn draw_resource_strip(ui: &mut Ui, model: &HudModel, texts: &Texts) 
         CornerRadius::ZERO,
         SKIN_GOLD,
     );
+    let accent = Rect::from_min_size(rect.min, vec2(24.0, rect.height()));
+    paint_skin(ui.painter(), accent, skin.strip_tile, Color32::WHITE);
     ui.horizontal(|ui| {
         ui.add_space(6.0);
-        resource_cell(ui, ICON_TICK, texts.tick, model.tick.to_string());
-        resource_cell(ui, ICON_GOLD, texts.gold, model.gold.to_string());
-        resource_cell(ui, ICON_LUMBER, texts.lumber, model.lumber.to_string());
+        resource_cell(
+            ui,
+            ICON_TICK,
+            skin.icon_tick,
+            texts.tick,
+            model.tick.to_string(),
+        );
+        resource_cell(
+            ui,
+            ICON_GOLD,
+            skin.icon_gold,
+            texts.gold,
+            model.gold.to_string(),
+        );
+        resource_cell(
+            ui,
+            ICON_LUMBER,
+            skin.icon_lumber,
+            texts.lumber,
+            model.lumber.to_string(),
+        );
         resource_cell(
             ui,
             ICON_SUPPLY,
+            skin.icon_supply,
             texts.supply,
             format!("{}/{}", model.supply_used, model.supply_cap),
         );
@@ -329,9 +437,10 @@ pub(super) fn draw_minimap_region(
     texts: &Texts,
     interaction: &mut HudInteraction,
     panel_height: f32,
+    skin: HudSkinTextures,
 ) {
     let rect = ui.available_rect_before_wrap();
-    skin_frame(ui.painter(), rect);
+    skin_frame(ui.painter(), rect, skin.bottom_tile);
     let side = panel_height.min(rect.width()).max(32.0) * 0.88;
     // 底图与命中矩形同源：painter 分配的响应矩形就是绘制区域。
     let (response, painter) = ui.allocate_painter(vec2(side + 20.0, side + 20.0), Sense::click());
@@ -372,9 +481,15 @@ pub(super) fn draw_minimap_region(
 }
 
 /// 中间选中肖像 / 状态分区：肖像色块 + 名称 + 血量条 + 己方资源占位。
-pub(super) fn draw_selection_region(ui: &mut Ui, model: &HudModel, texts: &Texts) {
+/// 肖像框叠本机遮罩贴图、血量填充叠本机色带贴图，缺失即程序化色块。
+pub(super) fn draw_selection_region(
+    ui: &mut Ui,
+    model: &HudModel,
+    texts: &Texts,
+    skin: HudSkinTextures,
+) {
     let rect = ui.available_rect_before_wrap();
-    skin_frame(ui.painter(), rect);
+    skin_frame(ui.painter(), rect, skin.portrait_tile);
     let side = (rect.height() * 0.42).clamp(36.0, 112.0);
     let (portrait, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
     let color = match &model.selection_panel {
@@ -389,6 +504,7 @@ pub(super) fn draw_selection_region(ui: &mut Ui, model: &HudModel, texts: &Texts
         Stroke::new(2.0, SKIN_GOLD),
         StrokeKind::Inside,
     );
+    paint_skin(ui.painter(), portrait, skin.portrait_mask, Color32::WHITE);
     match &model.selection_panel {
         Some(panel) => {
             ui.label(
@@ -403,6 +519,12 @@ pub(super) fn draw_selection_region(ui: &mut Ui, model: &HudModel, texts: &Texts
                 Rect::from_min_size(bar.min, vec2(width * fraction, 9.0)),
                 CornerRadius::ZERO,
                 Color32::from_rgb(84, 196, 84),
+            );
+            paint_skin_crop(
+                ui.painter(),
+                Rect::from_min_size(bar.min, vec2(width * fraction, 9.0)),
+                skin.hp_fill,
+                fraction,
             );
             ui.label(
                 egui::RichText::new(format!("{}: {}/{}", texts.hp, panel.hp, panel.max_hp))
@@ -447,9 +569,10 @@ pub(super) fn draw_command_region(
     model: &HudModel,
     texts: &Texts,
     interaction: &mut HudInteraction,
+    skin: HudSkinTextures,
 ) {
     let rect = ui.available_rect_before_wrap();
-    skin_frame(ui.painter(), rect);
+    skin_frame(ui.painter(), rect, skin.command_tile);
     let cells = match &model.command_card {
         Some(card) => nine_grid_buttons(card),
         None => [None; HUD_CARD_SLOTS],
@@ -468,6 +591,8 @@ pub(super) fn draw_command_region(
                             egui::Button::new(egui::RichText::new(text).color(SKIN_TEXT))
                                 .fill(SKIN_BUTTON_ACTIVE),
                         );
+                        // 边框贴图只取四条边，热键 / i18n 文案仍清晰可见。
+                        paint_button_border(ui.painter(), response.rect, skin.button_border);
                         if response.clicked() {
                             interaction.command_hotkey = Some(button.hotkey);
                             interaction.command_action = Some(compat_action(button.command));

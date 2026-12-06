@@ -512,7 +512,7 @@ fn hud_redraw_keeps_state_hash_and_snapshot_bytes() {
             "reason=revive_queue_visible frame={frame}"
         );
         let output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            w3_client::draw(ctx, &model, &ZH, HudAssets { text_enabled: true });
+            w3_client::draw(ctx, &model, &ZH, HudAssets::text_only());
         });
         let _drawn_shapes = output.shapes.len();
         output.drop_without_applying_deltas();

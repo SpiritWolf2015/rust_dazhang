@@ -7,20 +7,29 @@
 //! `parse_resync_replay`（与断线重连补发同一套 protobuf 帧批、同一稳定
 //! 排序），`w3-core` 零改动、不新增命令面 / 权威状态 / 三版本号。
 //!
-//! R12.6：录像文件只含整数命令（实体 ID / 坐标 / `DefId` 等）与两个哈希，
-//! MUST NOT 含任何暴雪资产 / MPQ 派生数据 / 导出 JSON / 具体技能名 /
-//! rawcode；仓库 MUST NOT 提交任何录像样本，读写路径由调用方提供、留在本机
-//! （ADR 0001 / 0004）。变速与多视角（R12.3 后半句）、观战 / 断线重连
-//! （R12.5）已由用户 2026-11-30 拍板纳入 1.0（见 `WC3-MELEE-RULES.md`
-//! §15）；其中变速 / 多视角 / 观战席位由块二十六 `w3-client::viewing`
-//! 的只读观看会话承接，断线重连客户端会话接线 / 中途加入降级契约由块
-//! 二十七 `w3-client::rejoin` 承接，本模块只负责录像字节格式、不承接
-//! 观看交互与会话接线。
+//! 回放 v2（P25 / design D5）：头部另存冻结 `seed`，与 `defs_hash` /
+//! `content_hash` 同属重放身份，使 AI 内部决策能按同一状态合同重算。录像
+//! 只含外部帧批（含唯一实际帧 0），AI 决策由 `w3-core` 的 `run_ai` 在
+//! `step()` 内确定性重算、MUST NOT 作为第二份命令制作录入；本地回放仍走
+//! 统一既有 `w3_net::apply_frame` 接缝。旧版本 v1 在用新 `SetAi` 语义加载
+//! 前按 `UnsupportedVersion` 显式拒绝、不迁移。
 //!
-//! 字节格式为显式小端、无 `f32` / `f64` / `HashMap` 迭代的 29 字节固定头：
-//! 魔数占 4 字节、版本占 1 字节、冻结定义哈希与内容哈希各占 8 字节、
-//! 帧数与帧批长度各占 4 字节，其后紧接 protobuf 帧批。帧号 MUST 严格
-//! 递增；魔数 / 版本 / 长度 / 帧数 / 帧号任一不符均显式拒绝，不静默放行。
+//! R12.6：录像文件只含整数命令（实体 ID / 坐标 / `DefId` 等）、两个哈希
+//! 与冻结种子，MUST NOT 含任何暴雪资产 / MPQ 派生数据 / 导出 JSON / 具体
+//! 技能名 / rawcode；仓库 MUST NOT 提交任何录像样本，读写路径由调用方
+//! 提供、留在本机（ADR 0001 / 0004）。变速与多视角（R12.3 后半句）、
+//! 观战 / 断线重连（R12.5）已由用户 2026-11-30 拍板纳入 1.0（见
+//! `WC3-MELEE-RULES.md` §15）；其中变速 / 多视角 / 观战席位由块二十六
+//! `w3-client::viewing` 的只读观看会话承接，断线重连客户端会话接线 /
+//! 中途加入降级契约由块二十七 `w3-client::rejoin` 承接，本模块只负责录像
+//! 字节格式、不承接观看交互与会话接线。
+//!
+//! 字节格式为显式小端、无 `f32` / `f64` / `HashMap` 迭代的 37 字节固定头：
+//! 魔数占 4 字节、版本占 1 字节、冻结定义哈希 / 内容哈希 / 冻结种子各占
+//! 8 字节、帧数与帧批长度各占 4 字节，其后紧接 protobuf 帧批。字段偏移为
+//! magic 0..4、version 4、defs_hash 5..13、content_hash 13..21、seed
+//! 21..29、frame_count 29..33、batch_len 33..37。帧号 MUST 严格递增；
+//! 魔数 / 版本 / 长度 / 帧数 / 帧号任一不符均显式拒绝，不静默放行。
 
 use std::fmt;
 use std::fs;
@@ -31,18 +40,20 @@ use w3_net::payload::{parse_resync_replay, payload_resync_replay};
 
 /// 录像文件魔数（合成原创常量，非任何原版格式）。
 const REPLAY_MAGIC: &[u8; 4] = b"W3RP";
-/// 录像格式版本（当前 1；其它版本显式拒绝、不提供跨版本迁移）。
-pub const REPLAY_VERSION: u8 = 1;
-/// 固定头部字节数：magic 4 + version 1 + 哈希 8×2 + 计数 4×2。
-const HEADER_LEN: usize = 29;
+/// 录像格式版本（当前 2；含 v1 在内的其它版本显式拒绝、不提供跨版本迁移）。
+pub const REPLAY_VERSION: u8 = 2;
+/// 固定头部字节数：magic 4 + version 1 + 哈希 8×2 + seed 8 + 计数 4×2。
+const HEADER_LEN: usize = 37;
 
-/// 一局录像：冻结定义 / 内容哈希 + 按帧冻结的命令流。
+/// 一局录像：冻结定义 / 内容身份、冻结种子 + 按帧冻结的命令流。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replay {
     /// 冻结定义哈希（R12.4；与 ADR 0002 快照头部 `defs_hash` 同口径）。
     pub defs_hash: u64,
     /// 内容哈希（R12.4；与 ADR 0002 快照头部 `content_hash` 同口径）。
     pub content_hash: u64,
+    /// 冻结种子（与 `MatchConfig.seed` 同源，进状态哈希 / 快照 / 差异诊断）。
+    pub seed: u64,
     /// 按帧号严格递增的权威命令流（帧号 + 两类命令）。
     pub frames: Vec<FrameCommands>,
 }
@@ -86,11 +97,12 @@ impl fmt::Display for ReplayError {
 impl std::error::Error for ReplayError {}
 
 impl Replay {
-    /// 由两个哈希与按帧命令流构造录像（编码时再校验帧号严格递增）。
-    pub fn new(defs_hash: u64, content_hash: u64, frames: Vec<FrameCommands>) -> Self {
+    /// 由两个哈希、冻结种子与按帧命令流构造录像（编码时再校验帧号严格递增）。
+    pub fn new(defs_hash: u64, content_hash: u64, seed: u64, frames: Vec<FrameCommands>) -> Self {
         Self {
             defs_hash,
             content_hash,
+            seed,
             frames,
         }
     }
@@ -111,6 +123,7 @@ impl Replay {
         bytes.push(REPLAY_VERSION);
         bytes.extend_from_slice(&self.defs_hash.to_le_bytes());
         bytes.extend_from_slice(&self.content_hash.to_le_bytes());
+        bytes.extend_from_slice(&self.seed.to_le_bytes());
         bytes.extend_from_slice(&frame_count.to_le_bytes());
         bytes.extend_from_slice(&batch_len.to_le_bytes());
         bytes.extend_from_slice(&batch);
@@ -131,8 +144,9 @@ impl Replay {
         }
         let defs_hash = read_u64(&bytes[5..13]);
         let content_hash = read_u64(&bytes[13..21]);
-        let frame_count = read_u32(&bytes[21..25]);
-        let batch_len = read_u32(&bytes[25..29]) as usize;
+        let seed = read_u64(&bytes[21..29]);
+        let frame_count = read_u32(&bytes[29..33]);
+        let batch_len = read_u32(&bytes[33..37]) as usize;
         let batch = &bytes[HEADER_LEN..];
         if batch.len() != batch_len {
             return Err(ReplayError::LengthMismatch {
@@ -154,6 +168,7 @@ impl Replay {
         Ok(Self {
             defs_hash,
             content_hash,
+            seed,
             frames,
         })
     }

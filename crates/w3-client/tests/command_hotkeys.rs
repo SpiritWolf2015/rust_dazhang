@@ -673,7 +673,7 @@ fn submenu_fields_are_presentation_only() {
         snapshot_before,
         "reason=snapshot_unchanged"
     );
-    assert_eq!(SNAPSHOT_VERSION, 17);
+    assert_eq!(SNAPSHOT_VERSION, 18);
 }
 
 // ---------------------------------------------------------------------------
@@ -1033,7 +1033,7 @@ fn runtime_building_does_not_move_under_keyboard_m() {
     assert_eq!(sim.compute_state_hash(), hash_before);
     assert_eq!(sim.capture_snapshot(), snapshot_before);
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 17);
+    assert_eq!(SNAPSHOT_VERSION, 18);
 }
 
 // ---------------------------------------------------------------------------
@@ -1279,7 +1279,7 @@ fn hud_twelve_slot_card_and_labels_never_change_state_hash() {
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
     }
-    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_17");
+    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
 }
 
 #[test]
@@ -1394,7 +1394,7 @@ fn presentation_state_and_classic_commands_replay_frame_by_frame() {
     }
     let snapshot = a.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_17");
+    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
     assert_eq!(
         snapshot.defs_hash,
         defs.content_hash(),

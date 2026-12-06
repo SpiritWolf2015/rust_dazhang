@@ -17,6 +17,11 @@ use w3_net::packet::{
 use w3_net::transport::{Endpoint, Transport};
 use w3_net::{NetError, ReliableSender, ack_packet, resync_replay_packet};
 
+/// 显式 Melee Relay 状态机（P25 / v18）。
+pub mod melee;
+
+pub use melee::{MeleePhase, MeleeRelay};
+
 /// relay 侧错误；错误文本一律英文。
 #[derive(Debug, Error)]
 pub enum RelayError {
@@ -35,6 +40,8 @@ pub struct Lobby {
     players: BTreeMap<u8, Endpoint>,
     endpoints: BTreeMap<Endpoint, u8>,
     started: bool,
+    /// v18 Melee 的冻结真人数上限；普通 Relay 为 `None`（行为不变）。
+    capacity: Option<u8>,
 }
 
 impl Lobby {
@@ -45,10 +52,26 @@ impl Lobby {
         }
     }
 
+    /// 显式 Melee 模式：按首次到达顺序最多授 `capacity` 个真人席。
+    pub fn with_capacity(capacity: u8) -> Self {
+        Self {
+            capacity: Some(capacity),
+            ..Self::new()
+        }
+    }
+
     /// 加入或重连（同一端点幂等，保持身份不变）。
     pub fn join(&mut self, endpoint: Endpoint) -> Result<u8, RelayError> {
         if let Some(&player_id) = self.endpoints.get(&endpoint) {
             return Ok(player_id);
+        }
+        if let Some(capacity) = self.capacity {
+            if self.players.len() >= usize::from(capacity) {
+                return Err(RelayError::Lobby(format!(
+                    "lobby full: capacity={capacity} registered={}",
+                    self.players.len()
+                )));
+            }
         }
         let player_id = self.next_player_id;
         self.next_player_id = self
@@ -246,6 +269,7 @@ impl<T: Transport> Relay<T> {
             }
             PacketKind::Frame
             | PacketKind::Welcome
+            | PacketKind::Ready
             | PacketKind::ResyncReplay
             | PacketKind::Reject => {
                 log::warn!(target: "w3_relay", "unexpected downlink packet: kind={:?}", packet.kind);
@@ -360,7 +384,7 @@ mod tests {
 
     #[test]
     fn relay_welcomes_players_and_rejects_bad_version() {
-        assert_eq!(PROTOCOL_VERSION, 17);
+        assert_eq!(PROTOCOL_VERSION, 18);
         let bus = LoopbackBus::shared();
         let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
         let mut client = LoopbackTransport::new(1, &bus);
@@ -390,9 +414,11 @@ mod tests {
 
         // 伪装成旧 v2 的 Input 包，载荷携带玩法命令字段；当前版本 relay 必须在
         // 解码 payload 之前按版本回 Reject，玩法字段绝不被静默丢弃后进入命令流。
+        // v18 角色语义：`SetAi.player_id` 是 AI 目标席（人机唯一目标席 2），
+        // 不再沿用外层真人席 1 作目标。
         let gameplay = GameplayCommand::new(
             w3_core::Frame::new(0),
-            1,
+            2,
             2,
             GameplayCommandKind::SetAi { enabled: true },
         );

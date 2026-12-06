@@ -40,6 +40,10 @@ pub const CONTENT_HASH_SCHEMA: u64 = 1;
 /// 内容定义 ID。
 pub type DefId = u32;
 
+/// 玩家编号（命令排序键中的 `PlayerId`），内核以 `u8` 承载。
+/// [`crate::creep::NEUTRAL_OWNER`]（0）是中立哨兵，不是可玩席。
+pub type PlayerId = u8;
+
 // ---------------------------------------------------------------------------
 // 英雄复活冻结常量（P8.5a / Q3）
 // ---------------------------------------------------------------------------
@@ -1674,12 +1678,43 @@ pub struct VictoryState {
 }
 
 /// AI 状态：确定性重算，内部命令不注入重放。
+///
+/// v18 起以 `Option<PlayerId>` 表达「零或一个目标」：`None` 不启用 AI，
+/// `Some` 只驱动该非中立席的空闲实体，取代旧的全局 bool + 全局扫描语义；
+/// 不并列第二个启用真值，也不新增多席权威表。四个字段（目标存在性与值、
+/// 决策日程、周期、待处理状态）同时进入 [`WorldGameplayState::hash`]、由
+/// [`crate::snapshot::SNAPSHOT_VERSION`] 定义的快照 / 恢复与本类型的
+/// `first_difference()` 四处（ADR 0002 §6-8 / R12.4 / R12.7）。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct AiState {
-    pub enabled: bool,
+    /// 零或一个 AI 目标；`None` 表示不启用。
+    pub target: Option<PlayerId>,
+    /// 下一次决策的整数帧号。
     pub next_decision_frame: u64,
+    /// 决策周期（整数帧）。
     pub decision_period: u32,
+    /// 待处理任务表（稳定键序）。
     pub pending_tasks: BTreeMap<u32, u32>,
+}
+
+impl AiState {
+    /// 按固定字段顺序返回首个差异字段名，便于 desync 诊断。
+    /// 目标与日程各自有独立诊断名，漏接任一字段 MUST 在反向验证中验红。
+    pub fn first_difference(&self, other: &Self) -> Option<&'static str> {
+        if self.target != other.target {
+            return Some("ai_target");
+        }
+        if self.next_decision_frame != other.next_decision_frame {
+            return Some("ai_next_decision_frame");
+        }
+        if self.decision_period != other.decision_period {
+            return Some("ai_decision_period");
+        }
+        if self.pending_tasks != other.pending_tasks {
+            return Some("ai_pending_tasks");
+        }
+        None
+    }
 }
 
 /// 光环实例。
@@ -1746,6 +1781,9 @@ pub enum GameplayCommandKind {
         id: u32,
         period: u32,
     },
+    /// 启用 / 关闭 AI：目标就是外层 `GameplayCommand.player_id`。
+    /// v18 起 `enabled:false` 只对当前目标生效，错席无副作用；
+    /// 内核拒绝中立哨兵与未就绪目标，线字段与编码 9 不变。
     SetAi {
         enabled: bool,
     },
@@ -2584,7 +2622,15 @@ impl WorldGameplayState {
             None => hasher.write_u8(0),
         }
         hasher.write_u64(self.victory.resolved_frame);
-        hasher.write_u8(u8::from(self.ai.enabled));
+        // v18：AI 目标用显式 Option tag 编码，区分「无目标」与目标值；
+        // 目标存在性与值 MUST 进 FNV-1a，漏写须在反向验证中验红。
+        match self.ai.target {
+            Some(player) => {
+                hasher.write_u8(1);
+                hasher.write_u8(player);
+            }
+            None => hasher.write_u8(0),
+        }
         hasher.write_u64(self.ai.next_decision_frame);
         hasher.write_u32(self.ai.decision_period);
         hasher.write_u64(self.ai.pending_tasks.len() as u64);
@@ -2634,8 +2680,9 @@ impl WorldGameplayState {
         if self.victory != other.victory {
             return Some("victory");
         }
-        if self.ai != other.ai {
-            return Some("ai");
+        // v18：目标 / 日程 / 周期 / 待处理状态各有独立诊断名。
+        if let Some(field) = self.ai.first_difference(&other.ai) {
+            return Some(field);
         }
         if self.waves != other.waves {
             return Some("waves");

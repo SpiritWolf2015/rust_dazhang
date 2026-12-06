@@ -185,7 +185,10 @@ pub enum FrameStep {
 pub struct FrameScheduler {
     next_frame: u64,
     buffered: BTreeMap<u64, FrameCommands>,
-    applied: BTreeSet<u64>,
+    /// 已取出待应用 / 已成功应用的帧（重放不重复执行）。
+    taken: BTreeMap<u64, FrameCommands>,
+    /// 下一个允许 `commit_applied` 的帧号；重放 / 乱序确认据此拒绝。
+    next_expected_commit_frame: u64,
     waited: u64,
     pub timeout_frames: u64,
 }
@@ -195,7 +198,8 @@ impl FrameScheduler {
         Self {
             next_frame: start_frame,
             buffered: BTreeMap::new(),
-            applied: BTreeSet::new(),
+            taken: BTreeMap::new(),
+            next_expected_commit_frame: start_frame,
             waited: 0,
             timeout_frames: timeout_frames.max(1),
         }
@@ -209,6 +213,11 @@ impl FrameScheduler {
     /// 只前进不后退，避免重放已应用帧。
     pub fn rebase(&mut self, frame: u64) {
         if frame > self.next_frame {
+            // 普通入口的中途加入对齐：只有在途应用帧为空时才同步应用游标；
+            // 有未成功应用帧时保留游标，避免把失败帧静默跳过。
+            if self.taken.is_empty() {
+                self.next_expected_commit_frame = frame;
+            }
             self.next_frame = frame;
             self.buffered.retain(|candidate, _| *candidate >= frame);
             self.waited = 0;
@@ -219,7 +228,7 @@ impl FrameScheduler {
     /// 到达顺序不决定执行顺序。已应用过的帧直接忽略（重放不重复执行）。
     pub fn offer(&mut self, frames: impl IntoIterator<Item = FrameCommands>) {
         for mut frame in frames {
-            if self.applied.contains(&frame.frame) || frame.frame < self.next_frame {
+            if self.taken.contains_key(&frame.frame) || frame.frame < self.next_frame {
                 continue;
             }
             stabilize(&mut frame.commands);
@@ -228,15 +237,46 @@ impl FrameScheduler {
         }
     }
 
-    /// 取出下一帧权威命令集（不累计等待）；供网络收包路径使用。
+    /// 取出下一帧权威命令集（只推进调度游标，不累计等待、不确认应用）；
+    /// 供网络收包路径使用。取出后仍可从 [`Self::taken_frame`] 安全重试。
     pub fn take_ready(&mut self) -> Option<FrameCommands> {
         let mut frame = self.buffered.remove(&self.next_frame)?;
         let ready_frame = self.next_frame;
-        self.applied.insert(ready_frame);
         self.next_frame += 1;
         self.waited = 0;
         frame.frame = ready_frame;
+        self.taken.insert(ready_frame, frame.clone());
         Some(frame)
+    }
+
+    /// 首个已取出但尚未成功应用的帧；没有在途应用帧时返回 `None`。
+    /// 普通入口 rebase 跳过的空洞不当作未提交帧。
+    pub fn next_applied_frame(&self) -> Option<u64> {
+        self.taken.keys().next().copied()
+    }
+
+    /// 已取出但尚未成功应用的冻结帧批（按帧号保留，供安全重试）。
+    pub fn taken_frame(&self, frame: u64) -> Option<FrameCommands> {
+        self.taken.get(&frame).cloned()
+    }
+
+    /// 只在 `apply_frame` 成功后追加已应用命令记录并推进应用游标。
+    /// 重复确认 / 乱序确认显式失败，不以 ACK、入队或 pop 成功冒充应用。
+    pub fn commit_applied(&mut self, frame: u64) -> Result<(), NetError> {
+        if self.next_expected_commit_frame != frame || self.taken.remove(&frame).is_none() {
+            return Err(NetError::Session(format!(
+                "invalid apply commit: frame={frame} next_applied={:?} expected_commit={} scheduled={}",
+                self.next_applied_frame(),
+                self.next_expected_commit_frame,
+                self.next_frame
+            )));
+        }
+        self.next_expected_commit_frame = frame.saturating_add(1);
+        if self.taken.is_empty() {
+            // rebase 跳过的空洞不是待提交帧，游标对齐到调度基准。
+            self.next_expected_commit_frame = self.next_frame;
+        }
+        Ok(())
     }
 
     /// 累计一次缺帧等待（由确定性逻辑 tick 驱动，不读墙钟）。
@@ -444,6 +484,29 @@ mod tests {
         scheduler.offer([frame_commands(1, vec![command(1, 2, 1)])]);
         assert!(scheduler.take_ready().is_none());
         assert_eq!(scheduler.next_frame(), 3);
+    }
+
+    #[test]
+    fn rebase_never_skips_an_unapplied_frame() {
+        let mut scheduler = FrameScheduler::new(0, 2);
+        scheduler.offer([frame_commands(0, vec![command(0, 1, 1)])]);
+        assert_eq!(scheduler.take_ready().unwrap().frame, 0);
+        // 帧 0 已取出但尚未成功应用：中途加入的 rebase 不得跳过该帧。
+        scheduler.rebase(5);
+        assert_eq!(scheduler.next_frame(), 5);
+        assert_eq!(scheduler.next_applied_frame(), Some(0));
+        assert!(matches!(
+            scheduler.commit_applied(5),
+            Err(NetError::Session(_))
+        ));
+        scheduler.commit_applied(0).unwrap();
+        assert_eq!(scheduler.next_applied_frame(), None);
+
+        // 无在途应用帧时，普通入口的 rebase 可安全对齐两个游标。
+        let mut clean = FrameScheduler::new(0, 2);
+        clean.rebase(7);
+        assert_eq!(clean.next_frame(), 7);
+        assert_eq!(clean.next_applied_frame(), None);
     }
 
     #[test]

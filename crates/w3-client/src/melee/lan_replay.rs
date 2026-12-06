@@ -1,9 +1,11 @@
 //! 联机回放装配夹具（`p23-lan-playable-window` 组 3 / design D5）。
 //!
 //! 从 `NetSessionDriver::applied_frames()`（与 `w3_net::apply_frame` 同源的
-//! 权威帧命令流）构造 `w3_app::Replay`，不新建第二份命令真值源。
-//! `Replay` 只含整数命令与 `defs_hash` / `content_hash`，MUST NOT 含导出
-//! 数据 / 资产（S2 / R12.4 / ADR 0001）。
+//! 权威帧命令流，只含驱动真正成功应用的外部批、含唯一实际帧 0）构造
+//! `w3_app::Replay`，不新建第二份命令真值源、不录入 AI 内部决策。
+//! 回放 v2 头部另存冻结 `seed`（取自 `driver.sim()` 的权威 `MatchConfig`），
+//! `Replay` 只含整数命令与 `defs_hash` / `content_hash` / `seed`，MUST NOT
+//! 含导出数据 / 资产（S2 / R12.4 / ADR 0001）。
 
 use w3_app::Replay;
 use w3_net::Transport;
@@ -14,12 +16,14 @@ use crate::net_driver::NetSessionDriver;
 ///
 /// `defs_hash` 取当前对局 `FrozenDefinitions::content_hash()`，
 /// `content_hash` 取快照头部（`MatchConfig.content_hash`，
-/// 与 `injection.content_hash` 同源），帧流严格递增由 `Replay::encode`
+/// 与 `injection.content_hash` 同源），`seed` 取 `driver.sim().config().seed`
+/// 的权威冻结配置（不另造字段），帧流严格递增由 `Replay::encode`
 /// 校验（R12.4）。纯装配层只读投影，不进权威状态 / 哈希 / 快照。
 pub fn replay_from_driver<T: Transport>(driver: &NetSessionDriver<T>) -> Replay {
     Replay::new(
         driver.sim().definitions().content_hash(),
         driver.sim().capture_snapshot().content_hash,
+        driver.sim().config().seed,
         driver.applied_frames().to_vec(),
     )
 }

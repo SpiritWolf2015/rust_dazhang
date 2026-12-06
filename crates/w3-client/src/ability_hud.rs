@@ -4,7 +4,7 @@
 //! [`AbilityRosterRuntimeState`] 与冻结技能目录 [`AbilityCatalogEntry`]，
 //! 派生选中施法者的技能等级 / 冷却剩余 / 大招 6 级解锁 / 最近施放帧。
 //! 全部是表现层只读数据，MUST NOT 反写权威状态，也不进 FNV-1a 状态哈希、
-//! `SNAPSHOT_VERSION`（当前 17）定义的快照或 `first_difference()`
+//! `SNAPSHOT_VERSION`（当前 18）定义的快照或 `first_difference()`
 //! （ADR 0002 §5 / R10.5）。
 //!
 //! 真窗口下的技能特效与 HUD 绘制属 p13 8.1–8.2 人工验收项，本模块只提供

@@ -38,7 +38,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::accumulator::{FrameAdvance, TICKS_PER_SECOND};
-use crate::camera::{CameraAction, CameraState, PAN_STEP, YAW_STEP, ZOOM_STEP};
+use crate::camera::{CameraAction, CameraState, OPENING_ZOOM, PAN_STEP, YAW_STEP, ZOOM_STEP};
 use crate::client::FixedStepClient;
 use crate::faction::FactionSelection;
 use crate::fog::FogGrid;
@@ -168,6 +168,12 @@ pub trait StepDriver: FrameProducer {
     fn view(&self) -> WorldView;
     /// 只读快照拷贝（用于 HUD 资源 / 生产队列，不推进模拟）。
     fn snapshot(&self) -> Snapshot;
+    /// 已绑定的本席（Melee Welcome）；默认 `None` 为本地 / 普通联机夹具。
+    ///
+    /// 只作表现层只读身份提示，MUST NOT 推进模拟、改命令排序或进状态哈希。
+    fn bound_seat(&self) -> Option<u8> {
+        None
+    }
 }
 
 impl StepDriver for FixedStepClient {
@@ -266,6 +272,16 @@ pub struct ClientApp<P: StepDriver> {
     /// MUST NOT 进权威状态 / 状态哈希 / 快照；输入翻译仍用 `InputState` 的
     /// 本地玩家口径，两者互不影响。
     fog_local_player: u8,
+    /// 已从 Welcome 配置的本席（`Some` 后不再 rebase、不再重置镜头）。
+    /// 纯表现层只读状态，MUST NOT 进权威状态 / 哈希 / 快照（P25 / D2）。
+    local_seat: Option<u8>,
+    /// 由席位起始点冻结坐标派生的一次性开局镜头平移（表现层 `f32`）。
+    seat_camera_pan: Option<[f32; 2]>,
+    /// 帧 0 冻结批与原始摆放来源（应用后用实际实体核对视图绑定）。
+    /// 纯表现层只读数据，MUST NOT 进权威状态 / 哈希 / 快照。
+    opening_binding_source: Option<(Vec<w3_core::Command>, Vec<w3_content::UnitPlacement>)>,
+    /// 帧 0 视图绑定是否已核对（一次性，重复 Welcome / 重绘不重复执行）。
+    opening_binding_checked: bool,
     last_events: Vec<Event>,
     max_frames: u32,
     frames: u32,
@@ -314,6 +330,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             dragging: false,
             fog_grid: RefCell::new(FogGrid::new(LOCAL_PLAYER)),
             fog_local_player: LOCAL_PLAYER,
+            local_seat: None,
+            seat_camera_pan: None,
+            opening_binding_source: None,
+            opening_binding_checked: false,
             last_events: Vec::new(),
             max_frames,
             frames: 0,
@@ -395,6 +415,114 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.fog_local_player = local_player;
         self.fog_grid = RefCell::new(FogGrid::new(local_player));
         self
+    }
+
+    /// 由 Welcome 本席统一配置呈现身份与一次性开局镜头（P25 / D2）。
+    ///
+    /// `seat` 同时驱动：输入身份（`InputState::set_local_player`，命令
+    /// `PlayerId`）、迷雾 / 小地图 / HUD 资源与命令卡的本地视角
+    /// （`fog_local_player` + 重建 `FogGrid`）、以及一次性开局镜头焦点。
+    /// 命令卡目录 / P24 视口与投影 / `ScreenMapper` 仍走既有同一接缝，
+    /// 不建第二套呈现代码、不建第二份 `RtsMatch`。重复调用同一席位幂等，
+    /// 不同席位（冲突 Welcome）显式以英文结构化日志拒绝、不 rebase。
+    /// 全部为表现层只读派生，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002）。
+    pub fn with_local_seat(mut self, seat: u8, camera_pan: Option<[f32; 2]>) -> Self {
+        self.seat_camera_pan = camera_pan;
+        self.apply_local_seat(seat);
+        self
+    }
+
+    /// 一次性应用本席配置；`local_seat` 已确立后重复 Welcome 不再生效。
+    pub fn apply_local_seat(&mut self, seat: u8) {
+        if let Some(bound) = self.local_seat {
+            if bound != seat {
+                log::warn!(
+                    target: "w3_client",
+                    "conflicting local seat ignored: bound={} incoming={} action=no_rebase",
+                    bound,
+                    seat,
+                );
+            }
+            return;
+        }
+        self.local_seat = Some(seat);
+        self.input.set_local_player(seat);
+        self.fog_local_player = seat;
+        self.fog_grid = RefCell::new(FogGrid::new(seat));
+        if let Some(pan) = self.seat_camera_pan {
+            self.camera.set_initial_view(OPENING_ZOOM, pan);
+        } else {
+            self.camera.set_opening_view();
+        }
+        log::info!(
+            target: "w3_client",
+            "local seat configured: seat={} scope=presentation_only",
+            seat,
+        );
+    }
+
+    /// 已配置的本席（验收 / 诊断用，纯表现层只读）。
+    pub fn local_seat(&self) -> Option<u8> {
+        self.local_seat
+    }
+
+    /// 注入帧 0 冻结批与原始摆放来源，供应用后用实际实体核对视图绑定。
+    ///
+    /// 只记录同一冻结批的稳定顺序与来源，不预测 `EntityId` 起始值、不建
+    /// 第二套呈现代码、不反写权威状态（P25 / D2 / D6）。
+    pub fn with_opening_binding_source(
+        mut self,
+        commands: Vec<w3_core::Command>,
+        placements: Vec<w3_content::UnitPlacement>,
+    ) -> Self {
+        self.opening_binding_source = Some((commands, placements));
+        self
+    }
+
+    /// 帧 0 应用后用实际已生成实体核对视图绑定；只核对一次。
+    ///
+    /// 只读 `WorldView` 与 `ModelLibrary`，失败以英文 `key=value` 明确报告，
+    /// 不静默降级、不改镜头 / 哈希 / 快照、不推进模拟。
+    fn verify_opening_binding_once(&mut self) {
+        if self.opening_binding_checked || self.opening_binding_source.is_none() {
+            return;
+        }
+        let view = self.driver.view();
+        if view.tick == 0 {
+            return;
+        }
+        self.opening_binding_checked = true;
+        let Some((commands, placements)) = self.opening_binding_source.as_ref() else {
+            return;
+        };
+        match crate::runtime_models::verify_opening_bindings(
+            &self.library,
+            commands,
+            &view,
+            placements,
+        ) {
+            Ok(verified) => log::info!(
+                target: "w3_client",
+                "opening binding audit passed: tick={} verified={} scope=presentation_only",
+                view.tick,
+                verified,
+            ),
+            Err(error) => log::error!(
+                target: "w3_client",
+                "opening binding audit failed: tick={} error={}",
+                view.tick,
+                error,
+            ),
+        }
+    }
+
+    /// 从驱动读取已绑定本席并只配置一次；重复 Welcome 不 rebase / 不改镜头。
+    fn sync_local_seat(&mut self) {
+        if self.local_seat.is_none() {
+            if let Some(seat) = self.driver.bound_seat() {
+                self.apply_local_seat(seat);
+            }
+        }
     }
 
     /// 注入开局前选族（表现层本地只读状态，Q1），并启用窗口内 egui
@@ -668,6 +796,19 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         let fog = self.observe_fog(&view, &snapshot, &self.last_events);
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);
+        self.collect_hud_model(&view, &snapshot, &self.last_events, &mapper, &fog)
+    }
+
+    /// 用一份**只读快照拷贝**派生 HUD 展示数据（验收用，不推进模拟）。
+    ///
+    /// 与 `hud_model()` 共用同一个 `collect_hud_model` 接缝，便于核对 HUD
+    /// 资源 / 迷雾 / 小地图确实按 `fog_local_player` 的本席口径派生；
+    /// 拷贝里的差异只存在于表现层，MUST NOT 反写权威状态 / 哈希 / 快照。
+    pub fn hud_model_for_snapshot(&self, snapshot: Snapshot) -> HudModel {
+        let view = self.presentation_view(self.driver.view());
+        let (width, height) = self.viewport_size();
+        let mapper = self.mapper(width, height);
+        let fog = self.observe_fog(&view, &snapshot, &self.last_events);
         self.collect_hud_model(&view, &snapshot, &self.last_events, &mapper, &fog)
     }
 
@@ -1348,6 +1489,10 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         // 再逐个调用无参 step()。RedrawRequested / VSync / GPU 耗时不参与。
         let ticks = self.clock.poll_ticks();
         self.driver.advance_ticks(ticks);
+        // Welcome 授予的本席只配置一次；重复 Welcome 不 rebase / 不改镜头。
+        self.sync_local_seat();
+        // 帧 0 应用后才用实际已生成实体核对视图绑定，不猜 `EntityId` 起始值。
+        self.verify_opening_binding_once();
         // 网络帧到达 / 抖动 / 重传 / 乱序只改命令到达，不改这里的整数 tick
         // 与 `step()` 次数；迷雾在下次呈现按当前 `tick` 重算。一次推进多帧
         // 时中间帧的已探索层只从当前实例首次观察起算，Q7 降级契约见

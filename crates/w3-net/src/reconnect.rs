@@ -63,6 +63,11 @@ impl ReconnectController {
         self.phase
     }
 
+    /// v18：首个合法 Welcome 只补上已授权席号，不动帧游标 / 已应用集合。
+    pub fn set_player_id(&mut self, player_id: u8) {
+        self.cursor.player_id = player_id;
+    }
+
     pub fn disconnect(&mut self) {
         self.phase = ReconnectPhase::Disconnected;
     }

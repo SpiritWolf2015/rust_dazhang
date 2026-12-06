@@ -3,15 +3,18 @@
 //!
 //! 全部为零资产合成 fixture（不读本机导出数据），经内存回环
 //! `LoopbackBus` 与生产 `ClientSession` / `NetSessionDriver` 路径注入，
-//! 不建旁路模拟、不读墙钟。
+//! 不建旁路模拟、不读墙钟。回放 v2 追加双模式（双真人 / 真人对 AI）
+//! 记录 → 保存/加载 → 逐帧重放与快照恢复验收，覆盖开局重传 / 补发
+//! 的帧 0 唯一性与「无第二份 AI 决策命令」改坏验红（tasks 4.1 / D5）。
 
-use w3_app::{Injection, Replay, inject_map, load_replay, save_replay};
+use w3_app::{Injection, Replay, ReplayError, inject_map, load_replay, save_replay};
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
     Command, CommandKind, EntityId, Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind,
     MatchConfig, RtsMatch,
 };
 use w3_net::packet::{Packet, PacketKind, encode_commands};
+use w3_net::payload::payload_resync_replay;
 use w3_net::transport::{Endpoint, LoopbackBus, LoopbackTransport};
 use w3_net::{ClientSession, FrameCommands, Transport, apply_frame};
 
@@ -259,6 +262,7 @@ fn defect_state_fails_replay_criterion() {
     let defect_replay = Replay::new(
         h.first.sim().definitions().content_hash(),
         h.first.sim().capture_snapshot().content_hash,
+        h.first.sim().config().seed,
         defect_frames,
     );
     assert!(
@@ -412,4 +416,287 @@ fn defect_silent_loopback_fallback_fails_parameter_criterion() {
     // 元断言：缺陷串确实含回环硬编码、判据非恒真。
     assert!(defect.contains("bind(\"127.0.0.1:0\")"));
     assert!(entry_is_parameterized(src));
+}
+
+// ---------------------------------------------------------------------------
+// 五、回放 v2 双模式记录 → 保存/加载 → 逐帧重放 / 快照恢复（tasks 4.1）
+// ---------------------------------------------------------------------------
+
+/// 双真人夹具：与 `fixture()` 同源，仅开局玩法段为空（不开 AI）。
+fn fixture_human_vs_human() -> Harness {
+    let mut h = fixture();
+    h.opening = LanOpening {
+        commands: h.injection.spawn_commands.clone(),
+        gameplay: Vec::new(),
+        frame: 0,
+    };
+    h
+}
+
+/// 伪 relay 以 `ResyncReplay` 补发同一开局批（只含帧 0），验证
+/// `plan_replay` 跳过已成功应用帧、帧 0 不重复执行（D4）。
+fn send_resync_opening(
+    relay: &mut LoopbackTransport,
+    target: u8,
+    sequence: u32,
+    opening: &LanOpening,
+) {
+    let frames = vec![FrameCommands {
+        frame: 0,
+        commands: opening.commands.clone(),
+        gameplay: opening.gameplay.clone(),
+    }];
+    let payload = payload_resync_replay(&frames).expect("protobuf encoding is deterministic");
+    let packet = Packet::new(PacketKind::ResyncReplay, RELAY_ID, sequence, 0, payload);
+    let bytes = packet.encode().expect("W3N1 header encoding succeeds");
+    relay
+        .send(&Endpoint::Loopback(target), &bytes)
+        .expect("loopback send succeeds");
+}
+
+/// 开局重传 / 补发后只应用一次帧 0，再推进若干运行帧。
+fn fixture_with_opening_retransmit(mut h: Harness, count: u64) -> Harness {
+    let opening = h.opening.clone();
+    // 首次封存帧 0 上行，各端推进恰好一帧。
+    apply_both(&mut h, 1, 0, &opening.commands, &opening.gameplay);
+    // 同 sequence 重传（`ReliableReceiver` 去重，is_new=false）。
+    apply_both(&mut h, 1, 0, &opening.commands, &opening.gameplay);
+    // 不同 sequence 的同帧补发（`FrameScheduler::offer` 忽略已取出 / 已过帧）。
+    apply_both(&mut h, 2, 0, &opening.commands, &opening.gameplay);
+    // `ResyncReplay` 补发路径（`plan_replay` 跳过已提交帧）。
+    send_resync_opening(&mut h.relay, FIRST_ID, 3, &opening);
+    send_resync_opening(&mut h.relay, SECOND_ID, 3, &opening);
+    h.first.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    h.second.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    for frame in 1..count {
+        let commands = vec![Command::new(
+            Frame::new(frame),
+            FIRST_ID,
+            frame as u32 + 100,
+            CommandKind::Noop,
+        )];
+        apply_both(&mut h, frame as u32 + 10, frame, &commands, &[]);
+    }
+    h
+}
+
+/// 用录像头部 seed 与同源冻结世界构造重放对局。
+fn replay_sim(seed: u64, injection: &Injection) -> RtsMatch {
+    RtsMatch::create_with_definitions(
+        MatchConfig {
+            seed,
+            logic_fps: 30,
+            content_hash: injection.content_hash,
+        },
+        injection.world.clone(),
+        FrozenDefinitions::empty(),
+    )
+}
+
+/// 判据：给定帧批 + seed 经统一 `apply_frame` 接缝逐帧重放，
+/// 全部状态哈希是否等于原局（形态① / 改坏验红共用）。
+fn replay_hashes_match(
+    seed: u64,
+    injection: &Injection,
+    frames: &[FrameCommands],
+    expected: &[u64],
+) -> bool {
+    let mut sim = replay_sim(seed, injection);
+    let mut actual = Vec::new();
+    for frame in frames {
+        match apply_frame(&mut sim, &frame.commands, &frame.gameplay) {
+            Ok(hash) => actual.push(hash),
+            Err(_) => return false,
+        }
+    }
+    actual == expected
+}
+
+/// 双模式共用验收：记录 → 保存/加载 → 逐帧重放 → 非零帧快照恢复，
+/// 比较全部状态哈希与 `first_difference()`。
+fn assert_v2_mode_replay(ai_target: Option<u8>, tag: &str) {
+    let h = fixture_with_opening_retransmit(
+        if ai_target.is_some() {
+            fixture()
+        } else {
+            fixture_human_vs_human()
+        },
+        6,
+    );
+    assert_eq!(h.first.applied_trace(), h.second.applied_trace());
+    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
+
+    // (a) 驱动成功应用的帧流：帧 0 唯一、帧号严格递增、无重复。
+    let applied: Vec<FrameCommands> = h.first.applied_frames().to_vec();
+    assert_eq!(
+        applied.iter().filter(|f| f.frame == 0).count(),
+        1,
+        "reason=unique_actual_frame_0"
+    );
+    assert_eq!(applied[0].frame, 0, "reason=frame_0_is_first");
+    assert!(applied.windows(2).all(|p| p[0].frame < p[1].frame));
+
+    // (b) 录像内容恰是驱动成功应用的权威外部批，seed 取权威配置，
+    //     人机恰一条且只在帧 0 的 SetAi，双真人无 AI 决策录入。
+    let replay = replay_from_driver(&h.first);
+    assert_eq!(replay.frames, applied, "reason=no_second_command_source");
+    assert_eq!(
+        replay.seed,
+        h.first.sim().config().seed,
+        "reason=authoritative_seed"
+    );
+    assert_eq!(replay.seed, SEED);
+    assert_eq!(replay.defs_hash, h.first.sim().definitions().content_hash());
+    assert_eq!(
+        replay.content_hash,
+        h.first.sim().capture_snapshot().content_hash
+    );
+    let set_ai_count = replay
+        .frames
+        .iter()
+        .flat_map(|f| f.gameplay.iter())
+        .filter(|c| matches!(c.kind, GameplayCommandKind::SetAi { .. }))
+        .count();
+    assert_eq!(
+        set_ai_count,
+        if ai_target.is_some() { 1 } else { 0 },
+        "reason=ai_decision_not_recorded_as_external_command"
+    );
+    if ai_target.is_some() {
+        assert!(
+            matches!(
+                replay.frames[0].gameplay[0].kind,
+                GameplayCommandKind::SetAi { enabled: true }
+            ),
+            "reason=set_ai_only_in_frame_0"
+        );
+    }
+
+    // (c) 编码 / 保存 / 加载往返（临时目录文件用完删除，不落仓库）。
+    let bytes = replay
+        .encode()
+        .expect("lan replay tests: reason=encode_valid");
+    let decoded = Replay::decode(&bytes).expect("lan replay tests: reason=decode_valid");
+    assert_eq!(decoded, replay);
+    let path =
+        std::env::temp_dir().join(format!("p25_replay_v2_{}_{}.bin", std::process::id(), tag));
+    save_replay(&path, &replay).expect("lan replay tests: reason=save_valid");
+    let loaded = load_replay(&path).expect("lan replay tests: reason=load_valid");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(loaded, replay, "reason=file_roundtrip_lossless");
+
+    let trace: Vec<u64> = h
+        .first
+        .applied_trace()
+        .iter()
+        .map(|(_, hash)| *hash)
+        .collect();
+
+    // (d) 以 loaded.seed 逐帧经统一 `apply_frame` 接缝重放，比较全部状态哈希。
+    assert!(
+        replay_hashes_match(loaded.seed, &h.injection, &loaded.frames, &trace),
+        "reason=all_frame_hashes_match"
+    );
+    let mut full = replay_sim(loaded.seed, &h.injection);
+    for frame in &loaded.frames {
+        apply_frame(&mut full, &frame.commands, &frame.gameplay)
+            .expect("lan replay tests: reason=replay_frame_valid");
+    }
+    assert_eq!(full.first_difference(h.first.sim()), None);
+
+    // (e) 非零帧快照恢复后继续应用剩余帧，哈希与首差异仍一致。
+    let split = loaded.frames.len() / 2;
+    let mut partial = replay_sim(loaded.seed, &h.injection);
+    for frame in &loaded.frames[..split] {
+        apply_frame(&mut partial, &frame.commands, &frame.gameplay)
+            .expect("lan replay tests: reason=partial_frame_valid");
+    }
+    let snapshot = partial.capture_snapshot();
+    assert!(snapshot.tick > 0, "reason=nonzero_frame_restore");
+    let mut restored = RtsMatch::restore_snapshot(
+        snapshot,
+        h.injection.world.clone(),
+        h.injection.content_hash,
+    )
+    .expect("lan replay tests: reason=restore_valid");
+    assert_eq!(restored.first_difference(&partial), None);
+    let mut restored_hashes = Vec::new();
+    for frame in &loaded.frames[split..] {
+        restored_hashes.push(
+            apply_frame(&mut restored, &frame.commands, &frame.gameplay)
+                .expect("lan replay tests: reason=restored_frame_valid"),
+        );
+    }
+    assert_eq!(
+        &restored_hashes[..],
+        &trace[split..],
+        "reason=restored_hashes_match"
+    );
+    assert_eq!(restored.first_difference(h.first.sim()), None);
+}
+
+#[test]
+fn replay_v2_human_vs_ai_roundtrip_replay_and_snapshot_restore() {
+    assert_v2_mode_replay(Some(AI_PLAYER), "human_vs_ai");
+}
+
+#[test]
+fn replay_v2_human_vs_human_roundtrip_replay_and_snapshot_restore() {
+    assert_v2_mode_replay(None, "human_vs_human");
+}
+
+/// 形态①改坏验红：把「AI 内部决策被当作外部命令再录一份」的缺陷态
+/// 喂给同一重放判据必失败，正式态通过，元断言防恒真。
+#[test]
+fn defect_double_recorded_ai_decision_fails_replay_criterion() {
+    let h = fixture_with_opening_retransmit(fixture(), 4);
+    let replay = replay_from_driver(&h.first);
+    let trace: Vec<u64> = h
+        .first
+        .applied_trace()
+        .iter()
+        .map(|(_, hash)| *hash)
+        .collect();
+    assert!(
+        replay_hashes_match(replay.seed, &h.injection, &replay.frames, &trace),
+        "reason=formal_passes"
+    );
+    // 缺陷态：最后一帧额外注入一条命令，模拟把 `run_ai` 内部决策录成
+    // 第二份外部批（`run_ai` 不入队、不注入重放，R12.7 / D5）。
+    let mut defect = replay.frames.clone();
+    let last = defect.last_mut().expect("non-empty frame stream");
+    last.commands.push(Command::new(
+        Frame::new(last.frame),
+        FIRST_ID,
+        999_999,
+        CommandKind::Noop,
+    ));
+    assert!(
+        !replay_hashes_match(replay.seed, &h.injection, &defect, &trace),
+        "reason=second_command_source_must_fail"
+    );
+    assert_ne!(defect, replay.frames, "reason=defect_must_differ");
+}
+
+/// 开局重复帧 0 的缺陷态：录像帧流出现两个帧 0 时 `encode` 按既有
+/// `NonMonotonicFrames` 判据显式失败（帧 0 唯一、无重复）。
+#[test]
+fn defect_duplicate_frame_zero_fails_replay_v2_encode() {
+    let h = fixture_with_opening_retransmit(fixture(), 3);
+    let replay = replay_from_driver(&h.first);
+    assert_eq!(
+        replay.frames.iter().filter(|f| f.frame == 0).count(),
+        1,
+        "reason=formal_unique_frame_0"
+    );
+    let mut defect = replay.frames.clone();
+    defect.insert(1, defect[0].clone());
+    assert_eq!(defect.iter().filter(|f| f.frame == 0).count(), 2);
+    let defect_replay = Replay::new(replay.defs_hash, replay.content_hash, replay.seed, defect);
+    assert_eq!(
+        defect_replay.encode(),
+        Err(ReplayError::NonMonotonicFrames),
+        "reason=duplicate_frame_0_must_fail"
+    );
+    assert!(replay.encode().is_ok(), "reason=formal_still_passes");
 }

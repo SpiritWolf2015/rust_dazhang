@@ -1,0 +1,357 @@
+//! `melee` 模块的单元测试：canonical 控制载荷、角色 / 摘要 / 命令校验。
+
+use super::*;
+use crate::packet::{Packet, PacketKind, parse_welcome};
+use crate::transport::Endpoint;
+use w3_core::{MatchConfig, RtsMatch, SimFixed, StaticWorld};
+
+fn spawn(frame: u64, player: u8, sequence: u32) -> Command {
+    Command::new(
+        Frame::new(frame),
+        player,
+        sequence,
+        CommandKind::Spawn {
+            x: SimFixed::from_raw(65536),
+            y: SimFixed::from_raw(131072),
+            hp: 100,
+            speed: SimFixed::from_raw(196608),
+            attack_damage: 10,
+            attack_range: SimFixed::from_raw(655360),
+            unit_def: 0,
+        },
+    )
+}
+
+fn noop(frame: u64, player: u8, sequence: u32) -> Command {
+    Command::new(Frame::new(frame), player, sequence, CommandKind::Noop)
+}
+
+fn set_ai(frame: u64, player: u8, sequence: u32, enabled: bool) -> GameplayCommand {
+    GameplayCommand::new(
+        Frame::new(frame),
+        player,
+        sequence,
+        GameplayCommandKind::SetAi { enabled },
+    )
+}
+
+fn cast(frame: u64, player: u8, sequence: u32) -> GameplayCommand {
+    GameplayCommand::new(
+        Frame::new(frame),
+        player,
+        sequence,
+        GameplayCommandKind::Cast {
+            caster: w3_core::EntityId::new(1).unwrap(),
+            ability: 7,
+            target: w3_core::EntityId::new(2).unwrap(),
+        },
+    )
+}
+
+fn opening(config: MeleeConfig) -> MeleeOpening {
+    let gameplay = if config.ai_target().is_some() {
+        vec![set_ai(0, SEAT_TWO, 1, true)]
+    } else {
+        vec![]
+    };
+    let batch = canonical_opening_batch(&[spawn(0, 1, 1), spawn(0, 2, 2)], &gameplay).unwrap();
+    MeleeOpening::new(0x1111, 0x2222, 42, config, batch).unwrap()
+}
+
+#[test]
+fn config_accepts_only_one_or_two_humans() {
+    assert!(MeleeConfig::new(0).is_err());
+    assert!(MeleeConfig::new(3).is_err());
+    let one = MeleeConfig::new(1).unwrap();
+    assert_eq!(one.seats, vec![1, 2]);
+    assert_eq!(one.roles, vec![SeatRole::Human, SeatRole::Ai]);
+    assert_eq!(one.ai_target(), Some(2));
+    let two = MeleeConfig::new(2).unwrap();
+    assert_eq!(two.roles, vec![SeatRole::Human, SeatRole::Human]);
+    assert_eq!(two.ai_target(), None);
+    assert!(one.validate().is_ok());
+    assert!(two.validate().is_ok());
+}
+
+#[test]
+fn config_rejects_wrong_mode_or_role_table() {
+    let mut config = MeleeConfig::new(1).unwrap();
+    config.mode = 99;
+    assert!(matches!(config.validate(), Err(NetError::Session(_))));
+    let mut config = MeleeConfig::new(1).unwrap();
+    config.roles[1] = SeatRole::Human;
+    assert!(matches!(config.validate(), Err(NetError::Session(_))));
+}
+
+#[test]
+fn melee_hello_payload_is_canonical_and_ordinary_hello_stays_empty() {
+    assert_eq!(
+        parse_melee_hello(&payload_melee_hello(MELEE_MODE)).unwrap(),
+        MELEE_MODE
+    );
+    let first = payload_melee_hello(MELEE_MODE);
+    assert_eq!(first, payload_melee_hello(MELEE_MODE));
+    assert_eq!(parse_melee_hello(&first).unwrap(), MELEE_MODE);
+    // 普通 Hello 仍是空载荷，Melee Hello 是新增消息而不是改写旧包。
+    let ordinary = Packet::new(PacketKind::Hello, 0, 0, 0, vec![]);
+    assert!(ordinary.payload.is_empty());
+    let melee = Packet::new(PacketKind::Hello, 0, 0, 0, first);
+    assert!(!melee.payload.is_empty());
+    assert_eq!(PacketKind::Ready.tag(), 10, "next unused packet kind");
+}
+
+#[test]
+fn welcome_descriptor_roundtrip_keeps_tags_and_freezes_roles() {
+    let one = MeleeConfig::new(1).unwrap();
+    let bytes = payload_welcome_melee(1, 0, &one).unwrap();
+    let (player, frame, config) = parse_welcome_melee(&bytes).unwrap();
+    assert_eq!((player, frame), (1, 0));
+    assert_eq!(config, Some(one));
+    // 既有 Welcome tag 1 / 2 的解析语义不变。
+    assert_eq!(parse_welcome(&bytes).unwrap(), (1, 0));
+    let ordinary = crate::packet::payload_welcome(2, 7);
+    assert_eq!(parse_welcome_melee(&ordinary).unwrap(), (2, 7, None));
+    let schema = include_str!("proto/w3net.proto");
+    assert!(schema.contains("reserved 3 to 6;"));
+    assert!(schema.contains("MeleeDescriptor melee = 7;"));
+    assert!(schema.contains("message MeleeReady"));
+    assert!(schema.contains("message MeleeHello"));
+}
+
+#[test]
+fn welcome_with_conflicting_descriptor_is_rejected() {
+    let config = MeleeConfig::new(2).unwrap();
+    // 合法描述符的席位表 / 角色表由 `MeleeConfig::new` 冻结派生。
+    let bytes = payload_welcome_melee(1, 0, &config).unwrap();
+    assert!(
+        parse_welcome_melee(&bytes)
+            .unwrap()
+            .2
+            .unwrap()
+            .validate()
+            .is_ok()
+    );
+    // 非法模式码：描述符校验必须明确失败，不静默按普通 Welcome 处理。
+    let wrong_mode = pb::Welcome {
+        player_id: 1,
+        current_frame: 0,
+        melee: Some(pb::MeleeDescriptor {
+            mode: 9,
+            player_count: 2,
+            seats: vec![1, 2],
+            roles: vec![ROLE_HUMAN, ROLE_HUMAN],
+        }),
+    }
+    .encode_to_vec();
+    assert!(matches!(
+        parse_welcome_melee(&wrong_mode).and_then(|(_, _, c)| c.unwrap().validate()),
+        Err(_)
+    ));
+    // 角色表与真人数冲突时也必须失败。
+    let wrong_roles = pb::Welcome {
+        player_id: 1,
+        current_frame: 0,
+        melee: Some(pb::MeleeDescriptor {
+            mode: MELEE_MODE,
+            player_count: 1,
+            seats: vec![1, 2],
+            roles: vec![ROLE_HUMAN, ROLE_HUMAN],
+        }),
+    }
+    .encode_to_vec();
+    assert!(
+        parse_welcome_melee(&wrong_roles)
+            .unwrap()
+            .2
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+}
+
+#[test]
+fn ready_claim_roundtrip_and_digest_consistency() {
+    let config = MeleeConfig::new(1).unwrap();
+    let claim = ReadyClaim::new(1, opening(config)).unwrap();
+    let bytes = payload_ready(&claim).unwrap();
+    assert_eq!(payload_ready(&claim).unwrap(), bytes, "canonical re-encode");
+    assert_eq!(parse_ready(&bytes).unwrap(), claim);
+    let mut wrong = claim.clone();
+    wrong.digest ^= 0xff;
+    assert!(matches!(wrong.validate(), Err(NetError::Session(_))));
+    let mut wrong = claim.clone();
+    wrong.opening.seed += 1;
+    assert!(matches!(payload_ready(&wrong), Err(NetError::Session(_))));
+}
+
+#[test]
+fn digest_changes_with_every_frozen_field() {
+    let config = MeleeConfig::new(1).unwrap();
+    let base = opening(config.clone());
+    let digest = base.digest();
+    assert_eq!(digest, fnv1a64(&base.digest_input()));
+    let mut other = base.clone();
+    other.defs_hash ^= 1;
+    assert_ne!(other.digest(), digest);
+    let mut other = base.clone();
+    other.content_hash ^= 1;
+    assert_ne!(other.digest(), digest);
+    let mut other = base.clone();
+    other.seed += 1;
+    assert_ne!(other.digest(), digest);
+    let mut other = base.clone();
+    other.config = MeleeConfig::new(2).unwrap();
+    assert_ne!(other.digest(), digest);
+    let mut other = base.clone();
+    other.batch = canonical_opening_batch(&[spawn(0, 1, 1)], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert_ne!(other.digest(), digest);
+}
+
+#[test]
+fn single_packet_budget_is_explicit_and_small_batches_pass() {
+    let batch = canonical_opening_batch(&[spawn(0, 1, 1)], &[]).unwrap();
+    assert!(check_single_packet_budget(batch.len()).is_ok());
+    assert!(matches!(
+        check_single_packet_budget(MAX_OPENING_PAYLOAD + 1),
+        Err(NetError::Malformed(_))
+    ));
+    assert!(matches!(
+        canonical_opening_batch(&vec![noop(0, 1, 1); MAX_OPENING_PAYLOAD], &[]),
+        Err(_)
+    ));
+}
+
+#[test]
+fn opening_batch_is_canonical_regardless_of_arrival_order() {
+    let cmds = vec![spawn(0, 2, 2), spawn(0, 1, 1)];
+    let play = vec![set_ai(0, 2, 9, true), set_ai(0, 2, 3, true)];
+    let a = canonical_opening_batch(&cmds, &play).unwrap();
+    let b = canonical_opening_batch(&cmds[..], &play[..]).unwrap();
+    assert_eq!(a, b);
+    let reversed = canonical_opening_batch(
+        &[cmds[1].clone(), cmds[0].clone()],
+        &[play[1].clone(), play[0].clone()],
+    )
+    .unwrap();
+    assert_eq!(a, reversed, "stable sort eliminates arrival order");
+}
+
+#[test]
+fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
+    let ai = MeleeConfig::new(1).unwrap();
+    let batch = opening(ai.clone()).batch;
+    let (commands, gameplay) = validate_opening_batch(&batch, &ai).unwrap();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(gameplay.len(), 1);
+
+    // 常规操作混入开局批。
+    let bad = canonical_opening_batch(&[noop(0, 1, 1)], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    // 错目标 / 错角色 / 双真人开 AI / 缺 SetAi。
+    let bad = canonical_opening_batch(&[spawn(0, 1, 1)], &[set_ai(0, 1, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    let bad = canonical_opening_batch(&[spawn(0, 1, 1)], &[]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    let two = MeleeConfig::new(2).unwrap();
+    let batch = opening(two.clone()).batch;
+    assert!(validate_opening_batch(&batch, &two).is_ok());
+    let bad = canonical_opening_batch(&[spawn(0, 1, 1)], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &two).is_err());
+    // 错帧号。
+    let bad = canonical_opening_batch(&[spawn(1, 1, 1)], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+}
+
+#[test]
+fn runtime_batch_rejects_wrong_seat_frame_and_system_control() {
+    let config = MeleeConfig::new(1).unwrap();
+    let good = validate_runtime_batch(3, 1, &config, &[noop(3, 1, 1)], &[cast(3, 1, 2)]).unwrap();
+    assert_eq!(good.len(), 2);
+    assert_eq!(good[0].key(), (3, 1, 1, TYPE_TAG_SIMULATION));
+    assert_eq!(good[1].key(), (3, 1, 2, TYPE_TAG_GAMEPLAY));
+    assert!(validate_runtime_batch(3, 1, &config, &[noop(4, 1, 1)], &[]).is_err());
+    assert!(validate_runtime_batch(3, 1, &config, &[noop(3, 2, 1)], &[]).is_err());
+    assert!(validate_runtime_batch(3, 2, &config, &[noop(3, 2, 1)], &[]).is_err());
+    assert!(validate_runtime_batch(0, 1, &config, &[noop(0, 1, 1)], &[]).is_err());
+    assert!(validate_runtime_batch(3, 1, &config, &[], &[set_ai(3, 2, 1, true)]).is_err());
+}
+
+#[test]
+fn command_key_distinguishes_independent_commands_and_detects_content_conflict() {
+    let config = MeleeConfig::new(2).unwrap();
+    let entries =
+        validate_runtime_batch(5, 1, &config, &[noop(5, 1, 1), noop(5, 1, 2)], &[]).unwrap();
+    assert_ne!(entries[0].key(), entries[1].key());
+    let other = validate_runtime_batch(5, 1, &config, &[noop(5, 1, 1)], &[]).unwrap();
+    assert_eq!(
+        entries[0].canonical_bytes().unwrap(),
+        other[0].canonical_bytes().unwrap(),
+        "identical retransmission is byte-identical"
+    );
+    let conflict = validate_runtime_batch(
+        5,
+        1,
+        &config,
+        &[
+            noop(5, 1, 1),
+            Command::new(
+                Frame::new(5),
+                1,
+                1,
+                CommandKind::Stop {
+                    entity: w3_core::EntityId::new(3).unwrap(),
+                },
+            ),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(conflict[0].key(), conflict[1].key(), "same key");
+    assert_ne!(
+        conflict[0].canonical_bytes().unwrap(),
+        conflict[1].canonical_bytes().unwrap(),
+        "different content must be detectable"
+    );
+}
+
+#[test]
+fn binding_only_accepts_configured_relay_valid_welcome_and_never_overwrites() {
+    let relay = Endpoint::Loopback(0);
+    let config = MeleeConfig::new(2).unwrap();
+    let welcome = payload_welcome_melee(2, 0, &config).unwrap();
+    let mut binding = MeleeSeatBinding::new(relay.clone(), 99);
+    assert!(binding.ensure_authenticated().is_err());
+    assert!(
+        binding
+            .accept_welcome(&Endpoint::Loopback(7), &welcome)
+            .is_err()
+    );
+    assert!(
+        binding
+            .accept_welcome(&relay, &crate::packet::payload_welcome(2, 0))
+            .is_err()
+    );
+    binding.accept_welcome(&relay, &welcome).unwrap();
+    assert_eq!(binding.seat(), Some(2));
+    assert_eq!(binding.label, 99, "CLI label stays non-authoritative");
+    // 等同重传幂等；冲突 Welcome 不覆盖身份。
+    binding.accept_welcome(&relay, &welcome).unwrap();
+    let conflicting = payload_welcome_melee(1, 0, &config).unwrap();
+    assert!(binding.accept_welcome(&relay, &conflicting).is_err());
+    assert_eq!(binding.seat(), Some(2));
+}
+
+#[test]
+fn opening_batch_does_not_add_a_second_step() {
+    // 帧 0 批只经 apply_frame 一次 step，网络层不额外推进权威状态。
+    let config = MeleeConfig::new(1).unwrap();
+    let (commands, gameplay) =
+        validate_opening_batch(&opening(config).batch, &MeleeConfig::new(1).unwrap()).unwrap();
+    let mut sim = RtsMatch::create_with_world(
+        MatchConfig::default(),
+        StaticWorld::open_world(8, 8, SimFixed::from_int(4).unwrap()),
+    );
+    let before = sim.read_view().tick;
+    crate::frame::apply_frame(&mut sim, &commands, &gameplay).unwrap();
+    assert_eq!(sim.read_view().tick, before + 1, "exactly one step");
+}

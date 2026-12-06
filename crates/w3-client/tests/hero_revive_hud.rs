@@ -323,8 +323,8 @@ fn revive_command_is_accepted_in_real_assembly() {
     sim.step();
 
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v17");
-    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_17");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v18");
+    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
     let item = snapshot
         .revive
         .queue
@@ -530,7 +530,7 @@ fn hud_redraw_keeps_state_hash_and_snapshot_bytes() {
         assert_eq!(
             rendered.capture_snapshot().version,
             SNAPSHOT_VERSION,
-            "reason=snapshot_version_17 frame={frame}"
+            "reason=snapshot_version_18 frame={frame}"
         );
     }
 }

@@ -431,8 +431,8 @@ fn two_instances_are_deterministic() {
 }
 
 #[test]
-fn version_numbers_stay_v17() {
+fn version_numbers_stay_v18() {
     // 纯结算接线、复用既有 stat_mods：不新增权威态、不升版本号。
-    assert_eq!(SNAPSHOT_VERSION, 17, "reason=snapshot_version_stays_17");
-    assert_eq!(SIM_VERSION, 17, "reason=sim_version_stays_17");
+    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_stays_18");
+    assert_eq!(SIM_VERSION, 18, "reason=sim_version_stays_18");
 }

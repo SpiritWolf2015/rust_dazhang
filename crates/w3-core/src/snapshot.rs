@@ -135,13 +135,24 @@ use crate::melee_mechanisms::MeleeMechanismsState;
 // `revert_stat_mod` 对称入口。三版本号 16→17 全套同步，旧 v16 及
 // 更早快照 / 回放 / 网络包明确拒绝、不提供跨版本迁移（ADR 0002
 // §6-8 / ADR 0005 §3 / R7）。本块 proto 线格式一字不动、仅联动 bump。
-pub const SNAPSHOT_VERSION: u32 = 17;
-pub const SIM_VERSION: u32 = 17;
+// v18 由 P25（联机席位与单位归属）引入：`AiState.enabled` 全局 bool 改为
+// `AiState.target: Option<PlayerId>`（零或一个目标）；`SetAi` 的目标取外层
+// `GameplayCommand.player_id`，`run_ai` 只按稳定实体序筛选目标席空闲实体，
+// 保留决策周期 / 日程与一次主随机流。目标存在性及值、日程与待处理状态
+// 四处同步进 FNV-1a 状态哈希（`WorldGameplayState::hash` / 显式 Option tag）、
+// 本快照（`Snapshot.gameplay.ai` 整体 clone）、`restore_snapshot` 同与
+// `first_difference()`（`AiState::first_difference` 独立诊断名）；不新增
+// 多席权威表、不改帧阶段 / 整数帧 / 排序键 / proto 线字段。
+// `SNAPSHOT_VERSION` 与 `SIM_VERSION` 17→18 同步，旧 v17 及更早快照按
+// `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
+// 迁移（ADR 0002 §6-8 / R12.4 / R12.7 / D5）。
+pub const SNAPSHOT_VERSION: u32 = 18;
+pub const SIM_VERSION: u32 = 18;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 17）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 18）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {

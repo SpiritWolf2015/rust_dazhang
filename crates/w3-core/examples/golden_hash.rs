@@ -923,6 +923,19 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），
 //! 与块三十八记录逐字节一致、两次运行 `diff` 无差异；不据本记录扩大
 //! 为跨平台确定性结论（ADR 0002 复核记录同步）。
+//! 块四十基线复核（P25 单目标 AI / v18，2026-12-06）：`AiState.enabled`
+//! 全局 bool 改为 `AiState.target: Option<PlayerId>`，`SetAi` 目标取外层
+//! `GameplayCommand.player_id`，`run_ai` 只筛选目标席空闲实体；四处同步
+//! 进哈希 / 快照 / 恢复 / 首差异，三版本号 17→18。状态哈希的 AI 段由
+//! `write_u8(u8::from(enabled))` 改成显式 Option tag；本 example 脚本不
+//! 提交 `SetAi`，目标恒为 `None`，tag 编码仍是单字节 0，命令编码、
+//! 定义层与帧阶段均不变，故逐帧哈希布局不变、golden hash 基线不变。
+//! 按新实现连跑两次实跑复核（非沿用旧记录、不冒充可免跑）：
+//! `final_hash=0xdefcd1bb1abd39b1`、整份输出文本 sha256 为
+//! `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块三十九记录
+//! 逐字节一致、两次运行 `diff` 无差异；不据本记录扩大为跨平台确定性
+//! 结论（ADR 0002 复核记录同步）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

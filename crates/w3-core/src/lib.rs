@@ -68,7 +68,7 @@ pub use gameplay::{
     AbilityDef, AiState, AuraState, BehaviorSpec, BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime,
     DefId, DefinitionError, EffectDef, EffectKind, EffectOutcome, FrozenDefinitions,
     GameplayCommand, GameplayCommandError, GameplayCommandKind, GameplayCommandQueue,
-    HeroDeathRecord, HeroReviveState, HeroState, ItemDef, PlayerEconomy, ProductionItem,
+    HeroDeathRecord, HeroReviveState, HeroState, ItemDef, PlayerEconomy, PlayerId, ProductionItem,
     ReviveCharge, ReviveConstants, ReviveCost, ReviveQueueItem, SYNTHETIC_REVIVE_CONSTANTS,
     SYNTHETIC_TOWN_HALL_CONSTANTS, StatMods, TownHallConstants, TownHallCost, TownHallTier,
     TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState, UnitDef, UnitGameplayState,

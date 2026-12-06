@@ -29,6 +29,8 @@
 use w3_content::ParsedMap;
 use w3_core::{Command, CommandKind, Frame, FrozenDefinitions, SimFixed};
 
+use super::lan_seats::SeatPlan;
+
 /// 起始点摆放的 `typeId`（导出表 FourCC）。
 pub(crate) const START_LOCATION_ID: &str = "sloc";
 /// 主城 / 农民摆放的 `typeId`；`unit_def` 由 `definition_id` 走 FNV-1a 冻结。
@@ -83,54 +85,40 @@ pub(crate) const COMMANDS_PER_SEAT: u32 = 1 + WORKER_OFFSETS.len() as u32;
 /// 口径由装配层单点决定、两端同源，MUST NOT 因平台或地图不同变化。
 pub(super) const COORDINATE_DIVISOR: i64 = 64;
 
-/// 与 `w3_app::inject::owner_to_player`（`inject.rs:1225`）同口径的席位投影。
-fn owner_to_player(owner: i64) -> u8 {
-    owner.clamp(0, u8::MAX as i64) as u8
-}
-
-/// 一个已冻结的起始点（装配层只读派生数据）。
+/// 一个已冻结的起始席位（装配层只读派生数据，席位由槽映射给定）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StartSeat {
-    player: u8,
-    creation_number: i64,
-    index: usize,
+    seat: u8,
     x_raw: i64,
     y_raw: i64,
 }
 
-/// 收集并稳定排序所有 `sloc` 起始点；缺起始点 / 冻结失败 / 重复席位显式报错。
-fn collect_seats(parsed: &ParsedMap) -> Result<Vec<StartSeat>, String> {
-    let mut seats = Vec::new();
-    for (index, placement) in parsed.units.iter().enumerate() {
-        if placement.type_id != START_LOCATION_ID {
-            continue;
-        }
-        let frozen_x = w3_app::freeze_f64(placement.position.x).map_err(|error| {
-            format!("lan_start: reason=invalid_start_x index={index} error={error}")
-        })?;
-        let frozen_y = w3_app::freeze_f64(placement.position.y).map_err(|error| {
-            format!("lan_start: reason=invalid_start_y index={index} error={error}")
-        })?;
+/// 用 `SeatPlan` 的合法双槽升序映射取得席位 1 / 2 与其冻结投影坐标。
+///
+/// P25 / D2：`sloc` 的原始 `owner` 只作元数据，MUST NOT 直接投影成席位；
+/// 缺 / 重 / 多槽、非法 / 歧义 / 重叠与中立分类冲突一律由 `SeatPlan` 在
+/// 启动前显式报错，不猜 `EntityId` 起始值、不按原始 owner 猜测或回退单槽。
+fn collect_seats(parsed: &ParsedMap, defs: &FrozenDefinitions) -> Result<Vec<StartSeat>, String> {
+    let plan = SeatPlan::from_map(parsed, defs)
+        .map_err(|error| format!("lan_start: reason=seat_plan_failed detail={error}"))?;
+    let mut seats = Vec::with_capacity(plan.seats().len());
+    for &seat in plan.seats().values() {
+        let (x, y) = plan
+            .focus(seat)
+            .ok_or_else(|| format!("lan_start: reason=missing_seat_focus seat={seat}"))?;
         seats.push(StartSeat {
-            player: owner_to_player(placement.owner),
-            creation_number: placement.creation_number,
-            index,
-            // `freeze_f64` 已完成 `f64 → SimFixed`；此后只有整数投影 / 叠加。
-            x_raw: frozen_x.raw() / COORDINATE_DIVISOR,
-            y_raw: frozen_y.raw() / COORDINATE_DIVISOR,
+            seat,
+            x_raw: x.raw(),
+            y_raw: y.raw(),
         });
     }
-    if seats.is_empty() {
-        return Err("lan_start: reason=missing_start_location type_id=sloc".into());
-    }
-    seats.sort_by_key(|seat| (seat.player, seat.creation_number, seat.index));
-    for pair in seats.windows(2) {
-        if pair[0].player == pair[1].player {
-            return Err(format!(
-                "lan_start: reason=duplicate_seat player={}",
-                pair[0].player
-            ));
-        }
+    // `BTreeMap<i64, u8>` 按原始槽升序迭代；显式按席位复排，不依赖迭代巧合。
+    seats.sort_by_key(|entry| entry.seat);
+    if seats.len() != 2 || seats[0].seat == seats[1].seat {
+        return Err(format!(
+            "lan_start: reason=unsupported_seat_layout count={}",
+            seats.len()
+        ));
     }
     Ok(seats)
 }
@@ -213,8 +201,9 @@ fn spawn_kind(x: SimFixed, y: SimFixed, unit_def: w3_core::DefId) -> CommandKind
 /// 从 `sloc` 起始点派生双方开局 `Spawn` 命令。
 ///
 /// 每席位 1 个主城（`definition_id("htow")`）+ 5 个农民
-/// （`definition_id("hpea")`），`Frame::new(0)`、`PlayerId` 按起始点 owner
-/// 投影、`Sequence` 落在独立固定段 `[10_000, 10_000 + 席位数 × 6)`。
+/// （`definition_id("hpea")`），`Frame::new(0)`、`PlayerId` 取自两条合法
+/// `sloc` 原始槽升序映射出的席位 1 / 2（P25 / D2），`Sequence` 落在独立
+/// 固定段 `[10_000, 10_000 + 席位数 × 6)`。
 /// 缺 `sloc` / 冻结失败 / DefId 不在 `FrozenDefinitions` 键集合内 MUST
 /// 以英文 `key=value` 显式报错，不静默降级（ADR 0004 / p20 方案 B）。
 pub fn melee_start_commands(
@@ -230,7 +219,7 @@ pub fn melee_start_commands(
             ));
         }
     }
-    let seats = collect_seats(parsed)?;
+    let seats = collect_seats(parsed, defs)?;
     let seat_count = u32::try_from(seats.len())
         .map_err(|_| "lan_start: reason=seat_count_overflow".to_string())?;
     let sequence_end = seat_count
@@ -251,7 +240,7 @@ pub fn melee_start_commands(
         let hall_y = SimFixed::from_raw(seat.y_raw);
         commands.push(Command::new(
             Frame::new(0),
-            seat.player,
+            seat.seat,
             base,
             spawn_kind(hall_x, hall_y, hall_id),
         ));
@@ -260,7 +249,7 @@ pub fn melee_start_commands(
             let y = offset_position(hall_y, dy)?;
             commands.push(Command::new(
                 Frame::new(0),
-                seat.player,
+                seat.seat,
                 base + 1 + slot as u32,
                 spawn_kind(x, y, worker_id),
             ));

@@ -454,7 +454,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 17）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 18）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、

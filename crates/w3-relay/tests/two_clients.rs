@@ -272,13 +272,13 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(
         w3_net::PROTOCOL_VERSION,
-        17,
-        "reason=protocol_version_expected_17"
+        18,
+        "reason=protocol_version_expected_18"
     );
     assert_eq!(
         w3_core::SNAPSHOT_VERSION,
-        17,
-        "reason=snapshot_version_expected_17"
+        18,
+        "reason=snapshot_version_expected_18"
     );
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
@@ -347,6 +347,9 @@ fn run_frame(harness: &mut Harness, frame: u64) -> (u64, u64) {
 
     let hash1 = apply_frame(&mut harness.sim1, &frame1.commands, &frame1.gameplay).unwrap();
     let hash2 = apply_frame(&mut harness.sim2, &frame2.commands, &frame2.gameplay).unwrap();
+    // v18 普通入口：`apply_frame` 成功后才确认应用提交游标。
+    harness.client1.confirm_applied(frame1.frame).unwrap();
+    harness.client2.confirm_applied(frame2.frame).unwrap();
 
     // 逐帧 checksum 交换（relay 转发给对端）。
     harness

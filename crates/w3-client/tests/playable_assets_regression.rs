@@ -336,7 +336,7 @@ fn lan_opening_models_fit_both_content_viewports() {
     .expect("bind opening models");
     let mut view = sim.read_view();
     view.entities
-        .retain(|entity| entity.owner == 0 && !start_locations.contains(&entity.id));
+        .retain(|entity| entity.owner == 1 && !start_locations.contains(&entity.id));
     assert_eq!(
         view.entities.len(),
         6,
@@ -421,8 +421,7 @@ fn assert_opening_selection_cards(
     )
     .with_command_catalog(catalog)
     .with_start_locations(start_locations.clone())
-    .with_fog_local_player(0)
-    .with_opening_camera();
+    .with_local_seat(1, None);
 
     for (key, label, main, hotkey, submenu) in [
         ("htow", "Town Hall", CardId::Producer, 't', CardId::Train),
@@ -432,7 +431,7 @@ fn assert_opening_selection_cards(
         let position = snapshot
             .positions
             .iter()
-            .find(|pos| pos.owner == 0 && pos.def_id == def)
+            .find(|pos| pos.owner == 1 && pos.def_id == def)
             .expect("opening unit");
         let point = app.screen_mapper().entity_screen_center(
             position.entity,
@@ -468,29 +467,38 @@ fn assert_opening_selection_cards(
 
 const APP_SRC: &str = include_str!("../src/app.rs");
 
-/// 联机开局镜头对准 `sloc` owner=0 的己方基地，迷雾 / HUD 的本地视角
-/// `PlayerId` MUST 同步对齐，否则己方主城与农民被 `FogGrid::visible_entity_ids`
-/// 判为「非己方且不在 VISIBLE 格」而不呈现（真窗口诊断 `visible=8` /
-/// `entities=109`）。纯表现层口径，不进权威状态 / 哈希 / 快照。
+/// 联机开局镜头 / 迷雾 / HUD / 输入身份 MUST 从 Welcome 本席派生（P25 / D2）。
+///
+/// 旧 `owner=0` 固定视角由 `with_local_seat` 取代；本席只配置一次，重复
+/// Welcome 不 rebase / 不改镜头。纯表现层口径，不进权威状态 / 哈希 / 快照。
 #[test]
 fn lan_window_aligns_fog_local_player_to_opening_seat() {
     assert!(
-        LAN_MELEE_SRC.contains(".with_fog_local_player(0)"),
-        "reason=fog_local_player_must_match_camera_opening_seat"
+        LAN_MELEE_SRC.contains(".with_local_seat(seat, seat_plan.camera_pan(seat))"),
+        "reason=local_seat_must_come_from_welcome_and_seat_plan"
+    );
+    assert!(
+        !LAN_MELEE_SRC.contains(".with_fog_local_player(0)"),
+        "reason=fixed_owner_zero_is_closed"
     );
     assert_eq!(
         APP_SRC.matches("self.fog_local_player").count(),
-        3,
-        "reason=fog_and_hud_must_share_single_local_player"
+        4,
+        "reason=fog_and_hud_share_single_seat_derived_local_player"
     );
     assert!(
-        APP_SRC.contains("self.fog_grid = RefCell::new(FogGrid::new(local_player));"),
-        "reason=fog_grid_must_be_rebuilt_on_alignment"
+        APP_SRC.contains("self.fog_grid = RefCell::new(FogGrid::new(seat));"),
+        "reason=fog_grid_is_rebuilt_from_bound_seat"
     );
-    // 元断言：反例只去掉对齐调用，其余装配链保持完整，判据非恒真。
-    let legacy = LAN_MELEE_SRC.replace(".with_fog_local_player(0)", "");
+    // 元断言：反例退回旧的固定 owner=0 视角，其余装配链保持完整。
+    let legacy = LAN_MELEE_SRC.replace(
+        ".with_local_seat(seat, seat_plan.camera_pan(seat))",
+        ".with_fog_local_player(0)",
+    );
     assert!(
-        !legacy.contains(".with_fog_local_player(0)") && legacy.contains(".with_opening_camera()"),
+        legacy.contains(".with_fog_local_player(0)")
+            && legacy.contains("ClientSession::with_melee(")
+            && legacy.contains("SeatPlan::from_map("),
         "reason=counterexample_has_discriminating_power"
     );
 }

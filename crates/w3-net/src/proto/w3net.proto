@@ -71,6 +71,18 @@
 // 快照 / `first_difference()` / `restore_snapshot`，定义层新增 `unit_type_codes`
 // 表按 DefId 查攻击 / 护甲类型码；三版本号 13→14 全套同步，旧 v13 及更早
 // 网络包按 VersionMismatch 明确拒绝、不提供跨版本迁移（ADR 0002 / ADR 0005 §3）。
+// PROTOCOL_VERSION 18（P25 联机席位与启动控制，只追加控制消息）：
+// - 新增 `MeleeHello`（Melee Hello 载荷）；普通 Hello 继续保留空载荷。
+// - `Welcome` 在 `reserved 3 to 6` 之后追加可选 `MeleeDescriptor melee = 7`，
+//   `reserved 3 to 6` 与既有 tag 1 / 2 一字不改。
+// - 新增 `MeleeReady` 消息与包种类 `Ready`（PacketKind tag 10，下一未用值）。
+// - 既有命令标签 / 字段名 / reserved 号、`GameplaySetAi` 线字段与 `W3N1`
+//   25 字节帧头一律不改；`SetAi` 目标语义由外层 `GameplayCommand.player_id`
+//   承载（w3-core v18），线格式不变。
+// - 描述符 / Ready 的集合一律 repeated + 显式顺序，摘要用 uint64 定宽，
+//   canonical 帧 0 批用 bytes 承载；禁 map / 禁 float / 禁 double、
+//   unknown fields 丢弃不回显、字段编号只追加不复用不改名继续适用；
+//   明确拒绝 v17，不把玩法命令字段静默当作 unknown field（ADR 0005 §3）。
 
 syntax = "proto3";
 package w3net;
@@ -183,6 +195,9 @@ message Welcome {
   uint32 player_id = 1;
   uint64 current_frame = 2;
   reserved 3 to 6;
+  // PROTOCOL_VERSION 18：只追加可选 Melee 描述；普通 Relay 编码时缺省。
+  MeleeDescriptor melee = 7;
+  reserved 8 to 12;
 }
 message Ack {
   uint32 sequence = 1;
@@ -209,6 +224,43 @@ message ResyncReplay {
 message Reject {
   string reason = 1;
   reserved 2 to 6;
+}
+
+// ---- PROTOCOL_VERSION 18 / P25 Melee 启动控制消息（只追加，不改既有字段）----
+
+// Melee Hello 载荷：显式模式码，普通 Hello 仍为空载荷。
+// 端点身份只由 Relay 按首次到达顺序授予，本消息不携带席号或标签。
+message MeleeHello {
+  uint32 mode = 1;
+  reserved 2 to 8;
+}
+
+// Welcome 的可选 Melee 描述：冻结模式、真人数、有序席位表与逐席角色。
+// `seats` 与 `roles` 一一对应且按席位升序；角色码 1=真人、2=AI。
+// 不含端点、CLI 标签、镜头或任何权威模拟状态。
+message MeleeDescriptor {
+  uint32 mode = 1;
+  uint32 player_count = 2;
+  repeated uint32 seats = 3;
+  repeated uint32 roles = 4;
+  reserved 5 to 10;
+}
+
+// Ready 载荷：各真人对同一冻结开局的一致性确认。
+// 摘要绑定定义 / 内容身份、seed、模式、有序席位表与规范帧 0 命令批字节；
+// `digest` 是 FNV-1a 一致性检查值，不是签名也不是对端认证。
+// `opening_batch` 只用于确认同源，Relay 不加载地图、不推进模拟。
+message MeleeReady {
+  uint32 player_id = 1;
+  uint64 defs_hash = 2;
+  uint64 content_hash = 3;
+  uint64 seed = 4;
+  uint32 mode = 5;
+  repeated uint32 seats = 6;
+  bytes opening_batch = 7;
+  uint64 digest = 8;
+  uint32 human_count = 9;
+  reserved 10 to 16;
 }
 
 // ---- 玩法命令线格式（PROTOCOL_VERSION 3 引入 / 4 追加两个变体 / 5 追加一个变体 / 6 追加一个变体 / 7 追加九个变体 / 8 追加十三个变体，只追加，见 ADR 0005 §3）----

@@ -18,6 +18,7 @@ pub mod checksum;
 pub mod error;
 pub mod frame;
 pub mod logging;
+pub mod melee;
 pub mod packet;
 pub mod payload;
 pub mod reconnect;

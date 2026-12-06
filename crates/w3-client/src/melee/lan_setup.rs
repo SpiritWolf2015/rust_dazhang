@@ -1,19 +1,20 @@
-//! 联机开局冻结命令夹具（`p23-lan-playable-window` 组 2 / design D3）。
+//! 联机开局冻结命令夹具（P25 / v18，design D2 / D3）。
 //!
 //! 从 `w3_app::inject_map_with_definitions` 的 [`Injection`] 取出真实摆放
-//! `Spawn` 命令，与 AI 席位 `SetAi{enabled:true}` 组成「开局一次性上行、带
-//! 固定 `ExecuteFrame` / `PlayerId` / `Sequence`」的两类命令夹具，全部经
+//! `Spawn` 命令，经 `SeatPlan` 只重映射确认为可玩槽的预放，与由两条合法
+//! `sloc` 原始槽升序派生出的双方开局主城 / 农民组成「开局一次性上行、带
+//! 固定 `ExecuteFrame` / `PlayerId` / `Sequence`」的冻结帧 0 批。全部经
 //! [`ClientSession::submit_input`] 上行同一 `CommandBatch`，由
 //! `w3_net::apply_frame` 作为各端唯一模拟推进点执行。
 //!
-//! MUST NOT 本地静默 `submit_command` / `submit_gameplay_command`、MUST NOT
-//! 把 `AiScript` 外部命令注入联机帧流、不做双模式（R12.2 / R12.7 /
-//! ADR 0005 §4）。全部为装配层只读数据，不进权威状态 / 状态哈希 / 快照。
+//! 真人对 AI（`human_count=1`）时玩法段恰有一条以 AI 目标席（2）为外层
+//! `player_id` 的 `SetAi{enabled:true}`；双真人（`human_count=2`）玩法段为空，
+//! MUST NOT 开 AI。MUST NOT 本地静默 `submit_command` /
+//! `submit_gameplay_command`、MUST NOT 把 `AiScript` 外部决策注入联机帧流、
+//! MUST NOT 混入常规操作（R12.2 / R12.7 / ADR 0005 §4）。全部为装配层只读
+//! 数据，不进权威状态 / 状态哈希 / 快照。
 //!
-//! 新增并列入口 `from_injection_with_melee_start`：从 `sloc` 起始点派生双方
-//! 开局主城 / 农民（`lan_start.rs`），并对**全部**开局 Spawn 命令做装配层
-//! 呈现对齐投影（`raw/64`），使动态单位与静态地形 / 相机 / 鼠标同源
-//! （`real_map.rs:40-44` / `scene.rs:20`）。旧入口 `from_injection` 与
+//! 并列入口 `from_melee` 按 Melee 模式装配；旧入口 `from_injection` 与
 //! `gameplay_is_only_set_ai()` 判据不变（p23 A 组夹具）。
 
 use std::collections::BTreeSet;
@@ -23,6 +24,7 @@ use w3_content::ParsedMap;
 use w3_core::{Command, Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind};
 use w3_net::{ClientSession, NetError, Transport};
 
+use super::lan_seats::SeatPlan;
 use super::lan_start::{melee_start_commands, project_spawn_coordinates};
 
 /// AI 席位启用 `run_ai` 的序列；避开真实摆放 Spawn 的 `Sequence=index+1`。
@@ -33,7 +35,7 @@ pub(super) const SET_AI_SEQUENCE: u32 = 100_000;
 pub struct LanOpening {
     /// 真实摆放 `Spawn` 命令（`Frame::new(0)`、稳定 `Sequence`）。
     pub commands: Vec<Command>,
-    /// AI 席位 `SetAi{enabled:true}`，启用 `w3-core` 既有 `run_ai`。
+    /// 开局玩法命令：真人对 AI 恰有一条 `SetAi{enabled:true}`，双真人为空。
     pub gameplay: Vec<GameplayCommand>,
     /// 上行输入帧号；与 Spawn 命令的冻结帧号一致。
     pub frame: u64,
@@ -44,7 +46,7 @@ impl LanOpening {
     ///
     /// `frame` MUST 与 `injection.spawn_commands` 的冻结帧号一致
     /// （`inject.rs:1276` 为 `Frame::new(0)`），否则 `apply_frame` 会按
-    /// `FrameInPast` 显式拒绝、不静默丢弃。
+    /// `FrameInPast` 显式拒绝、不静默丢弃。p23 A 组夹具入口保持不变。
     pub fn from_injection(injection: &Injection, ai_player: u8, frame: u64) -> Self {
         let gameplay = vec![GameplayCommand::new(
             Frame::new(frame),
@@ -59,15 +61,71 @@ impl LanOpening {
         }
     }
 
-    /// 并列新增：装配 Melee 开局单位并对全部开局 Spawn 做呈现对齐投影。
+    /// 按 Melee 模式装配帧 0 批（P25 / D2 / D3 生产入口）。
     ///
-    /// `parsed` 是两端同源的 `ParsedMap`（提供 `sloc` 起始点），`defs` 是
-    /// 当前对局 `FrozenDefinitions`（`unit_def` 的 FNV 键集合）。开局命令
-    /// 只追加到 `self.commands`，仍由 `uplink()` 经同一个 `submit_input`
-    /// 上行（R12.2 / R12.7 / ADR 0005 §4）；`gameplay` 仍只有 `SetAi`。
-    /// `Sequence` 撞既有段 / 冻结帧号不一致 / 投影失败 MUST 显式返回英文
-    /// `key=value` 错误，不静默降级。投影口径与 `inject_map` 1:1 冻结语义
-    /// 不同，属装配层呈现对齐（ADR 0004 §1 口径差异，见 `lan_start.rs`）。
+    /// `parsed` 与 `defs` 是两端同源的冻结输入；`ai_target` 只取自
+    /// `MeleeConfig::ai_target()`，即真人对 AI 时唯一 AI 目标席（2），双真人
+    /// 为 `None`。`sloc` 只作元数据，只有确认为可玩槽的预放重映射，中立保留
+    /// 原归属；`Sequence` 撞既有段 / 冻结帧号不一致 / 投影失败 MUST 显式返回
+    /// 英文 `key=value` 错误，不静默降级。投影口径与 `inject_map` 1:1 冻结
+    /// 语义不同，属装配层呈现对齐（ADR 0004 §1，见 `lan_start.rs`）。
+    pub fn from_melee(
+        injection: &Injection,
+        parsed: &ParsedMap,
+        defs: &FrozenDefinitions,
+        ai_target: Option<u8>,
+        frame: u64,
+    ) -> Result<Self, String> {
+        let plan = SeatPlan::from_map(parsed, defs)
+            .map_err(|error| format!("lan_setup: reason=seat_plan_failed detail={error}"))?;
+        let real_placements = plan.remap_spawns(&injection.spawn_commands, parsed)?;
+        // 真实摆放 Spawn 与新开局单位统一投影到静态世界空间，避免新旧两组
+        // 命令落在两个坐标空间（否则画面里仍只有静态树 / 中立野怪）。
+        let mut commands = project_spawn_coordinates(&real_placements)?;
+        commands.extend(melee_start_commands(parsed, defs)?);
+        let gameplay = match ai_target {
+            Some(target) => vec![GameplayCommand::new(
+                Frame::new(frame),
+                target,
+                SET_AI_SEQUENCE,
+                GameplayCommandKind::SetAi { enabled: true },
+            )],
+            None => Vec::new(),
+        };
+        let mut seen = BTreeSet::new();
+        for command in commands.iter() {
+            if command.execute_frame.value() != frame {
+                return Err(format!(
+                    "lan_setup: reason=opening_frame_mismatch command_frame={} frame={frame}",
+                    command.execute_frame.value()
+                ));
+            }
+            if !seen.insert((command.player_id, command.sequence)) {
+                return Err(format!(
+                    "lan_setup: reason=sequence_collision player={} sequence={}",
+                    command.player_id, command.sequence
+                ));
+            }
+        }
+        for command in &gameplay {
+            if !seen.insert((command.player_id, command.sequence)) {
+                return Err(format!(
+                    "lan_setup: reason=gameplay_sequence_collision player={} sequence={}",
+                    command.player_id, command.sequence
+                ));
+            }
+        }
+        Ok(Self {
+            commands,
+            gameplay,
+            frame,
+        })
+    }
+
+    /// 并列兼容入口：等价于 `from_melee(..., Some(ai_player), frame)`。
+    ///
+    /// 保留 p23 A 组装配回归的调用签名，仍由 `uplink()` 经同一个
+    /// `submit_input` 上行（R12.2 / R12.7 / ADR 0005 §4）。
     pub fn from_injection_with_melee_start(
         injection: &Injection,
         parsed: &ParsedMap,
@@ -75,29 +133,7 @@ impl LanOpening {
         ai_player: u8,
         frame: u64,
     ) -> Result<Self, String> {
-        let mut opening = Self::from_injection(injection, ai_player, frame);
-        let start = melee_start_commands(parsed, defs)?;
-        // 真实摆放 Spawn 与新开局单位统一投影到静态世界空间，避免新旧两组
-        // 命令落在两个坐标空间（否则画面里仍只有静态树 / 中立野怪）。
-        opening.commands = project_spawn_coordinates(&opening.commands)?;
-
-        let mut seen = BTreeSet::new();
-        for command in opening.commands.iter().chain(start.iter()) {
-            if command.execute_frame.value() != frame {
-                return Err(format!(
-                    "lan_start: reason=opening_frame_mismatch command_frame={} frame={frame}",
-                    command.execute_frame.value()
-                ));
-            }
-            if !seen.insert((command.player_id, command.sequence)) {
-                return Err(format!(
-                    "lan_start: reason=sequence_collision player={} sequence={}",
-                    command.player_id, command.sequence
-                ));
-            }
-        }
-        opening.commands.extend(start);
-        Ok(opening)
+        Self::from_melee(injection, parsed, defs, Some(ai_player), frame)
     }
 
     /// 经 `submit_input` 一次性上行同一 `CommandBatch`（唯一合法注入路径）。
@@ -105,7 +141,7 @@ impl LanOpening {
         session.submit_input(self.frame, &self.commands, &self.gameplay)
     }
 
-    /// 判据：开局玩法命令只有 `SetAi{enabled:true}`，无任何 `AiScript`
+    /// p23 判据：开局玩法命令只有 `SetAi{enabled:true}`，无任何 `AiScript`
     /// 风格的训练 / 施法 / 研发 / 离席决策命令（R12.7 / 被否台账 R1 / R2）。
     pub fn gameplay_is_only_set_ai(&self) -> bool {
         self.gameplay.len() == 1
@@ -113,6 +149,48 @@ impl LanOpening {
                 self.gameplay[0].kind,
                 GameplayCommandKind::SetAi { enabled: true }
             )
+    }
+
+    /// v18 判据：玩法段与 `MeleeConfig::ai_target()` 逐项一致。
+    ///
+    /// 真人对 AI 恰有一条以目标席为外层 `player_id` 的 `SetAi{enabled:true}`；
+    /// 双真人无任何开局玩法命令（R12.7 / D5）。
+    pub fn gameplay_matches_ai_target(&self, ai_target: Option<u8>, frame: u64) -> bool {
+        match ai_target {
+            None => self.gameplay.is_empty(),
+            Some(target) => {
+                self.gameplay.len() == 1
+                    && self.gameplay[0].player_id == target
+                    && self.gameplay[0].execute_frame == Frame::new(frame)
+                    && self.gameplay[0].sequence == SET_AI_SEQUENCE
+                    && matches!(
+                        self.gameplay[0].kind,
+                        GameplayCommandKind::SetAi { enabled: true }
+                    )
+            }
+        }
+    }
+
+    /// canonical 帧 0 批字节（供 `MeleeOpening` / Ready 摘要与单包预算核对）。
+    pub fn canonical_batch(&self) -> Result<Vec<u8>, NetError> {
+        w3_net::melee::canonical_opening_batch(&self.commands, &self.gameplay)
+    }
+
+    /// 以 canonical 稳定排序经同一个 `submit_input` 上行帧 0 批。
+    ///
+    /// Relay 封存前会把解码出的两类命令重新 canonical 化并与包 payload
+    /// 逐字节比较（D3 / ADR 0005 §3），故上行字节必须与 `canonical_batch()`
+    /// 同源；排序只改变提交次序的表示，不改冻结帧号 / `PlayerId` /
+    /// `Sequence`、不改命令内容、不引入第二个命令制作入口。
+    pub fn uplink_canonical<T: Transport>(
+        &self,
+        session: &mut ClientSession<T>,
+    ) -> Result<(), NetError> {
+        let mut commands = self.commands.clone();
+        let mut gameplay = self.gameplay.clone();
+        w3_net::stabilize(&mut commands);
+        w3_net::stabilize_gameplay(&mut gameplay);
+        session.submit_input(self.frame, &commands, &gameplay)
     }
 }
 

@@ -40,6 +40,7 @@
 //! 该控制器不持有 / 不写入 `RtsMatch`、不进状态哈希 / 快照。
 
 use w3_core::{Event, FrozenDefinitions, MatchConfig, RtsMatch, Snapshot, StaticWorld, WorldView};
+use w3_net::session::ApplyStatus;
 use w3_net::{ClientSession, FrameCommands, NetError, Transport, apply_frame};
 use w3_render::FrameProducer;
 
@@ -62,9 +63,14 @@ pub struct NetSessionDriver<T: Transport> {
     /// 纯表现层诊断数据，MUST NOT 进入状态哈希 / 快照 / `first_difference()`。
     applied_frames: Vec<FrameCommands>,
     timeout_reported: bool,
+    /// 连续 `apply_frame` 失败次数（v18 成功提交游标诊断，纯表现层）。
+    apply_failures: u32,
     /// R12.5 客户端重连 / 降级生命周期（表现层只读，默认正常对局）。
     rejoin: RejoinController,
 }
+
+/// 同一帧允许的安全重试次数；超过即终止，不带部分入队的权威状态继续。
+const MAX_APPLY_RETRIES: u32 = 1;
 
 impl<T: Transport> NetSessionDriver<T> {
     /// 用冻结的 `logic_fps = 30` 创建本地权威状态，并接管一个联机会话。
@@ -88,6 +94,7 @@ impl<T: Transport> NetSessionDriver<T> {
             applied_trace: Vec::new(),
             applied_frames: Vec::new(),
             timeout_reported: false,
+            apply_failures: 0,
             rejoin,
         }
     }
@@ -123,6 +130,7 @@ impl<T: Transport> NetSessionDriver<T> {
             applied_trace: Vec::new(),
             applied_frames: Vec::new(),
             timeout_reported: false,
+            apply_failures: 0,
             rejoin,
         }
     }
@@ -174,6 +182,21 @@ impl<T: Transport> NetSessionDriver<T> {
         self.accumulator.alpha()
     }
 
+    /// v18 应用提交状态（诊断 / 验收用；取出 / 入队 / ACK 都不冒充成功提交）。
+    pub fn apply_status(&self) -> ApplyStatus {
+        self.session.apply_status()
+    }
+
+    /// 已绑定的本席（Melee Welcome）；普通联机夹具返回 `None`。
+    ///
+    /// 驱动 / 恢复相位的身份只从会话的 Welcome 绑定读取，不从 CLI 标签、
+    /// 构造期捕获值或包到达顺序派生（P25 / D1 / D4）。
+    pub fn bound_seat(&self) -> Option<u8> {
+        self.session
+            .melee()
+            .and_then(w3_net::melee::MeleeSeatBinding::seat)
+    }
+
     /// 断线恢复：由宿主在 `FrameScheduler` 超时后显式调用。
     /// 只发重连包，MUST NOT 驱动累加器或改变 `step()` 次数。
     pub fn request_resync(&mut self) -> Result<(), NetError> {
@@ -210,6 +233,31 @@ impl<T: Transport> NetSessionDriver<T> {
             };
             match apply_frame(&mut self.sim, &frame.commands, &frame.gameplay) {
                 Ok(hash) => {
+                    // v18：只在 `apply_frame` 成功后确认提交游标；ACK / 入队 /
+                    // `pop_ready()` 都不冒充应用（D4）。确认失败即终止该局，
+                    // 不能在部分入队的权威状态上继续。
+                    if let Err(error) = self.session.confirm_applied(frame.frame) {
+                        log::error!(
+                            target: "w3_client",
+                            "apply confirmation failed: frame={} error={}",
+                            frame.frame,
+                            error,
+                        );
+                        let reason = format!(
+                            "reason=confirm_applied_failed frame={} error={error}",
+                            frame.frame
+                        );
+                        if let Err(terminated) = self.session.terminate_apply(&reason) {
+                            log::warn!(
+                                target: "w3_client",
+                                "apply termination failed: frame={} error={}",
+                                frame.frame,
+                                terminated,
+                            );
+                        }
+                        break;
+                    }
+                    self.apply_failures = 0;
                     // ADR 0005：逐帧上报状态哈希（`apply_frame` 返回的正是
                     // `compute_state_hash()`），不传输游戏状态。
                     if let Err(error) = self.session.report_checksum(frame.frame, hash) {
@@ -220,6 +268,7 @@ impl<T: Transport> NetSessionDriver<T> {
                             error,
                         );
                     }
+                    // 只把实际成功应用的帧记入诊断 / 回放真值源。
                     self.applied_trace.push((frame.frame, hash));
                     self.applied_frames.push(frame.clone());
                     // 追帧生命周期：成功应用的帧推进只读游标，达到目标时恢复 Active。
@@ -235,9 +284,64 @@ impl<T: Transport> NetSessionDriver<T> {
                         frame.gameplay.len(),
                         error,
                     );
+                    let reason = format!(
+                        "reason=apply_frame_failed frame={} commands={} gameplay={} error={error}",
+                        frame.frame,
+                        frame.commands.len(),
+                        frame.gameplay.len(),
+                    );
+                    if let Err(failure) = self.session.fail_apply(frame.frame, &reason) {
+                        log::error!(
+                            target: "w3_client",
+                            "apply failure registration failed: frame={} error={}",
+                            frame.frame,
+                            failure,
+                        );
+                    }
+                    self.apply_failures = self.apply_failures.saturating_add(1);
+                    // 只有能从最后成功状态安全重试才恢复；否则明确终止并诊断
+                    // （D4：不能在部分入队的权威状态上继续）。
+                    if self.apply_failures > MAX_APPLY_RETRIES {
+                        let reason = format!(
+                            "reason=unsafe_apply_retry frame={} failures={}",
+                            frame.frame, self.apply_failures
+                        );
+                        if let Err(terminated) = self.session.terminate_apply(&reason) {
+                            log::warn!(
+                                target: "w3_client",
+                                "apply termination failed: frame={} error={}",
+                                frame.frame,
+                                terminated,
+                            );
+                        }
+                    } else if let Err(recover) = self.session.recover_apply() {
+                        log::error!(
+                            target: "w3_client",
+                            "apply recovery failed: frame={} error={}",
+                            frame.frame,
+                            recover,
+                        );
+                    }
                     break;
                 }
             }
+        }
+    }
+
+    /// 构造期尚未收到 Welcome 时，绑定后把只读重连生命周期对齐本席。
+    ///
+    /// 只在正常对局且尚无成功应用帧时生效；`RejoinController::reset` 不改变
+    /// 权威状态、不改帧序 / 命令排序，重复 Welcome 得到同一席位时不调用。
+    fn sync_bound_seat(&mut self) {
+        let Some(seat) = self.bound_seat() else {
+            return;
+        };
+        if self.rejoin.phase() == crate::rejoin::RejoinPhase::Active
+            && self.applied_frames.is_empty()
+            && self.rejoin.player_id() != seat
+        {
+            self.rejoin
+                .reset(seat, self.session.scheduler().next_frame());
         }
     }
 
@@ -281,6 +385,9 @@ impl<T: Transport> StepDriver for NetSessionDriver<T> {
     /// 把推进完全交给 [`w3_net::apply_frame`]。累加器只产出一个整数帧
     /// 预算与表现层 `alpha`，二者绝不叠加。
     fn advance_ticks(&mut self, elapsed_ticks: u64) -> FrameAdvance {
+        // 0) Welcome 绑定身份前不捕获标签；绑定后仅同步一次驱动 / 恢复
+        //    相位的 `player_id`，重复 Welcome 不 rebase、不清游标（D1 / D4）。
+        self.sync_bound_seat();
         // 1) 纯整数累加器：tick → 帧预算 + 表现层 alpha（不推进模拟）。
         let plan = self.accumulator.advance(elapsed_ticks);
         // 2) 网络包到达只填充就绪队列，MUST NOT 驱动累加器或改帧序。
@@ -308,6 +415,23 @@ impl<T: Transport> StepDriver for NetSessionDriver<T> {
                 self.rejoin.player_id(),
             );
             return Err(ClientError::ReadOnly);
+        }
+        // v18 Melee：输入身份 MUST 是本席，包帧 MUST 等于命令 `ExecuteFrame`；
+        // 不从敌方 / 中立 / CLI 标签派生可发命令主体（D2 / D4 / R13.6）。
+        let command_seat = match &command {
+            ClientCommand::Simulation(value) => value.player_id,
+            ClientCommand::Gameplay(value) => value.player_id,
+        };
+        if let Some(seat) = self.bound_seat() {
+            if command_seat != seat {
+                log::warn!(
+                    target: "w3_client",
+                    "input identity mismatch: bound_seat={} command_player={} action=reject",
+                    seat,
+                    command_seat,
+                );
+                return Err(ClientError::Network);
+            }
         }
         match command {
             ClientCommand::Simulation(command) => {
@@ -353,6 +477,10 @@ impl<T: Transport> StepDriver for NetSessionDriver<T> {
 
     fn snapshot(&self) -> Snapshot {
         self.sim.capture_snapshot()
+    }
+
+    fn bound_seat(&self) -> Option<u8> {
+        NetSessionDriver::bound_seat(self)
     }
 }
 

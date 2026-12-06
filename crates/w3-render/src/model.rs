@@ -547,6 +547,14 @@ impl ModelLibrary {
         self.seat_bindings.get(&owner)
     }
 
+    /// 只读某实体的精确 `EntityId → key` 绑定（帧 0 应用后核对用）。
+    ///
+    /// 只给装配层 / 验收读取绑定真值，不含资产可用性判断；不反写任何
+    /// 权威状态，MUST NOT 进入状态哈希 / 快照（ADR 0002）。
+    pub fn entity_binding(&self, entity_id: u64) -> Option<&str> {
+        self.entity_bindings.get(&entity_id).map(String::as_str)
+    }
+
     pub fn get(&self, key: &str) -> Option<&Model> {
         self.models.get(key)
     }

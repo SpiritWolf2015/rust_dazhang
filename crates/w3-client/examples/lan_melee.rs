@@ -1,56 +1,56 @@
-//! 局域网联机对战真人可玩窗口（`p23-lan-playable-window` / S1）。
+//! 局域网 Melee 联机真人可玩窗口（`p25-lan-seat-ownership` / S1）。
 //!
 //! 用法：`cargo run -p w3-client --example lan_melee -- <bind-address> <relay-addr> <player-id> <map-dir> <defs-dir>`
-//! 例（两台机器，relay 需先启动并保持运行）：
-//! `cargo run -p w3-relay -- 0.0.0.0:9000 2`
-//! `cargo run -p w3-client --example lan_melee -- 192.168.1.10:0 192.168.1.20:9000 1 <map-dir> <defs-dir>`
-//! `cargo run -p w3-client --example lan_melee -- 192.168.1.30:0 192.168.1.20:9000 2 <map-dir> <defs-dir>`
+//! Relay（显式 Melee 模式，`<player-count>` 为真人人数 1 或 2）：
+//! `cargo run -p w3-relay -- 0.0.0.0:9000 2 --melee`
+//! 客户端（两台机器各自绑定 LAN 地址，标签反序或相同都不决定席位）：
+//! `cargo run -p w3-client --example lan_melee -- 192.168.1.10:0 192.168.1.20:9000 2 <map-dir> <defs-dir>`
+//! `cargo run -p w3-client --example lan_melee -- 192.168.1.30:0 192.168.1.20:9000 1 <map-dir> <defs-dir>`
 //!
-//! `<bind-address>` 与 `<relay-addr>` 由命令行提供，MUST NOT 硬编码回环
-//! （`crates/w3-net/examples/lockstep_client.rs:125` 的 loopback 缺口）；
-//! 两端 `<map-dir>` / `<defs-dir>` 与 seed 必须同源，否则内容身份校验显式失败。
+//! `<bind-address>` / `<relay-addr>` / 导出目录 MUST 由参数提供，不硬编码
+//! 回环（ADR 0004）；`<player-id>` 只作非权威 CLI 标签，本席由配置 Relay
+//! 的合法 v18 Melee Welcome 授予（D1）。两端 `ParsedMap` / 冻结定义 / seed
+//! MUST 同源，否则 Ready 摘要逐项显式失败。
 //!
-//! 装配链路：
-//! - 权威对局：`inject_map_with_definitions` → `Injection`（`StaticWorld` /
-//!   `FrozenDefinitions` / `content_hash` / `spawn_commands`）→
-//!   `NetSessionDriver::with_definitions`，唯一推进点 `w3_net::apply_frame`。
-//! - 开局夹具：`LanOpening::from_injection_with_melee_start` 由 `sloc`
-//!   起始点派生双方主城 / 农民，并对全部开局 Spawn 做装配层呈现对齐投影；
-//!   player 1 经 `ClientSession::submit_input` 上行同一 `CommandBatch`，
-//!   各端 `apply_frame` 执行；AI 席位由 `SetAi{enabled:true}` 启用 `run_ai`。
-//! - 表现层：`real_map::assemble_for_lan` 与权威装配共用同一份
-//!   `ParsedMap`，本机 `config.toml` 只提供地表 / 水面贴图、小地图与真实
-//!   glTF 模型路径，注入既有 builder 链上传真 GPU 纹理管线；纯只读，
-//!   MUST NOT 进权威状态 / 哈希 / 快照。
+//! 装配链路（同一 `ClientApp` 呈现管线、同一份 `RtsMatch`）：
+//! - 权威对局：`inject_map_with_definitions` → `NetSessionDriver::with_definitions`，
+//!   唯一推进点 `w3_net::apply_frame`；成功后 `confirm_applied` 提交游标。
+//! - 席位 / 命令：`SeatPlan::from_map` 由两条合法 `sloc` 槽升序映射 1/2，
+//!   `LanOpening::from_melee` 装配帧 0 批；`send_melee_hello` → Welcome
+//!   绑定 → `ReadyClaim` + `verify_opening` → 仅席 1 `uplink_canonical`。
+//! - 呈现：`with_local_seat` 从本席统一配置输入身份、迷雾 / 小地图 / HUD
+//!   资源与命令卡、一次性开局镜头；复用 P24 视口 / 投影与既有 builder 链，
+//!   MUST NOT 反写权威状态 / 状态哈希 / 快照（ADR 0002）。
 //!
-//! `w3-core` / `w3-app` / `w3-net` / `w3-relay` 零改动、三版本号 17 与
-//! golden hash 不变；导出数据留玩家本机、绝不入库（ADR 0001 / 0004）。
-//! 真窗口 / 跨机 LAN / 打完一局 1v1 Melee 验收归人工，不标通过；
-//! push / CI 双平台 / 归档归人工（`CODEBUDDY.md §4`）。
+//! 导出数据留玩家本机、绝不入库（ADR 0001）；三版本号 18。
+//! 真窗口 / 跨机 LAN / 打完整一局验收归人工，不标通过；push / CI 双平台
+//! 门禁与归档归人工（`CODEBUDDY.md §4`）。
 
 use std::net::SocketAddr;
 use std::path::Path;
 
 use w3_client::ClientApp;
 use w3_client::faction::FactionSelection;
-use w3_client::melee::AI_PLAYER;
 use w3_client::melee::command_card::CommandCatalog;
+use w3_client::melee::lan_seats::SeatPlan;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
 use w3_client::real_map::assemble_for_lan;
 use w3_client::runtime_models::{LAN_OPENING_SEAT_KEYS, RuntimeModelPlan, bind_opening_entities};
 use w3_content::load_map;
+use w3_net::ClientSession;
+use w3_net::melee::{MeleeOpening, ReadyClaim, SEAT_ONE, SEAT_TWO};
 use w3_net::transport::{Endpoint, UdpTransport};
-use w3_net::{ClientSession, Transport};
 use w3_render::{Model, ModelLibrary};
 
 /// 固定种子；两端 MUST 使用同一值，与既有确定性基线一致。
 const SEED: u64 = 0x5eed;
 /// 呈现帧上限：不限帧数，由人工关闭窗口退出（表现层参数）。
 const MAX_FRAMES: u32 = u32::MAX;
-/// 缺输入等待上限（整数帧）；relay 帧装配超时 2 tick 会按空输入补齐广播，
-/// 客户端这里放宽到 60 帧，避免真人空闲时频繁发起重同步。
+/// 缺输入等待上限（整数帧）；relay 按空输入补齐广播，客户端放宽到 60 帧。
 const INPUT_TIMEOUT_FRAMES: u64 = 60;
+/// 等待 Welcome 的有界轮询次数（整数 poll / tick，不读墙钟、不补帧）。
+const WELCOME_POLL_LIMIT: u64 = 256;
 
 fn main() {
     w3_net::init_logging();
@@ -64,7 +64,8 @@ fn main() {
         log::error!(target: "w3_client", "relay address parse failed: error={}", error);
         panic!("lan_melee: reason=relay_address_invalid error={error}");
     });
-    let player_id: u8 = args[3].parse().unwrap_or_else(|error| {
+    // CLI 标签：只保留参数位置与日志标签语义，不参与席号 / 开局发送者判定。
+    let label: u8 = args[3].parse().unwrap_or_else(|error| {
         log::error!(target: "w3_client", "player id parse failed: error={}", error);
         panic!("lan_melee: reason=player_id_invalid error={error}");
     });
@@ -91,10 +92,15 @@ fn main() {
         log::error!(target: "w3_client", "map injection failed: error={}", error);
         panic!("lan_melee: reason=inject_map_with_definitions_failed error={error}");
     });
+    // 席位计划：两合法 `sloc` 槽升序映射 1/2，派生本席开局镜头焦点。
+    let seat_plan = SeatPlan::from_map(&parsed, &injection.definitions).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "seat plan failed: error={}", error);
+        panic!("lan_melee: reason=seat_plan_failed error={error}");
+    });
     log::info!(
         target: "w3_client",
-        "lan match assembled: player_id={} spawns={} content_hash={:#x}",
-        player_id,
+        "lan match assembled: label={} spawns={} content_hash={:#x}",
+        label,
         injection.spawn_commands.len(),
         injection.content_hash,
     );
@@ -110,52 +116,105 @@ fn main() {
         log::error!(target: "w3_client", "udp bind failed: bind={} error={}", bind, error);
         panic!("lan_melee: reason=udp_bind_failed error={error}");
     });
-    let mut session = ClientSession::with_timeout(
+    let mut session = ClientSession::with_melee(
         transport,
         Endpoint::Udp(relay),
-        player_id,
+        label,
         0,
         INPUT_TIMEOUT_FRAMES,
     );
-    let hello = w3_net::packet::Packet::new(w3_net::packet::PacketKind::Hello, 0, 0, 0, vec![])
-        .encode()
-        .unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "hello encode failed: error={}", error);
-            panic!("lan_melee: reason=hello_encode_failed error={error}");
+    session.send_melee_hello().unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "melee hello failed: error={}", error);
+        panic!("lan_melee: reason=melee_hello_failed error={error}");
+    });
+    // 有界整数轮询，直到配置 Relay 的合法 Welcome 绑定本席；不按墙钟补帧。
+    let mut polls = 0u64;
+    let seat = loop {
+        if let Some(seat) = session.melee().and_then(|binding| binding.seat()) {
+            break seat;
+        }
+        session.poll().unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "welcome poll failed: error={}", error);
+            panic!("lan_melee: reason=welcome_poll_failed error={error}");
         });
-    session
-        .transport_mut()
-        .send(&Endpoint::Udp(relay), &hello)
-        .unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "hello send failed: error={}", error);
-            panic!("lan_melee: reason=hello_send_failed error={error}");
+        session.tick().unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "welcome tick failed: error={}", error);
+            panic!("lan_melee: reason=welcome_tick_failed error={error}");
         });
+        polls += 1;
+        if polls >= WELCOME_POLL_LIMIT {
+            log::error!(target: "w3_client", "welcome timeout: polls={}", polls);
+            panic!("lan_melee: reason=welcome_timeout polls={polls}");
+        }
+    };
+    let config = session
+        .melee_config()
+        .expect("lan_melee: reason=melee_config_missing")
+        .clone();
+    log::info!(
+        target: "w3_client",
+        "welcome bound seat: label={} seat={} human_count={} scope=identity_only",
+        label,
+        seat,
+        config.human_count,
+    );
 
-    // 开局冻结命令夹具：只由 player 1 用主会话上行一次，relay 广播给两端。
-    // player 2 空闲帧由 relay FrameAssembler 超时按空输入补齐（frame.rs:310-337）。
-    let opening = LanOpening::from_injection_with_melee_start(
+    // 帧 0 冻结批：只由席 1 上行；双真人无 SetAi，真人对 AI 仅一条目标席 2。
+    let opening = LanOpening::from_melee(
         &injection,
         &parsed,
         &injection.definitions,
-        AI_PLAYER,
+        config.ai_target(),
         0,
     )
     .unwrap_or_else(|error| {
         log::error!(target: "w3_client", "melee start assembly failed: error={}", error);
         panic!("lan_melee: reason=melee_start_assembly_failed error={error}");
     });
+    let batch = opening.canonical_batch().unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "canonical opening batch failed: error={}", error);
+        panic!("lan_melee: reason=canonical_batch_failed error={error}");
+    });
+    let melee_opening = MeleeOpening::new(
+        injection.definitions.content_hash(),
+        injection.content_hash,
+        SEED,
+        config.clone(),
+        batch,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "melee opening failed: error={}", error);
+        panic!("lan_melee: reason=melee_opening_failed error={error}");
+    });
+    session
+        .verify_opening(&melee_opening)
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "opening verification failed: error={}", error);
+            panic!("lan_melee: reason=verify_opening_failed error={error}");
+        });
+    let claim = ReadyClaim::new(seat, melee_opening).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "ready claim failed: error={}", error);
+        panic!("lan_melee: reason=ready_claim_failed error={error}");
+    });
+    session.send_ready(&claim).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "ready send failed: error={}", error);
+        panic!("lan_melee: reason=send_ready_failed error={error}");
+    });
+    if seat == SEAT_ONE {
+        opening
+            .uplink_canonical(&mut session)
+            .unwrap_or_else(|error| {
+                log::error!(target: "w3_client", "opening uplink failed: error={}", error);
+                panic!("lan_melee: reason=opening_uplink_failed error={error}");
+            });
+    }
     log::info!(
         target: "w3_client",
-        "melee opening commands assembled: total={} real_placements={}",
+        "melee opening commands assembled: total={} real_placements={} seat={}",
         opening.commands.len(),
         injection.spawn_commands.len(),
+        seat,
     );
-    if player_id == 1 {
-        opening.uplink(&mut session).unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "opening uplink failed: error={}", error);
-            panic!("lan_melee: reason=opening_uplink_failed error={error}");
-        });
-    }
 
     let driver: NetSessionDriver<UdpTransport> = NetSessionDriver::with_definitions(
         SEED,
@@ -165,27 +224,18 @@ fn main() {
         session,
     );
 
-    // 装配层表现只读绑定：启动期视图为空，`entity_defs` 不预派生、不预测
-    // `EntityId`（design D6 诚实边界），但 `resolve_with_reason` 必须先有
-    // 席位段绑定与 18 键占位，运行时实体的 owner + speed 才能命中真实网格。
+    // 装配层表现只读绑定：启动期视图为空，不预测 `EntityId` 起始值；
+    // `bind_opening_entities` 只按同一冻结批的稳定顺序登记，帧 0 应用后由
+    // `ClientApp` 用实际已生成实体复核（design D2 / D6 诚实边界）。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
     let plan = RuntimeModelPlan::from_faction(FactionSelection::default());
     plan.bind_seats(&mut library);
-    // `bind_seats` 只覆盖 LOCAL_PLAYER=1 / AI_PLAYER=2；开局命令的 PlayerId
-    // 由 `sloc` owner 投影为 0 / 1，故 owner=0（相机 OPENING_PAN 对准的
-    // 己方席位）显式补 `peasant` / `town-hall` 真实网格键，与 `sloc` owner
-    // 投影席位对齐。纯装配层只读绑定，MUST NOT 进权威状态 / FNV-1a 状态
-    // 哈希 / 快照（ADR 0002）。开局种族选取 `[待核]`：
-    // `docs/references/UPSTREAM.md:109` 的 Melee 初始化动作表语义不在此
-    // 固定提交内，此处只按当前开局命令的人族键装配，不冒充已确认规则。
+    // 两席沿用当前最小人族开局，均补齐 `peasant` / `town-hall` 真实网格键；
+    // 席位由 Welcome 与槽映射给出，不再固定 owner=0。纯装配层只读绑定。
     let keys = LAN_OPENING_SEAT_KEYS;
-    library.bind_seat(0, keys.unit, keys.building);
-    // frame-0 命令的 `EntityId` 由内核既有稳定排序 + `EntityStore` 从 1 递增
-    // 精确推出；主城 `speed>0` 占位值会让席位段绑定误判为农民，故按精确
-    // `EntityId → key` 绑定把主城绑到 `town-hall`、农民绑到 `peasant`。
-    // 只覆盖装配期 frame-0 实体，运行时 Train / Build 仍走段绑定；
-    // 纯表现层只读数据，不进权威状态 / 哈希 / 快照（ADR 0002）。
+    library.bind_seat(SEAT_ONE, keys.unit, keys.building);
+    library.bind_seat(SEAT_TWO, keys.unit, keys.building);
     let (bound, start_locations) = bind_opening_entities(
         &mut library,
         &opening.commands,
@@ -209,11 +259,10 @@ fn main() {
         .with_hud_skin_images(real_map.hud_skin_images)
         .with_command_catalog(catalog)
         .with_start_locations(start_locations)
-        .with_fog_local_player(0)
-        // `sloc` owner 投影席位 0 / 1 与联机 `<player-id>` 1 / 2 不重合；
-        // 相机对准 owner=0 己方基地，迷雾 / HUD 的本地视角须同步对齐，
-        // 否则己方主城与农民被判为「非己方且不在 VISIBLE 格」而不呈现。
-        .with_opening_camera()
+        .with_opening_binding_source(opening.commands.clone(), parsed.units.clone())
+        // 从 Welcome 本席统一配置输入身份 / 迷雾 / 小地图 / HUD 资源与
+        // 命令卡 / 一次性开局镜头；重复 Welcome 不 rebase、不改镜头。
+        .with_local_seat(seat, seat_plan.camera_pan(seat))
         .run()
         .expect("lan_melee: reason=window_run_failed");
 }

@@ -162,7 +162,7 @@ fn expected_commands() -> Vec<Command> {
     let hall = w3_app::definition_id(TOWN_HALL_ID);
     let worker = w3_app::definition_id(WORKER_ID);
     let mut commands = Vec::new();
-    for (index, (player, x, y)) in [(0u8, -5184.0, 2944.0), (1u8, 4672.0, 2944.0)]
+    for (index, (player, x, y)) in [(1u8, -5184.0, 2944.0), (2u8, 4672.0, 2944.0)]
         .into_iter()
         .enumerate()
     {
@@ -229,7 +229,7 @@ fn criterion(
     let mut seen = BTreeSet::new();
     let players: BTreeSet<u8> = commands.iter().map(|command| command.player_id).collect();
     commands == expected_commands().as_slice()
-        && players == BTreeSet::from([0, 1])
+        && players == BTreeSet::from([1, 2])
         && commands
             .iter()
             .all(|command| command.execute_frame == Frame::new(0))
@@ -266,7 +266,7 @@ fn melee_start_commands_cover_two_seats_with_fnv_defs_and_fixed_segment() {
         .filter(|command| matches!(command.kind, CommandKind::Spawn { unit_def, .. } if unit_def == w3_app::definition_id(TOWN_HALL_ID)))
         .count();
     assert_eq!(halls, 2);
-    for player in [0u8, 1u8] {
+    for player in [1u8, 2u8] {
         assert_eq!(
             commands
                 .iter()
@@ -308,8 +308,8 @@ fn melee_start_commands_are_deterministic_and_order_independent() {
 fn melee_start_commands_reject_missing_sloc() {
     let error = melee_start_commands(&fixture_map(vec![]), &fnv_definitions())
         .expect_err("lan_start tests: reason=missing_sloc_must_fail");
-    assert!(error.contains("reason=missing_start_location"));
-    assert!(error.contains("type_id=sloc"));
+    assert!(error.contains("reason=start_location_count_invalid"));
+    assert!(error.contains("count=0"));
 }
 
 #[test]
@@ -338,8 +338,8 @@ fn melee_start_commands_reject_duplicate_seat() {
     ]);
     let error = melee_start_commands(&map, &fnv_definitions())
         .expect_err("lan_start tests: reason=duplicate_seat_must_fail");
-    assert!(error.contains("reason=duplicate_seat"));
-    assert!(error.contains("player=0"));
+    assert!(error.contains("reason=duplicate_start_slot"));
+    assert!(error.contains("slot=0"));
 }
 
 #[test]
@@ -507,12 +507,19 @@ fn lan_binding_criterion(library: &ModelLibrary, baked: &BTreeSet<String>) -> bo
 fn lan_example_binds_segments(src: &str) -> bool {
     src.contains("RuntimeModelPlan::from_faction(")
         && src.contains("plan.bind_seats(&mut library)")
-        && src.contains("library.bind_seat(0, keys.unit, keys.building)")
+        && src.contains("library.bind_seat(SEAT_ONE, keys.unit, keys.building)")
+        && src.contains("library.bind_seat(SEAT_TWO, keys.unit, keys.building)")
         && src.contains("bind_opening_entities(")
         && src.contains(".with_start_locations(start_locations)")
         && src.contains(".with_entity_models(real_map.entity_models)")
         && src.contains(".with_command_catalog(catalog)")
+        && src.contains("ClientSession::with_melee(")
+        && src.contains("send_melee_hello()")
+        && src.contains("ReadyClaim::new(")
+        && src.contains("verify_opening(")
+        && src.contains(".with_local_seat(seat, seat_plan.camera_pan(seat))")
         && !src.contains("with_faction_selection")
+        && !src.contains("with_fog_local_player(0)")
 }
 
 #[test]
@@ -587,7 +594,8 @@ fn lan_defect_state_fails_model_binding_criterion() {
         Some("default")
     );
 
-    // 缺陷态 2：只调 `bind_seats`，漏掉 owner=0 的开局席位补齐。
+    // 缺陷态 2：只调 `bind_seats`，漏掉席 1 / 2 的人族开局键补齐；
+    // 旧 owner=0 固定席位补齐已由 `with_local_seat` 的本席派生取代。
     let mut no_opening_seat = ModelLibrary::default();
     no_opening_seat.insert("default", Model::default());
     RuntimeModelPlan::from_faction(FactionSelection::default()).bind_seats(&mut no_opening_seat);
@@ -597,7 +605,7 @@ fn lan_defect_state_fails_model_binding_criterion() {
     );
     assert!(
         !lan_binding_criterion(&no_opening_seat, &baked),
-        "reason=missing_owner_zero_binding_must_fail"
+        "reason=missing_opening_seat_binding_must_fail"
     );
 
     // 缺陷态 3 / 4：生产入口去掉任一绑定，或改走会弹选族 overlay 的入口。
@@ -605,9 +613,19 @@ fn lan_defect_state_fails_model_binding_criterion() {
     assert!(lan_example_binds_segments(src));
     let no_bind = src.replace("plan.bind_seats(&mut library)", "");
     assert!(!lan_example_binds_segments(&no_bind));
-    let no_owner_zero = src.replace("library.bind_seat(0, keys.unit, keys.building)", "");
-    assert!(!lan_example_binds_segments(&no_owner_zero));
-    // 缺陷态 3'：去掉 frame-0 精确 `EntityId → key` 绑定，主城会按
+    let no_seat_two = src.replace("library.bind_seat(SEAT_TWO, keys.unit, keys.building)", "");
+    assert!(!lan_example_binds_segments(&no_seat_two));
+    // 缺陷态 3'：去掉本席派生，退回旧的固定 owner=0 迷雾视角（C1）。
+    let no_local_seat = src.replace(
+        ".with_local_seat(seat, seat_plan.camera_pan(seat))",
+        ".with_fog_local_player(0)",
+    );
+    assert_ne!(no_local_seat, src, "替换必须真的改到源码");
+    assert!(
+        !lan_example_binds_segments(&no_local_seat),
+        "reason=fixed_owner_zero_defect_must_fail"
+    );
+    // 缺陷态 3''：去掉 frame-0 精确 `EntityId → key` 绑定，主城会按
     // `speed>0` 被段绑定误判成农民。
     let no_exact = src.replace("bind_opening_entities(", "");
     assert_ne!(no_exact, src, "替换必须真的改到源码");
@@ -692,19 +710,19 @@ fn opening_bound_entity(id: u64, owner: u8) -> EntityView {
 }
 
 /// 主城精确绑定判据：两席位主城命中 `town-hall`、10 个农民命中
-/// `peasant`，均无显式回退原因；`EntityId` 与真窗口诊断的
-/// owner=0 段 `1..7` / owner=1 段 `8..14` 对齐（主城 2 / 9）。
+/// `peasant`，均无显式回退原因；`EntityId` 按「同一冻结批稳定顺序」与
+/// 真实应用后的实体序对齐（P25 由 `sloc` 槽升序映射到席 1 / 2）。
 fn opening_exact_binding_criterion(library: &ModelLibrary) -> bool {
     let halls = [
-        (2u64, 0u8, LAN_OPENING_SEAT_KEYS.building),
-        (9, 1, LAN_OPENING_SEAT_KEYS.building),
+        (3u64, 1u8, LAN_OPENING_SEAT_KEYS.building),
+        (9, 2, LAN_OPENING_SEAT_KEYS.building),
     ];
     let mut workers = Vec::new();
-    for id in 3..=7u64 {
-        workers.push((id, 0u8, LAN_OPENING_SEAT_KEYS.unit));
+    for id in 4..=8u64 {
+        workers.push((id, 1u8, LAN_OPENING_SEAT_KEYS.unit));
     }
     for id in 10..=14u64 {
-        workers.push((id, 1u8, LAN_OPENING_SEAT_KEYS.unit));
+        workers.push((id, 2u8, LAN_OPENING_SEAT_KEYS.unit));
     }
     halls.into_iter().chain(workers).all(|(id, owner, key)| {
         let resolution = library.resolve_with_reason(&opening_bound_entity(id, owner));
@@ -724,13 +742,13 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
             &Default::default()
         )
         .expect("lan_start tests: reason=valid_opening_bindings"),
-        (12, BTreeSet::from([1, 8]))
+        (12, BTreeSet::from([1, 2]))
     );
     assert!(opening_exact_binding_criterion(&library));
     assert!(lan_binding_criterion(&library, &entity_model_key_set()));
 
     // 形态①缺陷态：不调 `bind_opening_entities`，主城按 `speed>0` 命中
-    // 席位段的单位键（owner=0 → `peasant`，owner=1 → `soldier`）。
+    // 席位段的单位键（席 1 → `soldier`，席 2 → `orc-grunt`）。
     let mut unbound = lan_model_library();
     assert!(
         !opening_exact_binding_criterion(&unbound),
@@ -738,17 +756,17 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
     );
     assert_eq!(
         unbound
-            .resolve_with_reason(&opening_bound_entity(2, 0))
-            .key
-            .as_deref(),
-        Some("peasant")
-    );
-    assert_eq!(
-        unbound
-            .resolve_with_reason(&opening_bound_entity(9, 1))
+            .resolve_with_reason(&opening_bound_entity(3, 1))
             .key
             .as_deref(),
         Some("soldier")
+    );
+    assert_eq!(
+        unbound
+            .resolve_with_reason(&opening_bound_entity(9, 2))
+            .key
+            .as_deref(),
+        Some("orc-grunt")
     );
     // 显式失败不静默降级：空命令流 / 缺主城命令 MUST 返回英文错误。
     assert!(

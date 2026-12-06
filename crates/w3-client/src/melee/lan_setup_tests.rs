@@ -48,7 +48,8 @@ fn spawn_coords(commands: &[Command]) -> Vec<(i64, i64)> {
 fn start_map() -> ParsedMap {
     let mut map = fixture_map();
     map.units.push(placement("sloc", 0, -5184.0, 2944.0, 7));
-    map.units.push(placement("sloc", 1, 4672.0, 2944.0, 48));
+    map.units
+        .push(placement("sloc", AI_PLAYER as i64, 4672.0, 2944.0, 48));
     map
 }
 
@@ -126,7 +127,9 @@ fn fixture_map() -> ParsedMap {
             flags_packed: Vec::new(),
         },
         units: vec![
-            placement("htow", 1, 100.0, 100.0, 1),
+            // 原始 owner 是地图槽号，不是联机席位；`start_map` 的两条 `sloc`
+            // 槽为 0 / 2，P25 升序重映射到 1 / 2，中立 owner=12 保留原归属。
+            placement("htow", 0, 100.0, 100.0, 1),
             placement("htow", AI_PLAYER as i64, 900.0, 900.0, 2),
             placement("hpea", AI_PLAYER as i64, 910.0, 900.0, 3),
             placement("ngol", 12, 930.0, 900.0, 4),
@@ -257,13 +260,14 @@ fn opening_frame_is_synchronized_across_two_endpoints() {
     let gameplay = fx.opening.gameplay.clone();
     apply_opening(&mut fx, &commands, &gameplay);
     assert!(synchronized(&fx.first, &fx.second, &fx.opening));
-    // `SetAi{enabled:true}` 启用内核 run_ai、两端 AI 状态一致。
+    // `SetAi{enabled:true}` 的外层 `player_id` 是 AI 目标席（2），两端
+    // `AiState::target` 一致；旧 `enabled: bool` 语义已由 v18 移除。
     let first_snapshot = fx.first.sim().capture_snapshot();
     let second_snapshot = fx.second.sim().capture_snapshot();
-    assert!(first_snapshot.gameplay.ai.enabled);
+    assert_eq!(first_snapshot.gameplay.ai.target, Some(AI_PLAYER));
     assert_eq!(
-        first_snapshot.gameplay.ai.enabled,
-        second_snapshot.gameplay.ai.enabled
+        first_snapshot.gameplay.ai.target,
+        second_snapshot.gameplay.ai.target
     );
     // 真实摆放 Spawn 经帧流执行、两端实体同源。
     let first_view = fx.first.sim().read_view();

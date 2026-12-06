@@ -44,7 +44,7 @@
 //! `resolve_with_reason` 消费它 → `instance.model_key` 命中 `Scene` 注入的
 //! 真实 `BakedModel` → `Scene::expand_model` 展开真实 glTF 网格（Q3 链路）。
 //! 全程只读、确定性（同一 `WorldView` + 同一选族 → 同一键），MUST NOT 进
-//! 权威状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 17）定义的快照
+//! 权威状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 18）定义的快照
 //! / `first_difference()`（ADR 0002）。
 //!
 //! ## 未覆盖的部分（如实登记，交 leader 判断是否需回到用户拍板）
@@ -61,7 +61,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_content::UnitPlacement;
-use w3_core::{Command, CommandKind, DefId};
+use w3_core::{Command, CommandKind, DefId, WorldView};
 use w3_render::{BakedModel, ModelLibrary};
 
 use crate::faction::FactionSelection;
@@ -176,7 +176,7 @@ pub const ENTITY_MODEL_KEYS: [&str; 18] = [
 /// 开局种族选取 `[待核]`（`docs/references/UPSTREAM.md:109` 的 Melee
 /// 初始化动作表语义不在此仓库固定提交内），这里只按当前开局命令的人族键
 /// 装配，不把它写成已确认的开局规则。纯表现层只读绑定，MUST NOT 进权威
-/// 状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 17）定义的快照
+/// 状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 18）定义的快照
 /// （ADR 0002）。
 pub const LAN_OPENING_SEAT_KEYS: FactionModelKeys = FactionModelKeys {
     unit: "peasant",
@@ -278,6 +278,86 @@ pub fn bind_opening_entities(
         ));
     }
     Ok((halls + workers, start_locations))
+}
+
+/// 帧 0 应用后用**实际已生成实体**核对视图绑定（P25 / D2 / D6）。
+///
+/// 不猜 `EntityId` 起始值：把同一冻结批按 `(execute_frame, player_id,
+/// sequence, arrival)` 稳定排序，把只读视图实体按 `EntityId` 稳定排序，
+/// 逐项配对并校验 owner 与预期模型键。起始点 `sloc` 只作元数据，不要求
+/// 取得席位或绑定；其余摆放按原始来源（`Sequence = index + 1`）取键。
+/// 返回核对的绑定数；MUST NOT 反写权威状态 / 状态哈希 / 快照。
+pub fn verify_opening_bindings(
+    library: &ModelLibrary,
+    commands: &[Command],
+    view: &WorldView,
+    placements: &[UnitPlacement],
+) -> Result<usize, String> {
+    let mut ordered: Vec<&Command> = commands.iter().collect();
+    ordered.sort_by_key(|command| {
+        (
+            command.execute_frame.value(),
+            command.player_id,
+            command.sequence,
+            command.arrival(),
+        )
+    });
+    let mut entities: Vec<&w3_core::EntityView> = view.entities.iter().collect();
+    entities.sort_by_key(|entity| entity.id);
+    if ordered.len() != entities.len() {
+        return Err(format!(
+            "verify_opening_bindings: reason=entity_count_mismatch commands={} entities={}",
+            ordered.len(),
+            entities.len()
+        ));
+    }
+    let hall_def = w3_app::definition_id(TOWN_HALL_ID);
+    let worker_def = w3_app::definition_id(WORKER_ID);
+    let mut verified = 0usize;
+    for (index, (command, entity)) in ordered.iter().zip(entities.iter()).enumerate() {
+        if entity.owner != command.player_id || !entity.alive {
+            return Err(format!(
+                "verify_opening_bindings: reason=entity_identity_mismatch index={index} entity={} owner={} command_player={}",
+                entity.id, entity.owner, command.player_id
+            ));
+        }
+        let CommandKind::Spawn { unit_def, .. } = command.kind else {
+            return Err(format!(
+                "verify_opening_bindings: reason=unexpected_command_kind index={index}"
+            ));
+        };
+        let expected: Option<String> = if unit_def == hall_def {
+            Some(LAN_OPENING_SEAT_KEYS.building.to_string())
+        } else if unit_def == worker_def {
+            Some(LAN_OPENING_SEAT_KEYS.unit.to_string())
+        } else {
+            let placement_index = command
+                .sequence
+                .checked_sub(1)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| {
+                    format!("verify_opening_bindings: reason=invalid_sequence index={index}")
+                })?;
+            let placement = placements.get(placement_index).ok_or_else(|| {
+                format!(
+                    "verify_opening_bindings: reason=source_missing index={index} sequence={}",
+                    command.sequence
+                )
+            })?;
+            (placement.type_id != START_LOCATION_ID).then(|| map_unit_model_key(&placement.type_id))
+        };
+        if let Some(key) = expected {
+            if library.entity_binding(entity.id) != Some(key.as_str()) {
+                return Err(format!(
+                    "verify_opening_bindings: reason=model_key_mismatch index={index} entity={} expected={key} found={:?}",
+                    entity.id,
+                    library.entity_binding(entity.id)
+                ));
+            }
+            verified += 1;
+        }
+    }
+    Ok(verified)
 }
 
 /// R-1 已批准「本期不映射真实网格」的八类精确 DefId（A 组夹具等价

@@ -169,6 +169,8 @@ fn full_frame(harness: &mut Harness, frame: u64) {
     assert_eq!(f1.gameplay.len(), 2, "both gameplay commands recovered");
     let h1 = apply_frame(&mut harness.sim1, &f1.commands, &f1.gameplay).unwrap();
     let h2 = apply_frame(&mut harness.sim2, &f2.commands, &f2.gameplay).unwrap();
+    harness.c1.confirm_applied(f1.frame).unwrap();
+    harness.c2.confirm_applied(f2.frame).unwrap();
     assert_eq!(h1, h2);
     assert_eq!(harness.sim1.first_difference(&harness.sim2), None);
     harness.c1.tick().unwrap();
@@ -224,6 +226,8 @@ fn dropped_uplink_input_is_retransmitted_and_lands_in_its_original_frame() {
     );
     let h1 = apply_frame(&mut harness.sim1, &f1.commands, &f1.gameplay).unwrap();
     let h2 = apply_frame(&mut harness.sim2, &f2.commands, &f2.gameplay).unwrap();
+    harness.c1.confirm_applied(f1.frame).unwrap();
+    harness.c2.confirm_applied(f2.frame).unwrap();
     assert_eq!(h1, h2);
     assert_eq!(
         harness.sim1.read_view().tick,
@@ -272,6 +276,8 @@ fn dropped_downlink_frame_is_retransmitted() {
     assert_eq!(f1.gameplay.len(), 2);
     let h1 = apply_frame(&mut harness.sim1, &f1.commands, &f1.gameplay).unwrap();
     let h2 = apply_frame(&mut harness.sim2, &f2.commands, &f2.gameplay).unwrap();
+    harness.c1.confirm_applied(f1.frame).unwrap();
+    harness.c2.confirm_applied(f2.frame).unwrap();
     assert_eq!(h1, h2);
 }
 
@@ -331,6 +337,8 @@ fn out_of_order_frames_are_reordered_by_frame_number() {
     for (left, right) in [(a1, a2), (b1, b2)] {
         let h1 = apply_frame(&mut harness.sim1, &left.commands, &left.gameplay).unwrap();
         let h2 = apply_frame(&mut harness.sim2, &right.commands, &right.gameplay).unwrap();
+        harness.c1.confirm_applied(left.frame).unwrap();
+        harness.c2.confirm_applied(right.frame).unwrap();
         assert_eq!(h1, h2);
     }
     assert_eq!(harness.sim1.read_view(), harness.sim2.read_view());
@@ -369,6 +377,7 @@ fn short_disconnection_catches_up_without_replaying_commands() {
             &frame_commands.gameplay,
         )
         .unwrap();
+        harness.c1.confirm_applied(frame_commands.frame).unwrap();
         harness.c1.tick().unwrap();
     }
     assert_ne!(
@@ -409,6 +418,7 @@ fn short_disconnection_catches_up_without_replaying_commands() {
             &frame_commands.gameplay,
         )
         .unwrap();
+        harness.c2.confirm_applied(frame_commands.frame).unwrap();
         replayed += 1;
     }
     assert_eq!(replayed, 2);

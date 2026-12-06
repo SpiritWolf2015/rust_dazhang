@@ -526,9 +526,10 @@ fn reverse_validation_ai_state_four_sync_points_are_sensitive() {
         enabled_snapshot,
         "reason=pending_tasks_is_in_snapshot"
     );
+    // v18 内核把差异诊断细化到 AI 待处理状态字段（ADR 0002 §6-8）。
     assert_eq!(
         enabled.first_difference(&pending_restored),
-        Some("ai"),
+        Some("ai_pending_tasks"),
         "reason=pending_tasks_is_located_by_first_difference"
     );
     assert!(

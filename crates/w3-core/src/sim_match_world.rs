@@ -134,10 +134,48 @@ impl RtsMatch {
         );
     }
 
-    pub(super) fn set_ai(&mut self, enabled: bool, frame: Frame) {
-        self.gameplay.ai.enabled = enabled;
-        self.gameplay.ai.decision_period = 10;
-        self.gameplay.ai.next_decision_frame = frame.value().saturating_add(10);
+    /// AI 目标的合法性判据：明确、有效、非中立的可玩席。
+    ///
+    /// 排除中立哨兵；MUST 已有至少一个由开局 `Spawn` 确立的存活归属实体
+    /// （未就绪目标拒绝）；经济条目若存在 MUST 活跃。MUST NOT 只用
+    /// `gameplay.players.contains_key` 证明可玩，因为地图中立也可能有玩家
+    /// 条目。中立登记的野怪 / 中立建筑与保留 ID 段都不算可玩席实体
+    /// （R1.1 / R12.7 / ADR 0002 §3）。
+    pub(super) fn is_playable_ai_target(&self, player: u8) -> bool {
+        if player == NEUTRAL_OWNER {
+            return false;
+        }
+        if self
+            .gameplay
+            .players
+            .get(&player)
+            .is_some_and(|economy| !economy.active)
+        {
+            return false;
+        }
+        self.units.iter().any(|(&id, unit)| {
+            unit.alive
+                && unit.owner == player
+                && !self.creep_camps.neutral.contains_key(&id)
+                && !self.gameplay.neutral_buildings.registered.contains_key(&id)
+                && id.value() < GROUND_ITEM_ID_BASE
+        })
+    }
+
+    /// `SetAi` 的唯一执行入口；`target` 来自外层 `GameplayCommand.player_id`。
+    /// 开启时重新校验合法目标并重置日程；关闭只对当前目标生效，错席不改
+    /// 现目标 / 日程 / 待处理状态。零或一个目标，不新增多席权威表。
+    pub(super) fn set_ai(&mut self, enabled: bool, target: u8, frame: Frame) {
+        if !self.is_playable_ai_target(target) {
+            return;
+        }
+        if enabled {
+            self.gameplay.ai.target = Some(target);
+            self.gameplay.ai.decision_period = 10;
+            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(10);
+        } else if self.gameplay.ai.target == Some(target) {
+            self.gameplay.ai.target = None;
+        }
     }
 
     /// 离开 / House 销毁清理的唯一所有者，不产生竞争状态。
@@ -406,7 +444,7 @@ impl RtsMatch {
                 self.register_behavior(id, effect)
             }
             GameplayCommandKind::SpawnWave { id, period } => self.spawn_wave(id, period),
-            GameplayCommandKind::SetAi { enabled } => self.set_ai(enabled, frame),
+            GameplayCommandKind::SetAi { enabled } => self.set_ai(enabled, player, frame),
             GameplayCommandKind::Leave { player } => self.leave(player),
             GameplayCommandKind::ReviveHero {
                 hero,
@@ -1343,11 +1381,19 @@ impl RtsMatch {
         }
     }
 
-    /// 确定性 AI：只作用于仍空闲单位，不覆盖仍有效的玩家命令；
+    /// 确定性 AI：只作用于唯一目标席的仍空闲单位，不覆盖仍有效的玩家命令；
     /// AI 命令经与玩家相同的 `validate_gameplay_command` 校验入口，但绝不写回
     /// 命令队列，因此完整重放只注入外部命令、不会双重执行内部 AI 命令。
+    /// 按稳定 `EntityId` 顺序筛选，不影响中立野怪与既有建筑防御，保留
+    /// 决策周期 / 日程与一次主随机流，不改帧阶段（R1.1 / R12.7）。
     pub(super) fn run_ai(&mut self, frame: Frame) {
-        if !self.gameplay.ai.enabled || frame.value() < self.gameplay.ai.next_decision_frame {
+        let Some(target) = self.gameplay.ai.target else {
+            return;
+        };
+        // 执行时核对已建立的合法目标，不用旧全局扫描。
+        if !self.is_playable_ai_target(target)
+            || frame.value() < self.gameplay.ai.next_decision_frame
+        {
             return;
         }
         let period = self.gameplay.ai.decision_period.max(1) as u64;
@@ -1356,19 +1402,18 @@ impl RtsMatch {
         let ids: Vec<EntityId> = self.units.keys().copied().collect();
         // 目标过滤同样走统一结算服务。
         let alive = Settlement::filter_targets(&ids, |id| self.is_alive(id));
-        let idle: Vec<(EntityId, u8)> = alive
+        let idle: Vec<EntityId> = alive
             .into_iter()
-            .filter_map(|id| {
+            .filter(|id| {
                 self.units
-                    .get(&id)
-                    .filter(|unit| unit.order == Order::Idle)
-                    .map(|unit| (id, unit.owner))
+                    .get(id)
+                    .is_some_and(|unit| unit.order == Order::Idle && unit.owner == target)
             })
             .collect();
-        for (id, owner) in idle {
+        for id in idle {
             let command = GameplayCommand::new(
                 frame,
-                owner,
+                target,
                 0,
                 GameplayCommandKind::Gather {
                     unit: id,

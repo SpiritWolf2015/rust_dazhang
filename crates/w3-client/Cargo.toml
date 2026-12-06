@@ -46,3 +46,9 @@ egui-winit = { version = "0.37", default-features = false }
 # 启用任何 wayland feature，egui-winit 的 default-features 也保持关闭。
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+
+[dev-dependencies]
+# P25 / tasks 3.2 / 3.3 端到端合成回归：用同工作区的显式 Melee Relay
+# 走真实 Hello/Welcome/Ready/帧 0/运行期帧流，不建旁路模拟与旁路传输。
+# w3-relay 只依赖 w3-core / w3-net，不形成 crate 环。
+w3-relay = { path = "../w3-relay" }

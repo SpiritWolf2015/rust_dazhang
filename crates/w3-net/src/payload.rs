@@ -992,6 +992,8 @@ pub fn payload_welcome(player_id: u8, current_frame: u64) -> Vec<u8> {
     pb::Welcome {
         player_id: u32::from(player_id),
         current_frame,
+        // 普通 Relay 的 Welcome 不带 v18 可选 Melee 描述（只追加，不改旧载荷）。
+        melee: None,
     }
     .encode_to_vec()
 }

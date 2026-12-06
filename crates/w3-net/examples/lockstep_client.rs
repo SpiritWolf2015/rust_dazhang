@@ -160,14 +160,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             log::info!(target: "w3_net", "gameplay uplink: frame={} kind={}", next_input, kind);
             next_input += 1;
         }
-        // 应用所有已就绪的权威帧。
+        // 应用所有已就绪的权威帧；v18 起 `pop_ready()` 只推进调度游标，
+        // `apply_frame` 成功且上报 checksum 后才由 `confirm_applied` 推进应用游标。
+        // 失败走 `fail_apply` + `recover_apply` / `terminate_apply`，与
+        // `w3-client` 的 `NetSessionDriver::consume_ready_frames` 口径一致。
         while let Some(frame_commands) = session.pop_ready() {
-            gameplay_applied += frame_commands.gameplay.len() as u64;
-            let hash = apply_frame(&mut sim, &frame_commands.commands, &frame_commands.gameplay)?;
-            session.report_checksum(frame_commands.frame, hash)?;
-            last_hash = hash;
-            applied += 1;
-            log::info!(target: "w3_net", "frame applied: frame={} hash={:#x}", frame_commands.frame, hash);
+            let frame = frame_commands.frame;
+            match apply_frame(&mut sim, &frame_commands.commands, &frame_commands.gameplay) {
+                Ok(hash) => {
+                    if let Err(error) = session.report_checksum(frame, hash) {
+                        let reason =
+                            format!("reason=checksum_report_failed frame={frame} error={error}");
+                        log::error!(target: "w3_net", "{}", reason);
+                        session.terminate_apply(&reason)?;
+                    }
+                    if let Err(error) = session.confirm_applied(frame) {
+                        let reason =
+                            format!("reason=confirm_applied_failed frame={frame} error={error}");
+                        log::error!(target: "w3_net", "{}", reason);
+                        session.terminate_apply(&reason)?;
+                    }
+                    gameplay_applied += frame_commands.gameplay.len() as u64;
+                    last_hash = hash;
+                    applied += 1;
+                    log::info!(target: "w3_net", "frame applied: frame={} hash={:#x}", frame, hash);
+                }
+                Err(error) => {
+                    // 显式失败：不静默跳过该帧、不带部分失败写入继续。
+                    let reason = format!(
+                        "reason=apply_frame_failed frame={frame} commands={} gameplay={} error={error}",
+                        frame_commands.commands.len(),
+                        frame_commands.gameplay.len()
+                    );
+                    log::warn!(target: "w3_net", "{}", reason);
+                    session.fail_apply(frame, &reason)?;
+                    // 只有能从最后成功状态安全重试才恢复；否则终止并诊断。
+                    if let Err(recover) = session.recover_apply() {
+                        let reason =
+                            format!("reason=unsafe_apply_retry frame={frame} error={recover}");
+                        log::error!(target: "w3_net", "{}", reason);
+                        session.terminate_apply(&reason)?;
+                    }
+                    break;
+                }
+            }
         }
         let timed_out = session.tick()?;
         if timed_out && !resync_pending {

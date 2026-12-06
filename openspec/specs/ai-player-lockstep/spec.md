@@ -7,31 +7,31 @@
 
 ### Requirement: 内核各端确定性重算与帧流只承载真人命令（R12.7 / R12.2 / §0.3 T5 / S1）
 
-联机 lockstep session SHALL 启用 `w3-core` 既有 `run_ai` 作为 AI 席位唯一决策源；AI 决策 MUST NOT 作为独立命令注入联机 `CommandBatch`，联机帧流 SHALL 只承载真人玩家命令；各端 SHALL 以相同开局冻结定义与相同外部命令流构造 `RtsMatch`、由 `run_ai` 每帧确定性重算，MUST NOT 旁路写入权威状态（R12.7 / R12.2 / §0.3 T5 / S1 / ADR 0002 / ADR 0005）。
+各端 SHALL 以同一冻结定义与外部命令流构造 `RtsMatch`；对局启用 AI 时，`w3-core` 既有 `run_ai` MUST 为唯一决策源、按整数帧在各端重算，不旁路写权威状态。联机命令流 MUST 只承载确认的开局控制与真人输入，不承载 AI 决策；双真人 MUST 无 AI 目标（R12.2 / R12.7 / ADR 0002 / ADR 0005）。历史需求及场景标题保留仅作归档键，含历史快照号与测试项数，均以正文为准。
 
 #### Scenario: 各端重算逐帧哈希一致（R12.2 / R12.4 / R12.7）
 
-- **WHEN** 两个联机端点以相同冻结开局定义与同一真人命令帧流推进一局、AI 席位启用 `run_ai`
-- **THEN** 每帧 `compute_state_hash()` 相等、`first_difference()` 返回 `None`；联机 `CommandBatch` 只含真人玩家命令、无任何 AI 决策命令、无 `submit_gameplay_command` 本地静默注入（R12.2 / R12.7 / R12.4 / ADR 0002 §5 / ADR 0005 §4）
+- **WHEN** 两个同源模拟执行同一冻结开局批和后续人机命令帧
+- **THEN** 各自 `run_ai` 重算同一 AI 席，逐帧哈希相等且无首差异；不存在 AI 决策入外部批、回放或本地静默注入
 
 #### Scenario: 被否方向显式失败（R12.7 / 被否台账 R1 / R2）
 
-- **WHEN** 尝试把 `AiScript` 外部命令经 relay 广播注入联机帧流，或启用「双模式可切换」使两套命令源并存
-- **THEN** 联机 session 只保留内核 `run_ai` 单一决策源、该注入路径显式失败或不被接受、不产生双份 AI 命令、逐帧哈希一致不被破坏（`decision-memo.md` P2 已拍板 / R1 / R2 / R12.7 / ADR 0002）
+- **WHEN** 尝试把 `AiScript` 经联机会话提交为 AI 席位的外部输入，或走另一条客户端本地命令源
+- **THEN** 联机权威输入不接纳该注入、不出现两套决策源，参与者在同帧保持一致（R12.2 / R12.4 / R12.7）
 
 ### Requirement: AI 决策状态为权威状态并进入哈希与快照（ADR 0002 / R12.4）
 
-AI 席位决策状态（`AiState`）SHALL 为 `w3-core` 权威状态，复用既有 `SetAi` / `run_ai` 命令面；`ai.enabled` / `next_decision_frame` / `decision_period` / `pending_tasks.len()` MUST 进入 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`（当前 8）定义的快照与 `first_difference()`；本期**零新增权威状态字段**为规格门 Q1 推荐口径，若 Q1 拍板确需新增字段 MUST 四处同步（`compute_state_hash` / `Snapshot` 顶层 / `first_difference()` / `restore_snapshot`）并按 ADR 0002 bump 8→9 全套（ADR 0002 §6-8）。
+AI 目标 SHALL 是零或一个非中立 `PlayerId`，与 `AiState` 生效的决策日程和待处理状态均为模拟权威状态。目标的存在性及其值、日程与待处理状态 MUST 同步覆盖 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`（18）定义的快照、快照恢复和 `first_difference()`；快照/模拟/协议版本升为 18，回放版本升为 2，旧版显式拒绝（R12.4 / R12.7 / ADR 0002 / ADR 0005）。
 
 #### Scenario: 状态哈希与 v8 快照覆盖 AI 决策状态（R12.4 / ADR 0002 §6-8）
 
-- **WHEN** 启用 `SetAi{enabled:true}` 推进若干整数帧、捕获 v8 快照、销毁实例恢复后继续推进
-- **THEN** `compute_state_hash()` 逐帧一致、`Snapshot` 含 AI 决策状态、`first_difference()` 为 `None`，恢复后 `run_ai` 按 `next_decision_frame` 整数帧周期续算、不重复决策、每帧只消费一次主 LCG（`gameplay.rs:2028-2031` / ADR 0002 §4 / §6-8 / R12.4）
+- **WHEN** 以 `SetAi{enabled:true}` 开启一个目标，推进到非零帧，捕获 v18 快照，恢复新实例后继续
+- **THEN** 目标和待处理状态保持，按 `next_decision_frame` 继续，无重复决策；主随机流仍按每帧一次的既有规则，后续逐帧哈希一致、无首差异
 
 #### Scenario: 新增字段漏进哈希或快照被拦截（ADR 0002 §8 / Q1）
 
-- **WHEN** 按规格门 Q1 结果若确需新增权威状态字段却漏进 `compute_state_hash` / `Snapshot` 顶层 / `first_difference()` / `restore_snapshot` 之一；或零新增口径下误沿用 P8.5e / P8.5a–d 惯性改动版本号 / golden hash
-- **THEN** `cargo test -p w3-core --test determinism`（26 项）对应反例断言失败、阻止合并；零新增权威状态字段时 `SNAPSHOT_VERSION = SIM_VERSION = PROTOCOL_VERSION = 8`、golden hash `0x0b53a047b1f8e5e0`、proto tag 46–58 与 `reserved 14 to 32` 保持、不声称逐字节变化（ADR 0002 §6-8 / `CODEBUDDY.md §5` / Q1 / C5）
+- **WHEN** 构造只改变 AI 目标或日程的两状态，再在缺陷路径漏掉新增目标的哈希、快照、恢复或诊断之一（R12.4 / R12.7）
+- **THEN** 正式实现哈希/字段判据能区分不同状态且恢复正确；覆盖漏项的回归在缺陷态验红，旧快照不能误加载为无 AI
 
 ### Requirement: AI 席位与真人席位对称（R12.7 / R11.4 / R1.1）
 
@@ -72,17 +72,17 @@ AI 席位 SHALL 与真人席位对称——同一 PlayerId 命名空间、同一
 
 ### Requirement: 确定性与反向验证（改坏验红）（R12.4 / ADR 0002 §8 / CODEBUDDY.md §5）
 
-本期确定性回归 SHALL 重跑 `cargo test -p w3-core --test determinism`（26 项）与 `cargo test --workspace`；新增 / 修改回归 MUST 按 `CODEBUDDY.md §5` 形态①（测试内反例 + 元断言防退化）做反向验证，退化实现 MUST 真经生产路径注入、不得冒充形态②（ADR 0002 §8 / R12.4）。
+确定性验收 SHALL 重跑 `cargo test -p w3-core --test determinism` 和工作区回归，不固化历史项数或 golden 值。新增/修改的权威状态、帧序、排序和恢复测试 MUST 按 CODEBUDDY §5 证明缺陷态失败、修复态通过，经过同一生产接缝或有可审的等价证据（R12.4 / R12.7 / ADR 0002）。
 
 #### Scenario: 反向验证改坏验红（CODEBUDDY.md §5 形态①）
 
-- **WHEN** 以退化实现（AI 命令本地静默注入不经帧流 / 一端不启用 `run_ai` / `AiState` 漏进 `compute_state_hash` 或快照 / `run_ai` 内部命令写回命令队列或注入重放 / 用 `HashMap` 迭代顺序或墙钟 / 含建筑选中集合误生成 `Move`）替换正式实现
-- **THEN** 对应断言在缺陷态失败、修复态通过、两条证据可复现；退化实现真经 `capture_snapshot()` / `compute_state_hash()` / `restore_snapshot()` / 公开命令入口 / `step()` 生产路径注入、不建旁路模拟（`CODEBUDDY.md §5` / `openspec/config.yaml:71` / ADR 0002 §8）
+- **WHEN** 缺陷态恢复全局 AI 扫描、遗漏目标快照/哈希、跳过生产帧序约束或复现输入/开局旁路（R12.4 / R12.7）
+- **THEN** 对应生产路径回归在缺陷态失败、正常态通过，证据可重现，不另建测试模拟来代替验红
 
 #### Scenario: determinism 26 项重跑（ADR 0002 §2-8 / CODEBUDDY.md §5）
 
-- **WHEN** 本期联机 AI 接合改动落盘后重跑 `cargo test -p w3-core --test determinism -- --nocapture`
-- **THEN** 26 项全绿、命令排序键 `ExecuteFrame → PlayerId → Sequence → Arrival` / 30 Hz 整数帧 / `SimFixed` Q47.16 / 稳定 `EntityId` 顺序 / FNV-1a / 每帧一次主 LCG 不变；`cargo fmt --all -- --check` / `check_encoding.py` / `openspec validate --strict` 全绿（ADR 0002 §2-8 / `CODEBUDDY.md §5`）
+- **WHEN** 应用版本变更后运行 `cargo test -p w3-core --test determinism -- --nocapture` 与工作区回归（R12.4）
+- **THEN** 均全绿，按新权威契约更新实际需变更的 golden；30 Hz、Q47.16、稳定排序、FNV-1a 与随机流不被改变
 
 ### Requirement: 范围边界与后续承接（S1 / R12.7 / §0.3 T5 / N1–N6）
 
@@ -116,3 +116,22 @@ AI 席位 SHALL 与真人席位对称——同一 PlayerId 命名空间、同一
 
 - **WHEN** 把 AI 脚本目标改回合成整数段 `DefId`、或让命令提交时机依赖墙钟粒度（缺陷态）
 - **THEN** 「目标命中对局定义」与「双实例哈希一致」的反例断言 MUST 失败、修复态通过（改坏验红，`CODEBUDDY.md §5` 形态① / R12.4）
+
+### Requirement: 联机可玩窗口 AI 席位由 run_ai 唯一决策
+
+Melee 真人对 AI SHALL 只以冻结开局帧 0 的 `SetAi{enabled:true}` 启用对手席 2；双真人 MUST NOT 发 `SetAi`、MUST 无 AI 目标。`SetAi` 的 `GameplayCommand.player_id` SHALL 是目标；未分配/中立目标不得开启，错席关闭不得清除他席。`run_ai` 只择该席实体，不改变真人、中立或其他席的自主行为。`AiScript` 只留本地开发夹具，不进入联机（R1.1 / R12.2 / R12.7 / ADR 0002 / ADR 0005）。
+
+#### Scenario: 联机窗口不注入 AiScript（R12.7 / 被否台账 R1 / R2）
+
+- **WHEN** 双真人和人机 Melee 开局后，在两席与中立方各设能触发旧 AI 扫描的空闲实体
+- **THEN** 双真人没有对战玩家 AI 决策；人机只有席 2 被 `run_ai` 控制，席 1 和中立不受该逻辑操作；命令批不含外部 `AiScript` 的训练、施法或退出命令，既有本地夹具仍不双重发命令
+
+#### Scenario: 注入 AiScript 被显式拒绝（改坏验红，CODEBUDDY.md §5 形态①）
+
+- **WHEN** 生产联机输入尝试用未登记的 AI 席上行 `AiScript`，或从真人常规输入发 `SetAi`（R12.2 / R12.7）
+- **THEN** 均不进入联机权威批，反例经接入旧逻辑验红；不改仅本地开发夹具的外部脚本入口
+
+#### Scenario: 错席关闭与无效目标不影响已启用席（R1.1 / R12.4 / R12.7）
+
+- **WHEN** 在内核命令路径为合法敌席开启 AI 后，对其他席发关闭，再尝试为中立/未分配席开启，最后关闭原目标
+- **THEN** 错席关闭不影响原目标及日程，无效开启不获得目标；关闭原目标使其停算，不改变实体本身的 owner，断言能识别旧实现忽略目标的缺陷

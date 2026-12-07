@@ -28,7 +28,7 @@
 
 - [x] 4.1 规则文档同步核对：按 §14 第 5 条，以实际实现证据判断并更新 `docs/references/WC3-MELEE-RULES.md` 附录「规则 → 实现覆盖对照」对应行及 §15 变更记录；如实际判断不需同步，在纪要写理由。核实 §13.7 现状、R1.4 / R10.5 / R12.1、R12.2、R12.4、R12.5、R12.7 / R13.6 覆盖与失败边界；不改 R11 判据、不把规则编号引用冒充已实现、不冒充已人工验收（R11.1 / R12.7 / §14 第 5 条）。
 - [x] 4.2 交 `critic` 代码门复核资产边界（ADR 0001）、确定性四处同步与反向验证（ADR 0002）、所有权与分层、参考项目对照（清单第 12 项）、规则编号与文档同步（清单第 13 项）、P24 视口与 R1.4 过滤不退化；记录独立测试范围和限制（R12.4 / R12.6 / §14）。
-- [ ] 4.3 无 blocker 后按项目要求作本地中文描述提交（Conventional Commits 英文 type 前缀保留），提交前 `cargo fmt --all -- --check` 与 `python tools/check_encoding.py` 复跑；远端同步由人执行，不代劳（CODEBUDDY.md §3 / §4 / §9）。
+- [x] 4.3 无 blocker 后按项目要求作本地中文描述提交（Conventional Commits 英文 type 前缀保留），提交前 `cargo fmt --all -- --check` 与 `python tools/check_encoding.py` 复跑；远端同步由人执行，不代劳（CODEBUDDY.md §3 / §4 / §9）。
 
 ## Workflow follow-up
 

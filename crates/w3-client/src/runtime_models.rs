@@ -44,7 +44,7 @@
 //! `resolve_with_reason` 消费它 → `instance.model_key` 命中 `Scene` 注入的
 //! 真实 `BakedModel` → `Scene::expand_model` 展开真实 glTF 网格（Q3 链路）。
 //! 全程只读、确定性（同一 `WorldView` + 同一选族 → 同一键），MUST NOT 进
-//! 权威状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 18）定义的快照
+//! 权威状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 19）定义的快照
 //! / `first_difference()`（ADR 0002）。
 //!
 //! ## 未覆盖的部分（如实登记，交 leader 判断是否需回到用户拍板）
@@ -57,11 +57,23 @@
 //! 携带 DefId（或新增权威关联），那会触发规格解锁重走门，本 change 不做。
 //! 装配期 frame-0 的 12 个实体已有精确 `EntityId → DefId` 关联，可按精确
 //! DefId 查表，不受此限制。
+//!
+//! ## p26 派生静态摆放后的呈现绑定口径
+//!
+//! 静态摆放改由 `RtsMatch` 创建时从冻结登记段派生，派生实体先占
+//! `EntityId` 1..=N；帧 0 批只剩开局实体与可玩预放，它们从 `N+1` 起生成。
+//! 本模块因此用 [`DerivedPlacementSources`] 把「冻结登记段索引」与内核
+//! [`StaticPlacementDerivation::entity_ids`] 的实际生成顺序同序配对：派生
+//! 实体按 `map-unit:*` 键绑定真实模型，帧 0 命令的绑定起点按实际派生段
+//! 长度偏移。全程只读 `FrozenDefinitions` / `WorldView` / 派生状态投影，
+//! MUST NOT 反写权威状态 / 哈希 / 快照（ADR 0002 §5）。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_content::UnitPlacement;
-use w3_core::{Command, CommandKind, DefId, WorldView};
+use w3_core::{
+    Command, CommandKind, DefId, FrozenDefinitions, StaticPlacementDerivation, WorldView,
+};
 use w3_render::{BakedModel, ModelLibrary};
 
 use crate::faction::FactionSelection;
@@ -176,32 +188,91 @@ pub const ENTITY_MODEL_KEYS: [&str; 18] = [
 /// 开局种族选取 `[待核]`（`docs/references/UPSTREAM.md:109` 的 Melee
 /// 初始化动作表语义不在此仓库固定提交内），这里只按当前开局命令的人族键
 /// 装配，不把它写成已确认的开局规则。纯表现层只读绑定，MUST NOT 进权威
-/// 状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 18）定义的快照
+/// 状态 / FNV-1a 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 19）定义的快照
 /// （ADR 0002）。
 pub const LAN_OPENING_SEAT_KEYS: FactionModelKeys = FactionModelKeys {
     unit: "peasant",
     building: "town-hall",
 };
 
+/// 静态摆放派生段在表现层的只读投影（p26 / D1 / ADR 0002 §5）。
+///
+/// `entity_ids` 取自 [`StaticPlacementDerivation::entity_ids`] 的实际生成
+/// 顺序（创建路径先于帧 0 命令，故为 `1..=N`）；`placement_indices` 取自
+/// 冻结定义层登记段 `BTreeMap<u32, StaticPlacement>` 的稳定键顺序。二者同序
+/// 配对，使派生实体也能在 P24 视口里命中 `map-unit:*` 模型键；帧 0 命令
+/// 的视图绑定起点从「最后一个派生实体 ID + 1」起算，不再猜 `index + 1`。
+/// 纯表现层只读派生，MUST NOT 反写权威状态 / 哈希 / 快照 / 首差异。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DerivedPlacementSources {
+    /// 内核创建路径实际生成的派生实体 ID（稳定顺序）。
+    pub entity_ids: Vec<u64>,
+    /// 与 `entity_ids` 同序的 `ParsedMap.units` 原始索引（登记段键）。
+    pub placement_indices: Vec<usize>,
+}
+
+impl DerivedPlacementSources {
+    /// 由冻结登记段与内核派生状态构造；登记段与生成顺序不一致显式失败。
+    pub fn new(
+        defs: &FrozenDefinitions,
+        state: &StaticPlacementDerivation,
+    ) -> Result<Self, String> {
+        let placement_indices: Vec<usize> = defs
+            .static_placements()
+            .keys()
+            .map(|&index| index as usize)
+            .collect();
+        if placement_indices.len() != state.entity_ids.len() {
+            return Err(format!(
+                "derived_placement_sources: reason=derivation_count_mismatch registered={} generated={}",
+                placement_indices.len(),
+                state.entity_ids.len()
+            ));
+        }
+        Ok(Self {
+            entity_ids: state.entity_ids.clone(),
+            placement_indices,
+        })
+    }
+
+    /// 帧 0 命令对应的首个视图实体 ID（派生段之后的下一个整数）。
+    pub fn first_opening_entity_id(&self) -> Result<u64, String> {
+        self.entity_ids
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| "derived_placement_sources: reason=entity_id_overflow".to_string())
+    }
+
+    /// 派生实体 ID → 原始摆放索引的稳定配对（只读迭代，确定性）。
+    pub fn pairs(&self) -> impl Iterator<Item = (u64, usize)> + '_ {
+        self.entity_ids
+            .iter()
+            .copied()
+            .zip(self.placement_indices.iter().copied())
+    }
+}
+
 /// 开局 frame-0 命令流 → 精确 `EntityId → 模型键` 绑定（纯表现层只读派生）。
 ///
 /// ## 为什么 frame-0 的 `EntityId` 可精确推导（不凭猜）
 ///
 /// - `w3-core/src/entity.rs:24-43` 的 `EntityStore::new()` 从 `next_id = 1`
-///   起、`spawn()` 每次返回 `next_id` 后递增；开局前无实体。
+///   起、`spawn()` 每次返回 `next_id` 后递增；创建路径先派生静态摆放，
+///   再执行帧 0 命令，故派生段占用 `1..=N`。
 /// - `w3-core/src/sim_match_frame.rs:306-325` 的 `CommandKind::Spawn` 执行时
-///   恰好调用一次 `self.entities.spawn()`，故第 i 条被执行的 Spawn 命令
-///   的 `EntityId` 为 `i + 1`。
-/// - `w3-net/src/frame.rs:83-94` `stabilize_frame_inputs` 按
-///   `(execute_frame, player_id, sequence)` 稳定排序后依序
-///   `submit_command`（`arrival` 按该顺序分配）；`w3-core/src/command.rs:182`
-///   `take_due` 再按 `(execute_frame, player_id, sequence, arrival)` 排序
-///   执行。故 frame-0 命令按同一稳定键排序后的下标即 `EntityId - 1`。
+///   恰好调用一次 `self.entities.spawn()`；`w3-net/src/frame.rs:83-94`
+///   `stabilize_frame_inputs` 按 `(execute_frame, player_id, sequence)` 稳定
+///   排序后依序 `submit_command`，`w3-core/src/command.rs:182` `take_due`
+///   再按 `(execute_frame, player_id, sequence, arrival)` 排序执行。故帧 0
+///   命令按同一稳定键排序后的下标即 `EntityId - (N + 1)`。
 ///
-/// 真窗口诊断 `entity diag: tick=5 entities=109`：97 个真实摆放 + 12 个
-/// 开局命令 = 109，owner=0 段 `1..7` / owner=1 段 `8..14`，与上述规则一致。
-/// 本函数**只**绑定装配期 frame-0 命令，MUST NOT 外推到运行时
-/// `Train` / `Build` 新实体（运行时仍走席位段绑定，见模块级「未覆盖」）。
+/// p26 起静态摆放不再由 `Spawn` 上行，派生实体按登记段索引与
+/// [`DerivedPlacementSources`] 的实际生成 ID 绑定 `map-unit:*` 键；帧 0
+/// 批只剩开局实体与可玩预放，从 `N + 1` 起绑定。空派生段（合成夹具 /
+/// 无本机定义覆盖）逐字节沿用旧 `index + 1` 口径。本函数**只**绑定装配期
+/// frame-0 命令与派生段，MUST NOT 外推到运行时 `Train` / `Build` 新实体。
 ///
 /// ## 为什么需要精确绑定
 ///
@@ -221,6 +292,7 @@ pub fn bind_opening_entities(
     commands: &[Command],
     placements: &[UnitPlacement],
     models: &BTreeMap<String, BakedModel>,
+    derived: &DerivedPlacementSources,
 ) -> Result<(usize, BTreeSet<u64>), String> {
     let hall_def = w3_app::definition_id(TOWN_HALL_ID);
     let worker_def = w3_app::definition_id(WORKER_ID);
@@ -235,14 +307,36 @@ pub fn bind_opening_entities(
     });
     let mut halls = 0usize;
     let mut workers = 0usize;
+    let mut bound = 0usize;
     let mut start_locations = BTreeSet::new();
+    // 派生静态摆放：登记段索引 ↔ 实际已生成实体 ID，纯只读绑定模型键。
+    for (entity_id, placement_index) in derived.pairs() {
+        let placement = placements.get(placement_index).ok_or_else(|| {
+            format!(
+                "bind_opening_entities: reason=derived_source_missing entity={entity_id} index={placement_index}"
+            )
+        })?;
+        if placement.type_id == START_LOCATION_ID {
+            start_locations.insert(entity_id);
+            continue;
+        }
+        let key = map_unit_model_key(&placement.type_id);
+        if models.contains_key(&key) {
+            library.insert_placeholder(&key);
+        }
+        library.bind_entity(entity_id, &key);
+        bound += 1;
+    }
+    let first_opening_id = derived.first_opening_entity_id()?;
     for (index, command) in ordered.iter().enumerate() {
         let CommandKind::Spawn { unit_def, .. } = command.kind else {
             return Err(format!(
                 "bind_opening_entities: reason=unexpected_command_kind index={index}"
             ));
         };
-        let entity_id = index as u64 + 1;
+        let entity_id = first_opening_id
+            .checked_add(index as u64)
+            .ok_or_else(|| "bind_opening_entities: reason=entity_id_overflow".to_string())?;
         let key = if unit_def == hall_def {
             halls += 1;
             LAN_OPENING_SEAT_KEYS.building
@@ -277,13 +371,14 @@ pub fn bind_opening_entities(
             "bind_opening_entities: reason=incomplete_opening_bindings halls={halls} workers={workers} expected_workers={expected_workers}"
         ));
     }
-    Ok((halls + workers, start_locations))
+    Ok((bound + halls + workers, start_locations))
 }
 
-/// 帧 0 应用后用**实际已生成实体**核对视图绑定（P25 / D2 / D6）。
+/// 帧 0 应用后用**实际已生成实体**核对视图绑定（P25 / D2 / D6 / p26）。
 ///
-/// 不猜 `EntityId` 起始值：把同一冻结批按 `(execute_frame, player_id,
-/// sequence, arrival)` 稳定排序，把只读视图实体按 `EntityId` 稳定排序，
+/// 不猜 `EntityId` 起始值：只读视图实体按 `EntityId` 稳定排序，前
+/// [`DerivedPlacementSources::entity_ids`] 个须与登记段逐项一致，其余按
+/// 同一冻结批 `(execute_frame, player_id, sequence, arrival)` 稳定排序后
 /// 逐项配对并校验 owner 与预期模型键。起始点 `sloc` 只作元数据，不要求
 /// 取得席位或绑定；其余摆放按原始来源（`Sequence = index + 1`）取键。
 /// 返回核对的绑定数；MUST NOT 反写权威状态 / 状态哈希 / 快照。
@@ -292,6 +387,7 @@ pub fn verify_opening_bindings(
     commands: &[Command],
     view: &WorldView,
     placements: &[UnitPlacement],
+    derived: &DerivedPlacementSources,
 ) -> Result<usize, String> {
     let mut ordered: Vec<&Command> = commands.iter().collect();
     ordered.sort_by_key(|command| {
@@ -304,17 +400,59 @@ pub fn verify_opening_bindings(
     });
     let mut entities: Vec<&w3_core::EntityView> = view.entities.iter().collect();
     entities.sort_by_key(|entity| entity.id);
-    if ordered.len() != entities.len() {
+    let derived_count = derived.entity_ids.len();
+    let expected_count = derived_count
+        .checked_add(ordered.len())
+        .ok_or_else(|| "verify_opening_bindings: reason=entity_count_overflow".to_string())?;
+    if entities.len() != expected_count {
         return Err(format!(
-            "verify_opening_bindings: reason=entity_count_mismatch commands={} entities={}",
+            "verify_opening_bindings: reason=entity_count_mismatch commands={} derived={derived_count} entities={} expected={expected_count}",
             ordered.len(),
             entities.len()
         ));
     }
+    let first_opening_id = derived.first_opening_entity_id()?;
+    let mut verified = 0usize;
+    // 派生段：实际已生成实体 ID 与登记段索引同序，并核对只读模型绑定。
+    for (slot, (entity_id, placement_index)) in derived.pairs().enumerate() {
+        let entity = entities[slot];
+        if entity.id != entity_id {
+            return Err(format!(
+                "verify_opening_bindings: reason=derived_entity_mismatch slot={slot} entity={} expected={entity_id}",
+                entity.id
+            ));
+        }
+        let placement = placements.get(placement_index).ok_or_else(|| {
+            format!(
+                "verify_opening_bindings: reason=derived_source_missing slot={slot} index={placement_index}"
+            )
+        })?;
+        if placement.type_id == START_LOCATION_ID {
+            continue;
+        }
+        let key = map_unit_model_key(&placement.type_id);
+        if library.entity_binding(entity.id) != Some(key.as_str()) {
+            return Err(format!(
+                "verify_opening_bindings: reason=derived_model_key_mismatch slot={slot} entity={} expected={key} found={:?}",
+                entity.id,
+                library.entity_binding(entity.id)
+            ));
+        }
+        verified += 1;
+    }
+    let opening_entities = &entities[derived_count..derived_count + ordered.len()];
     let hall_def = w3_app::definition_id(TOWN_HALL_ID);
     let worker_def = w3_app::definition_id(WORKER_ID);
-    let mut verified = 0usize;
-    for (index, (command, entity)) in ordered.iter().zip(entities.iter()).enumerate() {
+    for (index, (command, entity)) in ordered.iter().zip(opening_entities.iter()).enumerate() {
+        let expected_id = first_opening_id
+            .checked_add(index as u64)
+            .ok_or_else(|| "verify_opening_bindings: reason=entity_id_overflow".to_string())?;
+        if entity.id != expected_id {
+            return Err(format!(
+                "verify_opening_bindings: reason=entity_id_mismatch index={index} entity={} expected={expected_id}",
+                entity.id
+            ));
+        }
         if entity.owner != command.player_id || !entity.alive {
             return Err(format!(
                 "verify_opening_bindings: reason=entity_identity_mismatch index={index} entity={} owner={} command_player={}",
@@ -619,9 +757,15 @@ mod tests {
         );
         let commands = opening_fixture_commands();
         assert_eq!(
-            bind_opening_entities(&mut library, &commands, &[], &BTreeMap::new())
-                .expect("valid opening bindings")
-                .0,
+            bind_opening_entities(
+                &mut library,
+                &commands,
+                &[],
+                &BTreeMap::new(),
+                &DerivedPlacementSources::default()
+            )
+            .expect("valid opening bindings")
+            .0,
             6
         );
         // `EntityId` 由稳定键排序推出：主城 sequence=10000 → id=1。
@@ -648,10 +792,104 @@ mod tests {
             "reason=hall_must_be_misresolved_without_exact_binding"
         );
         // 显式失败：命令混入非 Spawn / 缺主城不静默降级。
-        assert!(bind_opening_entities(&mut unbound, &[], &[], &BTreeMap::new()).is_err());
         assert!(
-            bind_opening_entities(&mut unbound, &commands[1..], &[], &BTreeMap::new()).is_err()
+            bind_opening_entities(
+                &mut unbound,
+                &[],
+                &[],
+                &BTreeMap::new(),
+                &DerivedPlacementSources::default()
+            )
+            .is_err()
         );
+        assert!(
+            bind_opening_entities(
+                &mut unbound,
+                &commands[1..],
+                &[],
+                &BTreeMap::new(),
+                &DerivedPlacementSources::default()
+            )
+            .is_err()
+        );
+    }
+
+    /// p26 呈现绑定回归：派生实体先占 `1..=N`，帧 0 命令从 `N+1` 起绑定；
+    /// 派生实体按登记段索引命中 `map-unit:*` 键。形态①元断言证明旧
+    /// `index+1` 口径在派生段非空时不再成立（不静默降级）。
+    #[test]
+    fn derived_placements_shift_opening_bindings_and_keep_model_keys() {
+        let placements = vec![
+            w3_content::UnitPlacement {
+                type_id: "ngol".to_string(),
+                variation: 0,
+                position: w3_content::Position3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                angle: 0.0,
+                owner: 15,
+                flags: 0,
+                creation_number: 1,
+            },
+            w3_content::UnitPlacement {
+                type_id: "nftt".to_string(),
+                variation: 0,
+                position: w3_content::Position3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 0.0,
+                },
+                angle: 0.0,
+                owner: 12,
+                flags: 0,
+                creation_number: 2,
+            },
+        ];
+        let derived = DerivedPlacementSources {
+            entity_ids: vec![1, 2],
+            placement_indices: vec![0, 1],
+        };
+        let mut models = BTreeMap::new();
+        for placement in &placements {
+            models.insert(
+                map_unit_model_key(&placement.type_id),
+                BakedModel::default(),
+            );
+        }
+        let mut library = ModelLibrary::default();
+        library.insert("default", w3_render::Model::default());
+        let (bound, starts) = bind_opening_entities(
+            &mut library,
+            &opening_fixture_commands(),
+            &placements,
+            &models,
+            &derived,
+        )
+        .expect("valid derived bindings");
+        assert_eq!(bound, 8);
+        assert!(starts.is_empty());
+        assert_eq!(library.entity_binding(1), Some("map-unit:ngol"));
+        assert_eq!(library.entity_binding(2), Some("map-unit:nftt"));
+        assert_eq!(library.entity_binding(3), Some("town-hall"));
+        for id in 4..=8 {
+            assert_eq!(library.entity_binding(id), Some("peasant"));
+        }
+        // 元断言：旧 `index+1` 口径会把主城绑到派生实体 1，缺陷态必失败。
+        let mut legacy = ModelLibrary::default();
+        legacy.insert("default", w3_render::Model::default());
+        bind_opening_entities(
+            &mut legacy,
+            &opening_fixture_commands(),
+            &placements,
+            &models,
+            &DerivedPlacementSources::default(),
+        )
+        .expect("legacy binding still constructs");
+        assert_eq!(legacy.entity_binding(1), Some("town-hall"));
+        assert_eq!(legacy.entity_binding(3), Some("peasant"));
+        assert_ne!(legacy.entity_binding(3), library.entity_binding(3));
     }
 
     #[test]

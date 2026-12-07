@@ -13,7 +13,8 @@ use w3_render::{Model, ModelLibrary};
 
 use crate::faction::FactionSelection;
 use crate::runtime_models::{
-    ENTITY_MODEL_KEYS, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan, bind_opening_entities,
+    DerivedPlacementSources, ENTITY_MODEL_KEYS, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan,
+    bind_opening_entities,
 };
 
 use super::*;
@@ -739,7 +740,8 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
             &mut library,
             &commands,
             &start_map().units,
-            &Default::default()
+            &Default::default(),
+            &DerivedPlacementSources::default()
         )
         .expect("lan_start tests: reason=valid_opening_bindings"),
         (12, BTreeSet::from([1, 2]))
@@ -770,9 +772,15 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
     );
     // 显式失败不静默降级：空命令流 / 缺主城命令 MUST 返回英文错误。
     assert!(
-        bind_opening_entities(&mut unbound, &[], &[], &Default::default())
-            .expect_err("reason=empty_stream_must_fail")
-            .contains("reason=incomplete_opening_bindings")
+        bind_opening_entities(
+            &mut unbound,
+            &[],
+            &[],
+            &Default::default(),
+            &DerivedPlacementSources::default()
+        )
+        .expect_err("reason=empty_stream_must_fail")
+        .contains("reason=incomplete_opening_bindings")
     );
     let no_hall: Vec<Command> = commands
         .iter()
@@ -780,9 +788,15 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
         .filter(|command| !matches!(command.kind, CommandKind::Spawn { unit_def, .. } if unit_def == w3_app::definition_id(TOWN_HALL_ID)))
         .collect();
     assert!(
-        bind_opening_entities(&mut unbound, &no_hall, &[], &Default::default())
-            .expect_err("reason=missing_hall_must_fail")
-            .contains("reason=incomplete_opening_bindings")
+        bind_opening_entities(
+            &mut unbound,
+            &no_hall,
+            &[],
+            &Default::default(),
+            &DerivedPlacementSources::default()
+        )
+        .expect_err("reason=missing_hall_must_fail")
+        .contains("reason=incomplete_opening_bindings")
     );
     // 正式态仍通过（元断言防退化）。
     assert!(opening_exact_binding_criterion(&library));

@@ -468,7 +468,7 @@ fn runtime_building_does_not_move_but_unit_and_peasant_do() {
         snapshot_before,
         "reason=apply_must_not_change_snapshot"
     );
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
     assert_eq!(snapshot_before.defs_hash, defs.content_hash());
     assert_eq!(snapshot_before.content_hash, defs.content_hash());
@@ -543,7 +543,7 @@ fn runtime_move_filter_matches_movable_only_script_frame_by_frame() {
         .unwrap();
     assert_eq!(building_after.x, building_x, "reason=building_x_unchanged");
     assert_eq!(building_after.y, building_y, "reason=building_y_unchanged");
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
     let snapshot = a.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
     assert_eq!(snapshot.defs_hash, defs.content_hash());
@@ -1129,7 +1129,7 @@ fn orc_new_buildings_all_immovable_keep_state_hash_and_snapshot() {
     for id in [1u64, 2, 3] {
         assert_eq!(movability.get(&id), Some(&false));
     }
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_unchanged");
 
     let mut driver = FixedStepClient::new(SEED, CONTENT_HASH, StaticWorld::default());
     driver.submit_command(spawn(1, 0, 240)).unwrap();

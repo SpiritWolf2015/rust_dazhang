@@ -1,9 +1,11 @@
-//! P25 / v18 Melee 启动控制与运行期输入校验的共享协议面。
+//! P25 / v18 引入、P26 / v19 收缩的 Melee 启动控制与运行期输入校验协议面。
 //!
 //! 本模块只描述 `W3N1` 包内 canonical protobuf 控制载荷和确定性校验规则：
 //! 不持有 `RtsMatch`、不推进模拟、不读墙钟。`Welcome` 的冻结角色与端点
 //! 授席由 `w3-relay` 按有效 Hello 首次到达顺序完成；客户端只接受配置
-//! Relay 的合法 v18 Melee Welcome 绑定本席，CLI 标签不参与身份。
+//! Relay 的合法 v19 Melee Welcome 绑定本席，CLI 标签不参与身份。
+//! 帧 0 只接纳开局实体与可玩预放；静态摆放由各端从冻结身份本地派生，
+//! 本模块不上行状态、不生成派生身份、不把摘要当签名或认证。
 //!
 //! 一致性摘要用定宽小端字段 + canonical 帧 0 批字节喂给 FNV-1a 64，
 //! 只作同源一致性检查，**不是签名、不是对端认证**（ADR 0005 §3）。
@@ -272,7 +274,7 @@ pub fn parse_melee_hello(bytes: &[u8]) -> Result<u32, NetError> {
     Ok(message.mode)
 }
 
-/// 含冻结模式 / 角色的 v18 Melee Welcome 载荷。
+/// 含冻结模式 / 角色的 v19 Melee Welcome 载荷（线字段沿用 v18 只追加 tag 7）。
 pub fn payload_welcome_melee(
     player_id: u8,
     current_frame: u64,
@@ -450,7 +452,8 @@ impl CommandEntry {
     }
 }
 
-/// 仅开局允许的系统 / 安装类玩法命令；常规运行期入口一律挡住。
+/// 系统 / 安装类玩法命令的固定类别；常规运行期入口一律挡住。
+/// 帧 0 收缩后这些类别同样不在接纳范围内（见 `validate_opening_batch`）。
 pub fn is_startup_control(kind: &GameplayCommandKind) -> bool {
     matches!(
         kind,
@@ -461,7 +464,9 @@ pub fn is_startup_control(kind: &GameplayCommandKind) -> bool {
     )
 }
 
-/// 帧 0 是否只含冻结摆放 / 开局安装与按角色允许的 `SetAi`。
+/// 帧 0 收缩后的接纳范围：只含开局实体与可玩预放的 `Spawn`，以及按角色
+/// 允许的 `SetAi`。静态摆放已由各端从冻结身份派生，MUST NOT 全量 `Spawn`
+/// 上行或夹带安装 / 障碍命令；席位映射与中立归属沿用既有同源校验。
 pub fn validate_opening_batch(
     batch: &[u8],
     config: &MeleeConfig,
@@ -479,15 +484,9 @@ pub fn validate_opening_batch(
                 command.execute_frame.value()
             )));
         }
-        let is_placement = matches!(
-            command.kind,
-            CommandKind::Spawn { .. }
-                | CommandKind::SetObstacle { .. }
-                | CommandKind::RemoveObstacle { .. }
-        );
-        if !is_placement {
+        if !matches!(command.kind, CommandKind::Spawn { .. }) {
             return Err(NetError::Session(format!(
-                "opening command kind not placement: kind={:?}",
+                "opening command outside narrowed scope: kind={:?} action=reject",
                 command.kind
             )));
         }
@@ -506,38 +505,21 @@ pub fn validate_opening_batch(
                 command.execute_frame.value()
             )));
         }
-        if !is_startup_control(&command.kind) {
+        let GameplayCommandKind::SetAi { enabled } = command.kind else {
             return Err(NetError::Session(format!(
-                "opening gameplay kind not installation: kind={:?}",
+                "opening gameplay outside narrowed scope: kind={:?} action=reject",
                 command.kind
             )));
-        }
-        match command.kind {
-            GameplayCommandKind::SetAi { enabled } => {
-                ai_commands += 1;
-                let expected = config.ai_target().ok_or_else(|| {
-                    NetError::Session("set_ai is not allowed in melee 2-human mode".into())
-                })?;
-                if command.player_id != expected || !enabled || ai_commands > 1 {
-                    return Err(NetError::Session(format!(
-                        "set_ai target invalid: player_id={} enabled={enabled} count={ai_commands} expected={expected}",
-                        command.player_id
-                    )));
-                }
-            }
-            GameplayCommandKind::SeedCreepCamp { .. }
-            | GameplayCommandKind::RegisterBehavior { .. }
-            | GameplayCommandKind::SpawnWave { .. } => {
-                if config.role_for(command.player_id).is_none()
-                    && command.player_id != NEUTRAL_OWNER
-                {
-                    return Err(NetError::Session(format!(
-                        "opening installation seat invalid: player_id={}",
-                        command.player_id
-                    )));
-                }
-            }
-            _ => unreachable!("startup control allow-list is exhaustive"),
+        };
+        ai_commands += 1;
+        let expected = config.ai_target().ok_or_else(|| {
+            NetError::Session("set_ai is not allowed in melee 2-human mode".into())
+        })?;
+        if command.player_id != expected || !enabled || ai_commands > 1 {
+            return Err(NetError::Session(format!(
+                "set_ai target invalid: player_id={} enabled={enabled} count={ai_commands} expected={expected}",
+                command.player_id
+            )));
         }
     }
     if let Some(target) = config.ai_target() {
@@ -603,7 +585,7 @@ pub fn validate_runtime_batch(
     Ok(entries)
 }
 
-/// 客户端侧的 Welcome 身份绑定：只认配置 Relay 的合法 v18 Melee Welcome。
+/// 客户端侧的 Welcome 身份绑定：只认配置 Relay 的合法 v19 Melee Welcome。
 #[derive(Clone, Debug)]
 pub struct MeleeSeatBinding {
     relay: crate::transport::Endpoint,

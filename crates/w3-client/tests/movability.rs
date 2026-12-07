@@ -479,7 +479,7 @@ fn client_app_all_immovable_keeps_state_hash_and_snapshot() {
     let mut movability = MovabilityMap::new();
     movability.insert(1, false);
     movability.insert(2, false);
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_unchanged");
 
     let mut driver = FixedStepClient::new(SEED, CONTENT_HASH, StaticWorld::default());
     driver.submit_command(spawn(1, 0, 120)).unwrap();
@@ -933,7 +933,7 @@ fn human_new_buildings_all_immovable_keep_state_hash_and_snapshot() {
     let movability = derive_movability(&defs, &entity_defs);
     assert_eq!(movability.get(&1), Some(&false));
     assert_eq!(movability.get(&2), Some(&false));
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_unchanged");
 
     let mut driver = FixedStepClient::new(SEED, CONTENT_HASH, StaticWorld::default());
     driver.submit_command(spawn(1, 0, 120)).unwrap();

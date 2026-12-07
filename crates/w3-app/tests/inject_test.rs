@@ -4,10 +4,21 @@
 //! `load_table` → `from_slk_tables` → `freeze_definitions` → `CoreDefinitions`
 //! 逐字段传递且内容哈希随值变化；并补一个本机导出目录存在时的只读冒烟
 //! （路径由运行时环境变量给出，不写仓库、不打印任何真值）。
+//!
+//! p26 / 任务 2.5 注入衔接追加：静态摆放登记段的纯整数口径、内容身份变化、
+//! 派生替换 `Spawn` 后的无双份创建与 v19 快照恢复、缺定义显式失败、
+//! 无定义覆盖时的空表 fallback（全部合成 fixture、零资产）。
 
-use w3_app::{create_match, freeze_f64, inject_map};
-use w3_content::{ParsedMap, TerrainHeightfield, UnitsFile};
-use w3_core::{Command, CommandKind, EntityId, Frame, GridCell, RtsMatch, SimFixed};
+use w3_app::{
+    InjectError, combine_content_hash, create_match, definition_id, freeze_definitions, freeze_f64,
+    inject_map, inject_map_with_definitions,
+};
+use w3_content::{
+    DefinitionTables, ParsedMap, SlkTable, TerrainHeightfield, UnitsFile, from_slk_tables,
+};
+use w3_core::{
+    Command, CommandKind, EntityId, Frame, GridCell, RtsMatch, SNAPSHOT_VERSION, SimFixed,
+};
 
 fn synthetic_map() -> ParsedMap {
     let heightfield: TerrainHeightfield = serde_yml::from_str(
@@ -445,4 +456,201 @@ fn local_export_dir_loads_read_only_when_present() {
         non_default_abilities > 0,
         "reason=real_ability_values_reach_core_definitions"
     );
+}
+
+// ---------------------------------------------------------------------------
+// p26 / 任务 2.5 注入衔接：静态摆放登记段（合成 fixture、零资产）
+// ---------------------------------------------------------------------------
+
+/// 合成 SLK 单位表：真实导出列名 + 合成整数值，不含任何导出真值。
+fn unit_definitions(rows: &[(&str, i64)]) -> w3_content::FrozenDefinitions {
+    let records: Vec<String> = rows
+        .iter()
+        .map(|(id, hp)| format!("{{\"unitID\":\"{id}\",\"HP\":{hp},\"realM\":20}}"))
+        .collect();
+    let table: SlkTable = serde_yml::from_str(&format!(
+        "{{\"recordCount\":{},\"records\":[{}]}}",
+        rows.len(),
+        records.join(",")
+    ))
+    .unwrap();
+    from_slk_tables(&DefinitionTables {
+        units: Some(&table),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+/// 合成摆放：`(typeId, x, y, owner)`，与 `synthetic_map` 共用高度场。
+fn placements_map(rows: &[(&str, f64, f64, i64)]) -> ParsedMap {
+    let records: Vec<String> = rows
+        .iter()
+        .map(|(id, x, y, owner)| {
+            format!(
+                "{{\"typeId\":\"{id}\",\"position\":{{\"x\":{x},\"y\":{y},\"z\":0.0}},\"owner\":{owner}}}"
+            )
+        })
+        .collect();
+    let units: UnitsFile = serde_yml::from_str(&format!(
+        "{{\"count\":{},\"units\":[{}]}}",
+        rows.len(),
+        records.join(",")
+    ))
+    .unwrap();
+    let mut map = synthetic_map();
+    map.units = units.units;
+    map
+}
+
+fn placement_fixture() -> (ParsedMap, w3_content::FrozenDefinitions) {
+    (
+        placements_map(&[
+            ("AAAA", 1.0, 1.0, 1),
+            ("BBBB", 2.5, 0.5, 2),
+            ("sloc", 0.5, 0.5, 0),
+        ]),
+        unit_definitions(&[("AAAA", 100), ("BBBB", 120)]),
+    )
+}
+
+/// 登记段是纯整数：DefId 复用 `definition_id`、格坐标经 `world_to_cell`、
+/// owner 与 `owner_to_player` 同源、索引按 `map.units` 稳定枚举顺序。
+#[test]
+fn static_placements_are_registered_as_pure_integers() {
+    let (map, defs) = placement_fixture();
+    let injection = inject_map_with_definitions(&map, &defs).unwrap();
+    let table = injection.definitions.static_placements();
+    assert_eq!(table.len(), 2, "reason=two_derived_placements");
+    let first = table.get(&0).expect("reason=index_0_registered");
+    assert_eq!(first.def_id, definition_id("AAAA"));
+    assert_eq!(first.owner, 1);
+    let cell = injection
+        .world
+        .world_to_cell(freeze_f64(1.0).unwrap(), freeze_f64(1.0).unwrap());
+    assert_eq!((first.cell_x, first.cell_y), (cell.x, cell.y));
+    let second = table.get(&1).expect("reason=index_1_registered");
+    assert_eq!(second.def_id, definition_id("BBBB"));
+    assert_eq!(second.owner, 2);
+    let cell = injection
+        .world
+        .world_to_cell(freeze_f64(2.5).unwrap(), freeze_f64(0.5).unwrap());
+    assert_eq!((second.cell_x, second.cell_y), (cell.x, cell.y));
+    assert!(!table.contains_key(&2), "reason=start_location_is_metadata");
+    assert!(
+        injection.spawn_commands.is_empty(),
+        "reason=no_double_spawn_source"
+    );
+    assert_eq!(
+        injection.content_hash,
+        combine_content_hash(
+            injection.world.identity(),
+            injection.definitions.content_hash()
+        ),
+        "reason=same_source_content_identity"
+    );
+    assert_ne!(
+        injection.definitions.content_hash(),
+        freeze_definitions(&defs).unwrap().content_hash(),
+        "reason=registration_changes_defs_hash"
+    );
+}
+
+/// 内核创建时派生静态摆放，本地夹具不再提交 `Spawn`：实体数不翻倍，
+/// 派生坐标是格中心、v19 快照头绑定登记后的 `defs_hash` 且可恢复。
+#[test]
+fn static_placement_derivation_replaces_spawn_commands() {
+    let (map, defs) = placement_fixture();
+    let injection = inject_map_with_definitions(&map, &defs).unwrap();
+    let mut sim = create_match(&injection, 7);
+    assert_eq!(
+        sim.static_placement_state().entity_ids,
+        vec![1, 2],
+        "reason=stable_derivation_order"
+    );
+    let view = sim.read_view();
+    assert_eq!(view.entities.len(), 2, "reason=no_double_creation");
+    let center = injection.world.cell_center(GridCell::new(1, 1));
+    assert_eq!(view.entities[0].x, center.0.raw());
+    assert_eq!(view.entities[0].y, center.1.raw());
+    sim.step();
+    assert_eq!(sim.read_view().entities.len(), 2, "reason=no_late_spawns");
+    let snapshot = sim.capture_snapshot();
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v19");
+    assert_eq!(
+        snapshot.defs_hash,
+        injection.definitions.content_hash(),
+        "reason=defs_hash_is_same_source_identity"
+    );
+    assert_eq!(snapshot.defs.static_placements().len(), 2);
+    let restored =
+        RtsMatch::restore_snapshot(snapshot, injection.world.clone(), injection.content_hash)
+            .expect("reason=restore_valid");
+    assert_eq!(sim.compute_state_hash(), restored.compute_state_hash());
+    assert_eq!(sim.first_difference(&restored), None);
+}
+
+/// 两端同一份导出数据得到同一登记段与内容身份；改任一摆放坐标即改变
+/// `defs_hash` / `content_hash`（Ready 摘要绑定项不变）。
+#[test]
+fn static_placement_identity_is_same_source_and_coordinate_sensitive() {
+    let (map, defs) = placement_fixture();
+    let a = inject_map_with_definitions(&map, &defs).unwrap();
+    let b = inject_map_with_definitions(&map, &defs).unwrap();
+    assert_eq!(a.content_hash, b.content_hash);
+    assert_eq!(
+        a.definitions.static_placements(),
+        b.definitions.static_placements()
+    );
+    let mut moved = map.clone();
+    moved.units[1].position.y = 3.5;
+    let c = inject_map_with_definitions(&moved, &defs).unwrap();
+    assert_ne!(c.definitions.content_hash(), a.definitions.content_hash());
+    assert_ne!(c.content_hash, a.content_hash);
+}
+
+/// 已有可解析摆放时，缺冻结单位定义 MUST 显式失败，不静默登记 `DefId=0`。
+#[test]
+fn static_placement_unknown_def_fails_explicitly() {
+    let (_, defs) = placement_fixture();
+    let map = placements_map(&[("AAAA", 1.0, 1.0, 1), ("ZZZZ", 2.0, 2.0, 2)]);
+    let error = inject_map_with_definitions(&map, &defs)
+        .err()
+        .expect("reason=unknown_def_must_fail");
+    assert_eq!(
+        error,
+        InjectError::StaticPlacementUnknownDef {
+            index: 1,
+            def_id: definition_id("ZZZZ"),
+        }
+    );
+}
+
+/// 冻结单位定义生命非正时显式失败（内核派生会以结构化原因 panic）。
+#[test]
+fn static_placement_invalid_hp_fails_explicitly() {
+    let map = placements_map(&[("AAAA", 1.0, 1.0, 1), ("BBBB", 2.0, 2.0, 2)]);
+    let defs = unit_definitions(&[("AAAA", 100), ("BBBB", 0)]);
+    let error = inject_map_with_definitions(&map, &defs)
+        .err()
+        .expect("reason=invalid_hp_must_fail");
+    assert_eq!(
+        error,
+        InjectError::StaticPlacementInvalidHp {
+            index: 1,
+            def_id: definition_id("BBBB"),
+            hp: 0,
+        }
+    );
+}
+
+/// 无本机定义覆盖时登记段为空：既有 `Spawn` 批与本地夹具逐字节不变。
+#[test]
+fn empty_definitions_keep_legacy_spawn_path() {
+    let defs = from_slk_tables(&DefinitionTables::default()).unwrap();
+    let injection = inject_map_with_definitions(&synthetic_map(), &defs).unwrap();
+    assert!(injection.definitions.static_placements().is_empty());
+    assert_eq!(injection.spawn_commands.len(), 2);
+    let mut sim = create_match(&injection, 7);
+    sim.step();
+    assert_eq!(sim.read_view().entities.len(), 2, "reason=legacy_spawns");
 }

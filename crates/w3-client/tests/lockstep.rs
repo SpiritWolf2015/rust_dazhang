@@ -521,7 +521,7 @@ fn online_gameplay_uplink_failure_is_explicit() {
 fn wire_format_contract_is_unchanged() {
     assert_eq!(&MAGIC, b"W3N1");
     assert_eq!(HEADER_LEN, 25);
-    assert_eq!(PROTOCOL_VERSION, 18);
+    assert_eq!(PROTOCOL_VERSION, 19);
 
     let commands = frame_commands(0);
     let encoded = encode_commands(&commands, &[]).expect("encode succeeds");
@@ -591,7 +591,7 @@ fn online_session_keeps_snapshot_v11_with_defs_hash_header() {
 
     let snapshot = driver.snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 18);
+    assert_eq!(SNAPSHOT_VERSION, 19);
     // 头部身份字段仍在，且联机路径没有新增权威字段（与本地同帧快照逐字段相等）。
     let mut local = FixedStepClient::new(SEED, CONTENT_HASH, world());
     for frame in 0..4 {
@@ -643,8 +643,8 @@ fn deserialize_and_reject_unknown_wire_fields_cleanly() {
 /// bump 8 后 golden hash 已重取）。
 #[test]
 fn online_apply_frame_two_instances_match_frame_by_frame_with_v11_snapshot() {
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_v18");
-    assert_eq!(PROTOCOL_VERSION, 18, "reason=protocol_version_v12");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_v19");
+    assert_eq!(PROTOCOL_VERSION, 19, "reason=protocol_version_v12");
     let mut first = w3_core::RtsMatch::create_with_world(config(), world());
     let mut second = w3_core::RtsMatch::create_with_world(config(), world());
     let mut previous = first.compute_state_hash();
@@ -669,7 +669,7 @@ fn online_apply_frame_two_instances_match_frame_by_frame_with_v11_snapshot() {
         );
         assert_eq!(
             snapshot_first.version, SNAPSHOT_VERSION,
-            "reason=online_snapshot_v18 frame={frame}"
+            "reason=online_snapshot_v19 frame={frame}"
         );
         assert_eq!(
             snapshot_first.defs_hash, snapshot_second.defs_hash,

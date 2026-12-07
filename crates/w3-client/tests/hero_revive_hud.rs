@@ -323,8 +323,8 @@ fn revive_command_is_accepted_in_real_assembly() {
     sim.step();
 
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v18");
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v19");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
     let item = snapshot
         .revive
         .queue

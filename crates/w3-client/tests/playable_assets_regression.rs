@@ -278,7 +278,7 @@ fn local_assets_produce_nonempty_texture_array() {
 fn lan_opening_models_fit_both_content_viewports() {
     use w3_client::CameraState;
     use w3_client::melee::lan_setup::LanOpening;
-    use w3_client::runtime_models::bind_opening_entities;
+    use w3_client::runtime_models::{DerivedPlacementSources, bind_opening_entities};
     use w3_client::viewport::ViewportLayout;
     use w3_core::{MatchConfig, RtsMatch};
     use w3_render::{FrameInput, Model, ModelLibrary, Scene, ScreenProjection};
@@ -313,15 +313,33 @@ fn lan_opening_models_fit_both_content_viewports() {
         0,
     )
     .expect("assemble frame zero");
+    // p26 真数据单包预算：登记段派生后帧 0 只剩开局实体与可玩预放，
+    // 静态摆放不经帧流、本地静默注入无第二份 `Spawn` 来源（ADR 0005 §4）。
+    assert!(
+        injected.spawn_commands.is_empty(),
+        "reason=static_placements_not_in_frame_stream"
+    );
+    assert_eq!(opening.commands.len(), 12, "reason=only_opening_entities");
+    let batch = opening.canonical_batch().expect("canonical opening batch");
+    assert!(
+        batch.len() <= w3_net::melee::MAX_OPENING_PAYLOAD,
+        "reason=frame_zero_single_packet payload={}",
+        batch.len()
+    );
     let mut sim = RtsMatch::create_with_definitions(
         MatchConfig {
             seed: 0x5eed,
             logic_fps: 30,
             content_hash: injected.content_hash,
         },
-        injected.world,
-        injected.definitions,
+        injected.world.clone(),
+        injected.definitions.clone(),
     );
+    // 派生静态摆放先占 `EntityId` 1..=N；呈现绑定按登记段 / 实际生成
+    // 实体 ID 同序配对，帧 0 命令从 `N+1` 起绑定（p26 / D1 / ADR 0002 §5）。
+    let derived_sources =
+        DerivedPlacementSources::new(&injected.definitions, &sim.static_placement_state())
+            .expect("derive presentation sources");
     w3_net::apply_frame(&mut sim, &opening.commands, &opening.gameplay).expect("apply frame zero");
     let mut library = ModelLibrary::default();
     for key in ["peasant", "town-hall"] {
@@ -332,6 +350,7 @@ fn lan_opening_models_fit_both_content_viewports() {
         &opening.commands,
         &parsed.units,
         &assets.entity_models,
+        &derived_sources,
     )
     .expect("bind opening models");
     let mut view = sim.read_view();

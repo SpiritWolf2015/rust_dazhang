@@ -1194,7 +1194,7 @@ fn human_full_match_matches_baseline_and_restart_is_clean() {
             .all(|snapshot| snapshot.version == SNAPSHOT_VERSION),
         "reason=all_snapshots_are_v12"
     );
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_unchanged");
     assert!(
         baseline.victory_frame > 0,
         "reason=baseline_victory_frame_recorded"
@@ -1724,7 +1724,7 @@ fn orc_full_match_matches_baseline_and_restart_is_clean() {
         "reason=all_orc_snapshots_are_v12"
     );
     assert_eq!(
-        SNAPSHOT_VERSION, 18,
+        SNAPSHOT_VERSION, 19,
         "reason=orc_snapshot_version_unchanged"
     );
     assert!(

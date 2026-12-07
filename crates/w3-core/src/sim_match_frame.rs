@@ -30,6 +30,16 @@ impl RtsMatch {
         let mut creep_camps = CreepCampState::default();
         creep_camps.rng_state = next_rng(config.seed ^ CREEP_RNG_SALT);
         creep_camps.next_ground_item_id = GROUND_ITEM_ID_BASE;
+        // p26 / D1：默认世界入口无注入定义，派生身份仍由同一冻结输入
+        // （空定义内容哈希 / content_hash / seed / 世界身份）确定；静态摆放
+        // 表为空，故 `entity_ids` 为空、既有实体 / 随机流逐字节不变。
+        let static_placement = StaticPlacementDerivation::expected(
+            FrozenDefinitions::empty().content_hash(),
+            config.content_hash,
+            config.seed,
+            world.identity(),
+            0,
+        );
         Self {
             config,
             clock: FrameClock::new(config.logic_fps),
@@ -52,6 +62,7 @@ impl RtsMatch {
             // P18：机制全量顶层权威运行态以空容器初始化，重开无残留
             // （R11.5 / R12.4 / ADR 0002 §6-8）。
             melee_mechanisms: MeleeMechanismsState::default(),
+            static_placement,
         }
     }
 
@@ -73,6 +84,11 @@ impl RtsMatch {
             defs.neutral_building_categories(),
         );
         sim.defs = defs;
+        // p26 / D1：定义层内容 → 权威运行态初值投影的自然落点。静态预放
+        // 不再全量 `Spawn` 上行，改由同一冻结身份在创建时本地派生；派生
+        // 实体经既有 `UnitState::new` 落地，不消耗主 LCG / 不写命令队列 /
+        // 不产生历史事件，30 Hz、Q47.16 与稳定排序键一字不动。
+        sim.derive_static_placements();
         // R10.2 开局相位：定义层冻结常量投影成昼夜时钟权威运行态初值
         // （与 `initialize_stock` / `initialize_from_definitions` 同精神，
         // 定义层内容 → 权威运行态初值）。默认偏移 0 派生白昼起点
@@ -82,6 +98,72 @@ impl RtsMatch {
         // 不入库（ADR 0001 / 0004）。
         sim.faction_mechanics.day_night = sim.defs.faction_mechanics().opening_day_night();
         sim
+    }
+
+    /// 由冻结身份与冻结静态世界派生静态摆放实体（仅创建路径调用一次）。
+    ///
+    /// 输入全为整数与稳定顺序：冻结定义内容哈希、`content_hash`、seed、
+    /// 世界身份与按索引排序的静态摆放登记段；`BTreeMap` 迭代顺序即稳定
+    /// 来源顺序，`EntityStore::spawn` 依次给出稳定 `EntityId` 生成顺序。
+    /// 生命 / 法力 / 速度 / 伤害 / 射程取冻结 `UnitDef`，格坐标经
+    /// `StaticWorld::cell_center` 换算成 Q47.16 整数坐标；`owner` 与
+    /// `alive` 由 `UnitState::new` 一并确立。缺定义 / 非正生命 / 生成顺序
+    /// 不符以英文结构化 `reason=` 显式失败，MUST NOT 静默降级。
+    fn derive_static_placements(&mut self) {
+        let placements: Vec<StaticPlacement> =
+            self.defs.static_placements().values().copied().collect();
+        self.static_placement = StaticPlacementDerivation::expected(
+            self.defs.content_hash(),
+            self.config.content_hash,
+            self.config.seed,
+            self.world.identity(),
+            placements.len(),
+        );
+        for (slot, placement) in placements.iter().enumerate() {
+            let Some(def) = self.defs.units().get(&placement.def_id).copied() else {
+                panic!(
+                    "reason=static_placement_unknown_def slot={slot} def_id={}",
+                    placement.def_id
+                );
+            };
+            if def.hp <= 0 {
+                panic!(
+                    "reason=static_placement_invalid_hp slot={slot} def_id={} hp={}",
+                    placement.def_id, def.hp
+                );
+            }
+            let (x, y) = self
+                .world
+                .cell_center(GridCell::new(placement.cell_x, placement.cell_y));
+            let id = self.entities.spawn();
+            if self.static_placement.entity_ids.get(slot) != Some(&id.value()) {
+                panic!(
+                    "reason=static_placement_id_order_mismatch slot={slot} entity={}",
+                    id.value()
+                );
+            }
+            let mut unit = UnitState::new(
+                placement.def_id,
+                x,
+                y,
+                placement.owner,
+                def.hp,
+                SimFixed::from_raw(def.speed_raw),
+                def.damage,
+                SimFixed::from_raw(def.range_raw.max(0)),
+            );
+            unit.gameplay.mana = def.mana;
+            unit.gameplay.max_mana = def.mana;
+            self.units.insert(id, unit);
+        }
+    }
+
+    /// 静态摆放派生身份与稳定生成顺序的只读 owned 拷贝（ADR 0002 §5）。
+    /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态；与
+    /// `compute_state_hash()` / `Snapshot.static_placement` /
+    /// `first_difference()` / `restore_snapshot()` 四处同步一致。
+    pub fn static_placement_state(&self) -> StaticPlacementDerivation {
+        self.static_placement.clone()
     }
 
     /// 冻结定义的只读视图。

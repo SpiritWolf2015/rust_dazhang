@@ -33,6 +33,7 @@ use crate::frame::Frame;
 use crate::item_shop::{ItemShopConstants, ItemShopDefinitions};
 use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
+use crate::static_placement::{StaticPlacement, hash_static_placements};
 
 /// 冻结定义内容哈希的版本域分隔；编码变化时递增。
 pub const CONTENT_HASH_SCHEMA: u64 = 1;
@@ -451,6 +452,12 @@ pub struct FrozenDefinitions {
     /// 未命中（含 `def_id == 0`）回落 `EntityId % LEGACY_TYPE_DERIVE_BASE`
     /// 稳定派生，保证无导出表时既有结算逐字节不变。
     unit_type_codes: BTreeMap<DefId, (u8, u8)>,
+    /// 静态摆放登记段（p26 / D1）：按稳定索引顺序登记的纯整数条目，
+    /// 运行时由本机合法导出数据注入，创建对局时由冻结身份派生实体、
+    /// 存活归属与稳定 `EntityId` 生成顺序；静态摆放数值一律 `[待核]`，
+    /// MUST NOT 把本机导出的 `f64` 坐标或真实数值冻结进编译期常量表
+    /// （ADR 0001 / 0004）。空表不改变 `compute_defs_hash` 的字节链。
+    static_placements: BTreeMap<u32, StaticPlacement>,
     hash: u64,
 }
 
@@ -641,6 +648,12 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
         hasher.write_u8(attack);
         hasher.write_u8(armor);
     }
+    // p26 / D1：静态摆放登记段只在非空表时追加编码，空表时既有
+    // `defs_hash` / `content_hash` 逐字节不变；非空表按稳定索引顺序显式
+    // 小端编码，注入变化即改变内容身份、联机两端不一致显式拒绝。
+    if !defs.static_placements.is_empty() {
+        hash_static_placements(&mut hasher, &defs.static_placements);
+    }
     hasher.finish()
 }
 
@@ -686,6 +699,9 @@ impl FrozenDefinitions {
             // 块三十：单位类型码表默认空表，由可选 builder 注入；client
             // `synthetic_definitions()` 四参数调用点零改动编译，空表回落派生。
             unit_type_codes: BTreeMap::new(),
+            // p26 / D1：静态摆放默认空表，由可选 builder 注入；既有
+            // 四参数 `new` 调用点与 `defs_hash` 逐字节不变。
+            static_placements: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -920,6 +936,24 @@ impl FrozenDefinitions {
         self.unit_type_codes = codes;
         self.hash = compute_defs_hash(&self);
         self
+    }
+
+    /// 纯新增构造路径：注入静态摆放登记段并重算内容哈希（p26 / D1）。
+    ///
+    /// 条目是运行时由本机合法导出数据冻结的纯整数（格坐标 / 归属 /
+    /// `DefId`），`[待核]` 数值 MUST NOT 冻结进编译期常量表；空表与
+    /// 既有四参数 [`FrozenDefinitions::new`] 的字节链一致。非空表按
+    /// 稳定索引顺序编入 `defs_hash` / `content_hash`，联机两端由同一
+    /// 冻结身份在 `RtsMatch` 创建时派生同一批静态摆放实体。
+    pub fn with_static_placements(mut self, placements: BTreeMap<u32, StaticPlacement>) -> Self {
+        self.static_placements = placements;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 静态摆放登记段（只读，稳定索引顺序，p26 / D1）。
+    pub fn static_placements(&self) -> &BTreeMap<u32, StaticPlacement> {
+        &self.static_placements
     }
 
     /// 按 `DefId` 查单位类型码（只读，R5.3）；未登记返回 `None`，由结算侧

@@ -936,6 +936,27 @@
 //! （41 行 / 1371 字节，`schema=golden-hash/1` 不变），与块三十九记录
 //! 逐字节一致、两次运行 `diff` 无差异；不据本记录扩大为跨平台确定性
 //! 结论（ADR 0002 复核记录同步）。
+//!
+//! p26 基线重取（v19 静态摆放身份派生，2026-12-06）：新增权威派生状态
+//! `static_placement`（派生身份 + 稳定 `EntityId` 生成顺序）作为追加编码
+//! 段进入 `compute_state_hash()`，`SNAPSHOT_VERSION` / `SIM_VERSION`
+//! 18→19；本 example 走 `create_with_world`、静态摆放表为空，故派生实体
+//! 集合为空、命令 / 定义层 / 帧阶段 / 随机流全部不变，但哈希链尾追加了
+//! 派生身份与长度编码，逐帧哈希布局实质变化，基线必变、不沿用 v18 值、
+//! 不声称逐字节不变。输出格式未变，`GOLDEN_SCHEMA` 仍为 `golden-hash/1`。
+//!
+//! 新旧值比较证据（同一生产入口 `cargo run -q -p w3-core --example
+//! golden_hash`，41 行 / 1371 字节）：
+//! - v18 旧值 `final_hash=0xdefcd1bb1abd39b1`、整份文本 sha256
+//!   `be38cf34679d8eff77d2a10df18ce0c6e0eb2b0e5ecf1211619a1235cb9ab5ff`
+//!   （块四十记录，已失效、不沿用）；
+//! - v19 实跑重取 `final_hash=0xe0710a1e0964aeef`、整份文本 sha256
+//!   `9c1725b48f344cf0efe643372128c585fef0d633b31ae63eb5973ee76687667f`。
+//! 改坏验红 A-B：临时去掉 `static_placement.hash()` 追加段后本入口回到
+//! v18 旧值，恢复正式实现后重新得到 v19 值，命令输出见交付报告。
+//! **Debian 12 x86_64 侧 v19 逐字节离线比对仍待人工 / VM 执行；macOS、
+//! 其它 CPU 架构（ARM64 等）与其它 rustc 版本仍属待验证项**，不得据本
+//! 记录扩大为跨平台确定性结论或声称全平台达成（ADR 0002）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

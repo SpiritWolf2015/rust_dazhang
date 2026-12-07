@@ -16,7 +16,9 @@ use w3_client::input::{InputAction, MovabilityMap};
 use w3_client::melee::lan_seats::SeatPlan;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
-use w3_client::runtime_models::{LAN_OPENING_SEAT_KEYS, verify_opening_bindings};
+use w3_client::runtime_models::{
+    DerivedPlacementSources, LAN_OPENING_SEAT_KEYS, verify_opening_bindings,
+};
 use w3_client::{ClientApp, StepDriver};
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
@@ -295,6 +297,7 @@ impl Harness {
                 &harness.opening.commands,
                 &harness.parsed.units,
                 &BTreeMap::new(),
+                &DerivedPlacementSources::default(),
             )
             .expect("p25 seat tests: reason=bind_openings");
             apps.insert(
@@ -304,6 +307,7 @@ impl Harness {
                     .with_opening_binding_source(
                         harness.opening.commands.clone(),
                         harness.parsed.units.clone(),
+                        DerivedPlacementSources::default(),
                     )
                     .with_local_seat(seat, harness.plan.camera_pan(seat)),
             );
@@ -478,13 +482,13 @@ fn welcome_seat_derives_presentation_and_repeat_welcome_does_not_rebase() {
     let visible_one = fx.apps[&SEAT_ONE].fog_grid().visible_entity_ids(&view);
     let visible_two = fx.apps[&SEAT_TWO].fog_grid().visible_entity_ids(&view);
     assert_ne!(visible_one, visible_two, "reason=seat_specific_visibility");
-    // 相同权威哈希与 v18 快照；呈现派生不反写权威状态。
+    // 相同权威哈希与 v19 快照；呈现派生不反写权威状态。
     let hash_one = fx.apps[&SEAT_ONE].driver().sim().compute_state_hash();
     let hash_two = fx.apps[&SEAT_TWO].driver().sim().compute_state_hash();
     assert_eq!(hash_one, hash_two);
     assert_eq!(
         fx.apps[&SEAT_ONE].driver().sim().capture_snapshot().version,
-        18
+        19
     );
     // 重复 Welcome 不 rebase / 不改镜头 / 不改应用游标 / 不改权威哈希。
     let cursor = fx.apps[&SEAT_ONE]
@@ -567,10 +571,17 @@ fn opening_bindings_match_actual_entities_and_stable_batch_order() {
         &fx.opening.commands,
         &fx.parsed.units,
         &BTreeMap::new(),
+        &DerivedPlacementSources::default(),
     )
     .expect("p25 seat tests: reason=bind_openings");
-    let verified = verify_opening_bindings(&lib, &fx.opening.commands, &view, &fx.parsed.units)
-        .expect("p25 seat tests: reason=verify_bindings");
+    let verified = verify_opening_bindings(
+        &lib,
+        &fx.opening.commands,
+        &view,
+        &fx.parsed.units,
+        &DerivedPlacementSources::default(),
+    )
+    .expect("p25 seat tests: reason=verify_bindings");
     assert!(verified >= 12, "reason=both_seats_opening_units_bound");
     // 缺陷态：实际生成实体数与同一冻结批不一致时核对 MUST 失败。
     let short_view = WorldView {
@@ -579,7 +590,14 @@ fn opening_bindings_match_actual_entities_and_stable_batch_order() {
         entities: view.entities[..view.entities.len() - 1].to_vec(),
     };
     assert!(
-        verify_opening_bindings(&lib, &fx.opening.commands, &short_view, &fx.parsed.units).is_err(),
+        verify_opening_bindings(
+            &lib,
+            &fx.opening.commands,
+            &short_view,
+            &fx.parsed.units,
+            &DerivedPlacementSources::default()
+        )
+        .is_err(),
         "reason=entity_count_mismatch_must_fail"
     );
     // `sloc` 只作元数据：两个起始点实体不得取得可玩席位。

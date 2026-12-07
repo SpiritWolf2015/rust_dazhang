@@ -4,8 +4,8 @@
 use w3_core::{
     AbilityDef, Command, CommandKind, EffectDef, EffectKind, EntityId, EventKind, FactionSlot,
     Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind, GroupPlanRecord, ItemDef,
-    MatchConfig, RtsMatch, SIM_VERSION, SNAPSHOT_VERSION, SimFixed, SnapshotError, StaticWorld,
-    UnitDef, UpgradeDef,
+    MatchConfig, RtsMatch, SIM_VERSION, SNAPSHOT_VERSION, SimFixed, SnapshotError, StaticPlacement,
+    StaticWorld, UnitDef, UpgradeDef, static_placement_identity,
 };
 
 mod ability_common;
@@ -1127,8 +1127,8 @@ fn stun_buff_blocks_player_actions() {
 /// 四席位技能帧流各自双实例交错逐帧哈希一致，且技能随机消费序列非空。
 #[test]
 fn four_faction_ability_streams_are_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 18, "reason=sim_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
+    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
     for faction in FactionSlot::ALL {
         let stream = ability_common::command_stream(faction);
         let (mut a, _, _) = ability_common::setup(&stream);
@@ -1206,8 +1206,8 @@ fn ability_v11_snapshot_roundtrip_continues_identically() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 18, "reason=snapshot_version_18");
-    assert_eq!(snapshot.sim_version, 18, "reason=sim_version_18");
+    assert_eq!(snapshot.version, 19, "reason=snapshot_version_19");
+    assert_eq!(snapshot.sim_version, 19, "reason=sim_version_19");
     assert_eq!(
         snapshot.gameplay.abilities,
         original.ability_system_state(),
@@ -1260,8 +1260,8 @@ fn old_v8_snapshot_and_sim_version_are_explicitly_rejected() {
         ),
         "reason=old_v8_sim_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 18, "reason=sim_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
+    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
 }
 
 /// 旧 v10 快照 / 回放明确拒绝；当前 v11 快照仍合法，不提供跨版本迁移。
@@ -1302,11 +1302,156 @@ fn old_v10_snapshot_and_replay_are_explicitly_rejected() {
         baseline_hash,
         "reason=rejection_does_not_mutate_state"
     );
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 18, "reason=sim_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
+    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
     let current = sim.capture_snapshot();
     assert!(
         RtsMatch::restore_snapshot(current, StaticWorld::default(), config().content_hash).is_ok(),
         "reason=v12_snapshot_valid"
     );
+}
+
+// ---------------------------------------------------------------------------
+// p26 第 1 批：派生权威状态四处同步与旧 v18 拒绝的确定性门禁
+// ---------------------------------------------------------------------------
+
+/// 合成原创整数静态摆放夹具（非原版数值、不入库）。
+fn p26_defs() -> FrozenDefinitions {
+    let unit = UnitDef {
+        hp: 100,
+        mana: 20,
+        speed_raw: SimFixed::from_int(3).unwrap().raw(),
+        damage: 10,
+        range_raw: SimFixed::from_int(10).unwrap().raw(),
+        supply: 1,
+        train_frames: 2,
+    };
+    let mut table = std::collections::BTreeMap::new();
+    table.insert(
+        1,
+        StaticPlacement {
+            def_id: 9,
+            owner: 2,
+            cell_x: 1,
+            cell_y: 1,
+        },
+    );
+    FrozenDefinitions::new(vec![(9, unit)], Vec::new(), Vec::new(), Vec::new())
+        .unwrap()
+        .with_static_placements(table)
+}
+
+fn p26_match(content_hash: u64) -> RtsMatch {
+    let defs = p26_defs();
+    let config = MatchConfig {
+        seed: 0x5eed,
+        logic_fps: 30,
+        content_hash,
+    };
+    RtsMatch::create_with_definitions(config, StaticWorld::default(), defs)
+}
+
+/// 只差派生状态（身份绑定内容哈希）的两状态对照：哈希 / 诊断 / 快照均可分辨。
+#[test]
+fn derived_state_contrast_is_hashed_and_diagnosed() {
+    let content = p26_defs().content_hash();
+    let a = p26_match(content);
+    let mut b_config = a.config();
+    b_config.content_hash ^= 1;
+    let b_defs = p26_defs();
+    let b = RtsMatch::create_with_definitions(b_config, StaticWorld::default(), b_defs);
+    assert_ne!(
+        a.static_placement_state().identity,
+        b.static_placement_state().identity
+    );
+    assert_eq!(
+        a.static_placement_state().entity_ids,
+        b.static_placement_state().entity_ids
+    );
+    assert_ne!(a.compute_state_hash(), b.compute_state_hash());
+    assert_eq!(a.first_difference(&b), Some("content_hash"));
+    let snap = a.capture_snapshot();
+    assert_eq!(
+        snap.static_placement.identity,
+        static_placement_identity(
+            snap.defs_hash,
+            snap.content_hash,
+            snap.seed,
+            snap.world_identity
+        )
+    );
+    let mut degenerate = snap.clone();
+    degenerate.static_placement.identity ^= 1;
+    assert!(matches!(
+        RtsMatch::restore_snapshot(degenerate, StaticWorld::default(), content),
+        Err(SnapshotError::DerivedPlacementMismatch)
+    ));
+    assert_eq!(
+        RtsMatch::restore_snapshot(snap, StaticWorld::default(), content)
+            .unwrap()
+            .compute_state_hash(),
+        a.compute_state_hash()
+    );
+}
+
+/// 非零帧捕获 / 恢复后逐帧哈希一致，派生实体不重复创建。
+#[test]
+fn derived_state_nonzero_frame_snapshot_roundtrip() {
+    let content = p26_defs().content_hash();
+    let mut original = p26_match(content);
+    for _ in 0..9 {
+        original.step();
+    }
+    let snapshot = original.capture_snapshot();
+    assert_eq!(snapshot.version, 19, "reason=snapshot_version_19");
+    assert_eq!(snapshot.sim_version, 19, "reason=sim_version_19");
+    assert_eq!(snapshot.static_placement, original.static_placement_state());
+    let mut restored =
+        RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content).unwrap();
+    for frame in 9..30 {
+        original.step();
+        restored.step();
+        assert_eq!(
+            original.compute_state_hash(),
+            restored.compute_state_hash(),
+            "reason=derived_restore_diverged frame={frame} diff={:?}",
+            original.first_difference(&restored)
+        );
+        assert_eq!(original.first_difference(&restored), None);
+    }
+    assert_eq!(restored.static_placement_state(), snapshot.static_placement);
+}
+
+/// 内容哈希不符 / 派生身份不符 / 旧 v18 快照均以英文明确拒绝。
+#[test]
+fn derived_state_rejects_content_identity_and_old_v18_snapshot() {
+    let content = p26_defs().content_hash();
+    let mut sim = p26_match(content);
+    sim.step();
+    let base = sim.capture_snapshot();
+    assert!(matches!(
+        RtsMatch::restore_snapshot(base.clone(), StaticWorld::default(), content ^ 1),
+        Err(SnapshotError::ContentMismatch)
+    ));
+    let mut wrong_seed = base.clone();
+    wrong_seed.seed ^= 1;
+    assert!(matches!(
+        RtsMatch::restore_snapshot(wrong_seed, StaticWorld::default(), content),
+        Err(SnapshotError::DerivedPlacementMismatch)
+    ));
+    let mut old_version = base.clone();
+    old_version.version = 18;
+    assert!(matches!(
+        RtsMatch::restore_snapshot(old_version, StaticWorld::default(), content),
+        Err(SnapshotError::UnsupportedVersion { found: 18 })
+    ));
+    let mut old_sim = base;
+    old_sim.sim_version = 18;
+    assert!(matches!(
+        RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
+        Err(SnapshotError::SimVersionMismatch {
+            found: 18,
+            expected: SIM_VERSION
+        })
+    ));
 }

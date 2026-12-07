@@ -1,4 +1,4 @@
-//! P25 / v18 生产收发接缝回归：`ClientSession::with_melee` → MeleeRelay →
+//! P25 / v18 引入、P26 / v19 收缩的生产收发接缝回归：`ClientSession::with_melee` → MeleeRelay →
 //! `apply_frame` → `confirm_applied`，双端逐帧哈希与恢复游标一致。
 //!
 //! 只用合成夹具，不读取本机导出数据；不把本地结果写作双平台编码通过。
@@ -68,9 +68,14 @@ struct Harness {
 
 impl Harness {
     fn new(human_count: u8) -> Self {
+        Self::with_deadline(human_count, 90)
+    }
+
+    fn with_deadline(human_count: u8, deadline: u64) -> Self {
         let bus = LoopbackBus::shared();
         let relay =
-            MeleeRelay::with_deadline(LoopbackTransport::new(0, &bus), human_count, 2, 90).unwrap();
+            MeleeRelay::with_deadline(LoopbackTransport::new(0, &bus), human_count, 2, deadline)
+                .unwrap();
         let config = MeleeConfig::new(human_count).unwrap();
         let gameplay = if config.ai_target().is_some() {
             vec![set_ai(0, 2, 1)]
@@ -132,7 +137,7 @@ impl Harness {
             assert_eq!(session.melee_config(), Some(&self.config));
         }
         assert_eq!(self.relay.lobby().players().len(), self.sessions.len());
-        assert_eq!(PROTOCOL_VERSION, 18);
+        assert_eq!(PROTOCOL_VERSION, 19);
     }
 
     /// 各真人确认同一冻结开局，席 1 经 submit_input 上行完整帧 0。
@@ -367,7 +372,7 @@ fn melee_resync_replays_from_first_unapplied_frame() {
 
 #[test]
 fn stale_version_control_packets_are_rejected_in_both_directions() {
-    // 旧客户端 → 新 Relay：v17 Melee Hello 回 Reject，载荷不解码。
+    // 旧 v18 客户端 → 新 v19 Relay：Melee Hello 回 Reject，载荷不解码。
     let mut harness = Harness::new(2);
     let mut stale = Packet::new(
         PacketKind::Hello,
@@ -378,7 +383,7 @@ fn stale_version_control_packets_are_rejected_in_both_directions() {
     )
     .encode()
     .unwrap();
-    stale[4] = 17;
+    stale[4] = 18;
     harness.bus.borrow_mut().register(77);
     let mut sender = LoopbackTransport::new(77, &harness.bus);
     sender.send(&Endpoint::Loopback(0), &stale).unwrap();
@@ -392,7 +397,7 @@ fn stale_version_control_packets_are_rejected_in_both_directions() {
     );
     assert!(harness.relay.lobby().players().is_empty());
 
-    // 新客户端 → 旧 Relay：v17 Welcome 让 ClientSession::poll 明确报错。
+    // 新 v19 客户端 → 旧 v18 Relay：Welcome 让 ClientSession::poll 明确报错。
     let bus = LoopbackBus::shared();
     let mut old_relay = LoopbackTransport::new(0, &bus);
     let mut session = ClientSession::with_melee(
@@ -403,15 +408,15 @@ fn stale_version_control_packets_are_rejected_in_both_directions() {
         2,
     );
     let mut welcome = Packet::new(PacketKind::Welcome, 0, 0, 0, payload_welcome(1, 0));
-    welcome.version = 17;
+    welcome.version = 18;
     old_relay
         .send(&Endpoint::Loopback(10), &welcome.encode().unwrap())
         .unwrap();
     assert!(matches!(
         session.poll(),
         Err(NetError::VersionMismatch {
-            expected: 18,
-            found: 17
+            expected: 19,
+            found: 18
         })
     ));
     assert!(session.melee().unwrap().seat().is_none());
@@ -447,4 +452,264 @@ fn ordinary_udp_memory_path_and_frame_envelope_stay_unchanged() {
         encode_commands(&commands, &[]).unwrap(),
         encode_commands(&commands, &[]).unwrap()
     );
+}
+
+/// P26 / 2.1：同版 v19 真实 UDP 包往返仍保持 25B `W3N1` 帧头、
+/// `payload_len` / FNV-1a 覆盖与 canonical protobuf 载荷；本地结果不写作
+/// 双平台生成代码字节一致。
+#[test]
+fn same_version_udp_packet_and_canonical_payload_roundtrip() {
+    let mut sender = w3_net::UdpTransport::bind("127.0.0.1:0").unwrap();
+    let mut receiver = w3_net::UdpTransport::bind("127.0.0.1:0").unwrap();
+    let address = match receiver.local() {
+        Endpoint::Udp(address) => address,
+        _ => panic!("expected Udp endpoint"),
+    };
+    let commands = vec![spawn(0, 1, 1), noop(0, 2, 2)];
+    let payload = encode_commands(&commands, &[]).unwrap();
+    let bytes = Packet::new(PacketKind::Input, 1, 3, 5, payload.clone())
+        .encode()
+        .unwrap();
+    assert_eq!(&bytes[..4], b"W3N1");
+    assert_eq!(bytes[4], 19);
+    assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
+    sender.send(&Endpoint::Udp(address), &bytes).unwrap();
+    let mut received = None;
+    for _ in 0..200 {
+        if let Some(packet) = receiver.recv().unwrap() {
+            received = Some(packet);
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let (_from, arrived) = received.expect("udp loopback delivery failed");
+    assert_eq!(arrived, bytes);
+    let packet = Packet::decode(&arrived).unwrap();
+    assert_eq!(packet.version, PROTOCOL_VERSION);
+    assert_eq!(packet.frame, 5);
+    assert_eq!(packet.payload, payload);
+    let (commands, gameplay) = w3_net::packet::decode_commands(&packet.payload).unwrap();
+    assert!(gameplay.is_empty());
+    assert_eq!(encode_commands(&commands, &gameplay).unwrap(), payload);
+}
+
+/// P26 / 2.2：生产入口把静态摆放 `Spawn` 塞回帧 0 批时，`submit_input`
+/// 在发送前按单包预算以英文明确失败，Relay 不收到包、不封帧、不空补。
+#[test]
+fn static_spawn_pushback_is_rejected_by_client_before_send() {
+    let mut harness = Harness::new(2);
+    harness.register();
+    let mut commands = harness.commands.clone();
+    for sequence in 3..=109u32 {
+        commands.push(spawn(0, 1, sequence));
+    }
+    let error = harness
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .submit_input(0, &commands, &harness.gameplay)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("opening batch exceeds udp budget"),
+        "error={error}"
+    );
+    harness.relay.poll().unwrap();
+    assert_eq!(harness.relay.phase(), &MeleePhase::Starting);
+    assert_eq!(harness.relay.log().len(), 0);
+    assert!(!harness.relay.has_opening_candidate());
+    assert_eq!(harness.relay.current_frame(), 0);
+}
+
+/// P26 / 2.2：开局批先于末位 Ready、批 / Ready 乱序重传仍只封存一次，
+/// 双端逐帧哈希一致、游标只按成功应用推进。
+#[test]
+fn out_of_order_ready_and_batch_retransmissions_seal_once() {
+    let mut harness = Harness::new(2);
+    harness.register();
+    let opening = harness.opening.clone();
+    let commands = harness.commands.clone();
+    let gameplay = harness.gameplay.clone();
+    // 帧 0 先于两个 Ready 到达。
+    harness
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .submit_input(0, &commands, &gameplay)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    assert_eq!(harness.relay.phase(), &MeleePhase::Starting);
+    assert_eq!(harness.relay.log().len(), 0);
+    // 末席 Ready 先到、首席 Ready 后到；随后两者与帧 0 等同重传。
+    for seat in [2u8, 1u8] {
+        let claim = ReadyClaim::new(seat, opening.clone()).unwrap();
+        harness
+            .sessions
+            .get_mut(&seat)
+            .unwrap()
+            .send_ready(&claim)
+            .unwrap();
+        harness.relay.poll().unwrap();
+    }
+    for seat in [1u8, 2u8] {
+        let claim = ReadyClaim::new(seat, opening.clone()).unwrap();
+        harness
+            .sessions
+            .get_mut(&seat)
+            .unwrap()
+            .send_ready(&claim)
+            .unwrap();
+        harness.relay.poll().unwrap();
+    }
+    harness
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .submit_input(0, &commands, &gameplay)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    assert_eq!(harness.relay.phase(), &MeleePhase::Running);
+    assert_eq!(harness.relay.log().len(), 1);
+    assert_eq!(harness.relay.log().from_frame(0)[0].frame, 0);
+    harness.apply_one_frame(0);
+    harness.runtime_frame(1);
+    assert_eq!(harness.relay.log().len(), 2);
+    let sims: Vec<&RtsMatch> = harness.sims.values().collect();
+    assert_eq!(sims[0].compute_state_hash(), sims[1].compute_state_hash());
+    assert_eq!(sims[0].first_difference(sims[1]), None);
+    assert_eq!(sims[0].read_view().tick, 2, "exactly one step per frame");
+}
+
+/// P26 / 2.2：来源 / 角色 / 摘要失配经生产入口显式失败，不写帧 0。
+#[test]
+fn source_role_and_summary_mismatches_fail_explicitly() {
+    // 席 2 上行帧 0 被 `submit_input` 的席 1 守卫明确拒绝。
+    let mut harness = Harness::new(2);
+    harness.register();
+    let commands = harness.commands.clone();
+    let gameplay = harness.gameplay.clone();
+    assert!(
+        harness
+            .sessions
+            .get_mut(&2)
+            .unwrap()
+            .submit_input(0, &commands, &gameplay)
+            .is_err()
+    );
+    harness.relay.poll().unwrap();
+    assert_eq!(harness.relay.log().len(), 0);
+
+    // 双真人模式夹带角色非法的 `SetAi` 被收缩后的接纳范围挡住。
+    let error = harness
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .submit_input(0, &commands, &[set_ai(0, 2, 1)])
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("set_ai is not allowed"),
+        "error={error}"
+    );
+    assert_eq!(harness.relay.log().len(), 0);
+
+    // 席 2 的 Ready 摘要与席 1 不同源（派生身份随之分叉），Relay 明确失败。
+    let mut other = harness.opening.clone();
+    other.seed += 1;
+    assert_ne!(
+        w3_core::static_placement_identity(
+            harness.opening.defs_hash,
+            harness.opening.content_hash,
+            harness.opening.seed,
+            7
+        ),
+        w3_core::static_placement_identity(other.defs_hash, other.content_hash, other.seed, 7)
+    );
+    let one = ReadyClaim::new(1, harness.opening.clone()).unwrap();
+    harness
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .send_ready(&one)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    let two = ReadyClaim::new(2, other).unwrap();
+    harness
+        .sessions
+        .get_mut(&2)
+        .unwrap()
+        .send_ready(&two)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+    let error = harness.relay.poll().unwrap_err().to_string();
+    assert!(error.contains("opening summary mismatch"), "error={error}");
+    assert_eq!(harness.relay.log().len(), 0);
+}
+
+/// P26 / 2.2：有效 Welcome 前到达的 Frame 不应用、不跳帧 0；之后仍按
+/// 连续序列只应用一次帧 0，且 `apply_frame` 内部恰好一次 `step()`。
+#[test]
+fn frame_before_welcome_does_not_rebase_in_production_seam() {
+    let mut harness = Harness::new(2);
+    let early = Packet::new(
+        PacketKind::Frame,
+        0,
+        1,
+        0,
+        encode_commands(&harness.commands, &harness.gameplay).unwrap(),
+    )
+    .encode()
+    .unwrap();
+    let mut injector = LoopbackTransport::new(0, &harness.bus);
+    injector.send(&Endpoint::Loopback(10), &early).unwrap();
+    harness.sessions.get_mut(&1).unwrap().poll().unwrap();
+    assert!(harness.sessions.get_mut(&1).unwrap().pop_ready().is_none());
+    assert!(
+        harness
+            .sessions
+            .get(&1)
+            .unwrap()
+            .melee()
+            .unwrap()
+            .ensure_authenticated()
+            .is_err()
+    );
+    harness.register();
+    harness.confirm_and_uplink();
+    harness.apply_one_frame(0);
+    assert_eq!(harness.hashes.len(), 1);
+    let sims: Vec<&RtsMatch> = harness.sims.values().collect();
+    assert_eq!(sims[0].read_view().tick, 1, "exactly one step");
+}
+
+/// P26 / 2.2 / 2.3：生产入口启动期限到期以 `startup deadline reached`
+/// 英文结构化原因失败，不空补帧 0、不推进模拟。
+#[test]
+fn startup_deadline_reached_in_production_seam_fails_without_padding() {
+    let mut harness = Harness::with_deadline(2, 3);
+    harness.register();
+    let claim = ReadyClaim::new(1, harness.opening.clone()).unwrap();
+    harness
+        .sessions
+        .get_mut(&1)
+        .unwrap()
+        .send_ready(&claim)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    for _ in 0..3 {
+        if matches!(harness.relay.phase(), MeleePhase::Failed { .. }) {
+            break;
+        }
+        let _ = harness.relay.tick();
+    }
+    assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+    let error = harness.relay.poll().unwrap_err().to_string();
+    assert!(error.contains("startup deadline reached"), "error={error}");
+    assert!(
+        error.contains("ticks=3") && error.contains("deadline=3"),
+        "{error}"
+    );
+    assert_eq!(harness.relay.log().len(), 0);
+    assert_eq!(harness.relay.current_frame(), 0);
 }

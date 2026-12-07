@@ -334,8 +334,8 @@ fn runtime_production_building_and_unit_speeds_are_observable() {
 /// 快照往返均不改变权威状态。
 #[test]
 fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-    assert_eq!(SNAPSHOT_VERSION, 18, "snapshot version must be 18");
-    assert_eq!(SIM_VERSION, 18, "sim version must be 18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "snapshot version must be 19");
+    assert_eq!(SIM_VERSION, 19, "sim version must be 19");
 
     let (defs, _, _) = movability_defs();
     let config = MatchConfig {
@@ -458,5 +458,202 @@ fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
         a.first_difference(&restored),
         None,
         "restore must not introduce differences"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// p26 第 1 批（tasks 1.3 / 1.4）：派生状态四处同步与 AI 判据的缺陷态元断言
+// ---------------------------------------------------------------------------
+
+/// 构造含一个可玩席派生实体的对局（合成原创整数定义，非原版数值）。
+fn derived_match() -> (RtsMatch, u64) {
+    let unit = UnitDef {
+        hp: 100,
+        mana: 20,
+        speed_raw: SimFixed::from_int(3).unwrap().raw(),
+        damage: 10,
+        range_raw: SimFixed::from_int(10).unwrap().raw(),
+        supply: 1,
+        train_frames: 2,
+    };
+    let mut table = BTreeMap::new();
+    table.insert(
+        1,
+        StaticPlacement {
+            def_id: 7,
+            owner: 2,
+            cell_x: 1,
+            cell_y: 1,
+        },
+    );
+    let defs = FrozenDefinitions::new(vec![(7, unit)], Vec::new(), Vec::new(), Vec::new())
+        .unwrap()
+        .with_static_placements(table);
+    let content = defs.content_hash();
+    let config = MatchConfig {
+        seed: 0x5eed,
+        logic_fps: 30,
+        content_hash: content,
+    };
+    (
+        RtsMatch::create_with_definitions(config, StaticWorld::default(), defs),
+        content,
+    )
+}
+
+/// 退化哈希：省略派生身份（等价于 `compute_state_hash` 漏写该字段）。
+fn degenerate_derivation_hash(state: &StaticPlacementDerivation) -> u64 {
+    let mut hasher = StateHasher::new();
+    hasher.write_u64(state.entity_ids.len() as u64);
+    for &id in &state.entity_ids {
+        hasher.write_u64(id);
+    }
+    hasher.finish()
+}
+
+/// 正式派生编码（与 `compute_state_hash` 同一条 FNV-1a 链的追加段）。
+fn formal_derivation_hash(state: &StaticPlacementDerivation) -> u64 {
+    let mut hasher = StateHasher::new();
+    state.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// 缺陷态：漏写派生身份的哈希 / 快照 / 诊断，正式态同一断言 MUST 通过。
+#[test]
+fn reverse_validation_omitted_derived_identity_fails_the_same_assertion() {
+    let (a, content) = derived_match();
+    let (mut b, _) = derived_match();
+    b.static_placement.identity ^= 1;
+    // 元断言：只差派生身份一个字段。
+    assert_eq!(a.static_placement.entity_ids, b.static_placement.entity_ids);
+    assert_eq!(
+        degenerate_derivation_hash(&a.static_placement),
+        degenerate_derivation_hash(&b.static_placement),
+        "reason=degenerate_hash_collides_without_identity"
+    );
+    assert_ne!(
+        formal_derivation_hash(&a.static_placement),
+        formal_derivation_hash(&b.static_placement),
+        "reason=formal_encoding_distinguishes_identity"
+    );
+    assert_ne!(
+        a.compute_state_hash(),
+        b.compute_state_hash(),
+        "reason=formal_hash_must_not_omit_identity"
+    );
+    assert_eq!(
+        a.first_difference(&b),
+        Some("static_placement_identity"),
+        "reason=diagnosis_must_name_identity"
+    );
+    assert_ne!(
+        a.capture_snapshot().static_placement,
+        b.capture_snapshot().static_placement,
+        "reason=snapshot_must_not_omit_identity"
+    );
+    // 正式恢复路径仍可重建同一权威状态。
+    let restored =
+        RtsMatch::restore_snapshot(a.capture_snapshot(), StaticWorld::default(), content).unwrap();
+    assert_eq!(restored.compute_state_hash(), a.compute_state_hash());
+}
+
+/// 缺陷态：漏写派生生成顺序的哈希 / 快照 / 诊断。
+#[test]
+fn reverse_validation_omitted_derived_entities_fails_the_same_assertion() {
+    let (a, _) = derived_match();
+    let (mut b, _) = derived_match();
+    b.static_placement.entity_ids.clear();
+    assert_eq!(a.static_placement.identity, b.static_placement.identity);
+    assert_ne!(
+        degenerate_derivation_hash(&a.static_placement),
+        degenerate_derivation_hash(&b.static_placement)
+    );
+    assert_ne!(
+        a.compute_state_hash(),
+        b.compute_state_hash(),
+        "reason=formal_hash_must_not_omit_entities"
+    );
+    assert_eq!(
+        a.first_difference(&b),
+        Some("static_placement_entities"),
+        "reason=diagnosis_must_name_entities"
+    );
+    assert_ne!(
+        a.capture_snapshot().static_placement,
+        b.capture_snapshot().static_placement,
+        "reason=snapshot_must_not_omit_entities"
+    );
+}
+
+/// 缺陷态：漏写派生状态的恢复，等价于 `restore_snapshot` 只重建派生实体、
+/// 不重建派生身份与生成顺序；正式态 MUST 逐帧一致、缺陷态 MUST 分叉。
+#[test]
+fn reverse_validation_omitted_derived_restore_fails_the_same_assertion() {
+    let (mut original, content) = derived_match();
+    original.step();
+    let snapshot = original.capture_snapshot();
+    let formal =
+        RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content).unwrap();
+    assert_eq!(formal.compute_state_hash(), original.compute_state_hash());
+    assert_eq!(formal.first_difference(&original), None);
+
+    let mut degenerate = formal;
+    degenerate.static_placement = StaticPlacementDerivation::default();
+    assert_eq!(
+        original.first_difference(&degenerate),
+        Some("static_placement_identity"),
+        "reason=omitted_restore_must_be_diagnosed"
+    );
+    assert_ne!(
+        original.compute_state_hash(),
+        degenerate.compute_state_hash(),
+        "reason=omitted_restore_must_diverge"
+    );
+    // 快照漏写派生状态直接按英文错误拒绝、不产生半初始化对局。
+    let mut dropped = snapshot;
+    dropped.static_placement = StaticPlacementDerivation::default();
+    assert!(matches!(
+        RtsMatch::restore_snapshot(dropped, StaticWorld::default(), content),
+        Err(SnapshotError::DerivedPlacementMismatch)
+    ));
+}
+
+/// 缺陷态：「派生实体未确立存活归属却成 AI 目标」。退化判据忽略
+/// `alive` / `owner`，正式 `is_playable_ai_target` MUST 拒绝。
+#[test]
+fn reverse_validation_ai_target_without_derived_ownership_fails_the_same_assertion() {
+    fn degenerate_target(units: &BTreeMap<EntityId, UnitState>) -> bool {
+        units.values().any(|unit| unit.def_id != 0)
+    }
+    let (mut formal, _) = derived_match();
+    assert!(
+        formal.is_playable_ai_target(2),
+        "reason=formal_derived_owner_valid"
+    );
+    assert!(
+        !formal.is_playable_ai_target(NEUTRAL_OWNER),
+        "reason=neutral_not_playable"
+    );
+
+    let (mut defect, _) = derived_match();
+    let id = EntityId::new(1).unwrap();
+    let unit = defect.units.get_mut(&id).unwrap();
+    unit.alive = false;
+    unit.owner = NEUTRAL_OWNER;
+    assert!(
+        degenerate_target(&defect.units),
+        "reason=degenerate_predicate_accepts_ownerless_entity"
+    );
+    assert!(
+        !defect.is_playable_ai_target(2),
+        "reason=formal_predicate_rejects_ownerless_entity"
+    );
+
+    formal.set_ai(true, 2, Frame::new(0));
+    defect.set_ai(true, 2, Frame::new(0));
+    assert_eq!(formal.gameplay.ai.target, Some(2));
+    assert_eq!(
+        defect.gameplay.ai.target, None,
+        "reason=defect_must_not_enable_ai"
     );
 }

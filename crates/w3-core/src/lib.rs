@@ -34,6 +34,7 @@ pub mod nav;
 pub mod sim_match;
 pub mod snapshot;
 pub mod state_hash;
+pub mod static_placement;
 pub mod world;
 
 pub use ability_runtime::{
@@ -97,4 +98,8 @@ pub use snapshot::{
     Snapshot, SnapshotError,
 };
 pub use state_hash::StateHasher;
+pub use static_placement::{
+    STATIC_PLACEMENT_SCHEMA, StaticPlacement, StaticPlacementDerivation, hash_static_placements,
+    static_placement_identity,
+};
 pub use world::{GridCell, StaticWorld};

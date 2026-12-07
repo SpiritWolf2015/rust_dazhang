@@ -332,7 +332,7 @@ fn non_melee_welcome_does_not_bind_and_ordinary_relay_path_is_unchanged() {
         None
     );
     assert_eq!(parse_welcome(&welcome.payload).unwrap().0, 1);
-    assert_eq!(PROTOCOL_VERSION, 18);
+    assert_eq!(PROTOCOL_VERSION, 19);
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
     assert_eq!(PacketKind::Ready.tag(), 10);
@@ -439,6 +439,76 @@ fn startup_deadline_fails_without_empty_frame_padding() {
     assert_eq!(harness.relay.current_frame(), 0);
 }
 
+/// P26 / 2.3 / D4 形态② A-B 对照：资产装配窗口只消耗认证时钟 tick，
+/// 不驱动 30 Hz 累加器、不补帧或空补；「Hello 先于装配」配合可配置长档
+/// 期限可完成握手，「装配先于 Hello」在短档期限到达时验红。
+#[test]
+fn hello_before_assembly_vs_assembly_before_hello_ab() {
+    const ASSEMBLY_TICKS: u64 = 10;
+    const SHORT_DEADLINE: u64 = 3;
+    const LONG_DEADLINE: u64 = 30;
+
+    // 正式态 A：Hello 先于装配，长档期限容纳完整装配窗口。
+    let mut formal = Harness::new(2, LONG_DEADLINE);
+    let endpoints = formal.register_all();
+    for _ in 0..ASSEMBLY_TICKS {
+        formal.relay.tick().unwrap();
+    }
+    assert_eq!(
+        formal.relay.log().len(),
+        0,
+        "no frame padding during assembly"
+    );
+    assert_eq!(formal.relay.current_frame(), 0);
+    let expected = formal.seal(&endpoints);
+    assert_eq!(formal.relay.log().from_frame(0), vec![expected.clone()]);
+    assert_eq!(formal.relay.current_frame(), 1);
+
+    // 正式态 A + 短档：期限仍只给失败上界，不因 Hello 提前而静默延长。
+    let mut short = Harness::new(2, SHORT_DEADLINE);
+    short.register_all();
+    for _ in 0..ASSEMBLY_TICKS {
+        if matches!(short.relay.phase(), MeleePhase::Failed { .. }) {
+            break;
+        }
+        let _ = short.relay.tick();
+    }
+    assert!(matches!(short.relay.phase(), MeleePhase::Failed { .. }));
+    assert_terminal_reason(short.relay.poll().unwrap_err(), "startup deadline reached");
+    assert_eq!(short.relay.log().len(), 0);
+
+    // 缺陷态 B：装配先于 Hello，短档期限先到达，无法完成握手且验红。
+    let mut defect = Harness::new(2, SHORT_DEADLINE);
+    for _ in 0..ASSEMBLY_TICKS {
+        if matches!(defect.relay.phase(), MeleePhase::Failed { .. }) {
+            break;
+        }
+        let _ = defect.relay.tick();
+    }
+    assert!(matches!(defect.relay.phase(), MeleePhase::Failed { .. }));
+    assert_terminal_reason(defect.relay.poll().unwrap_err(), "startup deadline reached");
+    assert!(
+        defect.relay.lobby().players().is_empty(),
+        "no hello registered"
+    );
+    assert_eq!(defect.relay.log().len(), 0, "no empty frame zero padding");
+    assert_eq!(defect.relay.current_frame(), 0);
+
+    // 对照：同为装配先行但给足期限时，帧 0 批与正式态逐字节一致。
+    let mut long_defect = Harness::new(2, LONG_DEADLINE);
+    for _ in 0..ASSEMBLY_TICKS {
+        long_defect.relay.tick().unwrap();
+    }
+    let endpoints = long_defect.register_all();
+    let other = long_defect.seal(&endpoints);
+    assert_eq!(
+        other, expected,
+        "order does not change the authoritative batch"
+    );
+    assert_eq!(long_defect.relay.log().len(), 1);
+    assert_eq!(long_defect.relay.current_frame(), 1);
+}
+
 #[test]
 fn opening_mismatches_fail_explicitly_and_never_seal() {
     let cases = ["defs", "content", "seed", "seats", "batch", "mode"];
@@ -534,6 +604,155 @@ fn opening_only_from_seat_one_registered_original_endpoint_and_budget_checked() 
         "opening batch budget failed",
     );
     assert_eq!(client_harness.relay.log().len(), 0);
+}
+
+/// P26 / 2.2：把静态摆放 `Spawn` 全量塞回帧 0 批（真实量级 > 预算），
+/// 客户端 canonical 检查与 Relay 封存前 `check_single_packet_budget` 均以
+/// 英文明确失败；不追加分片协议、不空补、不产生帧 0。
+#[test]
+fn static_spawns_pushed_back_into_batch_fail_at_single_packet_budget() {
+    let mut harness = Harness::new(2, 90);
+    let endpoints = harness.register_all();
+    let value = opening(&harness.config);
+    harness.send_ready(endpoints[0], &harness.ready_claim(1, &value));
+    let (mut commands, gameplay) = opening_commands(&harness.config);
+    for sequence in 3..=109u32 {
+        commands.push(spawn(0, 1, sequence));
+    }
+    assert!(canonical_opening_batch(&commands, &gameplay).is_err());
+    let static_batch = encode_commands(&commands, &gameplay).unwrap();
+    assert!(static_batch.len() > w3_net::melee::MAX_OPENING_PAYLOAD);
+    let error = check_single_packet_budget(static_batch.len()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("opening batch exceeds udp budget")
+    );
+    harness.send_opening(endpoints[0], 1, &static_batch);
+    assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+    assert_terminal_reason(
+        harness.relay.poll().unwrap_err(),
+        "opening batch budget failed",
+    );
+    assert_eq!(harness.relay.log().len(), 0, "no empty frame zero padding");
+    assert_eq!(harness.relay.current_frame(), 0);
+    assert!(!harness.relay.has_opening_candidate());
+    assert_eq!(PacketKind::from_tag(11), None, "no fragmentation kind");
+}
+
+/// P26 / 2.2：少量静态摆放 `Spawn` 混入批（仍装得下单包）时，规范批字节与
+/// Ready 摘要失配，封存以英文明确失败，合法候选不被改写。
+#[test]
+fn small_static_spawn_injection_diverges_from_ready_summary() {
+    let mut harness = Harness::new(2, 90);
+    let endpoints = harness.register_all();
+    let value = opening(&harness.config);
+    harness.send_ready(endpoints[0], &harness.ready_claim(1, &value));
+    harness.send_ready(endpoints[1], &harness.ready_claim(2, &value));
+    let (mut commands, gameplay) = opening_commands(&harness.config);
+    commands.push(spawn(0, w3_core::NEUTRAL_OWNER, 77));
+    let polluted = canonical_opening_batch(&commands, &gameplay).unwrap();
+    assert_ne!(polluted, value.batch);
+    harness.send_opening(endpoints[0], 1, &polluted);
+    assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+    assert_terminal_reason(
+        harness.relay.poll().unwrap_err(),
+        "opening batch does not match ready summary",
+    );
+    assert_eq!(harness.relay.log().len(), 0);
+    assert_eq!(harness.relay.current_frame(), 0);
+}
+
+/// P26 / 2.2：收缩后的接纳范围挡住障碍 / 安装类命令，仍只由席 1 上行。
+#[test]
+fn narrowed_opening_batch_rejects_obstacles_and_installation_control() {
+    let obstacle = Command::new(
+        Frame::new(0),
+        1,
+        3,
+        CommandKind::SetObstacle {
+            id: 9,
+            x: -1,
+            y: 2,
+            w: 3,
+            h: 4,
+        },
+    );
+    let wave = GameplayCommand::new(
+        Frame::new(0),
+        1,
+        2,
+        GameplayCommandKind::SpawnWave { id: 1, period: 2 },
+    );
+    for case in ["obstacle", "installation"] {
+        let mut harness = Harness::new(1, 90);
+        let endpoints = harness.register_all();
+        let (mut commands, gameplay) = opening_commands(&harness.config);
+        let mut play = gameplay;
+        if case == "obstacle" {
+            commands.push(obstacle.clone());
+        } else {
+            play.push(wave.clone());
+        }
+        let batch = canonical_opening_batch(&commands, &play).unwrap();
+        assert!(w3_net::melee::validate_opening_batch(&batch, &harness.config).is_err());
+        harness.send_opening(endpoints[0], 1, &batch);
+        assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+        assert_terminal_reason(
+            harness.relay.poll().unwrap_err(),
+            "opening batch validation failed",
+        );
+        assert_eq!(harness.relay.log().len(), 0);
+    }
+}
+
+/// P26 / 2.2：派生身份不一致（只改 defs / content / seed 之一）时 Ready
+/// 摘要失配，在帧 0 前以英文明确失败；FNV-1a 只作同源一致性检查。
+#[test]
+fn derived_identity_divergence_fails_before_frame_zero() {
+    let cases = ["defs", "content", "seed"];
+    for case in cases {
+        let mut harness = Harness::new(2, 90);
+        let endpoints = harness.register_all();
+        let base = opening(&harness.config);
+        let mut variant = base.clone();
+        match case {
+            "defs" => variant.defs_hash ^= 1,
+            "content" => variant.content_hash ^= 1,
+            "seed" => variant.seed += 1,
+            _ => unreachable!(),
+        }
+        let world_identity = 0x1234_5678;
+        assert_ne!(
+            w3_core::static_placement_identity(
+                base.defs_hash,
+                base.content_hash,
+                base.seed,
+                world_identity
+            ),
+            w3_core::static_placement_identity(
+                variant.defs_hash,
+                variant.content_hash,
+                variant.seed,
+                world_identity
+            ),
+            "case={case} derived identity must diverge"
+        );
+        harness.send_ready(endpoints[0], &harness.ready_claim(1, &base));
+        harness.send_opening(endpoints[0], 1, &base.batch);
+        let claim = ReadyClaim {
+            player_id: 2,
+            opening: variant.clone(),
+            digest: variant.digest(),
+        };
+        harness.send_ready(endpoints[1], &claim);
+        assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+        assert_terminal_reason(
+            harness.relay.poll().unwrap_err(),
+            "opening summary mismatch",
+        );
+        assert_eq!(harness.relay.log().len(), 0, "case={case}");
+    }
 }
 
 #[test]
@@ -958,12 +1177,12 @@ fn control_payloads_are_canonical_and_unknown_fields_are_dropped() {
 
 #[test]
 fn version_mismatch_is_rejected_in_both_directions() {
-    // 旧客户端 → 新 Relay：伪装 v17 的 Melee Hello，按版本回 Reject 前不解码载荷。
+    // 旧客户端 → 新 Relay：伪装 v18 的 Melee Hello，按版本回 Reject 前不解码载荷。
     let mut harness = Harness::new(2, 90);
     let mut stale = Packet::new(PacketKind::Hello, 0, 0, 0, payload_melee_hello(MELEE_MODE))
         .encode()
         .unwrap();
-    stale[4] = 17;
+    stale[4] = PROTOCOL_VERSION - 1;
     harness
         .client(10)
         .send(&Endpoint::Loopback(0), &stale)
@@ -980,19 +1199,50 @@ fn version_mismatch_is_rejected_in_both_directions() {
     assert!(harness.relay.lobby().players().is_empty());
     assert!(harness.relay.log().is_empty());
 
-    // 新客户端 → 旧 Relay：旧版 Welcome 的头版本字节为 17，客户端解码明确拒绝。
-    // 直接构造 version=17 的旧 Welcome；encode 会正确覆盖校验和，
+    // 新客户端 → 旧 Relay：旧版 Welcome 的头版本字节为 18，客户端解码明确拒绝。
+    // 直接构造 version=18 的旧 Welcome；encode 会正确覆盖校验和，
     // 保证触发的是「版本不匹配」而不是校验失败。
     let mut old_welcome = Packet::new(PacketKind::Welcome, 0, 0, 0, payload_welcome(1, 0));
-    old_welcome.version = 17;
+    old_welcome.version = PROTOCOL_VERSION - 1;
     let old_welcome = old_welcome.encode().unwrap();
     match Packet::decode(&old_welcome) {
         Err(NetError::VersionMismatch { expected, found }) => {
-            assert_eq!(expected, 18);
-            assert_eq!(found, 17);
+            assert_eq!(expected, PROTOCOL_VERSION);
+            assert_eq!(expected, 19);
+            assert_eq!(found, 18);
         }
         other => panic!("old relay welcome must be rejected: {other:?}"),
     }
+}
+
+/// P26：旧 v18 输入包触达 v19 Melee Relay 端点时按公共封套规则回 Reject，
+/// 不按本版业务 schema 解释旧命令、不注册、不写日志、不封帧 0。
+#[test]
+fn stale_input_version_is_rejected_by_melee_endpoint() {
+    let mut harness = Harness::new(2, 90);
+    let endpoints = harness.register_all();
+    let value = opening(&harness.config);
+    harness.send_ready(endpoints[0], &harness.ready_claim(1, &value));
+    let mut stale = Packet::new(PacketKind::Input, 1, 0, 0, value.batch.clone())
+        .encode()
+        .unwrap();
+    stale[4] = 18;
+    harness
+        .client(endpoints[0])
+        .send(&Endpoint::Loopback(0), &stale)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    let reject = drain(harness.client(endpoints[0]))
+        .into_iter()
+        .find(|packet| packet.kind == PacketKind::Reject)
+        .expect("version reject missing");
+    assert_eq!(
+        w3_net::packet::parse_reject(&reject.payload).unwrap(),
+        "protocol version mismatch"
+    );
+    assert_eq!(harness.relay.phase(), &MeleePhase::Starting);
+    assert!(!harness.relay.has_opening_candidate());
+    assert!(harness.relay.log().is_empty());
 }
 
 #[test]

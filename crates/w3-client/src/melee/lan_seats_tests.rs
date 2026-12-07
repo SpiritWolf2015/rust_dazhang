@@ -412,10 +412,17 @@ fn opening_human_count_and_frozen_coordinates_do_not_regress() {
         "reason=frozen_coordinates_stable"
     );
     // 可移动性走冻结 UnitDef：主城不可移动、农民可移动，动态产物仍走只读视图。
-    let movability = plan.opening_movability(&commands, &defs(), SEAT_ONE);
+    let movability = plan.opening_movability(&commands, &defs(), SEAT_ONE, 0);
     let values: Vec<bool> = movability.values().copied().collect();
     assert_eq!(values.iter().filter(|&&movable| movable).count(), 5);
     assert_eq!(values.iter().filter(|&&movable| !movable).count(), 1);
+    // p26 派生段偏移：同一冻结批在 N 个派生实体之后，映射键整体后移 N。
+    let shifted = plan.opening_movability(&commands, &defs(), SEAT_ONE, 95);
+    assert_eq!(shifted.len(), movability.len());
+    for (id, movable) in &movability {
+        assert_eq!(shifted.get(&(id + 95)), Some(movable));
+    }
+    assert_eq!(shifted.values().copied().collect::<Vec<_>>(), values);
     // 装配层派生不触碰权威状态：同一批命令调用前后哈希不可变的代理判据。
     assert_eq!(
         commands,

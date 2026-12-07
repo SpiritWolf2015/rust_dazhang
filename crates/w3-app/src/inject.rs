@@ -11,6 +11,13 @@
 //! 跨 crate 真值注入：内容层按真实导出列名解析出的整数 / Q47.16 定点值，
 //! 在本冻结边界逐字段映射进 `w3-core` 的 `UnitDef` / `AbilityDef` /
 //! `ItemDef` / `UpgradeDef` 与机制数值段，不再用 `DEFAULT_*` 冻结常量覆盖。
+//!
+//! p26 / D1 追加：本机合法导出地图的静态摆放只在运行时由 [`freeze_f64`] 与
+//! `StaticWorld::world_to_cell` 转成纯整数登记段，经
+//! [`CoreDefinitions::with_static_placements`] 注入冻结定义；各端在
+//! `RtsMatch` 创建时由同一冻结身份本地派生实体，装配层 MUST NOT 再为静态
+//! 摆放产出 `Spawn` 或本地静默注入。登记段只在运行时构造，MUST NOT 把
+//! 本机导出的真实数值 / 坐标冻结进编译期常量表或写进仓库（ADR 0001 / 0004）。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -32,15 +39,22 @@ use w3_core::{
     NeutralBuildingKind, NeutralCategory, ReviveConstants, RtsMatch, SCALE,
     SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
     SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS,
-    SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed, StaticWorld, TomeBonus,
-    TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef, decode_effect_kind,
-    synthetic_item_shop_definitions,
+    SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed, StaticPlacement, StaticWorld,
+    TomeBonus, TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
+    decode_effect_kind, synthetic_item_shop_definitions,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
 
 /// 上游 `MAP_DATA.md` 给出的 `tileSize` 默认值（缺失时使用）。
 const DEFAULT_TILE_SIZE: f64 = 128.0;
+
+/// 起始点摆放标记（`units.yaml` 只作席位元数据的条目，不派生静态摆放实体）。
+///
+/// 与装配层席位分类把起始点只作元数据的口径一致；该常量是格式标记，
+/// 不是本机导出的数值 / 坐标，MUST NOT 把真实摆放真值冻结进常量表
+/// （ADR 0001 / 0004）。
+const START_LOCATION_METADATA_ID: &str = "sloc";
 
 /// 技能效果列（`DataA1..`）缺席时的最小回落伤害值。
 ///
@@ -56,6 +70,17 @@ pub enum InjectError {
     /// 冻结定义转换失败（目前仅 `String` ID 编码碰撞导致的重复 ID）。
     Definition(CoreDefinitionError),
     InvalidCellSize,
+    /// 静态摆放登记的 `DefId` 在冻结单位定义中不可查（p26 / D1）。
+    StaticPlacementUnknownDef {
+        index: u32,
+        def_id: DefId,
+    },
+    /// 静态摆放登记的冻结单位定义生命非正（p26 / D1）。
+    StaticPlacementInvalidHp {
+        index: u32,
+        def_id: DefId,
+        hp: i64,
+    },
 }
 
 impl From<FrozenError> for InjectError {
@@ -71,6 +96,14 @@ impl fmt::Display for InjectError {
             Self::Heightfield(error) => write!(f, "invalid heightfield: {error:?}"),
             Self::Definition(error) => write!(f, "definition freeze failed: {error}"),
             Self::InvalidCellSize => f.write_str("tileSize must be positive"),
+            Self::StaticPlacementUnknownDef { index, def_id } => write!(
+                f,
+                "static placement unknown def: index={index} def_id={def_id}"
+            ),
+            Self::StaticPlacementInvalidHp { index, def_id, hp } => write!(
+                f,
+                "static placement invalid hp: index={index} def_id={def_id} hp={hp}"
+            ),
         }
     }
 }
@@ -1217,8 +1250,10 @@ pub struct Injection {
     /// 取 `world.identity()`；注入定义后取 [`combine_content_hash`] 的结果。
     /// 作为对局 `content_hash` 与恢复校验依据。
     pub content_hash: u64,
+    /// 稳定顺序的出生命令；静态摆放已由派生登记段覆盖时为空（p26 / D1）。
     pub spawn_commands: Vec<Command>,
-    /// SLK 派生、经 app 层冻结的内核定义；未注入定义时为空集。
+    /// SLK 派生、经 app 层冻结的内核定义（含运行时静态摆放登记段）；
+    /// 未注入定义时为空集。
     pub definitions: CoreDefinitions,
 }
 
@@ -1297,25 +1332,98 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
     })
 }
 
-/// 在 [`inject_map`] 基础上把 SLK 派生的冻结定义注入对局配置。
+/// 把本机合法导出地图的静态摆放转成纯整数登记段（p26 / D1）。
+///
+/// - `def_id` 复用 [`definition_id`] 把 `typeId` String 主键映射到 FNV 权威
+///   定义空间（与 [`freeze_definitions`] 同口径）；MUST NOT 静默用
+///   `unit_def: 0` 冒充，内核派生遇未知 `def_id` 会显式 panic。
+/// - `owner` 与 [`inject_map`] 的 [`owner_to_player`] 同源。
+/// - 格坐标由已冻结 Q47.16 世界坐标经 `StaticWorld::world_to_cell` 换算，
+///   `f64` 只作 [`freeze_f64`] 的冻结输入、不进登记段 / 哈希 / 快照。
+/// - 索引按 `map.units` 稳定枚举顺序，起始点标记只作元数据、不登记。
+///
+/// 至少一条摆放可解析时，任何缺定义 / 非正生命 MUST 显式失败；一条都不可
+/// 解析时返回空表（无本机定义覆盖，沿用默认空表「派生不产生实体、既有
+/// 行为逐字节不变」的语义），不静默丢弃半张登记表。
+fn build_static_placements(
+    map: &ParsedMap,
+    world: &StaticWorld,
+    defs: &CoreDefinitions,
+) -> Result<BTreeMap<u32, StaticPlacement>, InjectError> {
+    let mut table = BTreeMap::new();
+    let mut failure: Option<InjectError> = None;
+    for (position, unit) in map.units.iter().enumerate() {
+        if unit.type_id == START_LOCATION_METADATA_ID {
+            continue;
+        }
+        let index = position as u32;
+        let def_id = definition_id(&unit.type_id);
+        let Some(def) = defs.units().get(&def_id).copied() else {
+            if failure.is_none() {
+                failure = Some(InjectError::StaticPlacementUnknownDef { index, def_id });
+            }
+            continue;
+        };
+        if def.hp <= 0 {
+            if failure.is_none() {
+                failure = Some(InjectError::StaticPlacementInvalidHp {
+                    index,
+                    def_id,
+                    hp: def.hp,
+                });
+            }
+            continue;
+        }
+        let cell = world.world_to_cell(freeze_f64(unit.position.x)?, freeze_f64(unit.position.y)?);
+        table.insert(
+            index,
+            StaticPlacement {
+                def_id,
+                owner: owner_to_player(unit.owner),
+                cell_x: cell.x,
+                cell_y: cell.y,
+            },
+        );
+    }
+    if !table.is_empty() {
+        if let Some(error) = failure {
+            return Err(error);
+        }
+    }
+    Ok(table)
+}
+
+/// 在 [`inject_map`] 基础上把 SLK 派生的冻结定义与静态摆放登记注入对局配置。
 ///
 /// 内容身份由「静态地图身份 + 内核定义内容哈希」组合而成，与
-/// `Snapshot.defs_hash` 一起构成恢复校验的双重锚点。
+/// `Snapshot.defs_hash` 一起构成恢复校验的双重锚点；登记段进
+/// `core_defs.content_hash()` 后同时改变 `injection.content_hash` 与快照
+/// `defs_hash`，两端同一份导出数据即一致（p26 / D1 同源内容身份）。
 pub fn inject_map_with_definitions(
     map: &ParsedMap,
     defs: &ContentDefinitions,
 ) -> Result<Injection, InjectError> {
     let mut injection = inject_map(map)?;
-    let core_defs = freeze_definitions(defs)?;
+    let mut core_defs = freeze_definitions(defs)?;
+    let placements = build_static_placements(map, &injection.world, &core_defs)?;
+    if !placements.is_empty() {
+        // 登记段只在运行时由本机合法导出数据构造；内核创建对局时按同一
+        // 冻结身份派生静态摆放，装配层 MUST NOT 再产出 `Spawn`。
+        core_defs = core_defs.with_static_placements(placements);
+        injection.spawn_commands.clear();
+    }
     injection.content_hash = combine_content_hash(injection.content_hash, core_defs.content_hash());
     injection.definitions = core_defs;
     Ok(injection)
 }
 
-/// 用注入结果创建对局并提交出生命令。出生发生在第 0 帧。
+/// 用注入结果创建对局；静态摆放由冻结定义派生，空登记段沿用出生命令。
 ///
 /// 冻结定义（含 SLK 派生）经 `create_with_definitions` 注入；定义为空集时
-/// 与旧行为一致。
+/// 与旧行为一致。p26 / D1：登记段非空即代表内核已在创建路径派生静态摆放，
+/// 本地单机夹具 MUST NOT 再提交同一份 `spawn_commands`，避免「派生 +
+/// `Spawn`」双份创建；登记段为空时（无本机定义覆盖）既有出生命令提交
+/// 逐字节不变。
 pub fn create_match(injection: &Injection, seed: u64) -> RtsMatch {
     let config = MatchConfig {
         seed,
@@ -1327,9 +1435,11 @@ pub fn create_match(injection: &Injection, seed: u64) -> RtsMatch {
         injection.world.clone(),
         injection.definitions.clone(),
     );
-    for command in &injection.spawn_commands {
-        sim.submit_command(*command)
-            .expect("validated spawn command");
+    if injection.definitions.static_placements().is_empty() {
+        for command in &injection.spawn_commands {
+            sim.submit_command(*command)
+                .expect("validated spawn command");
+        }
     }
     sim
 }

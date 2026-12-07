@@ -3,7 +3,7 @@
 //! 从 `NetSessionDriver::applied_frames()`（与 `w3_net::apply_frame` 同源的
 //! 权威帧命令流，只含驱动真正成功应用的外部批、含唯一实际帧 0）构造
 //! `w3_app::Replay`，不新建第二份命令真值源、不录入 AI 内部决策。
-//! 回放 v2 头部另存冻结 `seed`（取自 `driver.sim()` 的权威 `MatchConfig`），
+//! 回放 v3 头部另存冻结 `seed`（取自 `driver.sim()` 的权威 `MatchConfig`），
 //! `Replay` 只含整数命令与 `defs_hash` / `content_hash` / `seed`，MUST NOT
 //! 含导出数据 / 资产（S2 / R12.4 / ADR 0001）。
 

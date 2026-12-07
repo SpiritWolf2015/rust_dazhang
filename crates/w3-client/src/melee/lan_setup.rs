@@ -1,11 +1,16 @@
-//! 联机开局冻结命令夹具（P25 / v18，design D2 / D3）。
+//! 联机开局冻结命令夹具（P25 / v19，design D2 / D3 / p26 D1）。
 //!
-//! 从 `w3_app::inject_map_with_definitions` 的 [`Injection`] 取出真实摆放
-//! `Spawn` 命令，经 `SeatPlan` 只重映射确认为可玩槽的预放，与由两条合法
-//! `sloc` 原始槽升序派生出的双方开局主城 / 农民组成「开局一次性上行、带
-//! 固定 `ExecuteFrame` / `PlayerId` / `Sequence`」的冻结帧 0 批。全部经
+//! 从 `w3_app::inject_map_with_definitions` 的 [`Injection`] 取出摆放 `Spawn`
+//! 命令，经 `SeatPlan` 只重映射确认为可玩槽的预放，与由两条合法 `sloc`
+//! 原始槽升序派生出的双方开局主城 / 农民组成「开局一次性上行、带固定
+//! `ExecuteFrame` / `PlayerId` / `Sequence`」的冻结帧 0 批。全部经
 //! [`ClientSession::submit_input`] 上行同一 `CommandBatch`，由
 //! `w3_net::apply_frame` 作为各端唯一模拟推进点执行。
+//!
+//! p26 起静态摆放改由冻结登记段在 `RtsMatch` 创建时各端本地派生，注入器在
+//! 登记段非空时已清空 `injection.spawn_commands`，帧 0 批因此只剩开局实体
+//! 与可玩预放；本装配层 MUST NOT 再为静态摆放产出 `Spawn`、本地静默注入
+//! 或出现第二份命令来源（R12.2 / R12.4 / ADR 0005 §4）。
 //!
 //! 真人对 AI（`human_count=1`）时玩法段恰有一条以 AI 目标席（2）为外层
 //! `player_id` 的 `SetAi{enabled:true}`；双真人（`human_count=2`）玩法段为空，
@@ -76,6 +81,15 @@ impl LanOpening {
         ai_target: Option<u8>,
         frame: u64,
     ) -> Result<Self, String> {
+        // 登记段非空即代表内核已在创建路径派生静态摆放；此时注入器的摆放
+        // 命令必须为空，否则出现「派生 + Spawn」双份创建来源，显式拒绝。
+        let registered = defs.static_placements().len();
+        if registered != 0 && !injection.spawn_commands.is_empty() {
+            return Err(format!(
+                "lan_setup: reason=derived_placements_duplicate_spawn_source registered={registered} spawns={}",
+                injection.spawn_commands.len()
+            ));
+        }
         let plan = SeatPlan::from_map(parsed, defs)
             .map_err(|error| format!("lan_setup: reason=seat_plan_failed detail={error}"))?;
         let real_placements = plan.remap_spawns(&injection.spawn_commands, parsed)?;
@@ -151,7 +165,7 @@ impl LanOpening {
             )
     }
 
-    /// v18 判据：玩法段与 `MeleeConfig::ai_target()` 逐项一致。
+    /// v19 判据：玩法段与 `MeleeConfig::ai_target()` 逐项一致。
     ///
     /// 真人对 AI 恰有一条以目标席为外层 `player_id` 的 `SetAi{enabled:true}`；
     /// 双真人无任何开局玩法命令（R12.7 / D5）。

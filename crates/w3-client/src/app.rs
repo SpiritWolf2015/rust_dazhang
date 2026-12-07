@@ -277,9 +277,14 @@ pub struct ClientApp<P: StepDriver> {
     local_seat: Option<u8>,
     /// 由席位起始点冻结坐标派生的一次性开局镜头平移（表现层 `f32`）。
     seat_camera_pan: Option<[f32; 2]>,
-    /// 帧 0 冻结批与原始摆放来源（应用后用实际实体核对视图绑定）。
-    /// 纯表现层只读数据，MUST NOT 进权威状态 / 哈希 / 快照。
-    opening_binding_source: Option<(Vec<w3_core::Command>, Vec<w3_content::UnitPlacement>)>,
+    /// 帧 0 冻结批、原始摆放来源与派生段只读投影（应用后用实际实体核对
+    /// 视图绑定）。p26 派生静态摆放先占 `EntityId` 1..=N，核对须按实际
+    /// 生成顺序偏移。纯表现层只读数据，MUST NOT 进权威状态 / 哈希 / 快照。
+    opening_binding_source: Option<(
+        Vec<w3_core::Command>,
+        Vec<w3_content::UnitPlacement>,
+        crate::runtime_models::DerivedPlacementSources,
+    )>,
     /// 帧 0 视图绑定是否已核对（一次性，重复 Welcome / 重绘不重复执行）。
     opening_binding_checked: bool,
     last_events: Vec<Event>,
@@ -466,16 +471,19 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.local_seat
     }
 
-    /// 注入帧 0 冻结批与原始摆放来源，供应用后用实际实体核对视图绑定。
+    /// 注入帧 0 冻结批、原始摆放来源与派生段只读投影，供应用后用实际实体
+    /// 核对视图绑定。
     ///
-    /// 只记录同一冻结批的稳定顺序与来源，不预测 `EntityId` 起始值、不建
-    /// 第二套呈现代码、不反写权威状态（P25 / D2 / D6）。
+    /// 只记录同一冻结批的稳定顺序、来源与内核实际生成的派生实体 ID，不预测
+    /// `EntityId` 起始值、不建第二套呈现代码、不反写权威状态
+    /// （P25 / D2 / D6 / p26）。
     pub fn with_opening_binding_source(
         mut self,
         commands: Vec<w3_core::Command>,
         placements: Vec<w3_content::UnitPlacement>,
+        derived: crate::runtime_models::DerivedPlacementSources,
     ) -> Self {
-        self.opening_binding_source = Some((commands, placements));
+        self.opening_binding_source = Some((commands, placements, derived));
         self
     }
 
@@ -492,7 +500,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             return;
         }
         self.opening_binding_checked = true;
-        let Some((commands, placements)) = self.opening_binding_source.as_ref() else {
+        let Some((commands, placements, derived)) = self.opening_binding_source.as_ref() else {
             return;
         };
         match crate::runtime_models::verify_opening_bindings(
@@ -500,6 +508,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             commands,
             &view,
             placements,
+            derived,
         ) {
             Ok(verified) => log::info!(
                 target: "w3_client",

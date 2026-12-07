@@ -7,12 +7,14 @@
 //! `parse_resync_replay`（与断线重连补发同一套 protobuf 帧批、同一稳定
 //! 排序），`w3-core` 零改动、不新增命令面 / 权威状态 / 三版本号。
 //!
-//! 回放 v2（P25 / design D5）：头部另存冻结 `seed`，与 `defs_hash` /
+//! 回放 v3（p26 / design D2）：与 `SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 19 同版发布。头部另存冻结 `seed`，与 `defs_hash` /
 //! `content_hash` 同属重放身份，使 AI 内部决策能按同一状态合同重算。录像
-//! 只含外部帧批（含唯一实际帧 0），AI 决策由 `w3-core` 的 `run_ai` 在
-//! `step()` 内确定性重算、MUST NOT 作为第二份命令制作录入；本地回放仍走
-//! 统一既有 `w3_net::apply_frame` 接缝。旧版本 v1 在用新 `SetAi` 语义加载
-//! 前按 `UnsupportedVersion` 显式拒绝、不迁移。
+//! 只记录实际成功应用的外部命令序列（含唯一实际帧 0），定义 / 内容身份与
+//! seed 进头部；AI 决策由 `w3-core` 的 `run_ai` 在 `step()` 内确定性重算、
+//! MUST NOT 作为第二份命令制作录入，也 MUST NOT 补造开局帧；本地回放仍走
+//! 统一既有 `w3_net::apply_frame` 接缝。旧 v2 及更早录像按
+//! `UnsupportedVersion` 显式拒绝、不迁移、不提供兼容垫片。
 //!
 //! R12.6：录像文件只含整数命令（实体 ID / 坐标 / `DefId` 等）、两个哈希
 //! 与冻结种子，MUST NOT 含任何暴雪资产 / MPQ 派生数据 / 导出 JSON / 具体
@@ -40,8 +42,8 @@ use w3_net::payload::{parse_resync_replay, payload_resync_replay};
 
 /// 录像文件魔数（合成原创常量，非任何原版格式）。
 const REPLAY_MAGIC: &[u8; 4] = b"W3RP";
-/// 录像格式版本（当前 2；含 v1 在内的其它版本显式拒绝、不提供跨版本迁移）。
-pub const REPLAY_VERSION: u8 = 2;
+/// 录像格式版本（当前 3；含 v2 在内的其它版本显式拒绝、不提供跨版本迁移）。
+pub const REPLAY_VERSION: u8 = 3;
 /// 固定头部字节数：magic 4 + version 1 + 哈希 8×2 + seed 8 + 计数 4×2。
 const HEADER_LEN: usize = 37;
 

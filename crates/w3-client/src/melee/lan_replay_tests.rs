@@ -3,7 +3,7 @@
 //!
 //! 全部为零资产合成 fixture（不读本机导出数据），经内存回环
 //! `LoopbackBus` 与生产 `ClientSession` / `NetSessionDriver` 路径注入，
-//! 不建旁路模拟、不读墙钟。回放 v2 追加双模式（双真人 / 真人对 AI）
+//! 不建旁路模拟、不读墙钟。回放 v3 追加双模式（双真人 / 真人对 AI）
 //! 记录 → 保存/加载 → 逐帧重放与快照恢复验收，覆盖开局重传 / 补发
 //! 的帧 0 唯一性与「无第二份 AI 决策命令」改坏验红（tasks 4.1 / D5）。
 
@@ -419,7 +419,7 @@ fn defect_silent_loopback_fallback_fails_parameter_criterion() {
 }
 
 // ---------------------------------------------------------------------------
-// 五、回放 v2 双模式记录 → 保存/加载 → 逐帧重放 / 快照恢复（tasks 4.1）
+// 五、回放 v3 双模式记录 → 保存/加载 → 逐帧重放 / 快照恢复（tasks 4.1）
 // ---------------------------------------------------------------------------
 
 /// 双真人夹具：与 `fixture()` 同源，仅开局玩法段为空（不开 AI）。
@@ -514,7 +514,7 @@ fn replay_hashes_match(
 
 /// 双模式共用验收：记录 → 保存/加载 → 逐帧重放 → 非零帧快照恢复，
 /// 比较全部状态哈希与 `first_difference()`。
-fn assert_v2_mode_replay(ai_target: Option<u8>, tag: &str) {
+fn assert_v3_mode_replay(ai_target: Option<u8>, tag: &str) {
     let h = fixture_with_opening_retransmit(
         if ai_target.is_some() {
             fixture()
@@ -579,7 +579,7 @@ fn assert_v2_mode_replay(ai_target: Option<u8>, tag: &str) {
     let decoded = Replay::decode(&bytes).expect("lan replay tests: reason=decode_valid");
     assert_eq!(decoded, replay);
     let path =
-        std::env::temp_dir().join(format!("p25_replay_v2_{}_{}.bin", std::process::id(), tag));
+        std::env::temp_dir().join(format!("p25_replay_v3_{}_{}.bin", std::process::id(), tag));
     save_replay(&path, &replay).expect("lan replay tests: reason=save_valid");
     let loaded = load_replay(&path).expect("lan replay tests: reason=load_valid");
     let _ = std::fs::remove_file(&path);
@@ -636,13 +636,13 @@ fn assert_v2_mode_replay(ai_target: Option<u8>, tag: &str) {
 }
 
 #[test]
-fn replay_v2_human_vs_ai_roundtrip_replay_and_snapshot_restore() {
-    assert_v2_mode_replay(Some(AI_PLAYER), "human_vs_ai");
+fn replay_v3_human_vs_ai_roundtrip_replay_and_snapshot_restore() {
+    assert_v3_mode_replay(Some(AI_PLAYER), "human_vs_ai");
 }
 
 #[test]
-fn replay_v2_human_vs_human_roundtrip_replay_and_snapshot_restore() {
-    assert_v2_mode_replay(None, "human_vs_human");
+fn replay_v3_human_vs_human_roundtrip_replay_and_snapshot_restore() {
+    assert_v3_mode_replay(None, "human_vs_human");
 }
 
 /// 形态①改坏验红：把「AI 内部决策被当作外部命令再录一份」的缺陷态
@@ -681,7 +681,7 @@ fn defect_double_recorded_ai_decision_fails_replay_criterion() {
 /// 开局重复帧 0 的缺陷态：录像帧流出现两个帧 0 时 `encode` 按既有
 /// `NonMonotonicFrames` 判据显式失败（帧 0 唯一、无重复）。
 #[test]
-fn defect_duplicate_frame_zero_fails_replay_v2_encode() {
+fn defect_duplicate_frame_zero_fails_replay_v3_encode() {
     let h = fixture_with_opening_retransmit(fixture(), 3);
     let replay = replay_from_driver(&h.first);
     assert_eq!(

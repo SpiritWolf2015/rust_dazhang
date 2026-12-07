@@ -248,6 +248,10 @@ impl RtsMatch {
         // 六字段经 `MeleeMechanismsState::hash` 按稳定 EntityId 顺序编码，
         // 漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6 / D1 / D5）。
         self.melee_mechanisms.hash(&mut hasher);
+        // p26 / D1 / D2：派生身份与稳定 `EntityId` 生成顺序 MUST 进入同一
+        // 条 FNV-1a 链；派生实体本身已由上面的 `hash_unit` 覆盖。漏接本段
+        // 在反向验证中按「只差派生状态的两状态对照」验红。
+        self.static_placement.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -341,6 +345,15 @@ impl RtsMatch {
         if let Some(field) = self
             .melee_mechanisms
             .first_difference(&other.melee_mechanisms)
+        {
+            return Some(field);
+        }
+        // p26 / D1 / D2：派生身份与稳定生成顺序按同一稳定顺序返回独立
+        // 诊断名（`static_placement_identity` / `static_placement_entities`），
+        // 漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6）。
+        if let Some(field) = self
+            .static_placement
+            .first_difference(&other.static_placement)
         {
             return Some(field);
         }
@@ -453,6 +466,9 @@ impl RtsMatch {
             // P13：顶层字段与 Snapshot.gameplay.ability_roster 镜像一致，
             // 恢复时两处不一致 MUST 明确拒绝，避免半初始化权威状态。
             ability_roster: self.gameplay.ability_roster.clone(),
+            // p26 / D1 / D2：帧 N 提交后的完整状态 MUST 含派生身份与
+            // 稳定生成顺序，恢复后从 N+1 继续、不重复派生实体。
+            static_placement: self.static_placement.clone(),
         }
     }
 
@@ -490,6 +506,19 @@ impl RtsMatch {
         if snapshot.ability_roster != snapshot.gameplay.ability_roster {
             return Err(SnapshotError::AbilityRosterMismatch);
         }
+        // p26 / D1 / D2：按冻结身份重算期望派生状态。只改一个身份字段、
+        // 抹掉派生身份 / 生成顺序、或塞入不存在的派生实体，都在帧 0 前
+        // 以 DerivedPlacementMismatch 明确拒绝，不静默回退为默认静态世界。
+        let expected_derivation = StaticPlacementDerivation::expected(
+            snapshot.defs_hash,
+            snapshot.content_hash,
+            snapshot.seed,
+            snapshot.world_identity,
+            snapshot.defs.static_placements().len(),
+        );
+        if snapshot.static_placement != expected_derivation {
+            return Err(SnapshotError::DerivedPlacementMismatch);
+        }
 
         let config = MatchConfig {
             seed: snapshot.seed,
@@ -497,6 +526,14 @@ impl RtsMatch {
             content_hash: snapshot.content_hash,
         };
         let entities = EntityStore::restore(snapshot.next_entity_id, &snapshot.alive_entities);
+        // 派生生成顺序里的每个实体 MUST 在存活集合中，否则恢复出的派生
+        // 状态与实体集合互相矛盾，按同一错误显式拒绝。
+        for &value in &snapshot.static_placement.entity_ids {
+            let id = EntityId::new(value).ok_or(SnapshotError::DerivedPlacementMismatch)?;
+            if !entities.contains(id) {
+                return Err(SnapshotError::DerivedPlacementMismatch);
+            }
+        }
 
         let mut units = BTreeMap::new();
         for record in snapshot.positions {
@@ -628,6 +665,9 @@ impl RtsMatch {
             // P18：从快照恢复全量 Melee 机制顶层权威运行态，四处同步，
             // 逐帧哈希与销毁前一致（ADR 0002 §6-8 / D1 / D3）。
             melee_mechanisms: snapshot.melee_mechanisms.clone(),
+            // p26：从 v19 快照恢复派生身份与稳定生成顺序，四处同步、
+            // 逐帧哈希与销毁前一致、不重复派生实体（ADR 0002 §6-8）。
+            static_placement: snapshot.static_placement.clone(),
         })
     }
 }

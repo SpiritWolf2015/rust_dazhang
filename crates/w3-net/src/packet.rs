@@ -88,7 +88,13 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// `Welcome` 可选 tag 7 与包种类 `Ready`（下一未用值 10）。Melee Hello
 /// 用新消息载荷、普通 Hello 仍为空载荷；旧 v17 明确按 `VersionMismatch`
 /// 拒绝，不把玩法命令字段静默当作 unknown field，两端同步发布。
-pub const PROTOCOL_VERSION: u8 = 18;
+/// 19（P26 静态摆放身份派生，ADR 0002 §7 / ADR 0005 §3）：`w3net.proto`
+/// 一字不动、无新增 message / oneof 变体 / 字段 / tag，帧 0 批由契约层
+/// 收缩接纳范围；仅因 `SIM_VERSION` 18→19 与派生语义变更同步 bump，
+/// 旧 v18 及更早网络包按 `VersionMismatch` 明确拒绝、不提供迁移垫片，
+/// 玩法命令字段与 Melee 控制字段 MUST NOT 被静默当作 unknown field，
+/// 客户端与 relay 同步发布。
+pub const PROTOCOL_VERSION: u8 = 19;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -470,9 +476,9 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=12"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=19"
         );
-        assert_eq!(PROTOCOL_VERSION, 18);
+        assert_eq!(PROTOCOL_VERSION, 19);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -707,7 +713,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 18);
+                assert_eq!(expected, 19);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -744,7 +750,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 18);
+                assert_eq!(expected, 19);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
@@ -766,10 +772,71 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 18);
+                assert_eq!(expected, 19);
                 assert_eq!(found, 17);
             }
             other => panic!("version=17 carrying melee descriptor must be rejected: {other:?}"),
+        }
+    }
+
+    /// P26：v18 端与 v19 端的静态摆放派生语义不同，放行会让两端以不同
+    /// 权威状态逐帧分叉；携带 Melee 控制字段的旧 v18 包 MUST 在解码
+    /// payload 之前按 `VersionMismatch` 明确拒绝，不提供迁移垫片。
+    #[test]
+    fn version_eighteen_ready_carrying_melee_control_is_rejected() {
+        let config = crate::melee::MeleeConfig::new(2).unwrap();
+        let mut spawn = sample_commands()[1].clone();
+        spawn.execute_frame = Frame::new(0);
+        let opening = crate::melee::MeleeOpening::new(
+            0xaa,
+            0xbb,
+            7,
+            config,
+            crate::melee::canonical_opening_batch(&[spawn], &[]).unwrap(),
+        )
+        .unwrap();
+        let claim = crate::melee::ReadyClaim::new(1, opening).unwrap();
+        let payload = crate::melee::payload_ready(&claim).unwrap();
+        let mut bytes = Packet::new(PacketKind::Ready, 0, 0, 0, payload)
+            .encode()
+            .unwrap();
+        bytes[4] = 18;
+        match Packet::decode(&bytes) {
+            Err(NetError::VersionMismatch { expected, found }) => {
+                assert_eq!(expected, PROTOCOL_VERSION);
+                assert_eq!(expected, 19);
+                assert_eq!(found, 18);
+            }
+            other => panic!("version=18 carrying melee control must be rejected: {other:?}"),
+        }
+    }
+
+    /// P26：旧 v18 输入包即便携带本版既有玩法命令字段，也必须在解码
+    /// payload 之前拒绝；派生语义不同的两端不得静默混跑。
+    #[test]
+    fn version_eighteen_input_carrying_gameplay_is_rejected_before_decode() {
+        use w3_core::{GameplayCommand, GameplayCommandKind};
+
+        let gameplay = GameplayCommand::new(
+            Frame::new(3),
+            1,
+            1,
+            GameplayCommandKind::LearnAbility {
+                hero: EntityId::new(20).unwrap(),
+                ability: 62,
+            },
+        );
+        let payload = encode_commands(&sample_commands(), &[gameplay]).unwrap();
+        let mut bytes = Packet::new(PacketKind::Input, 1, 7, 3, payload)
+            .encode()
+            .unwrap();
+        bytes[4] = 18;
+        match Packet::decode(&bytes) {
+            Err(NetError::VersionMismatch { expected, found }) => {
+                assert_eq!(expected, PROTOCOL_VERSION);
+                assert_eq!(found, 18);
+            }
+            other => panic!("version=18 carrying gameplay must be rejected: {other:?}"),
         }
     }
 
@@ -802,7 +869,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 18);
+                assert_eq!(expected, 19);
                 assert_eq!(found, 11);
             }
             other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),

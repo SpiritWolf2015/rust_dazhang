@@ -571,8 +571,8 @@ fn hash_includes_applied_mods() {
 }
 
 #[test]
-fn version_numbers_are_v18() {
+fn version_numbers_are_v19() {
     // 新增两个权威运行态字段联动三版本号 16→17（PROTOCOL_VERSION 由 w3-net 侧断言）。
-    assert_eq!(SNAPSHOT_VERSION, 18, "reason=snapshot_version_v18");
-    assert_eq!(SIM_VERSION, 18, "reason=sim_version_v18");
+    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_v19");
+    assert_eq!(SIM_VERSION, 19, "reason=sim_version_v19");
 }

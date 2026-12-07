@@ -260,6 +260,133 @@ fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
     // 错帧号。
     let bad = canonical_opening_batch(&[spawn(1, 1, 1)], &[set_ai(0, 2, 1, true)]).unwrap();
     assert!(validate_opening_batch(&bad, &ai).is_err());
+    // P26 接纳范围收缩：障碍与安装类命令不属于开局实体 / 可玩预放。
+    let obstacle = Command::new(
+        Frame::new(0),
+        1,
+        3,
+        CommandKind::SetObstacle {
+            id: 9,
+            x: -1,
+            y: 2,
+            w: 3,
+            h: 4,
+        },
+    );
+    let bad =
+        canonical_opening_batch(&[spawn(0, 1, 1), obstacle], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    let removal = Command::new(Frame::new(0), 1, 3, CommandKind::RemoveObstacle { id: 9 });
+    let bad =
+        canonical_opening_batch(&[spawn(0, 1, 1), removal], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    let wave = GameplayCommand::new(
+        Frame::new(0),
+        1,
+        2,
+        GameplayCommandKind::SpawnWave { id: 1, period: 2 },
+    );
+    let bad = canonical_opening_batch(&[spawn(0, 1, 1)], &[set_ai(0, 2, 1, true), wave]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    // 非法席（既非角色表席位也非中立）仍明确拒绝。
+    let bad = canonical_opening_batch(&[spawn(0, 9, 3)], &[set_ai(0, 2, 1, true)]).unwrap();
+    assert!(validate_opening_batch(&bad, &ai).is_err());
+    // 中立归属与席位映射保留。
+    let neutral = canonical_opening_batch(&[spawn(0, w3_core::NEUTRAL_OWNER, 3)], &[]).unwrap();
+    assert_eq!(
+        validate_opening_batch(&neutral, &MeleeConfig::new(2).unwrap())
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+}
+
+/// P26 / 2.1：v19 只追加修订记录注释，schema 一字不动；控制载荷 canonical
+/// 往返成立、unknown fields 丢弃不回显，帧头与 budget 常量不退化。
+#[test]
+fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 19);
+    assert_eq!(crate::packet::HEADER_LEN, 25);
+    assert_eq!(MAX_OPENING_PAYLOAD, 1175);
+    assert_eq!(MAX_UDP_PACKET_BYTES, 1200);
+    let schema = include_str!("proto/w3net.proto");
+    assert_eq!(schema.matches("PROTOCOL_VERSION 19（P26").count(), 1);
+    assert!(schema.contains("MeleeDescriptor melee = 7;"));
+    assert!(schema.contains("bytes opening_batch = 7;"));
+    assert!(schema.contains("reserved 10 to 16;"));
+    assert!(schema.contains("reserved 14 to 32;"));
+    assert!(!schema.contains("= 65;"));
+    for line in schema.lines() {
+        let code = line.split("//").next().unwrap_or("");
+        for forbidden in ["map<", "float", "double"] {
+            assert!(
+                !code.contains(forbidden),
+                "forbidden={forbidden} line={line}"
+            );
+        }
+    }
+    let config = MeleeConfig::new(2).unwrap();
+    let claim = ReadyClaim::new(1, opening(config.clone())).unwrap();
+    let bytes = payload_ready(&claim).unwrap();
+    assert_eq!(bytes, payload_ready(&claim).unwrap());
+    assert_eq!(parse_ready(&bytes).unwrap(), claim);
+    assert_eq!(
+        payload_ready(&parse_ready(&bytes).unwrap()).unwrap(),
+        bytes,
+        "decode -> encode canonical"
+    );
+    let mut with_unknown = bytes.clone();
+    with_unknown.extend_from_slice(&[0xa0, 0x06, 0x7f]);
+    assert_eq!(
+        payload_ready(&parse_ready(&with_unknown).unwrap()).unwrap(),
+        bytes
+    );
+    let hello = payload_melee_hello(MELEE_MODE);
+    assert_eq!(hello, payload_melee_hello(MELEE_MODE));
+    let welcome = payload_welcome_melee(2, 0, &config).unwrap();
+    assert_eq!(welcome, payload_welcome_melee(2, 0, &config).unwrap());
+    let packet = Packet::new(PacketKind::Ready, 1, 0, 0, bytes.clone())
+        .encode()
+        .unwrap();
+    assert_eq!(&packet[..4], b"W3N1");
+    assert_eq!(packet[4], 19);
+    assert_eq!(&packet[19..21], &(bytes.len() as u16).to_le_bytes());
+    assert_eq!(&packet[crate::packet::HEADER_LEN..], &bytes[..]);
+}
+
+/// Ready 摘要的绑定项不随帧 0 范围收缩变化：定宽小端字段 + 有序席表 +
+/// 角色码 + 长度前缀规范批字节；派生身份只由冻结输入本地计算、不上行。
+#[test]
+fn ready_digest_binding_items_stay_frozen_under_narrowed_batch() {
+    let config = MeleeConfig::new(1).unwrap();
+    let base = opening(config);
+    let input = base.digest_input();
+    let mut offset = 0usize;
+    let mut take = |size: usize| {
+        let slice = &input[offset..offset + size];
+        offset += size;
+        slice.to_vec()
+    };
+    assert_eq!(take(8), base.defs_hash.to_le_bytes());
+    assert_eq!(take(8), base.content_hash.to_le_bytes());
+    assert_eq!(take(8), base.seed.to_le_bytes());
+    assert_eq!(take(4), base.config.mode.to_le_bytes());
+    assert_eq!(take(4), u32::from(base.config.human_count).to_le_bytes());
+    assert_eq!(take(8), (base.config.seats.len() as u64).to_le_bytes());
+    for (&seat, &role) in base.config.seats.iter().zip(base.config.roles.iter()) {
+        assert_eq!(take(4), u32::from(seat).to_le_bytes());
+        assert_eq!(take(4), role.code().to_le_bytes());
+    }
+    assert_eq!(take(8), (base.batch.len() as u64).to_le_bytes());
+    assert_eq!(take(base.batch.len()), base.batch);
+    assert_eq!(offset, input.len(), "no extra digest binding item");
+    assert_eq!(base.digest(), fnv1a64(&input));
+    // 只改其中一个冻结身份字段，派生身份随之改变（纯整数派生、非签名）。
+    assert_ne!(
+        w3_core::static_placement_identity(base.defs_hash, base.content_hash, base.seed, 7),
+        w3_core::static_placement_identity(base.defs_hash ^ 1, base.content_hash, base.seed, 7)
+    );
 }
 
 #[test]

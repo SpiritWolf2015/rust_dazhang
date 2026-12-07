@@ -18,7 +18,7 @@
 //! 原始浮点只经既有冻结边界 [`w3_app::freeze_f64`] 与静态世界整数投影
 //! （`lan_start::COORDINATE_DIVISOR`）落在表现层坐标（ADR 0004）。席位 / 焦点
 //! / 归属分类全是表现层只读派生，MUST NOT 进入 FNV-1a 状态哈希或
-//! `SNAPSHOT_VERSION`（当前 18）快照（ADR 0002）。
+//! `SNAPSHOT_VERSION`（当前 19）快照（ADR 0002）。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -316,12 +316,17 @@ impl SeatPlan {
     /// 只为本席位派生的 frame-0 命令按 `unit_def` 查冻结定义 `speed_raw`；
     /// 未登记定义显式按不可移动处理，动态产物仍走既有只读视图口径
     /// （`input::effective_movability`），MUST NOT 用视图 speed 覆盖本判据。
-    /// 返回的表现层只读映射 MUST NOT 进入状态哈希 / 快照。
+    /// p26 派生静态摆放先占 `EntityId` 1..=N，故 `derived_entity_count`
+    /// 由内核实际派生段长度给出，帧 0 命令的实体 ID 从 `N+1` 起登记；
+    /// 空派生段逐字节沿用旧 `index+1` 口径。派生实体本身不在本映射里，
+    /// 仍由只读视图 speed 判据覆盖。返回的表现层只读映射 MUST NOT 进入
+    /// 状态哈希 / 快照。
     pub fn opening_movability(
         &self,
         commands: &[Command],
         defs: &FrozenDefinitions,
         seat: u8,
+        derived_entity_count: usize,
     ) -> BTreeMap<u64, bool> {
         let mut ordered: Vec<&Command> = commands.iter().collect();
         ordered.sort_by_key(|command| {
@@ -344,7 +349,7 @@ impl SeatPlan {
                 .units()
                 .get(&unit_def)
                 .is_some_and(|unit| unit.speed_raw > 0);
-            map.insert(index as u64 + 1, movable);
+            map.insert(derived_entity_count as u64 + index as u64 + 1, movable);
         }
         map
     }

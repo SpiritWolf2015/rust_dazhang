@@ -103,6 +103,7 @@ use crate::gameplay::{
 };
 use crate::item_shop::ItemShopState;
 use crate::melee_mechanisms::MeleeMechanismsState;
+use crate::static_placement::StaticPlacementDerivation;
 
 // v14 由块三十（R5.3 克制矩阵维度 7×8 + 完整按 DefId）引入：`Spawn`
 // 命令面新增 `unit_def`、`UnitState` 新增权威运行态 `def_id`，类型码改由
@@ -146,13 +147,22 @@ use crate::melee_mechanisms::MeleeMechanismsState;
 // `SNAPSHOT_VERSION` 与 `SIM_VERSION` 17→18 同步，旧 v17 及更早快照按
 // `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
 // 迁移（ADR 0002 §6-8 / R12.4 / R12.7 / D5）。
-pub const SNAPSHOT_VERSION: u32 = 18;
-pub const SIM_VERSION: u32 = 18;
+// v19 由 p26（真数据 Melee 启动的静态摆放身份派生）引入：新增权威派生
+// 状态 `static_placement`（派生身份 + 稳定 `EntityId` 生成顺序），派生
+// 实体经既有 `UnitState` / `PositionRecord` 落地，四处同步进 FNV-1a
+// 状态哈希 / 本快照顶层字段 / `first_difference()` / `restore_snapshot`；
+// 恢复按冻结身份重算期望派生状态，不符以
+// `SnapshotError::DerivedPlacementMismatch` 明确拒绝、不静默回退。
+// `SNAPSHOT_VERSION` 与 `SIM_VERSION` 18→19 同步，旧 v18 及更早快照按
+// `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
+// 迁移（ADR 0002 §6-8 / R12.4 / R12.7 / D1 / D2）。
+pub const SNAPSHOT_VERSION: u32 = 19;
+pub const SIM_VERSION: u32 = 19;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 18）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 19）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -308,6 +318,12 @@ pub struct Snapshot {
     /// 本快照 / `first_difference()` / `restore_snapshot`（ADR 0002 §6-8）。
     /// 本批未 bump 版本、未重取 golden hash，不声称跨平台确定性有新结论。
     pub ability_roster: AbilityRosterRuntimeState,
+    /// 静态摆放派生权威状态（v19 新增，p26 / D1 / D2）。
+    /// 帧 N 提交后的完整状态 MUST 含派生身份（绑定 `defs_hash` /
+    /// `content_hash` / seed / `world_identity`）与稳定 `EntityId` 生成
+    /// 顺序；恢复时按冻结身份重算期望值，不符明确拒绝、不重复派生实体，
+    /// 与 `compute_state_hash()` / `first_difference()` 四处同步。
+    pub static_placement: StaticPlacementDerivation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -324,6 +340,8 @@ pub enum SnapshotError {
     WorldMismatch,
     /// 顶层技能权威运行态与 `Snapshot.gameplay` 镜像不一致。
     AbilityRosterMismatch,
+    /// 派生身份 / 稳定生成顺序与冻结输入重算的期望值不一致（v19）。
+    DerivedPlacementMismatch,
     UnknownEntity(u64),
     MissingMotion,
     MalformedGroupPlan,

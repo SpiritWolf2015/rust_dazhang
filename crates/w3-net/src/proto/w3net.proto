@@ -83,6 +83,13 @@
 //   canonical 帧 0 批用 bytes 承载；禁 map / 禁 float / 禁 double、
 //   unknown fields 丢弃不回显、字段编号只追加不复用不改名继续适用；
 //   明确拒绝 v17，不把玩法命令字段静默当作 unknown field（ADR 0005 §3）。
+// PROTOCOL_VERSION 19（P26 静态摆放身份派生，仅同步 bump、无线格式变更）：
+// 本次只追加本修订记录注释，不新增 message / oneof 变体 / 字段 / reserved，
+// 既有标签、reserved 段、`W3N1` 25 字节帧头与 payload_len / FNV-1a 覆盖
+// 一字不动；帧 0 批的接纳范围由契约层收缩到开局实体与可玩预放，静态摆放
+// 改由各端从冻结定义 / 内容身份 / seed 本地派生，不上行状态或摘要签名；
+// 禁 map / 禁 float / 禁 double、unknown fields 丢弃不回显、只追加不复用
+// 不改名继续适用；明确拒绝 v18，不提供跨版本迁移垫片（ADR 0005 §3）。
 
 syntax = "proto3";
 package w3net;

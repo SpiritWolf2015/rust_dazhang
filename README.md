@@ -52,6 +52,8 @@ GPLv3 保证的是：任何分发的修改版都必须以同协议提供源码�
 
 ## 快速开始
 
+统一运维入口是 `python tools/dazhang.py`：`--help` 自描述全部子命令，`doctor` 只读自检本机工具链与导出数据状态，`build` / `test` / `check` / `export` / `smoke` 转发到现有脚本与 cargo。下面是等价的原生命令：
+
 ```bash
 # 1. 复制本机配置（config.toml 已被 .gitignore 排除）
 cp config.toml.example config.toml

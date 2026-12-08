@@ -65,6 +65,7 @@
 
 | 用途 | 命令 |
 |---|---|
+| 统一运维入口（`--help` / `doctor` / `build` / `test` / `check`） | `python tools/dazhang.py --help` |
 | 单元测试 | `cargo test -p w3-core --lib` |
 | 确定性验收 | `cargo test -p w3-core --test determinism -- --nocapture` |
 | 内容层测试 | `cargo test -p w3-content` |

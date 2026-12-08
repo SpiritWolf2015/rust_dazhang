@@ -79,6 +79,8 @@
 | 端到端加载 | `cargo run -p w3-content --example load_export -- <map-dir> <table.json>` |
 | OpenSpec | `openspec list` / `openspec validate <change>` / `openspec archive <change> -y` |
 
+`python tools/dazhang.py` 是统一运维入口（完整用法与三档前置依赖见 `README.md`「快速开始」）：`--help` 自描述全部子命令，`doctor` 只读自检，`build` / `test` 默认低影响（`--full-speed` 恢复全速、`--jobs N` 手动并行数），`check` 转发本表的统一门禁。脚本只做命令编排与前置校验，不重写门禁逻辑；**CI 不经过该入口**，仍直接跑 `python tools/verify_all.py`。
+
 ## 8. OpenSpec 工作流
 
 - schema `spec-driven`，artifact 顺序 `proposal → specs → design → tasks`；项目上下文与 per-artifact 规则在 `openspec/config.yaml`。

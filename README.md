@@ -52,7 +52,45 @@ GPLv3 保证的是：任何分发的修改版都必须以同协议提供源码�
 
 ## 快速开始
 
-统一运维入口是 `python tools/dazhang.py`：`--help` 自描述全部子命令，`doctor` 只读自检本机工具链与导出数据状态，`build` / `test` / `check` / `export` / `smoke` 转发到现有脚本与 cargo。`build` / `test` 默认走低影响模式（限制并行 rustc 数并降低进程优先级，避免占满 CPU / 内存拖慢桌面），`--full-speed` 恢复 cargo 默认全速，`--jobs N` 可手动指定并行数。下面是等价的原生命令：
+统一运维入口是 `python tools/dazhang.py`，clone 后先跑 `--help` 自描述全部子命令、`doctor` 只读自检本机工具链与导出数据状态：
+
+```bash
+python tools/dazhang.py --help
+python tools/dazhang.py doctor
+```
+
+按前置依赖分三档上手。
+
+**1. 只编译 / 测试**：只需 `protoc 31.1`（`w3-net` 的 `build.rs` 用 `prost-build` 生成消息类型），不需要 Python 门禁依赖、`config.toml` 或任何游戏资产。
+
+```bash
+python tools/dazhang.py build
+python tools/dazhang.py test
+python tools/dazhang.py test -p w3-core --test determinism --nocapture
+python tools/dazhang.py fmt --check
+```
+
+`build` / `test` 默认低影响模式：并行 rustc 数取「逻辑 CPU 的一半、上限 4」，并降低进程优先级（Windows 优先级类 / POSIX nice），避免占满 CPU 与内存拖慢桌面；两者都不改编译配置，产物与全速一致。`--full-speed` 恢复 cargo 默认全速，`--jobs N` 手动指定并行数，`--light` 是默认值的显式写法（与 `--full-speed` 互斥）。
+
+**2. 跑统一门禁**：另需 Python 3.12、Node 20 与 `@fission-ai/openspec@1.3.1`（`verify_all.py` 会调 `openspec validate`，见 `.github/workflows/ci.yml`）；`check` 在缺 openspec CLI 时直接给出安装提示。
+
+```bash
+npm install -g @fission-ai/openspec@1.3.1
+python tools/dazhang.py check
+```
+
+**3. 跑可玩窗口**：需要合法自备的经典客户端 MPQ 与本机导出数据（ADR 0001）。`config.toml` 只在此时有意义；`export --dry-run` 只列命令、不执行导出。`--defs-mpq` 可重复，多归档按传入顺序后者优先覆盖；`smoke` 的 `--` 之后的参数原样透传给 `tools/lan_smoke.py`。
+
+```bash
+cp config.toml.example config.toml
+python tools/dazhang.py export --defs-mpq <war3.mpq> --map <file.w3x> --dry-run
+python tools/dazhang.py export --defs-mpq <war3.mpq> --map <file.w3x>
+python tools/dazhang.py smoke -- --windows 1
+```
+
+其余子命令：`fingerprint <change>` 输出 active change 的四件套指纹，`version` 打印 CLI 版本，`help` 打印完整帮助。所有实际动作都转发到现有 `tools/*.py` 或 cargo，脚本只做命令编排与前置校验。
+
+等价的原生命令（CI 与 `CODEBUDDY.md` §7 速查表使用这一口径）：
 
 ```bash
 # 1. 复制本机配置（config.toml 已被 .gitignore 排除）
@@ -95,7 +133,9 @@ rust_dazhang/
 │   ├─ src/{lib,freeze,inject}.rs
 │   ├─ tests/inject_test.rs  合成 fixture
 │   └─ examples/inject_export.rs  端到端注入
-├─ tools/                  跨平台 Python 工具脚本（门禁 / hook）
+├─ tools/                  跨平台 Python 工具脚本（统一入口 / 门禁 / hook）
+│   ├─ dazhang.py          统一运维入口（--help 自描述；build/test 默认低影响）
+│   ├─ test_dazhang.py     dazhang.py 命令编排单测
 │   ├─ check_encoding.py   编码 / 换行基线
 │   ├─ guard_git_remote.py 远端命令兜底 hook
 │   └─ verify_all.py       统一门禁

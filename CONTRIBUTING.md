@@ -13,14 +13,28 @@
 
 ## 开发前
 
+推荐用统一运维入口 `python tools/dazhang.py`（完整用法与三档前置依赖见
+[`README.md` 快速开始](README.md#快速开始)）：`--help` 列出全部子命令，`doctor`
+只读自检缺什么。
+
+```bash
+python tools/dazhang.py doctor
+python tools/dazhang.py build        # 默认低影响，--full-speed 恢复全速
+python tools/dazhang.py test -p w3-core --test determinism --nocapture
+python tools/dazhang.py check        # 提交前统一门禁
+```
+
 `w3-net` 的 `build.rs` 用 `prost-build` 调用 `protoc` 生成消息类型，本机需安装
 `protoc`（CI 由 `.github/workflows/ci.yml` 的 `setup-protoc` 提供）。版本见
 `NOTICE.md` 与 CI 配置；双平台保持同版本以保证生成结果一致（见
-[ADR 0005](docs/decisions/0005-protobuf-payload.md)）。
+[ADR 0005](docs/decisions/0005-protobuf-payload.md)）。跑 `check` 另需 Python
+3.12、Node 20 与 `@fission-ai/openspec@1.3.1`；只有跑可玩窗口才需要
+`cp config.toml.example config.toml` 与本机导出数据（ADR 0001）。
+
+等价的原生命令（CI 与 `CODEBUDDY.md` §7 速查表使用这一口径）：
 
 ```bash
 protoc --version   # 需可用，例如 libprotoc 31.1
-cp config.toml.example config.toml   # 本机路径，不提交
 cargo test -p w3-core --lib
 cargo test -p w3-core --test determinism -- --nocapture
 ```
@@ -41,7 +55,7 @@ cargo test -p w3-core --test determinism -- --nocapture
 
 - 每个修复或功能配 1–3 个聚焦回归测试，走生产代码，用边界用例，不做网格扫描或全量穷举。
 - **写完 Rust 源码先运行 `cargo fmt --all`**，按 Rust 官方 `rustfmt` 默认风格自动排版（仓库无 `rustfmt.toml`）。
-- **提交前 MUST 运行 `cargo fmt --all -- --check` 与 `cargo test --workspace`**，两者不通过不得提交；`critic` 在提交前 review 会复跑格式校验。
+- **提交前 MUST 运行 `cargo fmt --all -- --check` 与 `cargo test --workspace`**（或 `python tools/dazhang.py check`，内含这两步与其余门禁），不通过不得提交；`critic` 在提交前 review 会复跑格式校验。
 - 单元测试随模块写在 `#[cfg(test)]` 里（`--lib`）；跨模块验收写成集成测试（`--test <name>`）。
 - **工具脚本一律用跨平台的 Python / Node**（`tools/*.py` / `tools/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内用 `os.name` / `process.platform` 判断，不维护两套脚本（见 `CODEBUDDY.md` 第 2 节）。
 

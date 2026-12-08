@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本机 Melee 联机冒烟启动器（p25 显式 Melee 入口，供人工验收复跑 / 证据采集）。
+"""本机 Melee 联机冒烟启动器（CLI 开发夹具入口，供人工验收复跑 / 证据采集）。
 
 用法（在仓库根目录）：
     python tools/lan_smoke.py
@@ -7,10 +7,11 @@
     python tools/lan_smoke.py --windows 2 --labels 2,1   # 双真人反序标签
     python tools/lan_smoke.py --windows 2 --labels 1,1   # 双真人相同标签
     python tools/lan_smoke.py --port 9000 --map-dir <dir> --defs-dir <dir>
+    python tools/lan_smoke.py --startup-deadline 1800     # 慢机器放宽启动期限
 
 只有一台机器时用回环地址同时拉起显式 Melee Relay 与可玩窗口；`--windows`
 是**真人数**：1 为 `1=真人, 2=AI`，2 为 `1=真人, 2=真人`：
-    cargo run -p w3-relay -- 127.0.0.1:<port> <windows> --melee
+    cargo run -p w3-relay -- 127.0.0.1:<port> <windows> --melee --startup-deadline 900
     cargo run -p w3-client --example lan_melee -- 127.0.0.1:0 127.0.0.1:<port> <label> <map-dir> <defs-dir>
 
 `<label>` 只是兼容 CLI 标签，席位由配置 Relay 的合法 Welcome 按登记顺序授予；
@@ -19,9 +20,18 @@
 帧 0 → Relay 唯一封存并广播（design D3 / D4），不再走普通 Relay 的
 「登记齐即起帧」或空输入补齐语义。
 
-**如实标注的已知限制**：真实 Echo Isles 数据下，Relay 启动期限 90 tick ≈ 3 s
-短于资产装配 ≈ 15 s，且帧 0 批实测 3914 B 超过单包预算 1175 B（`design.md:34`
-明确超限失败、不分片）。本脚本只做进程编排与日志聚合以采集证据，MUST NOT
+p26 起 Hello → Welcome 在资产装配之前完成，但装配仍落在 Relay 的启动
+期限内，故默认 `--startup-deadline 900`（≈ 30 s）；90 tick ≈ 3 s 在真实
+导出数据下必然超时。帧 0 静态摆放改由冻结登记段在创建时派生，实测帧 0
+批 494 B / 单包预算 1175 B，旧「3914 B 超限」结论已作废。脚本就绪判据是
+Relay 的 `melee frame zero sealed`，不是 `welcome bound seat`。
+
+**如实标注的边界**：本脚本走 `lan_melee` CLI 开发夹具（`session_id=0`），
+绕过房间 TCP 会话 / UDP 发现层 / 导出身份摘要校验 / 倒计时与
+`LoadComplete` 握手，也不注入房间选族 / 颜色 / 队伍 / handicap（日志为
+`races=[Human, Human] handicaps=[100, 100] teams=[0, 0]`）。验收这些功能
+或跨机 LAN 必须用 `war3_lan` 菜单入口。本机 wgpu surface `acquire frame:
+Outdated` 属已知环境波动。脚本只做进程编排与日志聚合以采集证据，MUST NOT
 据此宣称同机双窗口 / 真人对 AI 验收通过；跨机 LAN、完整一局、视觉对齐与
 跨平台确定性仍属「未执行 / 待人工」（§14 第 5 条 / P5）。
 
@@ -45,6 +55,11 @@ WATCH_TOKENS = (
     "lan match assembled",
     "welcome bound seat",
     "melee frame zero sealed",
+    "opening binding audit passed",
+    "room session bound",
+    "reason=export_identity_mismatch",
+    "room preflight failed",
+    "room countdown aborted",
     "melee session failed",
     "welcome timeout",
     "opening batch exceeds udp budget",
@@ -54,8 +69,12 @@ WATCH_TOKENS = (
     "reason=window_run_failed",
     "reason=opening_uplink_failed",
 )
+# Relay 封存帧 0 才算开局就绪；`welcome bound seat` 只确认单进程握手完成。
+SEALED_TOKEN = "melee frame zero sealed"
 # 首次 cargo 编译可能很慢；等待就绪日志的上限（脚本层节流，不进模拟状态）。
 READY_TIMEOUT_SECONDS = 600
+# Relay 启动期限（认证时钟 tick，33 ms/tick）；真实导出数据装配需约 30 s。
+DEFAULT_STARTUP_DEADLINE = 900
 # `lan_melee` 把 CLI 标签解析成 u8，越界会在窗口内显式失败。
 MAX_LABEL = 255
 
@@ -124,14 +143,20 @@ def build_commands(
     defs_dir: str,
     windows: int = 2,
     labels: list[int] | None = None,
+    startup_deadline: int = DEFAULT_STARTUP_DEADLINE,
 ) -> list[list[str]]:
-    """按 relay → 各真人窗口顺序构造 p25 显式 Melee 命令。
+    """按 relay → 各真人窗口顺序构造显式 Melee 命令。
 
     `windows` 即 Relay 的真人数（1 真人对 AI、2 双真人）；`labels` 只作
     非权威 CLI 标签，允许反序或相同，席位由 Welcome 授予、不由标签决定。
+    `startup_deadline` 是 Relay 启动会话的失败上界，不驱动 30 Hz 模拟。
     """
     if windows not in (1, 2):
         raise ValueError(f"invalid human count: value={windows} expected=1|2")
+    if startup_deadline <= 0:
+        raise ValueError(
+            f"invalid startup deadline: value={startup_deadline} expected=positive_int"
+        )
     cli_labels = labels if labels is not None else list(range(1, windows + 1))
     if len(cli_labels) != windows:
         raise ValueError(
@@ -151,7 +176,11 @@ def build_commands(
         relay_addr,
     ]
     commands = [
-        ["cargo", "run", "-p", "w3-relay", "--", relay_addr, str(windows), "--melee"]
+        [
+            "cargo", "run", "-p", "w3-relay", "--",
+            relay_addr, str(windows), "--melee",
+            "--startup-deadline", str(startup_deadline),
+        ]
     ]
     for label in cli_labels:
         commands.append([*common, str(label), map_dir, defs_dir])
@@ -179,8 +208,9 @@ def pump(
     prefix: str,
     ready: threading.Event,
     ready_token: str,
+    sealed: threading.Event | None = None,
 ) -> None:
-    """逐行转发日志；命中就绪关键字或告警关键字时给出提示。"""
+    """逐行转发日志；命中就绪 / 帧 0 封存 / 告警关键字时给出提示。"""
     stream = proc.stdout
     if stream is None:
         return
@@ -191,6 +221,8 @@ def pump(
         print(f"[{prefix}] {text}", flush=True)
         if ready_token in text:
             ready.set()
+        if sealed is not None and SEALED_TOKEN in text:
+            sealed.set()
         for token in WATCH_TOKENS:
             if token in text:
                 print(f"[NOTE] {prefix}: {token}", flush=True)
@@ -202,9 +234,10 @@ def start_stage(
     prefix: str,
     ready_token: str,
     processes: list[subprocess.Popen],
+    sealed: threading.Event | None = None,
 ) -> bool:
     """启动一个阶段并等待其就绪日志；子进程提前退出或超时均以英文报错。"""
-    print(f"[launch] {prefix}: {' '.join(command[:6])} ...", flush=True)
+    print(f"[launch] {prefix}: {' '.join(command)} ...", flush=True)
     try:
         proc = spawn(command)
     except OSError as error:
@@ -213,7 +246,7 @@ def start_stage(
     processes.append(proc)
     ready = threading.Event()
     threading.Thread(
-        target=pump, args=(proc, prefix, ready, ready_token), daemon=True
+        target=pump, args=(proc, prefix, ready, ready_token, sealed), daemon=True
     ).start()
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
     while not ready.is_set():
@@ -228,6 +261,32 @@ def start_stage(
             print(f"[error] {prefix} readiness timeout: token={ready_token}", flush=True)
             return False
         ready.wait(0.5)
+    return True
+
+
+def wait_for_sealed(
+    sealed: threading.Event,
+    processes: list[subprocess.Popen],
+    stages: list[tuple[str, str]],
+) -> bool:
+    """等 Relay 封存帧 0；任一进程提前退出或超时均以英文报错。"""
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while not sealed.is_set():
+        for proc, (prefix, _) in zip(processes, stages):
+            code = proc.poll()
+            if code is not None:
+                print(
+                    f"[error] {prefix} exited before frame zero seal: code={code}",
+                    flush=True,
+                )
+                return False
+        if time.monotonic() >= deadline:
+            print(
+                f"[error] frame zero seal timeout: token={SEALED_TOKEN}",
+                flush=True,
+            )
+            return False
+        sealed.wait(0.5)
     return True
 
 
@@ -270,6 +329,12 @@ def main() -> int:
         default="",
         help="comma-separated non-authoritative CLI labels, e.g. 2,1 or 1,1",
     )
+    parser.add_argument(
+        "--startup-deadline",
+        type=int,
+        default=DEFAULT_STARTUP_DEADLINE,
+        help="relay startup deadline in ticks (33 ms/tick), default 900",
+    )
     args = parser.parse_args()
 
     try:
@@ -298,7 +363,13 @@ def main() -> int:
 
     try:
         commands = build_commands(
-            args.host, args.port, map_dir, defs_dir, args.windows, labels
+            args.host,
+            args.port,
+            map_dir,
+            defs_dir,
+            args.windows,
+            labels,
+            args.startup_deadline,
         )
     except ValueError as error:
         print(f"[error] invalid command layout: {error}", flush=True)
@@ -312,22 +383,32 @@ def main() -> int:
     print(
         f"[info] local smoke: host={args.host} port={args.port} "
         f"windows={args.windows} human_players={args.windows} mode=melee "
+        f"startup_deadline_ticks={args.startup_deadline} "
         f"labels={shown_labels} scope=non_authoritative_labels",
         flush=True,
     )
     print(
-        "[info] known limit: startup deadline and frame zero UDP budget may fail "
-        "with real export data; evidence only, no acceptance claim",
+        "[info] known limit: CLI fixture bypasses room session, discovery, "
+        "export identity check, countdown and room slot settings; use war3_lan "
+        "for those; evidence only, no acceptance claim",
         flush=True,
     )
     order = " -> ".join(prefix for prefix, _ in stages)
     print(f"[info] startup order {order}; press Ctrl+C to stop", flush=True)
+    sealed = threading.Event()
     try:
         for command, (prefix, token) in zip(commands, stages):
-            if not start_stage(command, prefix, token, processes):
+            stage_sealed = sealed if prefix == "relay" else None
+            if not start_stage(command, prefix, token, processes, stage_sealed):
                 return 1
+        if not wait_for_sealed(sealed, processes, stages):
+            return 1
         label = "one window" if args.windows == 1 else "two windows"
-        print(f"[ready] {label} up: operate the bound seat by keyboard+mouse", flush=True)
+        print(
+            f"[ready] {label} up: {SEALED_TOKEN}; "
+            "operate the bound seat by keyboard+mouse",
+            flush=True,
+        )
         while True:
             for proc, (prefix, _) in zip(processes, stages):
                 code = proc.poll()

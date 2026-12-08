@@ -6,6 +6,7 @@
 //! 联机装配入口，UI 文案走 [`crate::i18n::MENU`]（ASCII、不进日志）。
 
 pub mod discovery;
+pub mod session;
 pub mod state;
 pub mod ui;
 pub mod window;
@@ -20,6 +21,9 @@ pub use window::run_menu;
 #[cfg(test)]
 #[path = "discovery_tests.rs"]
 mod discovery_tests;
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod session_tests;
 #[cfg(test)]
 #[path = "state_tests.rs"]
 mod state_tests;

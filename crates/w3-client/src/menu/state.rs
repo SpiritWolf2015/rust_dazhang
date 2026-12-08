@@ -14,6 +14,8 @@ pub const ROOM_SLOTS: usize = 2;
 pub const DEFAULT_BIND: &str = "0.0.0.0:0";
 /// 默认 Relay 地址（房主在本机启动显式 Melee Relay 时的回环地址）。
 pub const DEFAULT_RELAY: &str = "127.0.0.1:9000";
+/// 默认房间 TCP 会话监听地址（跨机时房主在菜单里填本机 LAN 地址）。
+pub const DEFAULT_SESSION: &str = "127.0.0.1:9132";
 /// 默认玩家名（纯展示，不进权威状态）。
 pub const DEFAULT_PLAYER_NAME: &str = "Player";
 /// 默认房间名。
@@ -159,6 +161,8 @@ pub struct RoomSettings {
     pub defs_dir: String,
     pub relay: String,
     pub bind: String,
+    /// 房主 TCP 房间会话监听地址；发现层广播给加入方用于 connect。
+    pub session: String,
     pub options: MapOptions,
     pub slots: Vec<RoomSlot>,
 }
@@ -172,6 +176,7 @@ impl Default for RoomSettings {
             defs_dir: DEFAULT_DEFS_DIR.into(),
             relay: DEFAULT_RELAY.into(),
             bind: DEFAULT_BIND.into(),
+            session: DEFAULT_SESSION.into(),
             options: MapOptions::default(),
             slots: (0..ROOM_SLOTS).map(RoomSlot::for_index).collect(),
         }
@@ -189,6 +194,13 @@ pub struct LanRoom {
     pub capacity: u8,
     /// 房主广播的设置摘要，加入方据此同步房间选项。
     pub options: MapOptions,
+}
+
+/// 房间聊天的一行（纯展示数据，不进日志 / 权威状态 / 哈希）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatLine {
+    pub sender: String,
+    pub text: String,
 }
 
 /// 菜单四屏，按 War3 总入口 → 局域网 → 新建 / 加入 → 房间导航。
@@ -222,6 +234,7 @@ pub enum MenuAction {
     SetDefsDir(String),
     SetRelay(String),
     SetBind(String),
+    SetSession(String),
     SetRevealed(bool),
     SetTeamsTogether(bool),
     SetSlotRace(usize, Race),
@@ -231,6 +244,35 @@ pub enum MenuAction {
     SetSlotKind(usize, SlotKind),
     /// 发现层刷新房间列表（稳定序由发现层保证）。
     SetRooms(Vec<LanRoom>),
+    /// 用户点 Refresh：重新广播一次搜索请求（不改现有列表）。
+    RefreshRooms,
+    /// 聊天框草稿（纯展示状态，每帧由状态机回写）。
+    SetChatDraft(String),
+    /// 玩家在房间聊天框提交一行（宿主转成 TCP Chat 消息）。
+    SendChat(String),
+    /// 会话层收到（或房主本地产生）的一行聊天，统一进聊天记录。
+    AppendChat(ChatLine),
+    /// 加入方收到房主 `JoinAccept` 的完整权威房间快照。
+    ApplyRoomSnapshot {
+        slot: u8,
+        game_name: String,
+        map_name: String,
+        relay: String,
+        options: MapOptions,
+        slots: Vec<RoomSlot>,
+    },
+    /// 房主权威槽位广播（加入方同步，房主自身忽略）。
+    ApplyRemoteSlot {
+        index: u8,
+        slot: RoomSlot,
+    },
+    /// 房主裁决加入方的槽位变更请求后写入自己的权威槽位表。
+    ApplyHostSlot {
+        index: u8,
+        slot: RoomSlot,
+    },
+    /// 房主地图选项广播。
+    ApplyRemoteOptions(MapOptions),
 }
 
 /// 状态机的一次输出。
@@ -273,6 +315,10 @@ pub struct MenuState {
     pub host: bool,
     /// 本席在房间槽位中的下标（房主 0，加入方 1）。
     pub local_slot: usize,
+    /// 房间聊天记录（表现层，最多保留最近 64 行）。
+    pub chat_log: Vec<ChatLine>,
+    /// 聊天输入草稿（表现层，提交后清空）。
+    pub chat_draft: String,
 }
 
 impl Default for MenuState {
@@ -285,6 +331,8 @@ impl Default for MenuState {
             settings: RoomSettings::default(),
             host: false,
             local_slot: 0,
+            chat_log: Vec::new(),
+            chat_draft: String::new(),
         }
     }
 }
@@ -381,6 +429,10 @@ impl MenuState {
                 self.settings.bind = value;
                 MenuOutcome::None
             }
+            MenuAction::SetSession(value) => {
+                self.settings.session = value;
+                MenuOutcome::None
+            }
             MenuAction::SetRevealed(value) => {
                 self.settings.options.revealed = value;
                 MenuOutcome::None
@@ -415,6 +467,64 @@ impl MenuState {
             MenuAction::SetRooms(rooms) => {
                 self.rooms = rooms;
                 self.selected_room = None;
+                MenuOutcome::None
+            }
+            MenuAction::RefreshRooms => MenuOutcome::None,
+            // 提交聊天只由宿主转成会话消息；记录统一经 AppendChat 落地，
+            // 避免本地与广播各写一次导致重复行。
+            MenuAction::AppendChat(line) => {
+                self.chat_log.push(line);
+                if self.chat_log.len() > 64 {
+                    self.chat_log.remove(0);
+                }
+                MenuOutcome::None
+            }
+            MenuAction::ApplyRoomSnapshot {
+                slot,
+                game_name,
+                map_name,
+                relay,
+                options,
+                slots,
+            } => {
+                self.local_slot = slot as usize;
+                self.settings.game_name = game_name;
+                self.settings.map_name = map_name;
+                self.settings.relay = relay;
+                self.settings.options = options;
+                self.settings.slots = slots;
+                MenuOutcome::None
+            }
+            MenuAction::ApplyRemoteSlot { index, slot } => {
+                if !self.host {
+                    if let Some(target) = self.settings.slots.get_mut(index as usize) {
+                        *target = slot;
+                    }
+                }
+                MenuOutcome::None
+            }
+            MenuAction::ApplyHostSlot { index, slot } => {
+                if self.host {
+                    if let Some(target) = self.settings.slots.get_mut(index as usize) {
+                        *target = slot;
+                    }
+                }
+                MenuOutcome::None
+            }
+            MenuAction::ApplyRemoteOptions(options) => {
+                if !self.host {
+                    self.settings.options = options;
+                }
+                MenuOutcome::None
+            }
+            MenuAction::SetChatDraft(value) => {
+                self.chat_draft = value;
+                MenuOutcome::None
+            }
+            MenuAction::SendChat(text) => {
+                if !text.trim().is_empty() {
+                    self.chat_draft.clear();
+                }
                 MenuOutcome::None
             }
         }

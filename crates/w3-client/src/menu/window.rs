@@ -2,9 +2,10 @@
 //!
 //! 复用 `w3-render::GpuContext` 的 surface / device / queue，只跑 2D overlay，
 //! 不装配 `RtsMatch`、不推进 30 Hz 累加器、不提交任何权威命令（ADR 0002）。
-//! 房间发现是会话层 UDP 广播，不进 lockstep 帧流；菜单结束后把
-//! `LaunchConfig` 交给联机装配入口。
+//! 房间发现走 UDP 广播（仅发现），房间会话走 TCP 星型（房主中心），二者
+//! 都不进 lockstep 帧流；菜单结束后把 `LaunchConfig` 交给联机装配入口。
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use egui_wgpu::ScreenDescriptor;
@@ -13,8 +14,11 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-use super::discovery::{RoomAnnouncer, RoomBeacon, RoomBrowser, StartSignal};
-use super::state::{LaunchConfig, MenuAction, MenuOutcome, MenuScreen, MenuState};
+use super::discovery::{
+    RoomAnnouncer, RoomBeacon, RoomBrowser, RoomIdentity, RoomSearchListener, RoomSearcher,
+};
+use super::session::{RejectReason, RoomEvent, RoomGuest, RoomHost, RoomMessage};
+use super::state::{ChatLine, LaunchConfig, MenuAction, MenuOutcome, MenuScreen, MenuState};
 use crate::i18n::MENU;
 use w3_render::GpuContext;
 
@@ -30,8 +34,18 @@ struct MenuHost {
     egui_ctx: egui::Context,
     egui_state: Option<egui_winit::State>,
     egui_renderer: Option<egui_wgpu::Renderer>,
+    /// UDP 发现层端点。
     announcer: Option<RoomAnnouncer>,
+    search_listener: Option<RoomSearchListener>,
+    searcher: Option<RoomSearcher>,
     browser: Option<RoomBrowser>,
+    /// TCP 房间会话端点（房主 / 加入方互斥）。
+    host_session: Option<RoomHost>,
+    guest_session: Option<RoomGuest>,
+    /// 加入方 TCP 目标（从房间列表的 host 字段解析）。
+    guest_target: Option<SocketAddr>,
+    /// 大厅搜索请求是否已发过一次（进入大厅时发，刷新按钮再发）。
+    search_sent: bool,
     frames: u32,
 }
 
@@ -46,72 +60,176 @@ impl MenuHost {
             egui_state: None,
             egui_renderer: None,
             announcer: None,
+            search_listener: None,
+            searcher: None,
             browser: None,
+            host_session: None,
+            guest_session: None,
+            guest_target: None,
+            search_sent: false,
             frames: 0,
         }
     }
 
-    /// 按当前屏维护发现层：房主广播、加入方浏览；同一进程不同时持有两端。
-    fn sync_discovery(&mut self) {
+    /// 按当前屏维护发现层与 TCP 会话端点；所有 socket 非阻塞，不阻塞重绘。
+    fn sync_sessions(&mut self) {
+        let screen = self.state.screen;
         if self.state.host {
             self.browser = None;
-            if self.state.screen == MenuScreen::Room && self.announcer.is_none() {
-                self.announcer = match RoomAnnouncer::new(&[]) {
-                    Ok(announcer) => Some(announcer),
-                    Err(error) => {
-                        log::warn!(target: "w3_client", "room announcer unavailable: error={}", error);
-                        None
-                    }
-                };
-            }
-            if self.state.screen != MenuScreen::Room {
-                self.announcer = None;
+            self.searcher = None;
+            self.guest_session = None;
+            let hosting = matches!(screen, MenuScreen::CreateGame | MenuScreen::Room);
+            if hosting {
+                if self.announcer.is_none() {
+                    self.announcer =
+                        ok_or_warn(RoomAnnouncer::new(&[]), "room announcer unavailable");
+                }
+                if self.search_listener.is_none() {
+                    self.search_listener = ok_or_warn(
+                        RoomSearchListener::new(),
+                        "room search listener unavailable",
+                    );
+                }
+                if screen == MenuScreen::Room && self.host_session.is_none() {
+                    let address = self.state.settings.session.clone();
+                    self.host_session =
+                        ok_or_warn(RoomHost::bind(&address), "room host bind failed");
+                }
+            } else {
+                self.close_host();
             }
         } else {
-            self.announcer = None;
-            // 加入方在大厅与房间屏都要持有发现端口：房间屏仍需接收房主的
-            // Start Game 信号，不能一进房间就释放 browser。
-            let browsing = matches!(self.state.screen, MenuScreen::Lan | MenuScreen::Room);
+            self.close_host();
+            let browsing = matches!(screen, MenuScreen::Lan | MenuScreen::Room);
             if browsing && self.browser.is_none() {
-                self.browser = match RoomBrowser::new() {
-                    Ok(browser) => Some(browser),
-                    Err(error) => {
-                        log::warn!(target: "w3_client", "room browser unavailable: error={}", error);
-                        None
-                    }
-                };
+                self.browser = ok_or_warn(RoomBrowser::new(), "room browser unavailable");
             }
             if !browsing {
                 self.browser = None;
+                self.searcher = None;
+                self.search_sent = false;
+            }
+            if screen == MenuScreen::Lan && !self.search_sent {
+                if self.searcher.is_none() {
+                    self.searcher = ok_or_warn(RoomSearcher::new(), "room searcher unavailable");
+                }
+                if let Some(searcher) = self.searcher.as_ref() {
+                    if let Err(error) = searcher.send_search() {
+                        log::warn!(target: "w3_client", "room search send failed: error={}", error);
+                    }
+                }
+                self.search_sent = true;
+            }
+            if screen == MenuScreen::Room && self.guest_session.is_none() {
+                if let Some(target) = self.guest_target {
+                    match RoomGuest::connect(target) {
+                        Ok(mut guest) => {
+                            let request = RoomMessage::JoinRequest {
+                                name: self.state.player_name.clone(),
+                            };
+                            if let Err(error) = guest.send(&request) {
+                                log::warn!(target: "w3_client", "room join send failed: error={}", error);
+                            }
+                            self.guest_session = Some(guest);
+                        }
+                        Err(error) => {
+                            log::warn!(target: "w3_client", "room join failed: error={}", error);
+                            self.apply_all(vec![MenuAction::Back]);
+                        }
+                    }
+                }
+            }
+            if screen != MenuScreen::Room {
+                self.guest_session = None;
+                self.guest_target = None;
             }
         }
     }
 
-    /// 会话层 tick：只在列表变化时回写状态机，避免每帧清空选中行。
-    fn tick_discovery(&mut self) {
-        let mut actions = Vec::new();
-        if let Some(browser) = self.browser.as_mut() {
-            let rooms = browser.poll();
-            if rooms != self.state.rooms {
-                actions.push(MenuAction::SetRooms(rooms));
-            }
-            // 房主 Start Game 广播：只接受当前房间身份匹配的信号，
-            // 且只在加入方房间屏生效（状态机再判一次 host / screen）。
-            for signal in browser.take_start_signals() {
-                if signal.relay == self.state.settings.relay
-                    && signal.game_name == self.state.settings.game_name
-                {
-                    actions.push(MenuAction::HostStarted);
+    /// 房主退出房间：广播撤销并释放发现 / 会话端点。
+    fn close_host(&mut self) {
+        if self.host_session.is_some() {
+            let identity = self.room_identity();
+            if let Some(announcer) = self.announcer.as_ref() {
+                if let Err(error) = announcer.announce_decreate(&identity) {
+                    log::warn!(target: "w3_client", "room decreate failed: error={}", error);
                 }
             }
         }
-        if self.state.host && self.state.screen == MenuScreen::Room {
-            if self.frames % ANNOUNCE_EVERY_FRAMES == 0 {
-                let beacon =
-                    RoomBeacon::from_settings(&self.state.settings, &self.state.settings.relay, 1);
+        self.host_session = None;
+        self.announcer = None;
+        self.search_listener = None;
+    }
+
+    fn room_identity(&self) -> RoomIdentity {
+        RoomIdentity {
+            relay: self.state.settings.relay.clone(),
+            game_name: self.state.settings.game_name.clone(),
+        }
+    }
+
+    fn room_beacon(&self) -> RoomBeacon {
+        let players = 1 + self
+            .host_session
+            .as_ref()
+            .map(|session| session.client_count() as u8)
+            .unwrap_or(0);
+        RoomBeacon::from_settings(&self.state.settings, &self.state.settings.session, players)
+    }
+
+    /// 每帧非阻塞驱动发现层与 TCP 会话，产出的动作统一回写状态机。
+    fn tick_sessions(&mut self) {
+        let mut actions = Vec::new();
+        if self.state.host {
+            let beacon = self.room_beacon();
+            if let (Some(listener), Some(announcer)) =
+                (self.search_listener.as_ref(), self.announcer.as_ref())
+            {
+                for ip in listener.poll() {
+                    if let Err(error) = announcer.send_game_info(&beacon, ip) {
+                        log::warn!(target: "w3_client", "game info unicast failed: error={}", error);
+                    }
+                }
+            }
+            if let Some(session) = self.host_session.as_mut() {
+                match session.poll() {
+                    Ok(events) => {
+                        handle_host_events(&mut self.state, session, events, &mut actions)
+                    }
+                    Err(error) => {
+                        log::warn!(target: "w3_client", "room host poll failed: error={}", error);
+                    }
+                }
+                session.compact();
+            }
+            if self.state.screen == MenuScreen::Room && self.frames % ANNOUNCE_EVERY_FRAMES == 0 {
                 if let Some(announcer) = self.announcer.as_ref() {
                     if let Err(error) = announcer.announce(&beacon) {
                         log::warn!(target: "w3_client", "room announce failed: error={}", error);
+                    }
+                }
+            }
+        } else {
+            if let Some(browser) = self.browser.as_mut() {
+                let rooms = browser.poll();
+                if rooms != self.state.rooms {
+                    actions.push(MenuAction::SetRooms(rooms));
+                }
+            }
+            if let Some(guest) = self.guest_session.as_mut() {
+                match guest.poll() {
+                    Ok(messages) => {
+                        for message in messages {
+                            collect_guest_actions(message, &mut actions);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!(target: "w3_client", "room guest poll failed: error={}", error);
+                        actions.push(MenuAction::AppendChat(ChatLine {
+                            sender: "System".into(),
+                            text: MENU.chat_disconnected.into(),
+                        }));
+                        actions.push(MenuAction::Back);
                     }
                 }
             }
@@ -120,30 +238,125 @@ impl MenuHost {
     }
 
     fn apply_all(&mut self, actions: Vec<MenuAction>) {
-        for action in actions {
+        if actions.is_empty() {
+            return;
+        }
+        let mut launched = false;
+        for action in &actions {
             if self.outcome.is_some() {
-                return;
+                break;
             }
-            let outcome = self.state.apply(action);
-            if matches!(outcome, MenuOutcome::Launch(_)) && self.state.host {
-                // 房主点 Start Game 时广播一次信号，加入方据此进入同一对局；
-                // 信号只带房间身份，不携带权威命令 / 帧号（ADR 0005）。
-                let signal = StartSignal {
-                    relay: self.state.settings.relay.clone(),
-                    game_name: self.state.settings.game_name.clone(),
-                };
-                if let Some(announcer) = self.announcer.as_ref() {
-                    // 幂等重发 3 次覆盖 UDP 丢包；加入方按信号内容去重，
-                    // 不新增协议状态、不进 lockstep 帧流。
-                    for attempt in 0..3 {
-                        if let Err(error) = announcer.announce_start(&signal) {
-                            log::warn!(target: "w3_client", "start signal announce failed: attempt={} error={}", attempt, error);
-                        }
-                    }
+            if matches!(action, MenuAction::RefreshRooms) {
+                self.search_sent = false;
+            }
+            if let MenuAction::JoinRoom(index) = action {
+                self.guest_target = self
+                    .state
+                    .rooms
+                    .get(*index)
+                    .and_then(|room| room.host.parse::<SocketAddr>().ok());
+                if self.guest_target.is_none() {
+                    log::warn!(target: "w3_client", "room join address invalid: index={}", index);
                 }
+            }
+            let outcome = self.state.apply(action.clone());
+            if matches!(outcome, MenuOutcome::Launch(_)) {
+                launched = true;
             }
             if !matches!(outcome, MenuOutcome::None) {
                 self.outcome = Some(outcome);
+            }
+        }
+        // 房主不在自己的广播接收列表里，聊天本地另行落地一行。
+        for action in &actions {
+            if let MenuAction::SendChat(text) = action {
+                if self.state.host && !text.trim().is_empty() {
+                    self.state.apply(MenuAction::AppendChat(ChatLine {
+                        sender: self.state.player_name.clone(),
+                        text: text.clone(),
+                    }));
+                }
+            }
+        }
+        let outgoing = self.outgoing_messages(&actions);
+        self.send_outgoing(outgoing);
+        if launched && self.state.host {
+            self.on_host_start();
+        }
+    }
+
+    /// 用户动作 → 会话消息（用 apply 之后的权威槽位值，保证两端同源）。
+    fn outgoing_messages(&self, actions: &[MenuAction]) -> Vec<RoomMessage> {
+        let mut out = Vec::new();
+        for action in actions {
+            match action {
+                MenuAction::SetSlotRace(index, _)
+                | MenuAction::SetSlotColor(index, _)
+                | MenuAction::SetSlotTeam(index, _)
+                | MenuAction::SetSlotHandicap(index, _)
+                | MenuAction::SetSlotKind(index, _) => {
+                    if let Some(slot) = self.state.settings.slots.get(*index).copied() {
+                        if self.state.host {
+                            out.push(RoomMessage::SlotUpdate {
+                                index: *index as u8,
+                                slot,
+                            });
+                        } else if *index == self.state.local_slot {
+                            out.push(RoomMessage::SlotRequest {
+                                index: *index as u8,
+                                slot,
+                            });
+                        }
+                    }
+                }
+                MenuAction::SetRevealed(_) | MenuAction::SetTeamsTogether(_) if self.state.host => {
+                    out.push(RoomMessage::MapOptions {
+                        options: self.state.settings.options.clone(),
+                    });
+                }
+                MenuAction::SendChat(text) if !text.trim().is_empty() => {
+                    out.push(RoomMessage::Chat {
+                        sender: self.state.local_slot as u8,
+                        text: text.clone(),
+                    });
+                }
+                // StartGame 由 `on_host_start` 统一广播（含 UDP 撤销房间），
+                // 不在这里重复发。
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn send_outgoing(&mut self, messages: Vec<RoomMessage>) {
+        if let Some(session) = self.host_session.as_mut() {
+            for message in messages {
+                if let Err(error) = session.broadcast(&message) {
+                    log::warn!(target: "w3_client", "room broadcast failed: error={}", error);
+                }
+            }
+        } else if let Some(guest) = self.guest_session.as_mut() {
+            for message in messages {
+                if let Err(error) = guest.send(&message) {
+                    log::warn!(target: "w3_client", "room guest send failed: error={}", error);
+                }
+            }
+        }
+    }
+
+    /// 房主点 Start Game：TCP 广播开始 + UDP 撤销房间（不再用 UDP 发开始信号）。
+    fn on_host_start(&mut self) {
+        if let Some(session) = self.host_session.as_mut() {
+            for message in [RoomMessage::CountdownStart, RoomMessage::StartGame] {
+                if let Err(error) = session.broadcast(&message) {
+                    log::warn!(target: "w3_client", "room start broadcast failed: error={}", error);
+                }
+            }
+        }
+        let identity = self.room_identity();
+        if let Some(announcer) = self.announcer.as_ref() {
+            if let Err(error) = announcer.announce_decreate(&identity) {
+                log::warn!(target: "w3_client", "room decreate failed: error={}", error);
             }
         }
     }
@@ -231,6 +444,157 @@ impl MenuHost {
     }
 }
 
+/// 房主事件 → 状态机动作 + 权威广播（自由函数，借用与 `host_session` 分离）。
+fn handle_host_events(
+    state: &mut MenuState,
+    session: &mut RoomHost,
+    events: Vec<RoomEvent>,
+    actions: &mut Vec<MenuAction>,
+) {
+    for event in events {
+        match event {
+            RoomEvent::JoinRequest { client, name } => {
+                let slot = state
+                    .settings
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, slot)| slot.kind == super::state::SlotKind::Open)
+                    .map(|(index, _)| index as u8);
+                let Some(slot) = slot else {
+                    let _ = session.reject_join(client, RejectReason::Full);
+                    continue;
+                };
+                let accept = RoomMessage::JoinAccept {
+                    slot,
+                    game_name: state.settings.game_name.clone(),
+                    map_name: state.settings.map_name.clone(),
+                    relay: state.settings.relay.clone(),
+                    options: state.settings.options.clone(),
+                    slots: state.settings.slots.clone(),
+                };
+                if let Err(error) = session.accept_join(client, slot, &accept) {
+                    log::warn!(target: "w3_client", "room accept failed: error={}", error);
+                    continue;
+                }
+                if let Some(current) = state.settings.slots.get(slot as usize).copied() {
+                    let _ = session.broadcast(&RoomMessage::SlotUpdate {
+                        index: slot,
+                        slot: current,
+                    });
+                }
+                actions.push(MenuAction::AppendChat(ChatLine {
+                    sender: "System".into(),
+                    text: format!("{} {}", name, MENU.chat_joined),
+                }));
+            }
+            RoomEvent::SlotRequest {
+                client,
+                index,
+                slot,
+            } => {
+                if session.slot_of(client) != Some(index) {
+                    log::warn!(target: "w3_client", "room slot request rejected: reason=slot_mismatch client={}", client);
+                    continue;
+                }
+                actions.push(MenuAction::ApplyHostSlot { index, slot });
+                if let Err(error) = session.broadcast(&RoomMessage::SlotUpdate { index, slot }) {
+                    log::warn!(target: "w3_client", "room slot broadcast failed: error={}", error);
+                }
+            }
+            RoomEvent::Chat { client, text } => {
+                let sender = session.slot_of(client).unwrap_or(0);
+                if let Err(error) = session.broadcast(&RoomMessage::Chat {
+                    sender,
+                    text: text.clone(),
+                }) {
+                    log::warn!(target: "w3_client", "room chat broadcast failed: error={}", error);
+                }
+                actions.push(MenuAction::AppendChat(ChatLine {
+                    sender: format!("P{sender}"),
+                    text,
+                }));
+            }
+            RoomEvent::Disconnected { client } => {
+                if let Some(slot) = session.slot_of(client) {
+                    let _ = session.broadcast(&RoomMessage::Leave { slot });
+                    actions.push(MenuAction::AppendChat(ChatLine {
+                        sender: "System".into(),
+                        text: format!("P{} {}", slot, MENU.chat_left),
+                    }));
+                }
+            }
+            RoomEvent::Connected { .. } => {}
+        }
+    }
+}
+
+/// 把 `Result` 的失败以英文结构化日志留痕，降级为 `None`（不 panic）。
+fn ok_or_warn<T>(result: Result<T, String>, context: &str) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            log::warn!(target: "w3_client", "{}: error={}", context, error);
+            None
+        }
+    }
+}
+
+/// 加入方会话消息 → 状态机动作。
+fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
+    match message {
+        RoomMessage::JoinAccept {
+            slot,
+            game_name,
+            map_name,
+            relay,
+            options,
+            slots,
+        } => actions.push(MenuAction::ApplyRoomSnapshot {
+            slot,
+            game_name,
+            map_name,
+            relay,
+            options,
+            slots,
+        }),
+        RoomMessage::SlotUpdate { index, slot } => {
+            actions.push(MenuAction::ApplyRemoteSlot { index, slot });
+        }
+        RoomMessage::MapOptions { options } => {
+            actions.push(MenuAction::ApplyRemoteOptions(options));
+        }
+        RoomMessage::Chat { sender, text } => actions.push(MenuAction::AppendChat(ChatLine {
+            sender: format!("P{sender}"),
+            text,
+        })),
+        RoomMessage::CountdownStart => actions.push(MenuAction::AppendChat(ChatLine {
+            sender: "System".into(),
+            text: MENU.chat_starting.into(),
+        })),
+        RoomMessage::StartGame => actions.push(MenuAction::HostStarted),
+        RoomMessage::JoinReject { reason } => {
+            log::debug!(target: "w3_client", "room join rejected: reason={:?}", reason);
+            actions.push(MenuAction::AppendChat(ChatLine {
+                sender: "System".into(),
+                text: MENU.chat_rejected.into(),
+            }));
+            actions.push(MenuAction::Back);
+        }
+        RoomMessage::Leave { slot } => {
+            // 槽位回 Open 由房主权威广播决定，这里只留系统行。
+            actions.push(MenuAction::AppendChat(ChatLine {
+                sender: "System".into(),
+                text: format!("P{} {}", slot, MENU.chat_left),
+            }));
+        }
+        _ => {
+            log::debug!(target: "w3_client", "room guest ignored message: kind={:?}", message.kind());
+        }
+    }
+}
+
 impl ApplicationHandler<()> for MenuHost {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_some() {
@@ -296,8 +660,8 @@ impl ApplicationHandler<()> for MenuHost {
                 if let Err(error) = self.render_one() {
                     log::error!(target: "w3_client", "menu render failed: frame={} error={}", self.frames, error);
                 }
-                self.sync_discovery();
-                self.tick_discovery();
+                self.sync_sessions();
+                self.tick_sessions();
             }
             _ => {}
         }
@@ -314,7 +678,7 @@ impl ApplicationHandler<()> for MenuHost {
     }
 }
 
-/// 运行菜单窗口；返回 `Some(LaunchConfig)` 表示房主点了 Start Game，
+/// 运行菜单窗口；返回 `Some(LaunchConfig)` 表示进入对局，
 /// `None` 表示退出 / 关闭窗口。失败以英文 `key=value` 明确返回。
 pub fn run_menu() -> Result<Option<LaunchConfig>, String> {
     let event_loop = EventLoop::builder()

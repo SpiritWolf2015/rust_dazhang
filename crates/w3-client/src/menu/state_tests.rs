@@ -208,6 +208,102 @@ fn host_ignores_remote_start_signal() {
     ));
 }
 
+/// 房主权威房间快照同步：加入方槽位 / 选项 / 本席下标一次对齐，
+/// `LaunchConfig` 从此取同一份权威槽位（按族开局两端同源的前提）。
+#[test]
+fn room_snapshot_syncs_authoritative_slots() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    state.apply(MenuAction::JoinRoom(0));
+    let mut authoritative = RoomSlot::for_index(1);
+    authoritative.race = Race::Orc;
+    authoritative.handicap = Handicap::Fifty;
+    state.apply(MenuAction::ApplyRoomSnapshot {
+        slot: 1,
+        game_name: "Host Game".into(),
+        map_name: "Echo Isles".into(),
+        relay: "192.168.1.20:9000".into(),
+        options: MapOptions {
+            revealed: true,
+            teams_together: true,
+        },
+        slots: vec![RoomSlot::for_index(0), authoritative],
+    });
+    assert_eq!(state.local_slot, 1);
+    assert_eq!(state.settings.game_name, "Host Game");
+    assert_eq!(state.settings.slots[1].race, Race::Orc);
+    assert!(state.settings.options.revealed);
+    let MenuOutcome::Launch(config) = state.apply(MenuAction::HostStarted) else {
+        panic!("host start must launch joined client");
+    };
+    assert_eq!(config.local_race, Race::Orc);
+    assert_eq!(config.handicap, Handicap::Fifty);
+    assert!(config.revealed_map);
+}
+
+/// 房主裁决 / 远端广播的槽位写入权限不越界、不互相污染。
+#[test]
+fn host_and_remote_slot_writes_respect_roles() {
+    let mut host = MenuState::default();
+    host.apply(MenuAction::OpenLan);
+    host.apply(MenuAction::CreateGame);
+    host.apply(MenuAction::EnterRoom);
+    let mut slot = RoomSlot::for_index(1);
+    slot.race = Race::Undead;
+    host.apply(MenuAction::ApplyHostSlot { index: 1, slot });
+    assert_eq!(host.settings.slots[1].race, Race::Undead);
+    host.apply(MenuAction::ApplyRemoteSlot {
+        index: 1,
+        slot: RoomSlot::for_index(1),
+    });
+    assert_eq!(
+        host.settings.slots[1].race,
+        Race::Undead,
+        "host ignores remote slot"
+    );
+    let mut guest = MenuState::default();
+    guest.apply(MenuAction::OpenLan);
+    guest.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    guest.apply(MenuAction::JoinRoom(0));
+    guest.apply(MenuAction::ApplyHostSlot { index: 1, slot });
+    assert_eq!(
+        guest.settings.slots[1].race,
+        Race::Human,
+        "guest ignores host-only slot"
+    );
+    guest.apply(MenuAction::ApplyRemoteSlot { index: 1, slot });
+    assert_eq!(guest.settings.slots[1].race, Race::Undead);
+}
+
+/// 聊天记录追加 / 上限 / 提交后清草稿，且不进权威状态。
+#[test]
+fn chat_log_appends_caps_and_clears_draft() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::SetChatDraft("gl hf".into()));
+    assert_eq!(state.chat_draft, "gl hf");
+    state.apply(MenuAction::SendChat("gl hf".into()));
+    assert!(state.chat_draft.is_empty());
+    for index in 0..80 {
+        state.apply(MenuAction::AppendChat(ChatLine {
+            sender: "P1".into(),
+            text: format!("line {index}"),
+        }));
+    }
+    assert_eq!(state.chat_log.len(), 64);
+    assert_eq!(state.chat_log[0].text, "line 16");
+    assert_eq!(state.chat_log[63].text, "line 79");
+}
+
+/// 房主会话地址是可配置会话参数，默认地址不硬编码进权威状态。
+#[test]
+fn session_address_is_a_configurable_setting() {
+    let mut state = MenuState::default();
+    assert_eq!(state.settings.session, DEFAULT_SESSION);
+    state.apply(MenuAction::SetSession("192.168.1.20:9132".into()));
+    assert_eq!(state.settings.session, "192.168.1.20:9132");
+}
+
 /// 地图全亮接线：builder 存在，且 `observe_fog` 在 `observe()` 之后调用
 /// `reveal_all()`（去掉任一段都会让断言失败，防止只做 UI 开关不接线）。
 #[test]

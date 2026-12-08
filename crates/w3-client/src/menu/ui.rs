@@ -123,7 +123,7 @@ fn draw_lan(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>)
             }
         }
         if ui.button(MENU.lan_refresh).clicked() {
-            actions.push(MenuAction::SetRooms(state.rooms.clone()));
+            actions.push(MenuAction::RefreshRooms);
         }
         if ui.button(MENU.back).clicked() {
             actions.push(MenuAction::Back);
@@ -184,6 +184,14 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
                 MENU.bind,
                 &state.settings.bind,
                 MenuAction::SetBind,
+                actions,
+            );
+            ui.end_row();
+            named_field(
+                ui,
+                MENU.session,
+                &state.settings.session,
+                MenuAction::SetSession,
                 actions,
             );
             ui.end_row();
@@ -355,6 +363,34 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
     {
         actions.push(MenuAction::SetRevealed(revealed));
     }
+    ui.separator();
+    // 房间聊天：消息走 TCP 星型会话，房主广播后统一回写 `chat_log`。
+    ui.label(MENU.chat);
+    egui::ScrollArea::vertical()
+        .id_salt("room_chat_log")
+        .max_height(140.0)
+        .show(ui, |ui| {
+            for line in &state.chat_log {
+                ui.label(format!("{}: {}", line.sender, line.text));
+            }
+        });
+    ui.horizontal(|ui| {
+        let mut draft = state.chat_draft.clone();
+        let input = ui.add(
+            egui::TextEdit::singleline(&mut draft)
+                .hint_text(MENU.chat_hint)
+                .desired_width(320.0),
+        );
+        if input.changed() {
+            actions.push(MenuAction::SetChatDraft(draft.clone()));
+        }
+        let send = ui.button(MENU.chat_send);
+        if send.clicked() || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            if !draft.trim().is_empty() {
+                actions.push(MenuAction::SendChat(draft));
+            }
+        }
+    });
     ui.label(if state.host {
         MENU.host_hint
     } else {

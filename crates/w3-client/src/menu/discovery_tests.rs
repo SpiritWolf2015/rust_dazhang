@@ -82,10 +82,12 @@ fn malformed_beacons_are_rejected() {
 /// 广播目标解析与显式失败。
 #[test]
 fn broadcast_targets_are_parsed_with_discovery_port() {
-    let targets = broadcast_targets(&["127.0.0.1"]).unwrap();
+    let targets = broadcast_targets(&["127.0.0.1"], DISCOVERY_PORT).unwrap();
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].port(), DISCOVERY_PORT);
-    assert!(broadcast_targets(&["not-an-address"]).is_err());
+    let host_targets = broadcast_targets(&["127.0.0.1"], DISCOVERY_HOST_PORT).unwrap();
+    assert_eq!(host_targets[0].port(), DISCOVERY_HOST_PORT);
+    assert!(broadcast_targets(&["not-an-address"], DISCOVERY_PORT).is_err());
 }
 
 /// 浏览器按稳定键去重、按 (relay, game_name) 稳定排序，重复广播只更新。
@@ -127,52 +129,72 @@ fn repeated_beacon_updates_existing_room() {
     assert_eq!(rooms[0].players, 2);
 }
 
-/// Start 信号往返与畸形包拒绝（会话层，不进 lockstep 帧流）。
+/// 搜索请求 / 单播应答 / 撤销包往返与畸形包拒绝。
 #[test]
-fn start_signal_roundtrip_and_rejections() {
-    let signal = StartSignal {
-        relay: "192.168.1.20:9000".into(),
-        game_name: "Test Game".into(),
-    };
-    let bytes = signal.encode().unwrap();
-    assert!(bytes.starts_with(START_MAGIC));
-    assert_eq!(StartSignal::decode(&bytes).unwrap(), signal);
-    assert!(StartSignal::decode(b"W3LN\x01garbage").is_err());
-    let mut wrong_version = bytes.clone();
-    wrong_version[4] = START_VERSION + 1;
-    assert!(StartSignal::decode(&wrong_version).is_err());
-    let mut trailing = bytes.clone();
-    trailing.push(0);
-    assert!(StartSignal::decode(&trailing).is_err());
-    assert!(StartSignal::decode(&bytes[..bytes.len() - 1]).is_err());
-    let mut invalid_utf8 = bytes.clone();
-    invalid_utf8[6] = 0xff;
-    assert!(StartSignal::decode(&invalid_utf8).is_err());
-    let mut empty = signal.clone();
-    empty.game_name.clear();
-    assert!(StartSignal::decode(&empty.encode().unwrap()).is_err());
-    // 房间公告不是 Start 信号（魔数分流，不误触发）。
-    assert!(StartSignal::decode(&beacon().encode().unwrap()).is_err());
-    assert!(RoomBeacon::decode(&bytes).is_err());
-}
-
-/// Start 信号只进信号队列，不产生 / 更新房间条目；重复信号去重。
-#[test]
-fn browser_routes_start_signal_separately_from_rooms() {
-    let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let mut browser = RoomBrowser::with_socket(recv).unwrap();
-    let signal = StartSignal {
+fn search_info_and_decreate_roundtrip() {
+    let request = encode_search();
+    assert!(request.starts_with(SEARCH_MAGIC));
+    assert_eq!(request.len(), SEARCH_MAGIC.len() + 1);
+    let info = encode_game_info(&beacon()).unwrap();
+    assert!(info.starts_with(INFO_MAGIC));
+    assert_eq!(decode_game_info(&info).unwrap(), beacon());
+    let identity = RoomIdentity {
         relay: "192.168.1.20:9000".into(),
         game_name: "Local Game".into(),
     };
-    browser.accept_bytes(&signal.encode().unwrap());
-    browser.accept_bytes(&signal.encode().unwrap());
+    let decreate = encode_decreate(&identity).unwrap();
+    assert!(decreate.starts_with(DECREATE_MAGIC));
+    assert_eq!(decode_decreate(&decreate).unwrap(), identity);
+    // 魔数分流：应答不是 beacon，撤销不是应答，请求不是 beacon。
+    assert!(RoomBeacon::decode(&info).is_err());
+    assert!(decode_game_info(&decreate).is_err());
+    assert!(decode_decreate(&info).is_err());
+    assert!(RoomBeacon::decode(&request).is_err());
+    let mut wrong_version = decreate.clone();
+    wrong_version[4] = SIGNAL_VERSION + 1;
+    assert!(decode_decreate(&wrong_version).is_err());
+    let mut trailing = decreate.clone();
+    trailing.push(0);
+    assert!(decode_decreate(&trailing).is_err());
+    assert!(decode_decreate(&decreate[..decreate.len() - 1]).is_err());
+    let mut invalid_utf8 = decreate.clone();
+    invalid_utf8[6] = 0xff;
+    assert!(decode_decreate(&invalid_utf8).is_err());
+    let mut empty = identity.clone();
+    empty.game_name.clear();
+    assert!(decode_decreate(&encode_decreate(&empty).unwrap()).is_err());
+    let mut bad_info = info.clone();
+    bad_info[4] = SIGNAL_VERSION + 1;
+    assert!(decode_game_info(&bad_info).is_err());
+}
+
+/// 单播应答进房间列表、撤销包移除列表项并允许同名房间再次出现。
+#[test]
+fn browser_accepts_game_info_and_removes_on_decreate() {
+    let recv = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut browser = RoomBrowser::with_socket(recv).unwrap();
+    browser.accept_bytes(&encode_game_info(&beacon()).unwrap());
+    assert_eq!(browser.poll().len(), 1);
+    browser.accept_bytes(
+        &encode_decreate(&RoomIdentity {
+            relay: beacon().relay,
+            game_name: beacon().game_name,
+        })
+        .unwrap(),
+    );
     assert!(browser.poll().is_empty());
-    assert_eq!(browser.take_start_signals(), vec![signal.clone()]);
-    assert!(browser.take_start_signals().is_empty());
+    // 撤销后同名房间可再次出现（seen 键已清理）。
     browser.accept_bytes(&beacon().encode().unwrap());
     assert_eq!(browser.poll().len(), 1);
-    assert!(browser.take_start_signals().is_empty());
+    // 无关房间的撤销不影响现有条目。
+    browser.accept_bytes(
+        &encode_decreate(&RoomIdentity {
+            relay: "192.168.1.99:9000".into(),
+            game_name: "Other".into(),
+        })
+        .unwrap(),
+    );
+    assert_eq!(browser.poll().len(), 1);
 }
 
 /// 公告器能向指定目标发送合法包（非广播回环路径，CI 无需广播权限）。

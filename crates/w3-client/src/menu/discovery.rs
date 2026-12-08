@@ -1,23 +1,32 @@
-//! 局域网房间发现（UDP 广播公告 / 非阻塞浏览）。
+//! 局域网房间发现（UDP 广播，仅用于发现；房间会话本身走 TCP）。
 //!
-//! 独立于 `w3-net` 的 lockstep 帧流：短 beacon 只带房间元数据与会话参数，
-//! 不改 `PROTOCOL_VERSION`、不进权威状态 / 状态哈希 / 快照（ADR 0002 /
-//! ADR 0005）。房主周期广播，加入方在固定发现端口非阻塞收包并按稳定键
-//! 去重，产出大厅房间列表（纯表现层数据）。
+//! 借鉴 War3 W3GS 发现层语义：加入方广播 `SearchRequest`，房主周期广播
+//! `RoomBeacon`（0x32 REFRESHGAME 类比）、对请求单播 `GameInfo`（0x30
+//! 类比），开始 / 撤销房间广播 `DecreateSignal`（0x33 类比）。加入方在
+//! 固定发现端口非阻塞收包并按稳定键去重，产出大厅房间列表。
+//!
+//! 独立于 `w3-net` 的 lockstep 帧流：短包只带房间元数据与会话参数，不改
+//! `PROTOCOL_VERSION`、不进权威状态 / 状态哈希 / 快照（ADR 0002 / ADR 0005）。
 
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, UdpSocket};
 
 use super::state::{LanRoom, MapOptions, ROOM_SLOTS, RoomSettings};
 
-/// 发现端口（与 Relay 的会话端口分离，不复用 lockstep 传输）。
+/// 加入方浏览端口（与 Relay 的会话端口分离，不复用 lockstep 传输）。
 pub const DISCOVERY_PORT: u16 = 9130;
+/// 房主监听搜索请求的端口：与浏览端口分离，同机双窗口不抢端口。
+pub const DISCOVERY_HOST_PORT: u16 = 9131;
 /// beacon 魔数与版本；版本不符的包一律显式丢弃。
 pub const BEACON_MAGIC: &[u8; 4] = b"W3LN";
 pub const BEACON_VERSION: u8 = 1;
-/// 房主 Start Game 信号的魔数 / 版本（与房间公告分流，不进 lockstep 帧流）。
-pub const START_MAGIC: &[u8; 4] = b"W3LS";
-pub const START_VERSION: u8 = 1;
+/// 加入方搜索请求（0x2F SEARCHGAME 类比）。
+pub const SEARCH_MAGIC: &[u8; 4] = b"W3LQ";
+/// 房主对搜索请求的单播应答（0x30 GAMEINFO 类比）。
+pub const INFO_MAGIC: &[u8; 4] = b"W3LI";
+/// 房主撤销房间（0x33 DECREATEGAME 类比）。
+pub const DECREATE_MAGIC: &[u8; 4] = b"W3LD";
+pub const SIGNAL_VERSION: u8 = 1;
 /// 单个变长字段与整包的长度上限，防畸形包撑爆大厅列表。
 pub const MAX_FIELD_BYTES: usize = 96;
 pub const MAX_BEACON_BYTES: usize = 512;
@@ -177,91 +186,129 @@ impl RoomBeacon {
     }
 }
 
-/// 房主 Start Game 信号：加入方据此与房主同步进入对局。
-///
-/// 只带房间身份（Relay 地址 + 房间名），不携带权威命令 / 帧号 / 快照，
-/// 也不进 lockstep 帧流；两端各自的本机导出目录与席位设置仍是本地会话
-/// 参数（ADR 0001 / ADR 0004 / ADR 0005）。
+/// 房间身份短包：撤销房间用，只有 Relay 地址与房间名。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StartSignal {
+pub struct RoomIdentity {
     pub relay: String,
     pub game_name: String,
 }
 
-impl StartSignal {
-    /// 与 beacon 同构的短包：魔数 / 版本 + 两个长度前缀 UTF-8 字段。
-    pub fn encode(&self) -> Result<Vec<u8>, String> {
-        let mut out = Vec::with_capacity(32);
-        out.extend_from_slice(START_MAGIC);
-        out.push(START_VERSION);
-        for field in [&self.relay, &self.game_name] {
-            let bytes = field.as_bytes();
-            if bytes.len() > MAX_FIELD_BYTES {
-                return Err(format!(
-                    "start_encode: reason=field_too_long field_bytes={} limit={MAX_FIELD_BYTES}",
-                    bytes.len()
-                ));
-            }
-            out.push(bytes.len() as u8);
-            out.extend_from_slice(bytes);
-        }
-        Ok(out)
-    }
-
-    /// 严格解码：魔数 / 版本 / 长度 / 尾字节 / 空关键字段一律显式拒绝。
-    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let head = START_MAGIC.len() + 1;
-        if bytes.len() > MAX_BEACON_BYTES
-            || bytes.len() < head
-            || &bytes[..START_MAGIC.len()] != START_MAGIC
-        {
-            return Err("start_decode: reason=magic_or_length_mismatch".into());
-        }
-        if bytes[START_MAGIC.len()] != START_VERSION {
+/// 用给定魔数编码两个长度前缀 UTF-8 字段。
+fn encode_signal(magic: &[u8; 4], identity: &RoomIdentity) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(32);
+    out.extend_from_slice(magic);
+    out.push(SIGNAL_VERSION);
+    for field in [&identity.relay, &identity.game_name] {
+        let bytes = field.as_bytes();
+        if bytes.len() > MAX_FIELD_BYTES {
             return Err(format!(
-                "start_decode: reason=version_mismatch version={} expected={START_VERSION}",
-                bytes[START_MAGIC.len()]
+                "discovery: reason=field_too_long field_bytes={} limit={MAX_FIELD_BYTES}",
+                bytes.len()
             ));
         }
-        let mut cursor = head;
-        let mut fields = Vec::with_capacity(2);
-        for _ in 0..2 {
-            let Some(&len) = bytes.get(cursor) else {
-                return Err("start_decode: reason=missing_field_length".into());
-            };
-            cursor += 1;
-            let end = cursor
-                .checked_add(len as usize)
-                .ok_or("start_decode: reason=field_length_overflow")?;
-            let raw = bytes
-                .get(cursor..end)
-                .ok_or("start_decode: reason=truncated_field")?;
-            fields.push(
-                std::str::from_utf8(raw)
-                    .map_err(|_| "start_decode: reason=invalid_utf8".to_owned())?
-                    .to_owned(),
-            );
-            cursor = end;
-        }
-        if cursor != bytes.len() {
-            return Err("start_decode: reason=trailing_bytes".into());
-        }
-        if fields[0].is_empty() || fields[1].is_empty() {
-            return Err("start_decode: reason=empty_required_field".into());
-        }
-        Ok(Self {
-            game_name: fields.remove(1),
-            relay: fields.remove(0),
-        })
+        out.push(bytes.len() as u8);
+        out.extend_from_slice(bytes);
     }
+    Ok(out)
+}
+
+/// 严格解码两个长度前缀字段；魔数 / 版本 / 尾字节 / 空字段显式拒绝。
+fn decode_signal(bytes: &[u8], magic: &[u8; 4]) -> Result<RoomIdentity, String> {
+    let head = magic.len() + 1;
+    if bytes.len() > MAX_BEACON_BYTES || bytes.len() < head || &bytes[..magic.len()] != magic {
+        return Err("discovery: reason=magic_or_length_mismatch".into());
+    }
+    if bytes[magic.len()] != SIGNAL_VERSION {
+        return Err(format!(
+            "discovery: reason=version_mismatch version={} expected={SIGNAL_VERSION}",
+            bytes[magic.len()]
+        ));
+    }
+    let mut cursor = head;
+    let mut fields = Vec::with_capacity(2);
+    for _ in 0..2 {
+        let Some(&len) = bytes.get(cursor) else {
+            return Err("discovery: reason=missing_field_length".into());
+        };
+        cursor += 1;
+        let end = cursor
+            .checked_add(len as usize)
+            .ok_or("discovery: reason=field_length_overflow")?;
+        let raw = bytes
+            .get(cursor..end)
+            .ok_or("discovery: reason=truncated_field")?;
+        fields.push(
+            std::str::from_utf8(raw)
+                .map_err(|_| "discovery: reason=invalid_utf8".to_owned())?
+                .to_owned(),
+        );
+        cursor = end;
+    }
+    if cursor != bytes.len() {
+        return Err("discovery: reason=trailing_bytes".into());
+    }
+    if fields[0].is_empty() || fields[1].is_empty() {
+        return Err("discovery: reason=empty_required_field".into());
+    }
+    Ok(RoomIdentity {
+        game_name: fields.remove(1),
+        relay: fields.remove(0),
+    })
+}
+
+/// 加入方搜索请求：无载荷，广播到房主监听端口。
+pub fn encode_search() -> Vec<u8> {
+    let mut out = Vec::with_capacity(5);
+    out.extend_from_slice(SEARCH_MAGIC);
+    out.push(SIGNAL_VERSION);
+    out
+}
+
+/// 房主对搜索请求的单播应答：魔数 + 版本 + `RoomBeacon` 字段。
+pub fn encode_game_info(beacon: &RoomBeacon) -> Result<Vec<u8>, String> {
+    let raw = beacon.encode()?;
+    let mut out = Vec::with_capacity(raw.len());
+    out.extend_from_slice(INFO_MAGIC);
+    out.push(SIGNAL_VERSION);
+    out.extend_from_slice(&raw[BEACON_MAGIC.len() + 1..]);
+    Ok(out)
+}
+
+/// 解码单播应答，复用 `RoomBeacon::decode` 的严格判据。
+pub fn decode_game_info(bytes: &[u8]) -> Result<RoomBeacon, String> {
+    let head = INFO_MAGIC.len() + 1;
+    if bytes.len() > MAX_BEACON_BYTES
+        || bytes.len() < head
+        || &bytes[..INFO_MAGIC.len()] != INFO_MAGIC
+    {
+        return Err("discovery: reason=info_magic_or_length_mismatch".into());
+    }
+    if bytes[INFO_MAGIC.len()] != SIGNAL_VERSION {
+        return Err("discovery: reason=info_version_mismatch".into());
+    }
+    let mut raw = Vec::with_capacity(bytes.len());
+    raw.extend_from_slice(BEACON_MAGIC);
+    raw.push(BEACON_VERSION);
+    raw.extend_from_slice(&bytes[head..]);
+    RoomBeacon::decode(&raw)
+}
+
+/// 房主撤销房间广播（开始载入 / 关闭房间时发送）。
+pub fn encode_decreate(identity: &RoomIdentity) -> Result<Vec<u8>, String> {
+    encode_signal(DECREATE_MAGIC, identity)
+}
+
+/// 撤销包解码（严格，畸形包丢弃）。
+pub fn decode_decreate(bytes: &[u8]) -> Result<RoomIdentity, String> {
+    decode_signal(bytes, DECREATE_MAGIC)
 }
 
 /// 把广播目标解析成 `[SocketAddr]`（发现层参数，不进权威状态）。
-pub fn broadcast_targets(addresses: &[&str]) -> Result<Vec<SocketAddr>, String> {
+pub fn broadcast_targets(addresses: &[&str], port: u16) -> Result<Vec<SocketAddr>, String> {
     addresses
         .iter()
         .map(|address| {
-            format!("{address}:{DISCOVERY_PORT}")
+            format!("{address}:{port}")
                 .parse::<SocketAddr>()
                 .map_err(|error| {
                     format!(
@@ -272,7 +319,7 @@ pub fn broadcast_targets(addresses: &[&str]) -> Result<Vec<SocketAddr>, String> 
         .collect()
 }
 
-/// 房主公告器：只发 beacon，不绑定发现端口、不接收房间列表。
+/// 房主公告器：只发广播 / 单播应答，不绑定发现端口、不接收房间列表。
 pub struct RoomAnnouncer {
     socket: UdpSocket,
     targets: Vec<SocketAddr>,
@@ -287,21 +334,31 @@ impl RoomAnnouncer {
             .set_broadcast(true)
             .map_err(|error| format!("discovery: reason=broadcast_enable_failed error={error}"))?;
         let targets = if targets.is_empty() {
-            broadcast_targets(&DEFAULT_BROADCAST_TARGETS)?
+            broadcast_targets(&DEFAULT_BROADCAST_TARGETS, DISCOVERY_PORT)?
         } else {
-            broadcast_targets(targets)?
+            broadcast_targets(targets, DISCOVERY_PORT)?
         };
         Ok(Self { socket, targets })
     }
 
-    /// 广播房间公告；向全部目标发同一份编码包。
+    /// 周期广播房间公告（0x32 REFRESHGAME 类比）。
     pub fn announce(&self, beacon: &RoomBeacon) -> Result<(), String> {
         self.send_all(&beacon.encode()?)
     }
 
-    /// 广播 Start Game 信号（房主点 Start Game 只发一次，加入方据此启动）。
-    pub fn announce_start(&self, signal: &StartSignal) -> Result<(), String> {
-        self.send_all(&signal.encode()?)
+    /// 广播撤销房间（开始载入 / 关闭房间）。
+    pub fn announce_decreate(&self, identity: &RoomIdentity) -> Result<(), String> {
+        self.send_all(&encode_decreate(identity)?)
+    }
+
+    /// 对搜索请求来源单播 `GameInfo`（0x30 类比），目标端口是浏览端口。
+    pub fn send_game_info(
+        &self,
+        beacon: &RoomBeacon,
+        host_ip: std::net::IpAddr,
+    ) -> Result<(), String> {
+        let target = SocketAddr::new(host_ip, DISCOVERY_PORT);
+        self.send_to_target(&encode_game_info(beacon)?, target)
     }
 
     /// 单个目标失败不影响其它目标，失败以英文结构化文本返回第一条错误，
@@ -328,6 +385,89 @@ impl RoomAnnouncer {
             Ok(())
         }
     }
+
+    fn send_to_target(&self, bytes: &[u8], target: SocketAddr) -> Result<(), String> {
+        self.socket
+            .send_to(bytes, target)
+            .map(|_| ())
+            .map_err(|error| {
+                format!("discovery: reason=unicast_failed target={target} error={error}")
+            })
+    }
+}
+
+/// 加入方搜索器：进入大厅 / 刷新时广播一次搜索请求。
+pub struct RoomSearcher {
+    socket: UdpSocket,
+    targets: Vec<SocketAddr>,
+}
+
+impl RoomSearcher {
+    pub fn new() -> Result<Self, String> {
+        let socket = UdpSocket::bind("0.0.0.0:0")
+            .map_err(|error| format!("discovery: reason=searcher_bind_failed error={error}"))?;
+        socket
+            .set_broadcast(true)
+            .map_err(|error| format!("discovery: reason=broadcast_enable_failed error={error}"))?;
+        Ok(Self {
+            socket,
+            targets: broadcast_targets(&DEFAULT_BROADCAST_TARGETS, DISCOVERY_HOST_PORT)?,
+        })
+    }
+
+    /// 广播一次搜索请求；房主收到后单播 `GameInfo` 到浏览端口。
+    pub fn send_search(&self) -> Result<(), String> {
+        let bytes = encode_search();
+        for target in &self.targets {
+            if let Err(error) = self.socket.send_to(&bytes, target) {
+                log::warn!(target: "w3_client", "room search failed: target={} error={}", target, error);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 房主搜索监听：独立端口收 SearchRequest，避免与加入方浏览端口冲突。
+pub struct RoomSearchListener {
+    socket: UdpSocket,
+}
+
+impl RoomSearchListener {
+    pub fn new() -> Result<Self, String> {
+        let socket = UdpSocket::bind(format!("0.0.0.0:{DISCOVERY_HOST_PORT}")).map_err(|error| {
+            format!("discovery: reason=host_listener_bind_failed port={DISCOVERY_HOST_PORT} error={error}")
+        })?;
+        socket
+            .set_nonblocking(true)
+            .map_err(|error| format!("discovery: reason=nonblocking_failed error={error}"))?;
+        Ok(Self { socket })
+    }
+
+    /// 返回本帧所有搜索请求来源 IP（房主据此单播应答）。
+    pub fn poll(&self) -> Vec<std::net::IpAddr> {
+        let mut sources = Vec::new();
+        let mut buffer = [0u8; MAX_BEACON_BYTES];
+        loop {
+            match self.socket.recv_from(&mut buffer) {
+                Ok((len, source)) => {
+                    if len == SEARCH_MAGIC.len() + 1
+                        && &buffer[..SEARCH_MAGIC.len()] == SEARCH_MAGIC
+                        && buffer[SEARCH_MAGIC.len()] == SIGNAL_VERSION
+                    {
+                        sources.push(source.ip());
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => {
+                    log::warn!(target: "w3_client", "room search recv failed: error={}", error);
+                    break;
+                }
+            }
+        }
+        sources.sort_by_key(|ip| ip.to_string());
+        sources.dedup();
+        sources
+    }
 }
 
 /// 加入方浏览器：绑定发现端口、非阻塞收包、按稳定键去重。
@@ -335,8 +475,6 @@ pub struct RoomBrowser {
     socket: UdpSocket,
     seen: BTreeSet<String>,
     rooms: Vec<LanRoom>,
-    /// 已收到、尚未被宿主取走的 Start Game 信号。
-    start_signals: Vec<StartSignal>,
 }
 
 impl RoomBrowser {
@@ -346,15 +484,7 @@ impl RoomBrowser {
         let socket = UdpSocket::bind(format!("0.0.0.0:{DISCOVERY_PORT}")).map_err(|error| {
             format!("discovery: reason=browser_bind_failed port={DISCOVERY_PORT} error={error}")
         })?;
-        socket
-            .set_nonblocking(true)
-            .map_err(|error| format!("discovery: reason=nonblocking_failed error={error}"))?;
-        Ok(Self {
-            socket,
-            seen: BTreeSet::new(),
-            rooms: Vec::new(),
-            start_signals: Vec::new(),
-        })
+        Self::with_socket(socket)
     }
 
     /// 用外部注入的 socket 构造（测试用，不影响生产入口）。
@@ -366,7 +496,6 @@ impl RoomBrowser {
             socket,
             seen: BTreeSet::new(),
             rooms: Vec::new(),
-            start_signals: Vec::new(),
         })
     }
 
@@ -392,31 +521,32 @@ impl RoomBrowser {
         &self.rooms
     }
 
-    /// 取走并清空已收到的 Start Game 信号（宿主每帧消费一次）。
-    pub fn take_start_signals(&mut self) -> Vec<StartSignal> {
-        std::mem::take(&mut self.start_signals)
-    }
-
     /// 注入一份已收到的发现字节（会话层唯一接纳入口）。
     ///
-    /// `poll()` 与实际传输解耦，CPU 回归可零网络、零时序地喂包；Start
-    /// 信号与房间公告按魔数分流，畸形包丢弃并以英文 debug 日志留痕，
+    /// `poll()` 与实际传输解耦，CPU 回归可零网络、零时序地喂包；单播应答 /
+    /// 撤销 / 周期公告按魔数分流，畸形包丢弃并以英文 debug 日志留痕，
     /// 不影响其它包。
     pub fn accept_bytes(&mut self, bytes: &[u8]) {
-        if let Ok(signal) = StartSignal::decode(bytes) {
-            if !self.start_signals.contains(&signal) {
-                self.start_signals.push(signal);
-            }
+        if let Ok(identity) = decode_decreate(bytes) {
+            self.remove_room(&identity);
             return;
         }
-        let beacon = match RoomBeacon::decode(bytes) {
-            Ok(beacon) => beacon,
-            Err(error) => {
-                log::debug!(target: "w3_client", "room discovery packet rejected: error={}", error);
-                return;
+        let beacon = if let Ok(beacon) = decode_game_info(bytes) {
+            beacon
+        } else {
+            match RoomBeacon::decode(bytes) {
+                Ok(beacon) => beacon,
+                Err(error) => {
+                    log::debug!(target: "w3_client", "room discovery packet rejected: error={}", error);
+                    return;
+                }
             }
         };
-        // 稳定去重键：Relay 地址 + 房间名；同房间重复广播只更新不新增。
+        self.accept_beacon(beacon);
+    }
+
+    /// 稳定去重键：Relay 地址 + 房间名；同房间重复广播只更新不新增。
+    fn accept_beacon(&mut self, beacon: RoomBeacon) {
         let key = format!("{}|{}", beacon.relay, beacon.game_name);
         let room = beacon.to_room();
         if let Some(existing) = self
@@ -432,5 +562,13 @@ impl RoomBrowser {
                     .cmp(&(b.relay.as_str(), b.game_name.as_str()))
             });
         }
+    }
+
+    /// 撤销房间后允许同名房间再次出现（清掉去重键）。
+    fn remove_room(&mut self, identity: &RoomIdentity) {
+        let key = format!("{}|{}", identity.relay, identity.game_name);
+        self.rooms
+            .retain(|room| format!("{}|{}", room.relay, room.game_name) != key);
+        self.seen.remove(&key);
     }
 }

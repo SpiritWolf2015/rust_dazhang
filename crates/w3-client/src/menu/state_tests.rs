@@ -1,0 +1,240 @@
+//! 前置菜单状态机 CPU 回归（纯状态、零 GPU / 网络 / 权威状态）。
+
+/// 源码级静态断言：房间 Map Revealed 选项确实接到表现层迷雾重算之后，
+/// 不冒充真窗口运行时触达（与 `keybt_fnv_tests` 的 APP_SRC 同口径）。
+const APP_SRC: &str = include_str!("../app.rs");
+
+use super::state::*;
+use crate::melee::Race;
+
+fn room(host: &str) -> LanRoom {
+    LanRoom {
+        game_name: "Test Game".into(),
+        map_name: "Echo Isles".into(),
+        relay: format!("{host}:9000"),
+        host: host.into(),
+        players: 1,
+        capacity: ROOM_SLOTS as u8,
+        options: MapOptions {
+            revealed: true,
+            teams_together: true,
+        },
+    }
+}
+
+/// 主菜单 → 局域网 → 新建 → 房间 → Start Game，按 War3 交互序列产出配置。
+#[test]
+fn war3_navigation_from_main_menu_to_launch() {
+    let mut state = MenuState::default();
+    assert_eq!(state.screen, MenuScreen::Main);
+    assert_eq!(state.apply(MenuAction::OpenLan), MenuOutcome::None);
+    assert_eq!(state.screen, MenuScreen::Lan);
+    assert_eq!(state.apply(MenuAction::CreateGame), MenuOutcome::None);
+    assert_eq!(state.screen, MenuScreen::CreateGame);
+    assert!(state.host);
+    assert_eq!(state.apply(MenuAction::EnterRoom), MenuOutcome::None);
+    assert_eq!(state.screen, MenuScreen::Room);
+    assert!(state.can_start());
+    let outcome = state.apply(MenuAction::StartGame);
+    let MenuOutcome::Launch(config) = outcome else {
+        panic!("host start must produce a launch config");
+    };
+    assert_eq!(config.label, 1);
+    assert_eq!(config.relay, DEFAULT_RELAY);
+    assert_eq!(config.map_dir, DEFAULT_MAP_DIR);
+    assert_eq!(config.local_race, Race::Human);
+    assert!(!config.revealed_map);
+}
+
+/// 非房主（加入房间）不能点 Start Game，且带回房主广播的房间选项。
+#[test]
+fn join_room_syncs_options_and_blocks_start_game() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    assert_eq!(state.apply(MenuAction::SelectRoom(0)), MenuOutcome::None);
+    assert_eq!(state.selected_room, Some(0));
+    assert_eq!(state.apply(MenuAction::JoinRoom(0)), MenuOutcome::None);
+    assert_eq!(state.screen, MenuScreen::Room);
+    assert!(!state.host);
+    assert_eq!(state.local_slot, 1);
+    assert_eq!(state.settings.game_name, "Test Game");
+    assert_eq!(state.settings.relay, "192.168.1.20:9000");
+    assert!(state.settings.options.revealed);
+    assert!(state.settings.options.teams_together);
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+    assert!(!state.can_start());
+}
+
+/// 越界 / 不存在的房间索引不导航、不改设置。
+#[test]
+fn invalid_room_index_is_rejected() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    let before = state.clone();
+    assert_eq!(state.apply(MenuAction::JoinRoom(7)), MenuOutcome::None);
+    assert_eq!(state.apply(MenuAction::SelectRoom(7)), MenuOutcome::None);
+    assert_eq!(state.screen, MenuScreen::Lan);
+    assert_eq!(state.settings, before.settings);
+    assert_eq!(state.selected_room, None);
+}
+
+/// 槽位设置（选族 / 颜色 / 队伍 / 血量 / 类型）逐项回写并投影到启动配置。
+#[test]
+fn room_slot_settings_reach_launch_config() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::CreateGame);
+    state.apply(MenuAction::EnterRoom);
+    state.apply(MenuAction::SetSlotRace(0, Race::NightElf));
+    state.apply(MenuAction::SetSlotColor(0, PlayerColor::LightBlue));
+    state.apply(MenuAction::SetSlotTeam(0, 9));
+    state.apply(MenuAction::SetSlotHandicap(0, Handicap::Fifty));
+    state.apply(MenuAction::SetSlotKind(0, SlotKind::Computer));
+    state.apply(MenuAction::SetRevealed(true));
+    state.apply(MenuAction::SetTeamsTogether(true));
+    assert_eq!(state.settings.slots[0].race, Race::NightElf);
+    assert_eq!(state.settings.slots[0].color, PlayerColor::LightBlue);
+    assert_eq!(state.settings.slots[0].team, 4);
+    assert_eq!(state.settings.slots[0].handicap, Handicap::Fifty);
+    assert_eq!(state.settings.slots[0].kind, SlotKind::Computer);
+    // 本席槽位为 Computer 时不可开始（改坏验红元断言：去掉该守卫即失衡）。
+    assert!(!state.can_start());
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+    state.apply(MenuAction::SetSlotKind(0, SlotKind::Open));
+    let MenuOutcome::Launch(config) = state.apply(MenuAction::StartGame) else {
+        panic!("reopened host slot must launch");
+    };
+    assert_eq!(config.local_race, Race::NightElf);
+    assert_eq!(config.color, PlayerColor::LightBlue);
+    assert_eq!(config.team, 4);
+    assert_eq!(config.handicap.percent(), 50);
+    assert!(config.revealed_map);
+}
+
+/// 越界槽位设置被忽略，不 panic、不改其它槽位。
+#[test]
+fn out_of_range_slot_actions_are_ignored() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::CreateGame);
+    state.apply(MenuAction::EnterRoom);
+    let before = state.settings.slots.clone();
+    state.apply(MenuAction::SetSlotRace(99, Race::Orc));
+    state.apply(MenuAction::SetSlotColor(99, PlayerColor::Brown));
+    state.apply(MenuAction::SetSlotTeam(99, 3));
+    state.apply(MenuAction::SetSlotHandicap(99, Handicap::Fifty));
+    state.apply(MenuAction::SetSlotKind(99, SlotKind::Closed));
+    assert_eq!(state.settings.slots, before);
+}
+
+/// 返回键按屏回退：房间 → 大厅 → 主菜单；刷新列表会清选中。
+#[test]
+fn back_navigation_and_room_refresh() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::SetRooms(vec![room("host-a")]));
+    state.apply(MenuAction::SelectRoom(0));
+    state.apply(MenuAction::JoinRoom(0));
+    assert_eq!(state.screen, MenuScreen::Room);
+    state.apply(MenuAction::Back);
+    assert_eq!(state.screen, MenuScreen::Lan);
+    state.apply(MenuAction::SetRooms(vec![room("host-b"), room("host-a")]));
+    assert_eq!(state.selected_room, None);
+    state.apply(MenuAction::Back);
+    assert_eq!(state.screen, MenuScreen::Main);
+}
+
+/// 退出动作与关闭窗口等价：只产出 Quit，不产出 Launch。
+#[test]
+fn quit_is_explicit() {
+    let mut state = MenuState::default();
+    assert_eq!(state.apply(MenuAction::Quit), MenuOutcome::Quit);
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+}
+
+/// 房主 Start Game 广播到达加入方后，加入方按自己的会话配置进入同一对局。
+#[test]
+fn host_start_signal_launches_joined_client() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    state.apply(MenuAction::JoinRoom(0));
+    state.apply(MenuAction::SetBind("192.168.1.30:0".into()));
+    state.apply(MenuAction::SetSlotRace(1, Race::Undead));
+    assert!(!state.host);
+    let MenuOutcome::Launch(config) = state.apply(MenuAction::HostStarted) else {
+        panic!("joined client must follow host start");
+    };
+    assert_eq!(config.label, 2);
+    assert_eq!(config.relay, "192.168.1.20:9000");
+    assert_eq!(config.bind, "192.168.1.30:0");
+    assert_eq!(config.local_race, Race::Undead);
+    assert!(config.revealed_map);
+}
+
+/// 房间权限：加入方只能改本席槽位，不能改房主槽位或槽位类型。
+#[test]
+fn joined_client_can_only_edit_its_own_slot() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    state.apply(MenuAction::JoinRoom(0));
+    assert_eq!(state.local_slot, 1);
+    state.apply(MenuAction::SetSlotRace(0, Race::Orc));
+    state.apply(MenuAction::SetSlotKind(1, SlotKind::Computer));
+    assert_eq!(state.settings.slots[0].race, Race::Human);
+    assert_eq!(state.settings.slots[1].kind, SlotKind::Open);
+    state.apply(MenuAction::SetSlotRace(1, Race::Undead));
+    assert_eq!(state.settings.slots[1].race, Race::Undead);
+    let before = state.settings.slots.clone();
+    // 非房间屏（大厅）的槽位动作同样不生效。
+    state.apply(MenuAction::Back);
+    state.apply(MenuAction::SetSlotColor(1, PlayerColor::Pink));
+    assert_eq!(state.settings.slots, before);
+}
+
+/// 房主不受远端 Start 信号驱动（只有自己的 Start Game 按钮能启动）。
+#[test]
+fn host_ignores_remote_start_signal() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::CreateGame);
+    state.apply(MenuAction::EnterRoom);
+    assert_eq!(state.apply(MenuAction::HostStarted), MenuOutcome::None);
+    assert!(matches!(
+        state.apply(MenuAction::StartGame),
+        MenuOutcome::Launch(_)
+    ));
+}
+
+/// 地图全亮接线：builder 存在，且 `observe_fog` 在 `observe()` 之后调用
+/// `reveal_all()`（去掉任一段都会让断言失败，防止只做 UI 开关不接线）。
+#[test]
+fn revealed_map_option_is_wired_to_fog_recomputation() {
+    assert!(APP_SRC.contains("pub fn with_revealed_map(mut self, revealed: bool)"));
+    let observe = APP_SRC
+        .split("fn observe_fog(")
+        .nth(1)
+        .expect("observe_fog must exist")
+        .split("fn render_fog_visibility")
+        .next()
+        .expect("observe_fog body must end before render_fog_visibility");
+    let observe_at = observe.find("grid.observe(").unwrap();
+    let reveal_at = observe.find("grid.reveal_all();").unwrap();
+    assert!(reveal_at > observe_at);
+    assert!(observe.contains("if self.revealed_map"));
+}
+
+/// 经典档位 / 队伍 / 颜色枚举稳定，默认值不变（防退化）。
+#[test]
+fn classic_option_tables_are_stable() {
+    assert_eq!(PlayerColor::ALL.len(), 12);
+    assert_eq!(PlayerColor::default(), PlayerColor::Red);
+    assert_eq!(Handicap::ALL.len(), 3);
+    assert_eq!(Handicap::from_percent(75), Some(Handicap::SeventyFive));
+    assert_eq!(Handicap::from_percent(60), None);
+    assert_eq!(RoomSlot::for_index(1).color, PlayerColor::Blue);
+    assert_eq!(RoomSlot::for_index(0).team, 1);
+    assert_eq!(RoomSettings::default().slots.len(), ROOM_SLOTS);
+}

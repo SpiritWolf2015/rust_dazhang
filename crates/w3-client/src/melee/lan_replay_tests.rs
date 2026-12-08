@@ -380,6 +380,13 @@ fn frozen_real_command_flow_resolves_single_victory() {
     assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
 }
 
+/// 生产入口链源码：CLI 薄包装 + 唯一装配模块（`war3_lan` 菜单入口共用
+/// 后者），断言口径与改动前一致（tasks 3.4 / 规格门 B1）。
+const ENTRY_SRC: &str = concat!(
+    include_str!("../../examples/lan_melee.rs"),
+    include_str!("lan_launch.rs")
+);
+
 /// 联机入口参数化与失败显式性的判据（tasks 3.4 / 规格门 B1）。
 fn entry_is_parameterized(src: &str) -> bool {
     src.contains("args.len() < 6")
@@ -390,7 +397,7 @@ fn entry_is_parameterized(src: &str) -> bool {
 
 #[test]
 fn lan_entry_parameters_are_explicit_and_not_loopback_hardcoded() {
-    let src = include_str!("../../examples/lan_melee.rs");
+    let src = ENTRY_SRC;
     assert!(entry_is_parameterized(src));
     // 地址解析显式失败 / 可达地址显式成功，无静默回退。
     assert!("not-an-address".parse::<std::net::SocketAddr>().is_err());
@@ -402,7 +409,7 @@ fn lan_entry_parameters_are_explicit_and_not_loopback_hardcoded() {
 
 #[test]
 fn defect_silent_loopback_fallback_fails_parameter_criterion() {
-    let src = include_str!("../../examples/lan_melee.rs");
+    let src = ENTRY_SRC;
     assert!(entry_is_parameterized(src));
     // 缺陷态：把参数化绑定改为回环硬编码（静默回退），经同一判据必失败。
     let defect = src.replace(

@@ -1088,6 +1088,37 @@ impl GpuContext {
         Ok(())
     }
 
+    /// 只渲染 2D overlay（菜单 / 大厅窗口）：跳过场景顶点缓冲 / uniform /
+    /// `record_scene`，只在同一交换链纹理上走 overlay 回调。
+    ///
+    /// 空顶点不能走 [`Self::render_frame_with_overlay`]（`create_buffer_init`
+    /// 对空 slice 会 panic）；此入口复用同一 surface / device / queue，且不
+    /// 要求调用方依赖 glam 类型。纯表现层，MUST NOT 触碰权威状态。
+    pub fn render_overlay_only<F>(&self, overlay: F) -> Result<(), RenderError>
+    where
+        F: FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &wgpu::TextureView,
+            wgpu::TextureFormat,
+            &mut wgpu::CommandEncoder,
+        ),
+    {
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            other => return Err(RenderError::Surface(format!("acquire frame: {other:?}"))),
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        overlay(&self.device, &self.queue, &view, self.format, &mut encoder);
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.queue.present(frame);
+        Ok(())
+    }
+
     /// GPU readback：离屏渲染同一场景，把颜色纹理拷回 CPU，返回紧凑 RGBA。
     /// 供呈现验收截图使用；行对齐填充与 BGRA 交换都在此处理。
     pub fn capture_rgba(

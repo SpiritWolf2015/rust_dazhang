@@ -266,6 +266,10 @@ pub struct ClientApp<P: StepDriver> {
     /// MUST NOT 进 `RtsMatch` / 状态哈希 / 快照 / `first_difference()`。
     /// `RefCell` 只服务 `hud_model(&self)` 的本地只读派生，不引入异步或并行。
     fog_grid: RefCell<FogGrid>,
+    /// 地图全亮（房间 Map Revealed 选项）：每次重算迷雾后把三态格强制
+    /// 设为 VISIBLE。纯表现层只读状态，MUST NOT 进权威状态 / 状态哈希 /
+    /// 快照（R10.5 / ADR 0002 §5）。
+    revealed_map: bool,
     /// 迷雾 / HUD 的本地视角 `PlayerId`。默认 [`LOCAL_PLAYER`]；真实导出地图
     /// 的 `sloc` owner 投影席位为 0 / 1，联机窗口可经
     /// [`Self::with_fog_local_player`] 对齐到相机对准的己方席位。纯表现层，
@@ -334,6 +338,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             cursor: [0.0; 2],
             dragging: false,
             fog_grid: RefCell::new(FogGrid::new(LOCAL_PLAYER)),
+            revealed_map: false,
             fog_local_player: LOCAL_PLAYER,
             local_seat: None,
             seat_camera_pan: None,
@@ -419,6 +424,13 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     pub fn with_fog_local_player(mut self, local_player: u8) -> Self {
         self.fog_local_player = local_player;
         self.fog_grid = RefCell::new(FogGrid::new(local_player));
+        self
+    }
+
+    /// 注入房间 Map Revealed 选项（地图全亮）。表现层只读，不改
+    /// `FogGrid::observe()` 的整数帧派生口径、不进权威状态 / 哈希 / 快照。
+    pub fn with_revealed_map(mut self, revealed: bool) -> Self {
+        self.revealed_map = revealed;
         self
     }
 
@@ -777,6 +789,9 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             &self.entity_defs,
             self.fog_local_player,
         );
+        if self.revealed_map {
+            grid.reveal_all();
+        }
         grid.clone()
     }
 

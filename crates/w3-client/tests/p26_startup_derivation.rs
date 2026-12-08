@@ -44,7 +44,8 @@ const SEED: u64 = 0x5eed;
 const RELAY_ID: u8 = 9;
 const CLIENT_ID: u8 = 1;
 const INPUT_TIMEOUT: u64 = 100_000;
-const LAN_SRC: &str = include_str!("../examples/lan_melee.rs");
+/// 联机装配入口（`lan_melee` example 主体已抽到 lib，菜单入口共用）。
+const LAN_SRC: &str = include_str!("../src/melee/lan_launch.rs");
 const LAN_SETUP_SRC: &str = include_str!("../src/melee/lan_setup.rs");
 
 /// 冻结定义里的两类开局单位与两类不可移动中立实体。
@@ -324,7 +325,8 @@ fn defect_assembly_before_hello_fails_startup_order_criterion() {
 /// 取出 `bind_welcome` 函数体（只审启动握手段，不误判后续呈现装配）。
 fn welcome_handshake_body(src: &str) -> &str {
     let start = token_position(src, "fn bind_welcome(");
-    let end = token_position(src, "fn main()");
+    // 生产装配入口已从 example 的 `main` 抽成 lib 的 `run_match`。
+    let end = token_position(src, "pub fn run_match(");
     &src[start..end]
 }
 

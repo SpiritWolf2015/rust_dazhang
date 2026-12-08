@@ -312,6 +312,17 @@ impl FogGrid {
         &self.visible_markers
     }
 
+    /// 地图全亮（经典 Map Revealed）：把三态格整体设为 VISIBLE。
+    ///
+    /// 纯表现层只读派生，MUST NOT 进权威状态 / FNV-1a 状态哈希 / 快照
+    /// （R10.5 / ADR 0002 §5）。调用方须在 `observe()` 之后调用，否则会被
+    /// 下一帧的重算覆盖；不新增权威字段、不改昼夜相位与事件计数。
+    pub fn reveal_all(&mut self) {
+        for cell in &mut self.cells {
+            *cell = FogCell::Visible;
+        }
+    }
+
     /// 三态格计数（owned 值拷贝）。
     pub fn counts(&self) -> FogCounts {
         let mut counts = FogCounts::default();
@@ -614,6 +625,22 @@ mod tests {
             alive: true,
             has_target: false,
         }
+    }
+
+    /// Map Revealed：地图全亮在表现层三态格上真生效（形态①改坏验红元断言）。
+    #[test]
+    fn reveal_all_marks_every_cell_visible() {
+        let mut grid = FogGrid::new(1);
+        assert!(grid.cells().iter().all(|cell| *cell == FogCell::Masked));
+        assert_eq!(grid.counts().masked, FOG_GRID_SIDE * FOG_GRID_SIDE);
+        grid.reveal_all();
+        assert!(grid.cells().iter().all(|cell| *cell == FogCell::Visible));
+        assert_eq!(grid.counts().visible, FOG_GRID_SIDE * FOG_GRID_SIDE);
+        assert_eq!(grid.counts().masked, 0);
+        // 不改派生元数据：整数帧 / 相位 / 本地视角保持干净环境值。
+        assert_eq!(grid.last_tick(), None);
+        assert_eq!(grid.local_player(), 1);
+        assert_eq!(grid.phase(), FogPhase::Day);
     }
 
     #[test]

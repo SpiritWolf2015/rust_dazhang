@@ -60,7 +60,8 @@ fn asset_aware_entry(src: &str) -> bool {
 }
 
 const MELEE_SRC: &str = include_str!("../examples/melee.rs");
-const LAN_MELEE_SRC: &str = include_str!("../examples/lan_melee.rs");
+/// 联机装配入口（`lan_melee` example 主体已抽到 lib，菜单入口共用）。
+const LAN_MELEE_SRC: &str = include_str!("../src/melee/lan_launch.rs");
 
 #[test]
 fn playable_entries_use_asset_aware_assembly() {

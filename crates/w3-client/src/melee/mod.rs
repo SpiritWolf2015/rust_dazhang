@@ -11,6 +11,7 @@ pub mod command_card;
 pub mod command_card_targets;
 pub mod defs;
 pub mod driver;
+pub mod lan_launch;
 pub mod lan_replay;
 pub mod lan_seats;
 pub mod lan_setup;

@@ -51,6 +51,7 @@ pub mod hud;
 pub mod i18n;
 pub mod input;
 pub mod melee;
+pub mod menu;
 pub mod model_assembly;
 pub mod net_driver;
 pub mod presentation;

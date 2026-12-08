@@ -534,6 +534,15 @@ fn segment_keys(segment: DefId) -> Option<&'static FactionModelKeys> {
 
 /// 按本地族 / AI 族反查段模型键（`Race` 四变体只在定义表这一处集中映射，
 /// P9 / Q1' 扩到五段中的四族段；中立 `9xx` 由 owner 非本地 / AI 时兜底）。
+/// 按种族取该段代表真实模型键（房间选族 → 装配层只读绑定入口）。
+///
+/// 纯编译期定义表查询，不读导出数据、不进权威状态 / 哈希 / 快照；
+/// 开局命令的 `DefId` 仍由 `melee_start_commands` 的同一冻结口径给出，
+/// 此函数只决定表现层网格键（ADR 0002 §5）。
+pub fn faction_model_keys(race: Race) -> &'static FactionModelKeys {
+    segment_keys(race_segment(race)).expect("race segment must be in SEGMENT_MODEL_KEYS")
+}
+
 fn race_segment(race: Race) -> DefId {
     match race {
         Race::Human => SEGMENT_HUMAN,

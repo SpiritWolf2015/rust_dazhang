@@ -24,7 +24,8 @@ const HUD_SRC: &str = include_str!("../src/hud.rs");
 const SKIN_SRC: &str = include_str!("../src/hud_skin.rs");
 const REAL_MAP_SRC: &str = include_str!("../src/real_map.rs");
 const MELEE_SRC: &str = include_str!("../examples/melee.rs");
-const LAN_MELEE_SRC: &str = include_str!("../examples/lan_melee.rs");
+/// 联机装配入口（原 `lan_melee` example 主体已抽到 lib，菜单入口共用）。
+const LAN_LAUNCH_SRC: &str = include_str!("../src/melee/lan_launch.rs");
 
 /// 相对 integration test crate 根定位仓库根目录。
 fn workspace_root() -> PathBuf {
@@ -212,7 +213,7 @@ fn skin_seam_is_complete_and_defect_states_fail() {
         SKIN_SRC,
         REAL_MAP_SRC,
         MELEE_SRC,
-        LAN_MELEE_SRC
+        LAN_LAUNCH_SRC
     ));
     let no_inject = MELEE_SRC.replace(".with_hud_skin_images(real_map.hud_skin_images)", "");
     assert_ne!(no_inject, MELEE_SRC, "替换必须真的改到源码");
@@ -222,7 +223,7 @@ fn skin_seam_is_complete_and_defect_states_fail() {
         SKIN_SRC,
         REAL_MAP_SRC,
         &no_inject,
-        LAN_MELEE_SRC
+        LAN_LAUNCH_SRC
     ));
     let no_upload = APP_SRC.replace("load_texture(", "load_texture_DISABLED(");
     assert!(!skin_seam(
@@ -231,7 +232,7 @@ fn skin_seam_is_complete_and_defect_states_fail() {
         SKIN_SRC,
         REAL_MAP_SRC,
         MELEE_SRC,
-        LAN_MELEE_SRC
+        LAN_LAUNCH_SRC
     ));
     let no_painter = SKIN_SRC.replace("painter.image(", "painter.image_DISABLED(");
     assert!(!skin_seam(
@@ -240,7 +241,7 @@ fn skin_seam_is_complete_and_defect_states_fail() {
         &no_painter,
         REAL_MAP_SRC,
         MELEE_SRC,
-        LAN_MELEE_SRC
+        LAN_LAUNCH_SRC
     ));
     // `HudAssets` 不再携带 TextureId 等价于丢弃 `assets.skin` 传递。
     let no_ids = HUD_SRC.replace("assets.skin", "HudSkinTextures::default()");
@@ -250,7 +251,7 @@ fn skin_seam_is_complete_and_defect_states_fail() {
         SKIN_SRC,
         REAL_MAP_SRC,
         MELEE_SRC,
-        LAN_MELEE_SRC
+        LAN_LAUNCH_SRC
     ));
 }
 

@@ -508,8 +508,8 @@ fn lan_binding_criterion(library: &ModelLibrary, baked: &BTreeSet<String>) -> bo
 fn lan_example_binds_segments(src: &str) -> bool {
     src.contains("RuntimeModelPlan::from_faction(")
         && src.contains("plan.bind_seats(&mut library)")
-        && src.contains("library.bind_seat(SEAT_ONE, keys.unit, keys.building)")
-        && src.contains("library.bind_seat(SEAT_TWO, keys.unit, keys.building)")
+        && src.contains("library.bind_seat(SEAT_ONE, keys_one.unit, keys_one.building)")
+        && src.contains("library.bind_seat(SEAT_TWO, keys_two.unit, keys_two.building)")
         && src.contains("bind_opening_entities(")
         && src.contains(".with_start_locations(start_locations)")
         && src.contains(".with_entity_models(real_map.entity_models)")
@@ -568,9 +568,7 @@ fn lan_opening_model_bindings_resolve_real_segment_keys() {
     assert!(ENTITY_MODEL_KEYS.contains(&keys.unit));
     assert!(ENTITY_MODEL_KEYS.contains(&keys.building));
     // 生产入口本身带同一装配，源码判据经 `include_str!` 只读复核。
-    assert!(lan_example_binds_segments(include_str!(
-        "../../examples/lan_melee.rs"
-    )));
+    assert!(lan_example_binds_segments(include_str!("lan_launch.rs")));
 }
 
 #[test]
@@ -610,11 +608,14 @@ fn lan_defect_state_fails_model_binding_criterion() {
     );
 
     // 缺陷态 3 / 4：生产入口去掉任一绑定，或改走会弹选族 overlay 的入口。
-    let src = include_str!("../../examples/lan_melee.rs");
+    let src = include_str!("lan_launch.rs");
     assert!(lan_example_binds_segments(src));
     let no_bind = src.replace("plan.bind_seats(&mut library)", "");
     assert!(!lan_example_binds_segments(&no_bind));
-    let no_seat_two = src.replace("library.bind_seat(SEAT_TWO, keys.unit, keys.building)", "");
+    let no_seat_two = src.replace(
+        "library.bind_seat(SEAT_TWO, keys_two.unit, keys_two.building)",
+        "",
+    );
     assert!(!lan_example_binds_segments(&no_seat_two));
     // 缺陷态 3'：去掉本席派生，退回旧的固定 owner=0 迷雾视角（C1）。
     let no_local_seat = src.replace(

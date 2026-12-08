@@ -22,24 +22,31 @@ import dazhang as d
 
 class CommandLayoutTests(unittest.TestCase):
     def test_build_defaults_to_workspace(self):
-        """build 默认覆盖整个虚拟 workspace，不是某个 crate。"""
+        """build 默认覆盖整个虚拟 workspace，且默认走低影响模式。"""
         with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
-            d, "run_command", return_value=0
-        ) as run:
+            d, "light_jobs", return_value=4
+        ), mock.patch.object(d, "run_command", return_value=0) as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             args = d.build_parser().parse_args(["build"])
             self.assertEqual(d.cmd_build(args), 0)
-            self.assertEqual(run.call_args.args[0], ["cargo", "build", "--workspace"])
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "build", "--workspace", "-j", "4"]
+            )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
 
     def test_build_package_and_release(self):
-        """指定包时 SHALL NOT 再带 --workspace，--release 追加在末尾。"""
+        """指定包时 SHALL NOT 再带 --workspace，--release 追加在 -j 之前。"""
         with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
-            d, "run_command", return_value=0
-        ) as run:
+            d, "light_jobs", return_value=4
+        ), mock.patch.object(d, "run_command", return_value=0) as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             args = d.build_parser().parse_args(["build", "-p", "w3-core", "--release"])
             d.cmd_build(args)
             self.assertEqual(
                 run.call_args.args[0],
-                ["cargo", "build", "-p", "w3-core", "--release"],
+                ["cargo", "build", "-p", "w3-core", "--release", "-j", "4"],
             )
 
     def test_nocapture_goes_after_separator(self):
@@ -94,6 +101,105 @@ class CommandLayoutTests(unittest.TestCase):
             args = d.build_parser().parse_args(["fingerprint", "p13-ability-full-roster"])
             d.cmd_fingerprint(args)
             self.assertEqual(run.call_args.args[0][-2:], ["--fingerprint", "p13-ability-full-roster"])
+
+
+class LightBuildTests(unittest.TestCase):
+    def test_full_speed_has_no_job_cap(self):
+        """--full-speed 恢复 cargo 默认并发与正常优先级，SHALL NOT 追加 -j。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["build", "--full-speed"])
+            d.cmd_build(args)
+            self.assertEqual(run.call_args.args[0], ["cargo", "build", "--workspace"])
+            self.assertFalse(run.call_args.kwargs["low_impact"])
+
+    def test_explicit_light_matches_default(self):
+        """--light 是默认值的显式写法，两者命令完全一致。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "light_jobs", return_value=4
+        ), mock.patch.object(d, "run_command", return_value=0) as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            args = d.build_parser().parse_args(["build", "--light"])
+            d.cmd_build(args)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "build", "--workspace", "-j", "4"]
+            )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
+
+    def test_jobs_override_in_light_mode(self):
+        """--jobs 覆盖自动算出的并行数，但保留低优先级。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["build", "--jobs", "2"])
+            d.cmd_build(args)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "build", "--workspace", "-j", "2"]
+            )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
+
+    def test_jobs_in_full_speed_mode(self):
+        """全速模式下 --jobs 仍可显式指定并发数，但不降低优先级。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["build", "--full-speed", "--jobs", "8"])
+            d.cmd_build(args)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "build", "--workspace", "-j", "8"]
+            )
+            self.assertFalse(run.call_args.kwargs["low_impact"])
+
+    def test_non_positive_jobs_rejected(self):
+        """非正数并发数直接报参数错误，SHALL NOT 启动 cargo。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["build", "--jobs", "0"])
+            self.assertEqual(d.cmd_build(args), 2)
+            run.assert_not_called()
+
+    def test_modes_are_mutually_exclusive(self):
+        """--light 与 --full-speed 互斥，由 argparse 以退出码 2 拒绝。"""
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                d.build_parser().parse_args(["build", "--light", "--full-speed"])
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_light_jobs_scaling(self):
+        """预留一半逻辑 CPU 且封顶 MAX_LIGHT_JOBS，单核机器仍允许 1 个单元。"""
+        for cpu, expected in ((1, 1), (2, 1), (4, 2), (8, 4), (16, 4), (64, 4)):
+            with mock.patch.object(d.os, "cpu_count", return_value=cpu):
+                self.assertEqual(d.light_jobs(), expected)
+        with mock.patch.object(d.os, "cpu_count", return_value=None):
+            self.assertEqual(d.light_jobs(), 1)
+
+    def test_windows_uses_priority_class(self):
+        """Windows 用 BELOW_NORMAL_PRIORITY_CLASS，不用 POSIX 的 nice。"""
+        with mock.patch.object(d.os, "name", "nt"), mock.patch.object(
+            d.subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x4000, create=True
+        ):
+            self.assertEqual(d.low_impact_kwargs(), {"creationflags": 0x4000})
+
+    def test_posix_uses_nice_preexec(self):
+        """POSIX 用 preexec_fn 提高 nice 值，不传 Windows 专属参数。"""
+        with mock.patch.object(d.os, "name", "posix"):
+            kwargs = d.low_impact_kwargs()
+        self.assertIs(kwargs["preexec_fn"], d.lower_priority)
+        self.assertNotIn("creationflags", kwargs)
+
+    def test_run_command_forwards_low_impact_kwargs(self):
+        """run_command 把优先级参数透传给 subprocess.run，不改 argv。"""
+        with mock.patch.object(
+            d, "low_impact_kwargs", return_value={"creationflags": 0x4000}
+        ), mock.patch.object(
+            d.subprocess, "run", return_value=mock.Mock(returncode=0)
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(d.run_command(["cargo", "build"], low_impact=True), 0)
+        self.assertEqual(run.call_args.args[0], ["cargo", "build"])
+        self.assertEqual(run.call_args.kwargs["creationflags"], 0x4000)
 
 
 class ExportTests(unittest.TestCase):

@@ -13,12 +13,14 @@
 - 外部命令一律列表形式的 subprocess 参数，SHALL NOT 经过 shell 解释。
 - 只读自检（doctor / env-check）缺项标 WARN，退出码仍为 0。
 - 依赖本机资产的动作支持 --dry-run，只打印命令、SHALL NOT 执行任何导出。
+- build 默认低影响模式（限并行 rustc 数 + 降低进程优先级），--full-speed 才恢复全速。
 - 退出码：0 成功、1 子命令失败、2 参数或前置条件不满足、127 命令未找到。
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,11 @@ VERSION = "dazhang dev CLI 1.0.0"
 PROTOC_VERSION = "31.1"
 # config.toml 只被可玩窗口消费；纯编译与统一门禁都不读它。
 CONFIG_FILE = "config.toml"
+# 低影响模式的并行编译单元上限：即使核心很多也不让 rustc 实例数超过该值，
+# 内存峰值随并发数线性增长，单靠「留一半核心」在大核心数机器上仍会吃满内存。
+MAX_LIGHT_JOBS = 4
+# POSIX 下子进程提高的 nice 值（降低优先级）；Windows 用优先级类，不用 nice。
+LIGHT_NICE = 10
 # 统一门禁实际依赖的 tools/ 脚本，doctor 逐项报告，避免门禁跑挂了才发现缺文件。
 GATE_SCRIPTS = (
     "verify_all.py",
@@ -53,11 +60,39 @@ def python_script(name: str) -> list[str]:
     return [sys.executable, str(TOOLS / name)]
 
 
-def run_command(argv: list[str]) -> int:
-    """以列表形式运行外部命令并返回退出码（SHALL NOT 经过 shell）。"""
+def lower_priority() -> None:
+    """POSIX 下在子进程启动前降低优先级；本脚本单线程，preexec_fn 使用安全。"""
+    os.nice(LIGHT_NICE)
+
+
+def low_impact_kwargs() -> dict:
+    """构造跨平台降低进程优先级的 subprocess 参数，不改命令本身与产物配置。
+
+    Windows 用 BELOW_NORMAL_PRIORITY_CLASS，cargo 派生的 rustc 会继承该
+    优先级类；POSIX 用 preexec_fn 提高 nice 值。两者都只影响调度，不影响
+    生成结果，故低影响模式与全速模式的产物一致。
+    """
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)}
+    return {"preexec_fn": lower_priority}
+
+
+def light_jobs() -> int:
+    """低影响模式的并行编译单元数：预留一半逻辑 CPU，且不超过 MAX_LIGHT_JOBS。"""
+    cpu = os.cpu_count() or 1
+    return max(1, min(cpu // 2, MAX_LIGHT_JOBS))
+
+
+def run_command(argv: list[str], low_impact: bool = False) -> int:
+    """以列表形式运行外部命令并返回退出码（SHALL NOT 经过 shell）。
+
+    low_impact 只降低子进程调度优先级，不改 argv；并发数由调用方通过
+    cargo 的 -j 控制，两者配合才同时压住 CPU 抢占与内存峰值。
+    """
     emit("RUN: " + " ".join(argv))
+    kwargs = low_impact_kwargs() if low_impact else {}
     try:
-        return subprocess.run(argv, cwd=str(ROOT)).returncode
+        return subprocess.run(argv, cwd=str(ROOT), **kwargs).returncode
     except FileNotFoundError:
         emit("ERROR: command not found: " + argv[0])
         return 127
@@ -148,13 +183,33 @@ def cargo_base(package: str | None) -> list[str]:
 
 
 def cmd_build(args) -> int:
-    """build：编译整个 workspace 或单个包。"""
+    """build：默认低影响模式，--full-speed 才恢复 cargo 默认的全速并发。
+
+    低影响 = 用 -j 限制并行 rustc 实例数（压住内存峰值）+ 降低进程优先级
+    （压住 CPU 抢占）；两者都不改编译配置，产物与全速模式一致。
+    """
     if require_tool("cargo"):
+        return 2
+    if args.jobs is not None and args.jobs <= 0:
+        emit("ERROR: --jobs must be a positive integer")
         return 2
     argv = ["cargo", "build"] + cargo_base(args.package)[1:]
     if args.release:
         argv.append("--release")
-    return run_command(argv)
+    low_impact = args.speed == "light"
+    jobs = args.jobs
+    if low_impact and jobs is None:
+        jobs = light_jobs()
+    if jobs is not None:
+        argv += ["-j", str(jobs)]
+    if low_impact:
+        emit(
+            f"light build: jobs={jobs} cpu={os.cpu_count() or 1} "
+            "priority=below_normal; use --full-speed for default cargo behavior"
+        )
+    else:
+        emit("full-speed build: jobs=cargo_default priority=normal")
+    return run_command(argv, low_impact=low_impact)
 
 
 def cmd_test(args) -> int:
@@ -266,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="rust_dazhang unified dev/ops entry (cross-platform Python).",
         epilog=(
             "quick start: doctor -> build -> test -> check; "
+            "build defaults to low-impact, --full-speed restores full speed; "
             "export and smoke need local export data (ADR 0001)."
         ),
     )
@@ -277,9 +333,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_env = sub.add_parser("env-check", help="report toolchain and local data state")
     p_env.set_defaults(func=cmd_env_check)
 
-    p_build = sub.add_parser("build", help="cargo build (workspace or one package)")
+    p_build = sub.add_parser(
+        "build", help="cargo build (default: low-impact; --full-speed restores full speed)"
+    )
     p_build.add_argument("-p", "--package", default=None, help="restrict to one crate")
     p_build.add_argument("--release", action="store_true", help="release profile")
+    mode = p_build.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--light", dest="speed", action="store_const", const="light", default="light",
+        help="low-impact mode (default): limited jobs and lower priority",
+    )
+    mode.add_argument(
+        "--full-speed", dest="speed", action="store_const", const="full",
+        help="restore cargo default parallelism and normal priority",
+    )
+    p_build.add_argument(
+        "--jobs", type=int, default=None,
+        help="override parallel rustc count (default: half of logical CPUs, max 4)",
+    )
     p_build.set_defaults(func=cmd_build)
 
     p_test = sub.add_parser("test", help="cargo test (workspace or one package)")

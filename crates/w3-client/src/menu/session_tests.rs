@@ -31,6 +31,7 @@ fn messages() -> Vec<RoomMessage> {
                 teams_together: true,
             },
             slots: vec![RoomSlot::for_index(0), slot()],
+            session_id: 0x5eed,
         },
         RoomMessage::JoinReject {
             reason: RejectReason::Full,
@@ -118,6 +119,26 @@ fn malformed_messages_are_rejected() {
     );
 }
 
+/// 会话票据（u64 小端）往返不丢失，缺尾字节显式拒绝。
+#[test]
+fn join_accept_ticket_is_strict() {
+    let accept = RoomMessage::JoinAccept {
+        slot: 1,
+        game_name: "Local Game".into(),
+        map_name: "Echo Isles".into(),
+        relay: "127.0.0.1:9000".into(),
+        options: MapOptions::default(),
+        slots: vec![RoomSlot::for_index(0), slot()],
+        session_id: 0xdead_beef_5eed,
+    };
+    let bytes = accept.encode().unwrap();
+    assert_eq!(RoomMessage::decode(&bytes).unwrap(), accept);
+    assert!(RoomMessage::decode(&bytes[..bytes.len() - 8]).is_err());
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(RoomMessage::decode(&trailing).is_err());
+}
+
 /// 槽位编码非法值（race / color / handicap / kind）显式拒绝。
 #[test]
 fn invalid_slot_encodings_are_rejected() {
@@ -195,6 +216,7 @@ fn host_guest_roundtrip_over_loopback_tcp() {
                         relay: "127.0.0.1:9000".into(),
                         options: MapOptions::default(),
                         slots: vec![RoomSlot::for_index(0), slot()],
+                        session_id: 0x5eed,
                     };
                     host.accept_join(client, 1, &accept).unwrap();
                     joined = true;

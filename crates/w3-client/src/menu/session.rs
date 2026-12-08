@@ -97,6 +97,8 @@ pub enum RoomMessage {
         relay: String,
         options: MapOptions,
         slots: Vec<RoomSlot>,
+        /// 房主会话票据（稳定派生，仅会话层一致性留痕，不进权威状态）。
+        session_id: u64,
     },
     JoinReject {
         reason: RejectReason,
@@ -153,6 +155,7 @@ impl RoomMessage {
                 relay,
                 options,
                 slots,
+                session_id,
             } => {
                 payload.push(*slot);
                 put_string(&mut payload, game_name)?;
@@ -163,6 +166,7 @@ impl RoomMessage {
                 for slot in slots {
                     put_slot(&mut payload, slot);
                 }
+                payload.extend_from_slice(&session_id.to_le_bytes());
             }
             Self::JoinReject { reason } => payload.push(*reason as u8),
             Self::SlotUpdate { index, slot } | Self::SlotRequest { index, slot } => {
@@ -229,6 +233,7 @@ impl RoomMessage {
                 for _ in 0..count {
                     slots.push(read_slot(&mut reader)?);
                 }
+                let session_id = reader.u64()?;
                 Self::JoinAccept {
                     slot,
                     game_name,
@@ -236,6 +241,7 @@ impl RoomMessage {
                     relay,
                     options,
                     slots,
+                    session_id,
                 }
             }
             MessageKind::JoinReject => Self::JoinReject {
@@ -399,6 +405,22 @@ impl<'a> Reader<'a> {
             .ok_or("session_decode: reason=truncated_payload")?;
         self.cursor += 1;
         Ok(value)
+    }
+
+    /// 小端 u64（会话票据），越界显式失败。
+    fn u64(&mut self) -> Result<u64, String> {
+        let end = self
+            .cursor
+            .checked_add(8)
+            .ok_or("session_decode: reason=u64_length_overflow")?;
+        let raw: [u8; 8] = self
+            .bytes
+            .get(self.cursor..end)
+            .ok_or("session_decode: reason=truncated_u64")?
+            .try_into()
+            .map_err(|_| "session_decode: reason=truncated_u64".to_owned())?;
+        self.cursor = end;
+        Ok(u64::from_le_bytes(raw))
     }
 
     fn string(&mut self) -> Result<String, String> {

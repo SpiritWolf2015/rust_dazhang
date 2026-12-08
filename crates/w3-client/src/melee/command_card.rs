@@ -480,6 +480,16 @@ impl CommandCatalog {
         Ok(catalog)
     }
 
+    /// 按房间选族补该族工人分类：复用 `from_definitions` 的同一目标表 /
+    /// 分类登记，只把工人键换成冻结定义按族角色派生的 `DefId`。
+    /// 与 `lan_start::race_start_ids` 同源，MUST NOT 静默回落人族。
+    pub fn for_lan_race(defs: &FrozenDefinitions, race: Race) -> Result<Self, String> {
+        let mut catalog = Self::from_definitions(defs)?;
+        let (_, worker) = super::lan_start::race_start_ids(defs, race)?;
+        catalog.def_kinds.insert(worker, CardKind::Worker);
+        Ok(catalog)
+    }
+
     fn command_card_shop() -> CommandCard {
         use CardCommand as C;
         CommandCard::new(

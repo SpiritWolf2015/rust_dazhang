@@ -229,6 +229,7 @@ fn room_snapshot_syncs_authoritative_slots() {
             teams_together: true,
         },
         slots: vec![RoomSlot::for_index(0), authoritative],
+        session_id: 0x5eed,
     });
     assert_eq!(state.local_slot, 1);
     assert_eq!(state.settings.game_name, "Host Game");
@@ -240,6 +241,11 @@ fn room_snapshot_syncs_authoritative_slots() {
     assert_eq!(config.local_race, Race::Orc);
     assert_eq!(config.handicap, Handicap::Fifty);
     assert!(config.revealed_map);
+    // 会话票据 / 席位下标 / 完整权威槽位表随快照进入启动配置。
+    assert_eq!(config.session_id, 0x5eed);
+    assert_eq!(config.room_slot, 1);
+    assert_eq!(config.slots, state.settings.slots);
+    assert!(crate::melee::lan_launch::validate_launch_identity(&config).is_ok());
 }
 
 /// 房主裁决 / 远端广播的槽位写入权限不越界、不互相污染。

@@ -260,6 +260,7 @@ pub enum MenuAction {
         relay: String,
         options: MapOptions,
         slots: Vec<RoomSlot>,
+        session_id: u64,
     },
     /// 房主权威槽位广播（加入方同步，房主自身忽略）。
     ApplyRemoteSlot {
@@ -301,6 +302,12 @@ pub struct LaunchConfig {
     pub team: u8,
     pub handicap: Handicap,
     pub revealed_map: bool,
+    /// 房主权威房间槽位快照（两端经 TCP 同步；帧 0 按族派生由此取键）。
+    pub slots: Vec<RoomSlot>,
+    /// 房主会话票据（稳定派生，仅会话层日志 / 一致性留痕，不进权威状态）。
+    pub session_id: u64,
+    /// 本席在权威槽位表中的下标（`slot` ↔ 非权威 `label` 一致性核对用）。
+    pub room_slot: u8,
 }
 
 /// 菜单状态机：所有字段都是表现层 / 会话参数。
@@ -319,6 +326,8 @@ pub struct MenuState {
     pub chat_log: Vec<ChatLine>,
     /// 聊天输入草稿（表现层，提交后清空）。
     pub chat_draft: String,
+    /// 房主会话票据（加入方由 `JoinAccept` 同步，房主由宿主稳定派生）。
+    pub session_id: u64,
 }
 
 impl Default for MenuState {
@@ -333,6 +342,7 @@ impl Default for MenuState {
             local_slot: 0,
             chat_log: Vec::new(),
             chat_draft: String::new(),
+            session_id: 0,
         }
     }
 }
@@ -486,6 +496,7 @@ impl MenuState {
                 relay,
                 options,
                 slots,
+                session_id,
             } => {
                 self.local_slot = slot as usize;
                 self.settings.game_name = game_name;
@@ -493,6 +504,7 @@ impl MenuState {
                 self.settings.relay = relay;
                 self.settings.options = options;
                 self.settings.slots = slots;
+                self.session_id = session_id;
                 MenuOutcome::None
             }
             MenuAction::ApplyRemoteSlot { index, slot } => {
@@ -565,6 +577,9 @@ impl MenuState {
             team: slot.team,
             handicap: slot.handicap,
             revealed_map: self.settings.options.revealed,
+            slots: self.settings.slots.clone(),
+            session_id: self.session_id,
+            room_slot: self.local_slot as u8,
         }
     }
 

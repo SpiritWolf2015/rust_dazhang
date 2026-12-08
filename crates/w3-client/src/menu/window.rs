@@ -80,6 +80,15 @@ impl MenuHost {
             self.guest_session = None;
             let hosting = matches!(screen, MenuScreen::CreateGame | MenuScreen::Room);
             if hosting {
+                // 房主会话票据：由会话地址 + 房间名稳定派生，加入方经
+                // `JoinAccept` 同步，仅作会话层一致性留痕，不进权威状态。
+                if self.state.session_id == 0 {
+                    let identity = format!(
+                        "{}|{}",
+                        self.state.settings.session, self.state.settings.game_name
+                    );
+                    self.state.session_id = w3_net::melee::fnv1a64(identity.as_bytes());
+                }
                 if self.announcer.is_none() {
                     self.announcer =
                         ok_or_warn(RoomAnnouncer::new(&[]), "room announcer unavailable");
@@ -473,6 +482,7 @@ fn handle_host_events(
                     relay: state.settings.relay.clone(),
                     options: state.settings.options.clone(),
                     slots: state.settings.slots.clone(),
+                    session_id: state.session_id,
                 };
                 if let Err(error) = session.accept_join(client, slot, &accept) {
                     log::warn!(target: "w3_client", "room accept failed: error={}", error);
@@ -551,6 +561,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             relay,
             options,
             slots,
+            session_id,
         } => actions.push(MenuAction::ApplyRoomSnapshot {
             slot,
             game_name,
@@ -558,6 +569,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             relay,
             options,
             slots,
+            session_id,
         }),
         RoomMessage::SlotUpdate { index, slot } => {
             actions.push(MenuAction::ApplyRemoteSlot { index, slot });

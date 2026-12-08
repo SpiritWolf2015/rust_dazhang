@@ -29,8 +29,11 @@ use w3_content::ParsedMap;
 use w3_core::{Command, Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind};
 use w3_net::{ClientSession, NetError, Transport};
 
+use super::defs::Race;
 use super::lan_seats::SeatPlan;
-use super::lan_start::{melee_start_commands, project_spawn_coordinates};
+use super::lan_start::{
+    melee_start_commands, melee_start_commands_with_races, project_spawn_coordinates,
+};
 
 /// AI 席位启用 `run_ai` 的序列；避开真实摆放 Spawn 的 `Sequence=index+1`。
 pub(super) const SET_AI_SEQUENCE: u32 = 100_000;
@@ -81,6 +84,37 @@ impl LanOpening {
         ai_target: Option<u8>,
         frame: u64,
     ) -> Result<Self, String> {
+        // 既有入口保持默认人族开局键，逐字节不变（p23 / p26 回归基线）。
+        let commands = melee_start_commands(parsed, defs)?;
+        Self::from_start_commands(injection, parsed, defs, ai_target, frame, commands)
+    }
+
+    /// 按房间权威槽位的席 1 / 席 2 选族装配帧 0 批（v19 之后的按族入口）。
+    ///
+    /// `races` 按席位序给出，两端由同一份房间槽位快照派生，故帧 0 批与
+    /// Ready 摘要同源；只换 `unit_def`，坐标 / 序号 / 数量 / 玩法段全部
+    /// 复用 `from_start_commands` 的同一装配口径（ADR 0005 §4）。
+    pub fn from_melee_with_races(
+        injection: &Injection,
+        parsed: &ParsedMap,
+        defs: &FrozenDefinitions,
+        ai_target: Option<u8>,
+        frame: u64,
+        races: &[Race; 2],
+    ) -> Result<Self, String> {
+        let commands = melee_start_commands_with_races(parsed, defs, races)?;
+        Self::from_start_commands(injection, parsed, defs, ai_target, frame, commands)
+    }
+
+    /// 两类开局命令的唯一装配体；`commands` 由调用方按同一冻结口径给出。
+    fn from_start_commands(
+        injection: &Injection,
+        parsed: &ParsedMap,
+        defs: &FrozenDefinitions,
+        ai_target: Option<u8>,
+        frame: u64,
+        start_commands: Vec<Command>,
+    ) -> Result<Self, String> {
         // 登记段非空即代表内核已在创建路径派生静态摆放；此时注入器的摆放
         // 命令必须为空，否则出现「派生 + Spawn」双份创建来源，显式拒绝。
         let registered = defs.static_placements().len();
@@ -96,7 +130,7 @@ impl LanOpening {
         // 真实摆放 Spawn 与新开局单位统一投影到静态世界空间，避免新旧两组
         // 命令落在两个坐标空间（否则画面里仍只有静态树 / 中立野怪）。
         let mut commands = project_spawn_coordinates(&real_placements)?;
-        commands.extend(melee_start_commands(parsed, defs)?);
+        commands.extend(start_commands);
         let gameplay = match ai_target {
             Some(target) => vec![GameplayCommand::new(
                 Frame::new(frame),

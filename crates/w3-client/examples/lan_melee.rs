@@ -6,7 +6,7 @@
 
 use w3_client::melee::Race;
 use w3_client::melee::lan_launch::run_match;
-use w3_client::menu::{DEFAULT_PLAYER_NAME, Handicap, LaunchConfig, PlayerColor};
+use w3_client::menu::{DEFAULT_PLAYER_NAME, Handicap, LaunchConfig, PlayerColor, RoomSlot};
 
 fn main() {
     w3_net::init_logging();
@@ -31,6 +31,10 @@ fn main() {
         team: 1,
         handicap: Handicap::Full,
         revealed_map: false,
+        // CLI 开发夹具无房主会话票据：保持默认人族双席，不走按族派生。
+        slots: vec![RoomSlot::for_index(0), RoomSlot::for_index(1)],
+        session_id: 0,
+        room_slot: label.saturating_sub(1),
     };
     run_match(&config);
 }

@@ -16,7 +16,8 @@
 //!   静态摆放由冻结登记段在创建时各端派生，装配层只为帧 0 保留开局实体
 //!   与可玩预放，MUST NOT 再产出静态 `Spawn` 或本地静默注入（p26 / D1）。
 //! - 席位 / 命令：`SeatPlan::from_map` 由两条合法 `sloc` 槽升序映射 1/2，
-//!   `LanOpening::from_melee` 装配帧 0 批；`send_melee_hello` → Welcome
+//!   菜单路径按房间权威槽位选族走 `LanOpening::from_melee_with_races`，
+//!   CLI 夹具走 `LanOpening::from_melee`；`send_melee_hello` → Welcome
 //!   绑定 → `ReadyClaim` + `verify_opening` → 仅席 1 `uplink_canonical`。
 //! - 呈现：`with_local_seat` 从本席统一配置输入身份、迷雾 / 小地图 / HUD
 //!   资源与命令卡、一次性开局镜头；派生实体按登记段 / 实际实体 ID 绑定
@@ -157,12 +158,59 @@ fn seat_model_keys(race: crate::melee::Race) -> &'static crate::runtime_models::
     }
 }
 
+/// 会话票据与席位绑定核对（纯函数，可 CPU 回归）。
+///
+/// 菜单路径带房主票据，本席房间槽位下标 MUST 与非权威 `label` 一致
+/// （slot 0 → label 1、slot 1 → label 2），且权威槽位表必须完整；
+/// CLI 开发夹具 `session_id == 0` 不适用该核对。核对失败以英文
+/// `key=value` 明确返回，不静默降级；核对结果不进权威状态 / 哈希 / 快照。
+pub fn validate_launch_identity(launch: &LaunchConfig) -> Result<(), String> {
+    if launch.session_id == 0 {
+        return Ok(());
+    }
+    let expected_label = launch.room_slot.saturating_add(1);
+    if expected_label != launch.label {
+        return Err(format!(
+            "lan_launch: reason=room_slot_label_mismatch room_slot={} expected_label={expected_label} label={}",
+            launch.room_slot, launch.label
+        ));
+    }
+    if launch.slots.len() != crate::menu::ROOM_SLOTS {
+        return Err(format!(
+            "lan_launch: reason=room_slots_missing count={} expected={}",
+            launch.slots.len(),
+            crate::menu::ROOM_SLOTS
+        ));
+    }
+    Ok(())
+}
+
 /// 按一份 [`LaunchConfig`] 装配并运行联机对局窗口（唯一生产入口）。
 ///
 /// 房间设置里只有表现层可承接的部分在此生效：选族决定席位模型键、
 /// Map Revealed 决定迷雾全亮；颜色 / 队伍 / 血量百分比是会话参数，当前
 /// 权威结算不消费，MUST NOT 冒充已实现（ADR 0002）。
 pub fn run_match(launch: &LaunchConfig) {
+    // 菜单路径带房主会话票据；CLI 开发夹具（无票据）沿用默认人族开局键，
+    // 两种入口 MUST NOT 混用于同一对局（帧 0 批派生口径不同）。
+    let menu_path = launch.session_id != 0;
+    validate_launch_identity(launch).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "launch identity rejected: error={}", error);
+        panic!("lan_melee: reason=launch_identity_rejected error={error}");
+    });
+    let races = if launch.slots.len() == crate::menu::ROOM_SLOTS {
+        [launch.slots[0].race, launch.slots[1].race]
+    } else {
+        [crate::melee::Race::Human; 2]
+    };
+    log::info!(
+        target: "w3_client",
+        "room session bound: session_id={:#x} room_slot={} label={} races={:?} scope=session_only",
+        launch.session_id,
+        launch.room_slot,
+        launch.label,
+        races,
+    );
     let relay: SocketAddr = launch.relay.parse().unwrap_or_else(|error| {
         log::error!(target: "w3_client", "relay address parse failed: error={}", error);
         panic!("lan_melee: reason=relay_address_invalid error={error}");
@@ -209,22 +257,40 @@ pub fn run_match(launch: &LaunchConfig) {
         injection.content_hash,
     );
 
-    // 命令卡目录由当前对局 FrozenDefinitions 派生，类别不足显式失败。
-    let catalog = CommandCatalog::for_lan_opening(&injection.definitions).unwrap_or_else(|error| {
+    // 命令卡目录由当前对局 FrozenDefinitions 派生，类别不足显式失败；
+    // 菜单路径按本席选族补该族工人分类，CLI 夹具沿用默认人族补位。
+    let catalog_result = if menu_path {
+        CommandCatalog::for_lan_race(&injection.definitions, launch.local_race)
+    } else {
+        CommandCatalog::for_lan_opening(&injection.definitions)
+    };
+    let catalog = catalog_result.unwrap_or_else(|error| {
         log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
         panic!("lan_melee: reason=command_catalog_failed error={error}");
     });
 
     // 帧 0 冻结批：装配完成后只由席 1 上行；双真人无 SetAi，真人对 AI
     // 仅一条目标席 2。静态摆放不经帧流、无本地静默注入（p26 / D1）。
-    let opening = LanOpening::from_melee(
-        &injection,
-        &parsed,
-        &injection.definitions,
-        config.ai_target(),
-        0,
-    )
-    .unwrap_or_else(|error| {
+    // 菜单路径按房间权威槽位的两席选族派生，两端同源；CLI 夹具保持默认。
+    let opening_result = if menu_path {
+        LanOpening::from_melee_with_races(
+            &injection,
+            &parsed,
+            &injection.definitions,
+            config.ai_target(),
+            0,
+            &races,
+        )
+    } else {
+        LanOpening::from_melee(
+            &injection,
+            &parsed,
+            &injection.definitions,
+            config.ai_target(),
+            0,
+        )
+    };
+    let opening = opening_result.unwrap_or_else(|error| {
         log::error!(target: "w3_client", "melee start assembly failed: error={}", error);
         panic!("lan_melee: reason=melee_start_assembly_failed error={error}");
     });
@@ -368,3 +434,7 @@ pub fn run_match(launch: &LaunchConfig) {
         .run()
         .expect("lan_melee: reason=window_run_failed");
 }
+
+#[cfg(test)]
+#[path = "lan_launch_tests.rs"]
+mod tests;

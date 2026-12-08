@@ -802,3 +802,158 @@ fn opening_entities_bind_exact_hall_and_worker_keys() {
     // 正式态仍通过（元断言防退化）。
     assert!(opening_exact_binding_criterion(&library));
 }
+
+// ---------------------------------------------------------------------------
+// 按族开局派生（房间权威槽位 → 冻结定义角色 → 帧 0 批）
+// ---------------------------------------------------------------------------
+
+/// 四族角色登记的合成冻结定义：每族一个主城（`is_building`）与一个工人
+/// （`is_worker`），`FactionSlot::ALL` 与 `Race` 枚举序一一对应。
+/// 纯合成 DefId、零资产，不冒充导出真值（ADR 0001 / 0004）。
+fn race_definitions() -> FrozenDefinitions {
+    let ids: Vec<w3_core::DefId> = (0..8).map(|index| 1000 + index).collect();
+    let units = ids
+        .iter()
+        .enumerate()
+        .map(|(index, &id)| (id, unit_def(if index % 2 == 0 { 0 } else { 2 })))
+        .collect();
+    let mut roles = std::collections::BTreeMap::new();
+    let mut halls = BTreeSet::new();
+    for (index, slot) in w3_core::FactionSlot::ALL.iter().enumerate() {
+        let hall = ids[index * 2];
+        let worker = ids[index * 2 + 1];
+        roles.insert(
+            hall,
+            w3_core::FactionUnitRole {
+                slot: *slot,
+                is_building: true,
+                requires_blight: false,
+                uprootable: false,
+                is_worker: false,
+            },
+        );
+        roles.insert(
+            worker,
+            w3_core::FactionUnitRole {
+                slot: *slot,
+                is_building: false,
+                requires_blight: false,
+                uprootable: false,
+                is_worker: true,
+            },
+        );
+        halls.insert(hall);
+    }
+    FrozenDefinitions::new(units, vec![], vec![], vec![])
+        .expect("lan_start tests: reason=valid_race_definitions")
+        .with_faction_unit_roles(roles)
+        .with_town_hall_upgrade(
+            w3_core::TownHallConstants::default(),
+            halls,
+            std::collections::BTreeMap::new(),
+        )
+}
+
+/// 四族按角色派生互不相同的 `(主城, 农民)` 键，且都落在定义表内。
+#[test]
+fn race_start_ids_are_distinct_for_four_races() {
+    let defs = race_definitions();
+    let mut seen = BTreeSet::new();
+    for race in [Race::Human, Race::Orc, Race::Undead, Race::NightElf] {
+        let (hall, worker) = race_start_ids(&defs, race).unwrap();
+        assert_ne!(hall, worker, "reason=hall_worker_must_differ race={race:?}");
+        assert!(defs.units().contains_key(&hall), "reason=hall_not_in_units");
+        assert!(
+            defs.units().contains_key(&worker),
+            "reason=worker_not_in_units"
+        );
+        assert!(
+            defs.faction_unit_roles()[&worker].is_worker,
+            "reason=worker_role_missing"
+        );
+        assert!(
+            seen.insert((hall, worker)),
+            "reason=race_ids_must_be_distinct"
+        );
+    }
+    assert_eq!(seen.len(), 4);
+}
+
+/// 去掉某族工人角色 / 主城登记 MUST 显式失败，不静默回落人族（改坏验红）。
+#[test]
+fn missing_race_role_or_hall_fails_explicitly() {
+    let defs = race_definitions();
+    let (_, orc_worker) = race_start_ids(&defs, Race::Orc).unwrap();
+    let mut no_worker = defs.clone();
+    let mut roles = no_worker.faction_unit_roles().clone();
+    roles.get_mut(&orc_worker).unwrap().is_worker = false;
+    no_worker = no_worker.with_faction_unit_roles(roles);
+    let error = race_start_ids(&no_worker, Race::Orc).unwrap_err();
+    assert!(
+        error.contains("reason=race_worker_missing"),
+        "error={error}"
+    );
+
+    let (human_hall, _) = race_start_ids(&defs, Race::Human).unwrap();
+    let mut no_hall = defs.clone();
+    let halls: BTreeSet<w3_core::DefId> = no_hall
+        .town_hall_defs()
+        .iter()
+        .copied()
+        .filter(|id| *id != human_hall)
+        .collect();
+    no_hall = no_hall.with_town_hall_upgrade(
+        w3_core::TownHallConstants::default(),
+        halls,
+        std::collections::BTreeMap::new(),
+    );
+    let error = race_start_ids(&no_hall, Race::Human).unwrap_err();
+    assert!(
+        error.contains("reason=race_town_hall_missing"),
+        "error={error}"
+    );
+}
+
+/// 按族帧 0 批只换 `unit_def`，席位 / 序号 / 坐标 / 数量口径不变，
+/// 且同输入两次派生逐字节一致（两端同源）。
+#[test]
+fn with_races_frame_zero_keeps_shape_and_is_deterministic() {
+    let defs = race_definitions();
+    let map = start_map();
+    let races = [Race::NightElf, Race::Orc];
+    let first = melee_start_commands_with_races(&map, &defs, &races).unwrap();
+    let second = melee_start_commands_with_races(&map, &defs, &races).unwrap();
+    assert_eq!(first, second, "reason=two_endpoints_must_match");
+    assert_eq!(first.len(), 2 * COMMANDS_PER_SEAT as usize);
+
+    let (hall_a, worker_a) = race_start_ids(&defs, races[0]).unwrap();
+    let (hall_b, worker_b) = race_start_ids(&defs, races[1]).unwrap();
+    let mut def_ids: BTreeSet<w3_core::DefId> = BTreeSet::new();
+    for (index, command) in first.iter().enumerate() {
+        match command.kind {
+            CommandKind::Spawn { x, y, unit_def, .. } => {
+                assert!(within_static_world(x) && within_static_world(y));
+                def_ids.insert(unit_def);
+                let per_seat = COMMANDS_PER_SEAT as usize;
+                let within = index % per_seat;
+                let seat = index / per_seat;
+                let expected = if within == 0 {
+                    if seat == 0 { hall_a } else { hall_b }
+                } else if seat == 0 {
+                    worker_a
+                } else {
+                    worker_b
+                };
+                assert_eq!(unit_def, expected, "reason=race_def_mismatch index={index}");
+            }
+            _ => panic!("reason=non_spawn_command"),
+        }
+    }
+    assert_eq!(def_ids.len(), 4, "reason=four_race_defs_expected");
+    // 形态①元断言：换族后帧 0 批必须变化，防止判据恒真。
+    let changed = melee_start_commands_with_races(&map, &defs, &[Race::Human, Race::Orc]).unwrap();
+    assert_ne!(
+        first, changed,
+        "reason=changing_race_must_change_frame_zero"
+    );
+}

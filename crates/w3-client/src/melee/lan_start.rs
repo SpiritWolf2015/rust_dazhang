@@ -27,8 +27,9 @@
 //! 不新增浮点→权威状态路径，也不冒充原版 / 1:1 复刻。
 
 use w3_content::ParsedMap;
-use w3_core::{Command, CommandKind, Frame, FrozenDefinitions, SimFixed};
+use w3_core::{Command, CommandKind, DefId, FactionSlot, Frame, FrozenDefinitions, SimFixed};
 
+use super::defs::Race;
 use super::lan_seats::SeatPlan;
 
 /// 起始点摆放的 `typeId`（导出表 FourCC）。
@@ -210,6 +211,7 @@ pub fn melee_start_commands(
     parsed: &ParsedMap,
     defs: &FrozenDefinitions,
 ) -> Result<Vec<Command>, String> {
+    // 既有入口保持默认人族双席的 FNV 键口径，逐字节不变（A 组夹具 / 回归基线）。
     let hall_id = w3_app::definition_id(TOWN_HALL_ID);
     let worker_id = w3_app::definition_id(WORKER_ID);
     for (key, id) in [(TOWN_HALL_ID, hall_id), (WORKER_ID, worker_id)] {
@@ -219,6 +221,93 @@ pub fn melee_start_commands(
             ));
         }
     }
+    assemble_start_commands(parsed, defs, &[(hall_id, worker_id); 2])
+}
+
+/// 房间选族 → 四族席位的稳定映射。
+///
+/// `FactionSlot::ALL` 由 app 层从本机导出 SLK `race` 列的**字典序**映射
+/// （`inject.rs` build_faction_roles），不是原版族名事实；这里把 `Race`
+/// 枚举顺序映射到该席位序是本项目 `[取舍]` 的稳定口径，MUST NOT 写成
+/// 「原版种族顺序已核」。两端经同一冻结定义与房间槽位同步，结果同源。
+fn race_slot(race: Race) -> FactionSlot {
+    let index = match race {
+        Race::Human => 0,
+        Race::Orc => 1,
+        Race::Undead => 2,
+        Race::NightElf => 3,
+    };
+    FactionSlot::ALL[index]
+}
+
+/// 按族从冻结定义数据驱动派生 `(主城, 农民)` 的 `DefId`。
+///
+/// 只查 `faction_unit_roles()` 的四族席位 / `is_worker` / `is_building` 与
+/// `town_hall_defs()`，按 `BTreeMap` / `BTreeSet` 的稳定升序取首个命中；
+/// 不硬编码原版 FourCC、不冻结导出真值、不冒充 1:1 复刻。任一类别缺项
+/// MUST 以英文 `key=value` 显式失败，不静默回落人族（ADR 0001 / 0004）。
+pub fn race_start_ids(defs: &FrozenDefinitions, race: Race) -> Result<(DefId, DefId), String> {
+    let slot = race_slot(race);
+    let units = defs.units();
+    let roles = defs.faction_unit_roles();
+    let worker = roles
+        .iter()
+        .find(|(id, role)| {
+            role.slot == slot && role.is_worker && !role.is_building && units.contains_key(*id)
+        })
+        .map(|(id, _)| *id)
+        .ok_or_else(|| {
+            format!(
+                "lan_start: reason=race_worker_missing slot={} race={race:?}",
+                slot.code()
+            )
+        })?;
+    let hall = defs
+        .town_hall_defs()
+        .iter()
+        .find(|id| units.contains_key(*id) && roles.get(*id).is_some_and(|role| role.slot == slot))
+        .copied()
+        .ok_or_else(|| {
+            format!(
+                "lan_start: reason=race_town_hall_missing slot={} race={race:?}",
+                slot.code()
+            )
+        })?;
+    Ok((hall, worker))
+}
+
+/// 按房间两席选族派生开局 `Spawn` 命令（帧 0 批按族装配入口）。
+///
+/// 席位与坐标 / 序号 / 数量口径与 `melee_start_commands` 完全一致，只把
+/// `unit_def` 换成该席种族的冻结定义键；两端房间槽位经 TCP 同步、
+/// 冻结定义与地图同源，故帧 0 批与 Ready 摘要同源（p26 / D2 / ADR 0005）。
+pub fn melee_start_commands_with_races(
+    parsed: &ParsedMap,
+    defs: &FrozenDefinitions,
+    races: &[Race; 2],
+) -> Result<Vec<Command>, String> {
+    let ids = [
+        race_start_ids(defs, races[0])?,
+        race_start_ids(defs, races[1])?,
+    ];
+    for (seat, (hall_id, worker_id)) in ids.iter().enumerate() {
+        for (label, id) in [("town_hall", hall_id), ("worker", worker_id)] {
+            if !defs.units().contains_key(id) {
+                return Err(format!(
+                    "lan_start: reason=unit_def_not_in_definitions seat={seat} kind={label} def_id={id}"
+                ));
+            }
+        }
+    }
+    assemble_start_commands(parsed, defs, &ids)
+}
+
+/// 两席 `(主城, 农民)` 定义键 → 同一套帧 0 批装配（坐标 / 序号 / 数量同源）。
+fn assemble_start_commands(
+    parsed: &ParsedMap,
+    defs: &FrozenDefinitions,
+    ids: &[(DefId, DefId); 2],
+) -> Result<Vec<Command>, String> {
     let seats = collect_seats(parsed, defs)?;
     let seat_count = u32::try_from(seats.len())
         .map_err(|_| "lan_start: reason=seat_count_overflow".to_string())?;
@@ -235,6 +324,7 @@ pub fn melee_start_commands(
 
     let mut commands = Vec::with_capacity(seats.len() * COMMANDS_PER_SEAT as usize);
     for (seat_index, seat) in seats.iter().enumerate() {
+        let (hall_id, worker_id) = ids[seat_index.min(ids.len() - 1)];
         let base = MELEE_START_SEQUENCE_BASE + seat_index as u32 * COMMANDS_PER_SEAT;
         let hall_x = SimFixed::from_raw(seat.x_raw);
         let hall_y = SimFixed::from_raw(seat.y_raw);

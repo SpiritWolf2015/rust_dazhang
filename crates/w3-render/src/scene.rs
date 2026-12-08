@@ -11,7 +11,7 @@ use w3_content::RgbaImage;
 use w3_core::{ANGLE_SCALE, Event, EventKind, SCALE, WorldView};
 
 use crate::gpu::{CAMERA_NEAR_PLANE, Camera};
-use crate::model::{ModelLibrary, REASON_ASSET_MISSING, team_color};
+use crate::model::{ModelLibrary, REASON_ASSET_MISSING, TeamPalette, team_color};
 use crate::model_geometry::{
     BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model_with_team,
 };
@@ -285,6 +285,10 @@ pub struct Scene {
     remembered_instances: BTreeMap<u64, Instance>,
     /// 迷雾资源缺失日志去重位；仍以英文结构化 `key=value` 明确报告一次。
     fog_missing_reported: bool,
+    /// 房间颜色覆盖（纯表现层）：`owner → TEAM_COLORS` 索引，默认恒等。
+    /// 由装配层经 `set_team_palette` 注入，`sync` 只把它用于实例队伍色，
+    /// MUST NOT 反写权威状态 / 进状态哈希 / 快照（ADR 0002）。
+    team_palette: TeamPalette,
 }
 
 fn switch_sequence(instance: &mut Instance, library: &ModelLibrary, name: &str) {
@@ -977,7 +981,7 @@ impl Scene {
                 instance.target_x = target_x;
                 instance.target_y = target_y;
                 instance.facing = facing_to_radians(entity.facing);
-                instance.team = entity.owner;
+                instance.team = self.team_palette.color_index(entity.owner);
                 instance.hp = entity.hp;
                 instance.alive = entity.alive;
                 instance.model_key = model_key;
@@ -993,7 +997,7 @@ impl Scene {
                         target_x,
                         target_y,
                         facing: facing_to_radians(entity.facing),
-                        team: entity.owner,
+                        team: self.team_palette.color_index(entity.owner),
                         hp: entity.hp,
                         alive: entity.alive,
                         model_key,
@@ -1062,6 +1066,16 @@ impl Scene {
     /// 资源缺失 MUST 以英文结构化 `key=value` 日志明确报告一次，随后只跳过
     /// 对应表现层元素，MUST NOT 静默降级、MUST NOT 改变模拟推进或写回
     /// 权威状态（R10.5 / `CODEBUDDY.md` §3）。
+    /// 注入房间颜色覆盖；默认恒等映射，注入后只影响实例队伍色呈现。
+    pub fn set_team_palette(&mut self, palette: TeamPalette) {
+        self.team_palette = palette;
+    }
+
+    /// 当前队伍色调色板（供只读派生层复用同一映射）。
+    pub fn team_palette(&self) -> TeamPalette {
+        self.team_palette
+    }
+
     pub fn set_fog_visibility(&mut self, visibility: Option<RenderFogVisibility>) {
         if visibility.is_none() {
             self.remembered_instances.clear();

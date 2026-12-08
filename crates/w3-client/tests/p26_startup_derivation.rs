@@ -294,9 +294,10 @@ fn hello_precedes_asset_assembly_and_seat_one_submits_frame_zero_after_assembly(
     // 帧 0 只在装配之后由席 1 上行，Welcome 身份只作表现层 / 提交主体。
     assert!(LAN_SRC.contains("if seat == SEAT_ONE {"));
     assert!(LAN_SRC.contains("config.is_human(seat)"));
-    // 创建接缝仍只接收同一冻结输入，不新增权威状态字段或本地注入路径。
+    // 创建接缝仍只接收同一冻结输入，不新增权威状态字段或本地注入路径；
+    // 定义取注入房间队伍归属后的冻结版本（`frozen`），与 Ready 摘要同源。
     assert!(LAN_SRC.contains("injection.world.clone()"));
-    assert!(LAN_SRC.contains("injection.definitions.clone()"));
+    assert!(LAN_SRC.contains("frozen.clone()"));
     assert!(LAN_SRC.contains("SEED,"));
     assert!(LAN_SRC.contains("injection.content_hash,"));
 }

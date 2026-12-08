@@ -711,6 +711,9 @@ fn freeze_mechanisms(m: &MechanismValues) -> (MeleeMechanismsConstants, CreepCon
         repurchase_ratio_percent: m.repurchase_ratio_percent,
         repurchase_interact_radius_raw: m.repurchase_interact_radius,
         combat,
+        // 房间队伍归属不由导出表给出：注入器保持独立阵营，装配层在
+        // 联机入口按房间权威槽位覆盖并冻结进 defs_hash（ADR 0004）。
+        player_teams: [0, 0],
     };
     let creep = CreepConstants {
         leash_radius_raw: m.leash_radius,

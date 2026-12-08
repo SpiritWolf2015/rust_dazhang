@@ -3,7 +3,10 @@
 //! 不持有窗口 / GPU / 网络句柄、不改权威状态；UI 文案来自 i18n（ASCII），
 //! MUST NOT 进日志、权威状态或状态哈希（CODEBUDDY.md §3 / ADR 0002）。
 
-use super::state::{Handicap, MenuAction, MenuScreen, MenuState, PlayerColor, SlotKind};
+use super::state::{
+    GameSpeed, Handicap, MenuAction, MenuScreen, MenuState, ObserverMode, PlayerColor,
+    ResourceLevel, SlotKind,
+};
 use crate::i18n::MENU;
 use crate::melee::Race;
 
@@ -198,17 +201,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
         });
     ui.separator();
     ui.label(MENU.map_options);
-    let mut revealed = state.settings.options.revealed;
-    let mut teams_together = state.settings.options.teams_together;
-    if ui.checkbox(&mut revealed, MENU.option_revealed).changed() {
-        actions.push(MenuAction::SetRevealed(revealed));
-    }
-    if ui
-        .checkbox(&mut teams_together, MENU.option_teams_together)
-        .changed()
-    {
-        actions.push(MenuAction::SetTeamsTogether(teams_together));
-    }
+    draw_map_options(ui, state, actions, true);
     ui.separator();
     ui.horizontal(|ui| {
         if ui.button(MENU.lan_create).clicked() {
@@ -248,6 +241,83 @@ fn combo<T, F>(
     if selected != current {
         actions.push(action(selected));
     }
+}
+
+/// 房间选项：已接线开关可编辑，未接线档位显式禁用并标注边界。
+fn draw_map_options(
+    ui: &mut egui::Ui,
+    state: &MenuState,
+    actions: &mut Vec<MenuAction>,
+    editable: bool,
+) {
+    let options = state.settings.options;
+    let mut revealed = options.revealed;
+    let mut teams_together = options.teams_together;
+    let mut lock_teams = options.lock_teams;
+    if ui
+        .add_enabled(
+            editable,
+            egui::Checkbox::new(&mut revealed, MENU.option_revealed),
+        )
+        .changed()
+    {
+        actions.push(MenuAction::SetRevealed(revealed));
+    }
+    if ui
+        .add_enabled(
+            editable,
+            egui::Checkbox::new(&mut teams_together, MENU.option_teams_together),
+        )
+        .changed()
+    {
+        actions.push(MenuAction::SetTeamsTogether(teams_together));
+    }
+    if ui
+        .add_enabled(
+            editable,
+            egui::Checkbox::new(&mut lock_teams, MENU.option_lock_teams),
+        )
+        .changed()
+    {
+        actions.push(MenuAction::SetLockTeams(lock_teams));
+    }
+    // 三个档位当前权威结算不消费：UI 显式禁用，不冒充已实现。
+    ui.add_enabled_ui(false, |ui| {
+        combo(
+            ui,
+            MENU.option_resources,
+            options.starting_resources,
+            ResourceLevel::ALL
+                .iter()
+                .map(|value| (*value, value.label()))
+                .collect(),
+            MenuAction::SetStartingResources,
+            actions,
+        );
+        combo(
+            ui,
+            MENU.option_speed,
+            options.game_speed,
+            GameSpeed::ALL
+                .iter()
+                .map(|value| (*value, value.label()))
+                .collect(),
+            MenuAction::SetGameSpeed,
+            actions,
+        );
+        combo(
+            ui,
+            MENU.option_observers,
+            options.observers,
+            ObserverMode::ALL
+                .iter()
+                .map(|value| (*value, value.label()))
+                .collect(),
+            MenuAction::SetObserverMode,
+            actions,
+        );
+    });
+    ui.label(MENU.option_not_wired);
 }
 
 fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>) {
@@ -353,15 +423,16 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
         });
     ui.separator();
     ui.label(MENU.map_options);
-    let mut revealed = state.settings.options.revealed;
-    if ui
-        .add_enabled(
-            state.host,
-            egui::Checkbox::new(&mut revealed, MENU.option_revealed),
-        )
-        .changed()
-    {
-        actions.push(MenuAction::SetRevealed(revealed));
+    draw_map_options(ui, state, actions, state.host);
+    if state.countdown > 0 {
+        ui.label(format!(
+            "{} {}s  |  {} {}/{}",
+            MENU.countdown,
+            state.countdown,
+            MENU.loading,
+            state.loaded_slots.len(),
+            state.settings.slots.len(),
+        ));
     }
     ui.separator();
     // 房间聊天：消息走 TCP 星型会话，房主广播后统一回写 `chat_log`。

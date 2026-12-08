@@ -91,9 +91,10 @@ impl LanOpening {
 
     /// 按房间权威槽位的席 1 / 席 2 选族装配帧 0 批（v19 之后的按族入口）。
     ///
-    /// `races` 按席位序给出，两端由同一份房间槽位快照派生，故帧 0 批与
-    /// Ready 摘要同源；只换 `unit_def`，坐标 / 序号 / 数量 / 玩法段全部
-    /// 复用 `from_start_commands` 的同一装配口径（ADR 0005 §4）。
+    /// `races` / `handicaps` 按席位序给出，两端由同一份房间槽位快照派生，
+    /// 故帧 0 批与 Ready 摘要同源；只换 `unit_def` 与开局 `Spawn` 的权威
+    /// 血量初值，坐标 / 序号 / 数量 / 玩法段全部复用 `from_start_commands`
+    /// 的同一装配口径（ADR 0005 §4 / ADR 0002）。
     pub fn from_melee_with_races(
         injection: &Injection,
         parsed: &ParsedMap,
@@ -101,8 +102,9 @@ impl LanOpening {
         ai_target: Option<u8>,
         frame: u64,
         races: &[Race; 2],
+        handicaps: &[u8; 2],
     ) -> Result<Self, String> {
-        let commands = melee_start_commands_with_races(parsed, defs, races)?;
+        let commands = melee_start_commands_with_races(parsed, defs, races, handicaps)?;
         Self::from_start_commands(injection, parsed, defs, ai_target, frame, commands)
     }
 

@@ -28,7 +28,7 @@ use w3_content::RgbaImage;
 use w3_core::{CommandError, DefId, EntityId, Event, GameplayCommandError, Snapshot, WorldView};
 use w3_render::{
     BakedModel, Camera, FrameInput, FrameProducer, GpuContext, ModelLibrary, RenderError,
-    RenderFogVisibility, Scene, SceneVertex, SceneViewport, StaticMarker, TerrainMesh,
+    RenderFogVisibility, Scene, SceneVertex, SceneViewport, StaticMarker, TeamPalette, TerrainMesh,
     TerrainTextureLayers,
 };
 use winit::application::ApplicationHandler;
@@ -295,6 +295,9 @@ pub struct ClientApp<P: StepDriver> {
     max_frames: u32,
     frames: u32,
     last_error: Option<ClientError>,
+    /// 房间颜色覆盖（纯表现层只读）：默认恒等，未注入时呈现逐字节不变。
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 §5）。
+    team_palette: TeamPalette,
 }
 
 impl<P: StepDriver + 'static> ClientApp<P> {
@@ -348,7 +351,15 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             max_frames,
             frames: 0,
             last_error: None,
+            team_palette: TeamPalette::default(),
         }
+    }
+
+    /// 注入房间颜色覆盖：同时作用于 `Scene` 实例队伍色与 HUD 只读派生。
+    pub fn with_team_palette(mut self, palette: TeamPalette) -> Self {
+        self.scene.set_team_palette(palette);
+        self.team_palette = palette;
+        self
     }
 
     /// 注入实体类型标签（表现层数据），供命令卡 / 选择面板只读派生。
@@ -865,7 +876,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_active_card(self.input.current_card())
         .with_minimap_backdrop(self.minimap_backdrop())
         .with_faction(self.faction)
-        .with_faction_overlay(self.faction_overlay);
+        .with_faction_overlay(self.faction_overlay)
+        .with_team_palette(self.team_palette);
         if let Some(catalog) = &self.command_catalog {
             model = model.with_catalog(catalog.clone());
         }

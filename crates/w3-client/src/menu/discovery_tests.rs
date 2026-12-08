@@ -3,7 +3,7 @@
 use std::net::UdpSocket;
 
 use super::discovery::*;
-use super::state::{MapOptions, ROOM_SLOTS, RoomSettings};
+use super::state::{GameSpeed, MapOptions, ObserverMode, ROOM_SLOTS, ResourceLevel, RoomSettings};
 
 fn beacon() -> RoomBeacon {
     RoomBeacon {
@@ -13,8 +13,14 @@ fn beacon() -> RoomBeacon {
         host: "192.168.1.20".into(),
         players: 1,
         capacity: ROOM_SLOTS as u8,
-        revealed: true,
-        teams_together: false,
+        options: MapOptions {
+            revealed: true,
+            teams_together: false,
+            lock_teams: true,
+            starting_resources: ResourceLevel::High,
+            game_speed: GameSpeed::Slow,
+            observers: ObserverMode::Referees,
+        },
     }
 }
 
@@ -29,13 +35,7 @@ fn beacon_roundtrip_preserves_all_fields() {
         beacon()
     );
     let room = beacon().to_room();
-    assert_eq!(
-        room.options,
-        MapOptions {
-            revealed: true,
-            teams_together: false
-        }
-    );
+    assert_eq!(room.options, beacon().options);
     assert_eq!(room.capacity, ROOM_SLOTS as u8);
 }
 
@@ -45,10 +45,12 @@ fn beacon_from_settings_carries_map_options() {
     let mut settings = RoomSettings::default();
     settings.options.revealed = true;
     settings.options.teams_together = true;
+    settings.options.lock_teams = true;
+    settings.options.starting_resources = ResourceLevel::Low;
     let value = RoomBeacon::from_settings(&settings, "host.local", 1);
     assert_eq!(value.relay, settings.relay);
     assert_eq!(value.host, "host.local");
-    assert!(value.revealed && value.teams_together);
+    assert_eq!(value.options, settings.options);
     assert_eq!(RoomBeacon::decode(&value.encode().unwrap()).unwrap(), value);
 }
 

@@ -29,9 +29,14 @@ fn messages() -> Vec<RoomMessage> {
             options: MapOptions {
                 revealed: true,
                 teams_together: true,
+                ..MapOptions::default()
             },
             slots: vec![RoomSlot::for_index(0), slot()],
             session_id: 0x5eed,
+            identity: crate::menu::MapIdentity {
+                map_hash: 0x1111,
+                defs_hash: 0x2222,
+            },
         },
         RoomMessage::JoinReject {
             reason: RejectReason::Full,
@@ -52,9 +57,17 @@ fn messages() -> Vec<RoomMessage> {
             options: MapOptions {
                 revealed: true,
                 teams_together: false,
+                ..MapOptions::default()
             },
         },
-        RoomMessage::CountdownStart,
+        RoomMessage::CountdownStart { seconds: 5 },
+        RoomMessage::MapIdentity {
+            identity: crate::menu::MapIdentity {
+                map_hash: 0xaaaa,
+                defs_hash: 0xbbbb,
+            },
+        },
+        RoomMessage::LoadComplete { slot: 1 },
         RoomMessage::StartGame,
         RoomMessage::Leave { slot: 1 },
     ]
@@ -130,6 +143,7 @@ fn join_accept_ticket_is_strict() {
         options: MapOptions::default(),
         slots: vec![RoomSlot::for_index(0), slot()],
         session_id: 0xdead_beef_5eed,
+        identity: crate::menu::MapIdentity::default(),
     };
     let bytes = accept.encode().unwrap();
     assert_eq!(RoomMessage::decode(&bytes).unwrap(), accept);
@@ -166,7 +180,7 @@ fn invalid_slot_encodings_are_rejected() {
 #[test]
 fn take_frame_handles_half_and_coalesced_packets() {
     let first = RoomMessage::StartGame.encode().unwrap();
-    let second = RoomMessage::CountdownStart.encode().unwrap();
+    let second = RoomMessage::CountdownStart { seconds: 3 }.encode().unwrap();
     assert!(take_frame(&first[..4]).unwrap().is_none());
     let (frame, consumed) = take_frame(&first).unwrap().unwrap();
     assert_eq!(frame, first);
@@ -217,6 +231,7 @@ fn host_guest_roundtrip_over_loopback_tcp() {
                         options: MapOptions::default(),
                         slots: vec![RoomSlot::for_index(0), slot()],
                         session_id: 0x5eed,
+                        identity: crate::menu::MapIdentity::default(),
                     };
                     host.accept_join(client, 1, &accept).unwrap();
                     joined = true;
@@ -291,4 +306,173 @@ fn host_guest_roundtrip_over_loopback_tcp() {
         "reason=guest_messages_not_delivered"
     );
     assert_eq!(host.client_count(), 1);
+}
+
+/// 4 字节结构化选项往返，未知位 / 未知档位码逐项显式拒绝（改坏验红）。
+#[test]
+fn structured_options_are_strict() {
+    use crate::menu::{GameSpeed, ObserverMode, ResourceLevel};
+
+    let options = MapOptions {
+        revealed: true,
+        teams_together: false,
+        lock_teams: true,
+        starting_resources: ResourceLevel::High,
+        game_speed: GameSpeed::Slow,
+        observers: ObserverMode::Referees,
+    };
+    let message = RoomMessage::MapOptions { options };
+    let bytes = message.encode().unwrap();
+    assert_eq!(bytes.len(), SESSION_HEADER + 4);
+    assert_eq!(RoomMessage::decode(&bytes).unwrap(), message);
+    for (offset, code, reason) in [
+        (SESSION_HEADER, 0x08, "unknown_option_bits"),
+        (SESSION_HEADER + 1, 9, "unknown_resource_level"),
+        (SESSION_HEADER + 2, 9, "unknown_game_speed"),
+        (SESSION_HEADER + 3, 9, "unknown_observer_mode"),
+    ] {
+        let mut corrupt = bytes.clone();
+        corrupt[offset] = code;
+        let error = RoomMessage::decode(&corrupt).unwrap_err();
+        assert!(error.contains(reason), "error={error}");
+    }
+    assert!(RoomMessage::decode(&bytes[..bytes.len() - 1]).is_err());
+}
+
+/// 导出身份摘要 / 倒计时 / 载入确认严格编解码，缺字段显式拒绝。
+#[test]
+fn identity_countdown_load_messages_are_strict() {
+    use crate::menu::MapIdentity;
+
+    let identity = MapIdentity {
+        map_hash: 0x0123_4567_89ab_cdef,
+        defs_hash: 0xfedc_ba98_7654_3210,
+    };
+    let cases = vec![
+        RoomMessage::MapIdentity { identity },
+        RoomMessage::CountdownStart { seconds: 5 },
+        RoomMessage::LoadComplete { slot: 1 },
+    ];
+    for message in cases {
+        let bytes = message.encode().unwrap();
+        assert_eq!(RoomMessage::decode(&bytes).unwrap(), message);
+        let mut truncated = bytes.clone();
+        truncated.pop();
+        assert!(RoomMessage::decode(&truncated).is_err());
+        let mut trailing = bytes;
+        trailing.push(0);
+        assert!(RoomMessage::decode(&trailing).is_err());
+    }
+    // JoinAccept 的 16 字节摘要同样不能截断（改坏验红元断言）。
+    let accept = RoomMessage::JoinAccept {
+        slot: 1,
+        game_name: "Local Game".into(),
+        map_name: "Echo Isles".into(),
+        relay: "127.0.0.1:9000".into(),
+        options: MapOptions::default(),
+        slots: vec![RoomSlot::for_index(0), slot()],
+        session_id: 0x5eed,
+        identity,
+    };
+    let bytes = accept.encode().unwrap();
+    assert_eq!(RoomMessage::decode(&bytes).unwrap(), accept);
+    assert!(RoomMessage::decode(&bytes[..bytes.len() - 16]).is_err());
+}
+
+/// 房主 `accepted_slots` 覆盖房主自身与已接受席位，稳定升序去重。
+#[test]
+fn accepted_slots_include_host_and_joined_clients() {
+    let mut host = RoomHost::bind("127.0.0.1:0").unwrap();
+    assert_eq!(host.accepted_slots(), vec![0]);
+    let address = host.local_addr().unwrap();
+    let mut guest = RoomGuest::connect(address).unwrap();
+    guest
+        .send(&RoomMessage::JoinRequest {
+            name: "Guest".into(),
+        })
+        .unwrap();
+    let mut accepted = false;
+    for _ in 0..100 {
+        for event in host.poll().unwrap() {
+            if let RoomEvent::JoinRequest { client, .. } = event {
+                host.accept_join(
+                    client,
+                    1,
+                    &RoomMessage::JoinAccept {
+                        slot: 1,
+                        game_name: "Local Game".into(),
+                        map_name: "Echo Isles".into(),
+                        relay: "127.0.0.1:9000".into(),
+                        options: MapOptions::default(),
+                        slots: vec![RoomSlot::for_index(0), slot()],
+                        session_id: 0x5eed,
+                        identity: crate::menu::MapIdentity::default(),
+                    },
+                )
+                .unwrap();
+                accepted = true;
+            }
+        }
+        if accepted {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(accepted);
+    assert_eq!(host.accepted_slots(), vec![0, 1]);
+    drop(guest);
+}
+
+/// 加入方 `LoadComplete` 经回环上行，按连接绑定产出房主事件。
+#[test]
+fn load_complete_reaches_host_event() {
+    let mut host = RoomHost::bind("127.0.0.1:0").unwrap();
+    let address = host.local_addr().unwrap();
+    let mut guest = RoomGuest::connect(address).unwrap();
+    guest
+        .send(&RoomMessage::JoinRequest {
+            name: "Guest".into(),
+        })
+        .unwrap();
+    let mut accepted = false;
+    let mut got_load = false;
+    for _ in 0..200 {
+        for event in host.poll().unwrap() {
+            match event {
+                RoomEvent::JoinRequest { client, .. } => {
+                    host.accept_join(
+                        client,
+                        1,
+                        &RoomMessage::JoinAccept {
+                            slot: 1,
+                            game_name: "Local Game".into(),
+                            map_name: "Echo Isles".into(),
+                            relay: "127.0.0.1:9000".into(),
+                            options: MapOptions::default(),
+                            slots: vec![RoomSlot::for_index(0), slot()],
+                            session_id: 0x5eed,
+                            identity: crate::menu::MapIdentity::default(),
+                        },
+                    )
+                    .unwrap();
+                    accepted = true;
+                }
+                RoomEvent::LoadComplete {
+                    slot: completed, ..
+                } => {
+                    assert_eq!(completed, 1);
+                    got_load = true;
+                }
+                _ => {}
+            }
+        }
+        if accepted && !got_load {
+            guest.send(&RoomMessage::LoadComplete { slot: 1 }).unwrap();
+        }
+        if got_load {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(got_load, "reason=load_complete_not_delivered");
 }

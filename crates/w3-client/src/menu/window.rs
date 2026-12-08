@@ -6,7 +6,9 @@
 //! 都不进 lockstep 帧流；菜单结束后把 `LaunchConfig` 交给联机装配入口。
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui_wgpu::ScreenDescriptor;
 use winit::application::ApplicationHandler;
@@ -17,6 +19,7 @@ use winit::window::{Window, WindowId};
 use super::discovery::{
     RoomAnnouncer, RoomBeacon, RoomBrowser, RoomIdentity, RoomSearchListener, RoomSearcher,
 };
+use super::map_identity::{MapIdentity, compute_identity, verify_identity};
 use super::session::{RejectReason, RoomEvent, RoomGuest, RoomHost, RoomMessage};
 use super::state::{ChatLine, LaunchConfig, MenuAction, MenuOutcome, MenuScreen, MenuState};
 use crate::i18n::MENU;
@@ -47,6 +50,10 @@ struct MenuHost {
     /// 大厅搜索请求是否已发过一次（进入大厅时发，刷新按钮再发）。
     search_sent: bool,
     frames: u32,
+    /// 会话层倒计时截止时刻（墙钟只驱动房间握手，不驱动 30 Hz 累加器）。
+    countdown_deadline: Option<Instant>,
+    /// 本机导出目录变更后待重算的权威摘要（开始倒计时前刷新一次）。
+    identity_stale: bool,
 }
 
 impl MenuHost {
@@ -68,7 +75,33 @@ impl MenuHost {
             guest_target: None,
             search_sent: false,
             frames: 0,
+            countdown_deadline: None,
+            identity_stale: false,
         }
+    }
+
+    /// 计算本机导出身份摘要（只在进入房间 / 开始倒计时时调用，不逐帧计算）。
+    fn local_identity(&self) -> Result<MapIdentity, String> {
+        compute_identity(
+            Path::new(&self.state.settings.map_dir),
+            Path::new(&self.state.settings.defs_dir),
+        )
+    }
+
+    /// 装配前同源预检：本机摘要 MUST 与房主权威摘要逐项一致。
+    fn preflight_identity(&self) -> Result<MapIdentity, String> {
+        let actual = self.local_identity()?;
+        verify_identity(&self.state.expected_identity, &actual)?;
+        Ok(actual)
+    }
+
+    /// 把预检失败以英文结构化日志留痕，并在房间聊天落一行 ASCII 提示。
+    fn report_preflight_failure(&mut self, error: &str) {
+        log::warn!(target: "w3_client", "room preflight failed: error={}", error);
+        self.state.apply(MenuAction::AppendChat(ChatLine {
+            sender: "System".into(),
+            text: MENU.chat_preflight_failed.into(),
+        }));
     }
 
     /// 按当前屏维护发现层与 TCP 会话端点；所有 socket 非阻塞，不阻塞重绘。
@@ -100,6 +133,15 @@ impl MenuHost {
                     );
                 }
                 if screen == MenuScreen::Room && self.host_session.is_none() {
+                    // 房主权威导出摘要：只在进入房间时算一次，JoinAccept
+                    // 与开局预检都以它为基准；目录改动在开始倒计时时刷新。
+                    match self.local_identity() {
+                        Ok(identity) => self.state.expected_identity = identity,
+                        Err(error) => {
+                            log::warn!(target: "w3_client", "room host identity failed: error={}", error);
+                        }
+                    }
+                    self.identity_stale = false;
                     let address = self.state.settings.session.clone();
                     self.host_session =
                         ok_or_warn(RoomHost::bind(&address), "room host bind failed");
@@ -244,6 +286,7 @@ impl MenuHost {
             }
         }
         self.apply_all(actions);
+        self.tick_countdown();
     }
 
     fn apply_all(&mut self, actions: Vec<MenuAction>) {
@@ -292,6 +335,127 @@ impl MenuHost {
         if launched && self.state.host {
             self.on_host_start();
         }
+        // 本机导出目录改动只标记 stale，不在每次击键时重算 6 MiB 摘要；
+        // 开始倒计时前由 `on_countdown` 刷新一次并广播权威摘要。
+        if self.state.host
+            && actions.iter().any(|action| {
+                matches!(action, MenuAction::SetMapDir(_) | MenuAction::SetDefsDir(_))
+            })
+        {
+            self.identity_stale = true;
+        }
+        if self.state.host
+            && actions
+                .iter()
+                .any(|action| matches!(action, MenuAction::StartGame))
+            && self.state.countdown > 0
+        {
+            self.on_countdown();
+        }
+        if !self.state.host
+            && actions
+                .iter()
+                .any(|action| matches!(action, MenuAction::BeginCountdown(_)))
+        {
+            self.on_guest_countdown();
+        }
+    }
+
+    /// 房主点 Start Game：刷新权威摘要 → 广播倒计时 → 本机装配前预检。
+    fn on_countdown(&mut self) {
+        if self.identity_stale {
+            match self.local_identity() {
+                Ok(identity) => {
+                    self.state.expected_identity = identity;
+                    if let Some(session) = self.host_session.as_mut() {
+                        if let Err(error) =
+                            session.broadcast(&RoomMessage::MapIdentity { identity })
+                        {
+                            log::warn!(target: "w3_client", "room identity broadcast failed: error={}", error);
+                        }
+                    }
+                }
+                Err(error) => self.report_preflight_failure(&error),
+            }
+            self.identity_stale = false;
+        }
+        let seconds = self.state.countdown;
+        self.countdown_deadline = Some(Instant::now() + Duration::from_secs(u64::from(seconds)));
+        if let Some(session) = self.host_session.as_mut() {
+            if let Err(error) = session.broadcast(&RoomMessage::CountdownStart { seconds }) {
+                log::warn!(target: "w3_client", "room countdown broadcast failed: error={}", error);
+            }
+        }
+        match self.preflight_identity() {
+            Ok(_) => {
+                self.state.apply(MenuAction::MarkLoaded(0));
+            }
+            Err(error) => self.report_preflight_failure(&error),
+        }
+    }
+
+    /// 加入方收到倒计时：做同一份装配前预检，通过后回 `LoadComplete`。
+    fn on_guest_countdown(&mut self) {
+        let seconds = self.state.countdown;
+        self.countdown_deadline = Some(Instant::now() + Duration::from_secs(u64::from(seconds)));
+        match self.preflight_identity() {
+            Ok(_) => {
+                let slot = self.state.local_slot as u8;
+                self.state.apply(MenuAction::MarkLoaded(slot));
+                self.send_outgoing(vec![RoomMessage::LoadComplete { slot }]);
+            }
+            Err(error) => self.report_preflight_failure(&error),
+        }
+    }
+
+    /// 每帧推进会话层倒计时；归零后由房主裁决是否广播 `StartGame`。
+    fn tick_countdown(&mut self) {
+        let Some(deadline) = self.countdown_deadline else {
+            return;
+        };
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64()
+            .ceil() as u8;
+        if remaining > 0 {
+            if self.state.countdown != remaining {
+                self.state.apply(MenuAction::SetCountdown(remaining));
+            }
+            return;
+        }
+        self.countdown_deadline = None;
+        self.state.apply(MenuAction::SetCountdown(0));
+        if self.state.host {
+            let present = self
+                .host_session
+                .as_ref()
+                .map(|session| session.accepted_slots())
+                .unwrap_or_else(|| vec![0]);
+            if self.state.all_loaded(&present) {
+                // 收齐全部在场席位的预检确认才启动；`apply_all` 检测到
+                // Launch 后在 `on_host_start` 广播 StartGame 并撤销房间。
+                self.apply_all(vec![MenuAction::LaunchNow]);
+                return;
+            }
+            log::warn!(
+                target: "w3_client",
+                "room countdown aborted: reason=load_incomplete present={} loaded={}",
+                present.len(),
+                self.state.loaded_slots.len(),
+            );
+            self.state.apply(MenuAction::CancelCountdown);
+            self.state.apply(MenuAction::AppendChat(ChatLine {
+                sender: "System".into(),
+                text: MENU.chat_load_incomplete.into(),
+            }));
+        } else {
+            // 加入方未等到房主 StartGame：取消倒计时留在房间，不擅自启动。
+            self.state.apply(MenuAction::CancelCountdown);
+            self.state.apply(MenuAction::AppendChat(ChatLine {
+                sender: "System".into(),
+                text: MENU.chat_load_incomplete.into(),
+            }));
+        }
     }
 
     /// 用户动作 → 会话消息（用 apply 之后的权威槽位值，保证两端同源）。
@@ -318,9 +482,16 @@ impl MenuHost {
                         }
                     }
                 }
-                MenuAction::SetRevealed(_) | MenuAction::SetTeamsTogether(_) if self.state.host => {
+                MenuAction::SetRevealed(_)
+                | MenuAction::SetTeamsTogether(_)
+                | MenuAction::SetLockTeams(_)
+                | MenuAction::SetStartingResources(_)
+                | MenuAction::SetGameSpeed(_)
+                | MenuAction::SetObserverMode(_)
+                    if self.state.host =>
+                {
                     out.push(RoomMessage::MapOptions {
-                        options: self.state.settings.options.clone(),
+                        options: self.state.settings.options,
                     });
                 }
                 MenuAction::SendChat(text) if !text.trim().is_empty() => {
@@ -329,7 +500,7 @@ impl MenuHost {
                         text: text.clone(),
                     });
                 }
-                // StartGame 由 `on_host_start` 统一广播（含 UDP 撤销房间），
+                // 倒计时 / StartGame / LoadComplete 由对应握手阶段统一发，
                 // 不在这里重复发。
                 _ => {}
             }
@@ -353,13 +524,11 @@ impl MenuHost {
         }
     }
 
-    /// 房主点 Start Game：TCP 广播开始 + UDP 撤销房间（不再用 UDP 发开始信号）。
+    /// 房主收齐全员 `LoadComplete` 后：TCP 广播开始 + UDP 撤销房间。
     fn on_host_start(&mut self) {
         if let Some(session) = self.host_session.as_mut() {
-            for message in [RoomMessage::CountdownStart, RoomMessage::StartGame] {
-                if let Err(error) = session.broadcast(&message) {
-                    log::warn!(target: "w3_client", "room start broadcast failed: error={}", error);
-                }
+            if let Err(error) = session.broadcast(&RoomMessage::StartGame) {
+                log::warn!(target: "w3_client", "room start broadcast failed: error={}", error);
             }
         }
         let identity = self.room_identity();
@@ -480,9 +649,10 @@ fn handle_host_events(
                     game_name: state.settings.game_name.clone(),
                     map_name: state.settings.map_name.clone(),
                     relay: state.settings.relay.clone(),
-                    options: state.settings.options.clone(),
+                    options: state.settings.options,
                     slots: state.settings.slots.clone(),
                     session_id: state.session_id,
+                    identity: state.expected_identity,
                 };
                 if let Err(error) = session.accept_join(client, slot, &accept) {
                     log::warn!(target: "w3_client", "room accept failed: error={}", error);
@@ -526,6 +696,18 @@ fn handle_host_events(
                     text,
                 }));
             }
+            RoomEvent::LoadComplete { client, slot } => {
+                if session.slot_of(client) != Some(slot) {
+                    log::warn!(
+                        target: "w3_client",
+                        "room load complete rejected: reason=slot_mismatch client={} slot={}",
+                        client,
+                        slot,
+                    );
+                    continue;
+                }
+                actions.push(MenuAction::MarkLoaded(slot));
+            }
             RoomEvent::Disconnected { client } => {
                 if let Some(slot) = session.slot_of(client) {
                     let _ = session.broadcast(&RoomMessage::Leave { slot });
@@ -562,6 +744,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             options,
             slots,
             session_id,
+            identity,
         } => actions.push(MenuAction::ApplyRoomSnapshot {
             slot,
             game_name,
@@ -570,6 +753,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             options,
             slots,
             session_id,
+            identity,
         }),
         RoomMessage::SlotUpdate { index, slot } => {
             actions.push(MenuAction::ApplyRemoteSlot { index, slot });
@@ -577,14 +761,20 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
         RoomMessage::MapOptions { options } => {
             actions.push(MenuAction::ApplyRemoteOptions(options));
         }
+        RoomMessage::MapIdentity { identity } => {
+            actions.push(MenuAction::ApplyRemoteIdentity(identity));
+        }
         RoomMessage::Chat { sender, text } => actions.push(MenuAction::AppendChat(ChatLine {
             sender: format!("P{sender}"),
             text,
         })),
-        RoomMessage::CountdownStart => actions.push(MenuAction::AppendChat(ChatLine {
-            sender: "System".into(),
-            text: MENU.chat_starting.into(),
-        })),
+        RoomMessage::CountdownStart { seconds } => {
+            actions.push(MenuAction::BeginCountdown(seconds));
+            actions.push(MenuAction::AppendChat(ChatLine {
+                sender: "System".into(),
+                text: MENU.chat_starting.into(),
+            }));
+        }
         RoomMessage::StartGame => actions.push(MenuAction::HostStarted),
         RoomMessage::JoinReject { reason } => {
             log::debug!(target: "w3_client", "room join rejected: reason={:?}", reason);

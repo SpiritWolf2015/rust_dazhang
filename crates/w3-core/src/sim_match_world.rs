@@ -1334,7 +1334,16 @@ impl RtsMatch {
             .filter(|(_, economy)| economy.active)
             .map(|(player, _)| *player)
             .collect();
-        if active.len() == 1 {
+        // 房间队伍归属冻结常量：按阵营归并活跃玩家（同队共享胜负）。
+        // 默认独立阵营时阵营数 == 活跃玩家数，既有判胜行为逐字节不变。
+        let mechanisms = self.defs.melee_mechanisms();
+        let mut alliances: BTreeMap<u16, usize> = BTreeMap::new();
+        for &player in &active {
+            *alliances
+                .entry(mechanisms.alliance_key(player))
+                .or_insert(0) += 1;
+        }
+        if alliances.len() == 1 {
             self.gameplay.victory = VictoryState {
                 resolved: true,
                 winner: Some(active[0]),
@@ -1355,27 +1364,32 @@ impl RtsMatch {
         {
             return;
         }
-        let mut building_counts: BTreeMap<u8, usize> = BTreeMap::new();
-        for &player in &active {
-            building_counts.insert(player, 0);
+        // 按阵营统计存活建筑（同队共享建筑存活，R11.1 / R11.4），
+        // 默认独立阵营时与既有按玩家统计逐字节一致。
+        let mut building_counts: BTreeMap<u16, usize> = BTreeMap::new();
+        for &key in alliances.keys() {
+            building_counts.insert(key, 0);
         }
         for unit in self.units.values() {
             if unit.alive && unit.speed.raw() == 0 {
-                if let Some(count) = building_counts.get_mut(&unit.owner) {
+                if let Some(count) = building_counts.get_mut(&mechanisms.alliance_key(unit.owner)) {
                     *count = count.saturating_add(1);
                 }
             }
         }
-        let survivors: Vec<u8> = active
+        let survivors: Vec<u16> = building_counts
             .iter()
-            .copied()
-            .filter(|player| building_counts.get(player).copied().unwrap_or(0) > 0)
+            .filter_map(|(&key, &count)| (count > 0).then_some(key))
             .collect();
-        let eliminated = active.len().saturating_sub(survivors.len());
+        let eliminated = alliances.len().saturating_sub(survivors.len());
         if eliminated > 0 && survivors.len() == 1 {
+            let winner = active
+                .iter()
+                .copied()
+                .find(|player| mechanisms.alliance_key(*player) == survivors[0]);
             self.gameplay.victory = VictoryState {
                 resolved: true,
-                winner: Some(survivors[0]),
+                winner,
                 resolved_frame: frame.value(),
             };
         }

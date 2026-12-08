@@ -990,9 +990,12 @@ impl RtsMatch {
         radius_raw: i64,
     ) -> Option<EntityId> {
         let radius_sq = (radius_raw as i128).saturating_mul(radius_raw as i128);
+        let mechanisms = self.defs.melee_mechanisms();
         let mut best: Option<(i128, u64, EntityId)> = None;
         for (&id, unit) in &self.units {
-            if id == self_id || !unit.alive || unit.owner == owner {
+            // 房间队伍归属冻结常量：同阵营单位不是索敌目标（友军不交战）；
+            // 默认独立阵营与既有「owner 不同即敌对」逐字节一致（ADR 0002）。
+            if id == self_id || !unit.alive || mechanisms.are_allies(owner, unit.owner) {
                 continue;
             }
             let dx = (unit.x.raw().saturating_sub(ax)) as i128;

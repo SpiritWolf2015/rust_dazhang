@@ -473,7 +473,11 @@ pub(super) fn draw_minimap_region(
             inner.min.y + point.ny * inner.height(),
         );
         let radius = if point.selected { 3.5 } else { 2.0 };
-        painter.circle_filled(center, radius, to_color(team_color(point.owner)));
+        painter.circle_filled(
+            center,
+            radius,
+            to_color(team_color(model.team_palette.color_index(point.owner))),
+        );
     }
     if let Some(corners) = model.minimap.viewport {
         let corners = corners.map(|[x, y]| {
@@ -516,7 +520,7 @@ pub(super) fn draw_selection_region(
     painter.rect_filled(
         portrait,
         CornerRadius::same(10),
-        to_color(team_color(panel.owner)).gamma_multiply(0.45),
+        to_color(team_color(model.team_palette.color_index(panel.owner))).gamma_multiply(0.45),
     );
     let icon = match model.kinds.get(&panel.id) {
         Some(EntityKind::Peasant) if model.faction.local_race == Race::Human => {

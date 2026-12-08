@@ -4,6 +4,7 @@
 /// 不冒充真窗口运行时触达（与 `keybt_fnv_tests` 的 APP_SRC 同口径）。
 const APP_SRC: &str = include_str!("../app.rs");
 
+use super::map_identity::MapIdentity;
 use super::state::*;
 use crate::melee::Race;
 
@@ -18,6 +19,7 @@ fn room(host: &str) -> LanRoom {
         options: MapOptions {
             revealed: true,
             teams_together: true,
+            ..MapOptions::default()
         },
     }
 }
@@ -35,9 +37,13 @@ fn war3_navigation_from_main_menu_to_launch() {
     assert_eq!(state.apply(MenuAction::EnterRoom), MenuOutcome::None);
     assert_eq!(state.screen, MenuScreen::Room);
     assert!(state.can_start());
-    let outcome = state.apply(MenuAction::StartGame);
-    let MenuOutcome::Launch(config) = outcome else {
-        panic!("host start must produce a launch config");
+    // Start Game 先进入会话层倒计时 / 载入预检，不立即跳出菜单。
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+    assert_eq!(state.countdown, COUNTDOWN_SECONDS);
+    state.apply(MenuAction::MarkLoaded(0));
+    state.apply(MenuAction::SetCountdown(0));
+    let MenuOutcome::Launch(config) = state.apply(MenuAction::LaunchNow) else {
+        panic!("countdown completion must produce a launch config");
     };
     assert_eq!(config.label, 1);
     assert_eq!(config.relay, DEFAULT_RELAY);
@@ -102,8 +108,10 @@ fn room_slot_settings_reach_launch_config() {
     assert!(!state.can_start());
     assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
     state.apply(MenuAction::SetSlotKind(0, SlotKind::Open));
-    let MenuOutcome::Launch(config) = state.apply(MenuAction::StartGame) else {
-        panic!("reopened host slot must launch");
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+    state.apply(MenuAction::SetCountdown(0));
+    let MenuOutcome::Launch(config) = state.apply(MenuAction::LaunchNow) else {
+        panic!("reopened host slot must launch after countdown");
     };
     assert_eq!(config.local_race, Race::NightElf);
     assert_eq!(config.color, PlayerColor::LightBlue);
@@ -202,8 +210,12 @@ fn host_ignores_remote_start_signal() {
     state.apply(MenuAction::CreateGame);
     state.apply(MenuAction::EnterRoom);
     assert_eq!(state.apply(MenuAction::HostStarted), MenuOutcome::None);
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+    state.apply(MenuAction::SetCountdown(0));
+    // 房主只由自己的倒计时收齐裁决启动，不受远端信号驱动。
+    assert_eq!(state.apply(MenuAction::HostStarted), MenuOutcome::None);
     assert!(matches!(
-        state.apply(MenuAction::StartGame),
+        state.apply(MenuAction::LaunchNow),
         MenuOutcome::Launch(_)
     ));
 }
@@ -227,9 +239,14 @@ fn room_snapshot_syncs_authoritative_slots() {
         options: MapOptions {
             revealed: true,
             teams_together: true,
+            ..MapOptions::default()
         },
         slots: vec![RoomSlot::for_index(0), authoritative],
         session_id: 0x5eed,
+        identity: MapIdentity {
+            map_hash: 0x1111,
+            defs_hash: 0x2222,
+        },
     });
     assert_eq!(state.local_slot, 1);
     assert_eq!(state.settings.game_name, "Host Game");
@@ -339,4 +356,113 @@ fn classic_option_tables_are_stable() {
     assert_eq!(RoomSlot::for_index(1).color, PlayerColor::Blue);
     assert_eq!(RoomSlot::for_index(0).team, 1);
     assert_eq!(RoomSettings::default().slots.len(), ROOM_SLOTS);
+}
+
+/// 倒计时 / 载入预检确认门禁：只有收齐且倒计时归零的房主能 LaunchNow。
+#[test]
+fn countdown_and_loaded_slots_gate_launch() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::CreateGame);
+    state.apply(MenuAction::EnterRoom);
+    assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
+    assert_eq!(state.countdown, COUNTDOWN_SECONDS);
+    assert!(state.loaded_slots.is_empty());
+    // 未收齐 / 倒计时未归零都不启动（漏掉任一守卫断言会失败）。
+    assert!(!state.all_loaded(&[0, 1]));
+    assert_eq!(state.apply(MenuAction::LaunchNow), MenuOutcome::None);
+    state.apply(MenuAction::MarkLoaded(1));
+    state.apply(MenuAction::MarkLoaded(0));
+    state.apply(MenuAction::MarkLoaded(1));
+    assert_eq!(state.loaded_slots, vec![0, 1]);
+    assert!(state.all_loaded(&[0, 1]));
+    assert_eq!(state.apply(MenuAction::LaunchNow), MenuOutcome::None);
+    state.apply(MenuAction::SetCountdown(0));
+    assert!(matches!(
+        state.apply(MenuAction::LaunchNow),
+        MenuOutcome::Launch(_)
+    ));
+    // 取消倒计时清空载入状态。
+    state.apply(MenuAction::BeginCountdown(3));
+    assert_eq!(state.countdown, 3);
+    state.apply(MenuAction::CancelCountdown);
+    assert_eq!(state.countdown, 0);
+    assert!(state.loaded_slots.is_empty());
+}
+
+/// 非房主不得用 LaunchNow 启动；只有 HostStarted 让加入方跟随。
+#[test]
+fn guest_launch_requires_host_started() {
+    let mut state = MenuState::default();
+    state.apply(MenuAction::OpenLan);
+    state.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    state.apply(MenuAction::JoinRoom(0));
+    state.apply(MenuAction::BeginCountdown(5));
+    state.apply(MenuAction::SetCountdown(0));
+    assert_eq!(state.apply(MenuAction::LaunchNow), MenuOutcome::None);
+    assert!(matches!(
+        state.apply(MenuAction::HostStarted),
+        MenuOutcome::Launch(_)
+    ));
+}
+
+/// Lock Teams 接线：加入方本席编辑被禁，房主编辑不受影响。
+#[test]
+fn lock_teams_restricts_guest_slot_edits() {
+    let mut guest = MenuState::default();
+    guest.apply(MenuAction::OpenLan);
+    guest.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    guest.apply(MenuAction::JoinRoom(0));
+    guest.apply(MenuAction::SetSlotRace(1, Race::Undead));
+    assert_eq!(guest.settings.slots[1].race, Race::Undead);
+    guest.apply(MenuAction::SetLockTeams(true));
+    guest.apply(MenuAction::SetSlotRace(1, Race::Orc));
+    assert_eq!(guest.settings.slots[1].race, Race::Undead);
+
+    let mut host = MenuState::default();
+    host.apply(MenuAction::OpenLan);
+    host.apply(MenuAction::CreateGame);
+    host.apply(MenuAction::EnterRoom);
+    host.apply(MenuAction::SetLockTeams(true));
+    host.apply(MenuAction::SetSlotRace(1, Race::Orc));
+    assert_eq!(host.settings.slots[1].race, Race::Orc);
+}
+
+/// 权威导出摘要只由房主产生 / 由加入方同步，并投影进 LaunchConfig。
+#[test]
+fn remote_identity_syncs_to_guest_launch_config() {
+    let identity = MapIdentity {
+        map_hash: 0xaaaa,
+        defs_hash: 0xbbbb,
+    };
+    let mut host = MenuState::default();
+    host.apply(MenuAction::OpenLan);
+    host.apply(MenuAction::CreateGame);
+    host.expected_identity = identity;
+    host.apply(MenuAction::ApplyRemoteIdentity(MapIdentity::default()));
+    assert_eq!(host.expected_identity, identity);
+
+    let mut guest = MenuState::default();
+    guest.apply(MenuAction::OpenLan);
+    guest.apply(MenuAction::SetRooms(vec![room("192.168.1.20")]));
+    guest.apply(MenuAction::JoinRoom(0));
+    guest.apply(MenuAction::ApplyRemoteIdentity(identity));
+    assert_eq!(guest.expected_identity, identity);
+    let MenuOutcome::Launch(config) = guest.apply(MenuAction::HostStarted) else {
+        panic!("guest must launch on host started");
+    };
+    assert_eq!(config.expected_identity, identity);
+}
+
+/// 结构化房间选项档位稳定，默认值不变（防退化）。
+#[test]
+fn structured_option_enums_are_stable() {
+    assert_eq!(ResourceLevel::from_code(1), Some(ResourceLevel::Low));
+    assert_eq!(GameSpeed::from_code(9), None);
+    assert_eq!(ObserverMode::default(), ObserverMode::None);
+    let options = MapOptions::default();
+    assert!(!options.revealed);
+    assert!(!options.lock_teams);
+    assert_eq!(options.starting_resources, ResourceLevel::Default);
+    assert_eq!(options.game_speed, GameSpeed::Normal);
 }

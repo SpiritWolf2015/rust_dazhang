@@ -37,7 +37,8 @@ use crate::faction::FactionSelection;
 use crate::melee::command_card::CommandCatalog;
 use crate::melee::lan_seats::SeatPlan;
 use crate::melee::lan_setup::LanOpening;
-use crate::menu::state::LaunchConfig;
+use crate::menu::map_identity::{compute_identity, verify_identity};
+use crate::menu::state::{LaunchConfig, PlayerColor};
 use crate::net_driver::NetSessionDriver;
 use crate::real_map::assemble_for_lan;
 use crate::runtime_models::{
@@ -48,7 +49,7 @@ use w3_content::load_map;
 use w3_net::ClientSession;
 use w3_net::melee::{MeleeConfig, MeleeOpening, ReadyClaim, SEAT_ONE, SEAT_TWO};
 use w3_net::transport::{Endpoint, Transport, UdpTransport};
-use w3_render::{Model, ModelLibrary};
+use w3_render::{Model, ModelLibrary, TeamPalette};
 
 /// 固定种子；两端 MUST 使用同一值，与既有确定性基线一致。
 const SEED: u64 = 0x5eed;
@@ -185,11 +186,84 @@ pub fn validate_launch_identity(launch: &LaunchConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// 由权威房间槽位派生的装配期冻结 / 表现参数（纯函数结果，可 CPU 回归）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomAssembly {
+    /// 席位序选族（帧 0 按族 `DefId` 派生）。
+    pub races: [crate::melee::Race; 2],
+    /// 席位序 handicap 百分比（帧 0 `Spawn` 权威血量初值）。
+    pub handicaps: [u8; 2],
+    /// 席位序队伍编号（定义层常量段，0 = 独立阵营）。
+    pub teams: [u8; 2],
+    /// 房间颜色覆盖（表现层，默认恒等）。
+    pub palette: TeamPalette,
+}
+
+/// 经典 12 色枚举序 → `TEAM_COLORS` 索引（两者同序）。
+fn color_index(color: PlayerColor) -> u8 {
+    PlayerColor::ALL
+        .iter()
+        .position(|candidate| *candidate == color)
+        .unwrap_or(0) as u8
+}
+
+/// 从一份 [`LaunchConfig`] 派生装配期参数；菜单路径取权威槽位，
+/// CLI 开发夹具保持默认人族 / 100% / 独立阵营 / 恒等调色板逐字节不变。
+pub fn room_assembly(launch: &LaunchConfig, menu_path: bool) -> Result<RoomAssembly, String> {
+    if !menu_path {
+        return Ok(RoomAssembly {
+            races: [crate::melee::Race::Human; 2],
+            handicaps: [100, 100],
+            teams: [0, 0],
+            palette: TeamPalette::default(),
+        });
+    }
+    if launch.slots.len() != crate::menu::ROOM_SLOTS {
+        return Err(format!(
+            "lan_launch: reason=room_slots_missing count={} expected={}",
+            launch.slots.len(),
+            crate::menu::ROOM_SLOTS
+        ));
+    }
+    let palette = TeamPalette::default()
+        .with_owner(SEAT_ONE, color_index(launch.slots[0].color))
+        .and_then(|palette| palette.with_owner(SEAT_TWO, color_index(launch.slots[1].color)))?;
+    Ok(RoomAssembly {
+        races: [launch.slots[0].race, launch.slots[1].race],
+        handicaps: [
+            launch.slots[0].handicap.percent(),
+            launch.slots[1].handicap.percent(),
+        ],
+        teams: [launch.slots[0].team.min(4), launch.slots[1].team.min(4)],
+        palette,
+    })
+}
+
+/// 装配前同源校验：房主权威摘要 MUST 与本机导出数据逐项一致，不一致在
+/// 握手 / 帧 0 之前显式失败；CLI 开发夹具（空摘要）豁免。
+fn verify_export_identity(launch: &LaunchConfig, map_dir: &Path, defs_dir: &Path) {
+    if launch.expected_identity.is_empty() {
+        return;
+    }
+    let actual = compute_identity(map_dir, defs_dir).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "export identity compute failed: error={}", error);
+        panic!("lan_melee: reason=export_identity_failed error={error}");
+    });
+    verify_identity(&launch.expected_identity, &actual).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "export identity mismatch: error={}", error);
+        panic!("lan_melee: reason=export_identity_mismatch error={error}");
+    });
+}
+
 /// 按一份 [`LaunchConfig`] 装配并运行联机对局窗口（唯一生产入口）。
 ///
-/// 房间设置里只有表现层可承接的部分在此生效：选族决定席位模型键、
-/// Map Revealed 决定迷雾全亮；颜色 / 队伍 / 血量百分比是会话参数，当前
-/// 权威结算不消费，MUST NOT 冒充已实现（ADR 0002）。
+/// 房间权威槽位在此逐项接线：选族决定席位模型键与帧 0 按族 `DefId`、
+/// Map Revealed 决定迷雾全亮、颜色覆盖表现层队伍色、handicap 缩放帧 0
+/// 开局实体权威血量、team 冻结进定义层常量段供胜负 / 索敌只读消费
+/// （经 `defs_hash` / Ready 摘要同源核对，不新增权威运行态字段、不 bump
+/// 三版本号）。装配前还核对房主权威导出身份摘要。
+/// 起始资源 / 游戏速度 / 观察者三档仍为未接线会话参数，UI 显式禁用；
+/// 跨机 LAN / 完整一局 / 真窗口人工验收未做，不冒充已通过（ADR 0002）。
 pub fn run_match(launch: &LaunchConfig) {
     // 菜单路径带房主会话票据；CLI 开发夹具（无票据）沿用默认人族开局键，
     // 两种入口 MUST NOT 混用于同一对局（帧 0 批派生口径不同）。
@@ -198,18 +272,19 @@ pub fn run_match(launch: &LaunchConfig) {
         log::error!(target: "w3_client", "launch identity rejected: error={}", error);
         panic!("lan_melee: reason=launch_identity_rejected error={error}");
     });
-    let races = if launch.slots.len() == crate::menu::ROOM_SLOTS {
-        [launch.slots[0].race, launch.slots[1].race]
-    } else {
-        [crate::melee::Race::Human; 2]
-    };
+    let assembly = room_assembly(launch, menu_path).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "room assembly failed: error={}", error);
+        panic!("lan_melee: reason=room_assembly_failed error={error}");
+    });
     log::info!(
         target: "w3_client",
-        "room session bound: session_id={:#x} room_slot={} label={} races={:?} scope=session_only",
+        "room session bound: session_id={:#x} room_slot={} label={} races={:?} handicaps={:?} teams={:?} scope=session_only",
         launch.session_id,
         launch.room_slot,
         launch.label,
-        races,
+        assembly.races,
+        assembly.handicaps,
+        assembly.teams,
     );
     let relay: SocketAddr = launch.relay.parse().unwrap_or_else(|error| {
         log::error!(target: "w3_client", "relay address parse failed: error={}", error);
@@ -217,6 +292,7 @@ pub fn run_match(launch: &LaunchConfig) {
     });
     let map_dir = Path::new(&launch.map_dir);
     let defs_dir = Path::new(&launch.defs_dir);
+    verify_export_identity(launch, map_dir, defs_dir);
 
     // 启动握手先于资产装配：参数化 UDP 绑定 → Hello → 有效 Welcome 本席。
     // 此段只读传输层整数 tick / poll，不加载地图 / 模型 / HUD 贴图。
@@ -243,8 +319,17 @@ pub fn run_match(launch: &LaunchConfig) {
         log::error!(target: "w3_client", "map injection failed: error={}", error);
         panic!("lan_melee: reason=inject_map_with_definitions_failed error={error}");
     });
+    // 只把房间队伍归属覆盖进冻结机制的常量段：定义层内容（不是每帧权威
+    // 运行态），经 `compute_defs_hash` 进 defs_hash / content_hash 快照头与
+    // Ready 摘要，联机两端不一致由既有内容身份校验显式拒绝（ADR 0004）。
+    let mut mechanisms = injection.definitions.melee_mechanisms().clone();
+    mechanisms.player_teams = assembly.teams;
+    let frozen = injection
+        .definitions
+        .clone()
+        .with_melee_mechanisms(mechanisms);
     // 席位计划：两合法 `sloc` 槽升序映射 1/2，派生本席开局镜头焦点。
-    let seat_plan = SeatPlan::from_map(&parsed, &injection.definitions).unwrap_or_else(|error| {
+    let seat_plan = SeatPlan::from_map(&parsed, &frozen).unwrap_or_else(|error| {
         log::error!(target: "w3_client", "seat plan failed: error={}", error);
         panic!("lan_melee: reason=seat_plan_failed error={error}");
     });
@@ -260,9 +345,9 @@ pub fn run_match(launch: &LaunchConfig) {
     // 命令卡目录由当前对局 FrozenDefinitions 派生，类别不足显式失败；
     // 菜单路径按本席选族补该族工人分类，CLI 夹具沿用默认人族补位。
     let catalog_result = if menu_path {
-        CommandCatalog::for_lan_race(&injection.definitions, launch.local_race)
+        CommandCatalog::for_lan_race(&frozen, launch.local_race)
     } else {
-        CommandCatalog::for_lan_opening(&injection.definitions)
+        CommandCatalog::for_lan_opening(&frozen)
     };
     let catalog = catalog_result.unwrap_or_else(|error| {
         log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
@@ -276,19 +361,14 @@ pub fn run_match(launch: &LaunchConfig) {
         LanOpening::from_melee_with_races(
             &injection,
             &parsed,
-            &injection.definitions,
+            &frozen,
             config.ai_target(),
             0,
-            &races,
+            &assembly.races,
+            &assembly.handicaps,
         )
     } else {
-        LanOpening::from_melee(
-            &injection,
-            &parsed,
-            &injection.definitions,
-            config.ai_target(),
-            0,
-        )
+        LanOpening::from_melee(&injection, &parsed, &frozen, config.ai_target(), 0)
     };
     let opening = opening_result.unwrap_or_else(|error| {
         log::error!(target: "w3_client", "melee start assembly failed: error={}", error);
@@ -306,7 +386,7 @@ pub fn run_match(launch: &LaunchConfig) {
         w3_net::melee::MAX_OPENING_PAYLOAD,
     );
     let melee_opening = MeleeOpening::new(
-        injection.definitions.content_hash(),
+        frozen.content_hash(),
         injection.content_hash,
         SEED,
         config.clone(),
@@ -316,20 +396,7 @@ pub fn run_match(launch: &LaunchConfig) {
         log::error!(target: "w3_client", "melee opening failed: error={}", error);
         panic!("lan_melee: reason=melee_opening_failed error={error}");
     });
-    session
-        .verify_opening(&melee_opening)
-        .unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "opening verification failed: error={}", error);
-            panic!("lan_melee: reason=verify_opening_failed error={error}");
-        });
-    let claim = ReadyClaim::new(seat, melee_opening).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "ready claim failed: error={}", error);
-        panic!("lan_melee: reason=ready_claim_failed error={error}");
-    });
-    session.send_ready(&claim).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "ready send failed: error={}", error);
-        panic!("lan_melee: reason=send_ready_failed error={error}");
-    });
+    submit_ready_claim(&mut session, seat, melee_opening);
     if seat == SEAT_ONE {
         opening
             .uplink_canonical(&mut session)
@@ -353,27 +420,24 @@ pub fn run_match(launch: &LaunchConfig) {
         SEED,
         injection.content_hash,
         injection.world.clone(),
-        injection.definitions.clone(),
+        frozen.clone(),
         session,
     );
     // 派生段呈现投影：登记段索引 ↔ 内核实际生成的实体 ID（纯只读）。
-    let derived = DerivedPlacementSources::new(
-        &injection.definitions,
-        &driver.sim().static_placement_state(),
-    )
-    .unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
-        panic!("lan_melee: reason=derived_placement_sources_failed error={error}");
-    });
+    let derived = DerivedPlacementSources::new(&frozen, &driver.sim().static_placement_state())
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
+            panic!("lan_melee: reason=derived_placement_sources_failed error={error}");
+        });
 
     // 装配层表现只读绑定：派生实体先占 `1..=N`，帧 0 命令从 `N+1` 起按
     // 同一冻结批的稳定顺序登记；帧 0 应用后由 `ClientApp` 用实际实体复核。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
-    // 房间选族只驱动表现层模型键 / 命令卡计划：默认人族沿用既有
-    // `peasant` / `town-hall` 真网格键，非人族切到该段代表键。开局命令的
-    // `DefId` 仍由 `melee_start_commands` 的同一冻结口径给出，权威层按族
-    // 派生开局单位尚未接线（如实边界，不冒充已实现）。
+    // 房间选族同时驱动表现层模型键 / 命令卡计划与帧 0 按族 `DefId`：
+    // 默认人族沿用既有 `peasant` / `town-hall` 真网格键，非人族切到该段
+    // 代表键；帧 0 命令由 `melee_start_commands_with_races` 按权威槽位
+    // 两席选族派生，坐标 / 序号 / 数量口径不变、两端同源。
     let opponent_race = launch.local_race.opponent();
     let plan = RuntimeModelPlan::from_faction(FactionSelection::with_races(
         launch.local_race,
@@ -416,7 +480,7 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_command_catalog(catalog)
         .with_movability(seat_plan.opening_movability(
             &opening.commands,
-            &injection.definitions,
+            &frozen,
             seat,
             derived.entity_ids.len(),
         ))
@@ -431,8 +495,33 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_local_seat(seat, seat_plan.camera_pan(seat))
         // Map Revealed：只在表现层迷雾重算后强制全 VISIBLE，不进权威状态。
         .with_revealed_map(launch.revealed_map)
+        // 房间颜色：只覆盖 Scene 实例队伍色与 HUD 只读派生，默认恒等。
+        .with_team_palette(assembly.palette)
         .run()
         .expect("lan_melee: reason=window_run_failed");
+}
+
+/// Ready 摘要核对与 `ReadyClaim` 上行（唯一合法握手路径，p26 / D4）。
+/// 帧 0 批仍由装配入口按 `if seat == SEAT_ONE` 单独上行，不在这里重复。
+fn submit_ready_claim(
+    session: &mut ClientSession<UdpTransport>,
+    seat: u8,
+    melee_opening: MeleeOpening,
+) {
+    session
+        .verify_opening(&melee_opening)
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "opening verification failed: error={}", error);
+            panic!("lan_melee: reason=verify_opening_failed error={error}");
+        });
+    let claim = ReadyClaim::new(seat, melee_opening).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "ready claim failed: error={}", error);
+        panic!("lan_melee: reason=ready_claim_failed error={error}");
+    });
+    session.send_ready(&claim).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "ready send failed: error={}", error);
+        panic!("lan_melee: reason=send_ready_failed error={error}");
+    });
 }
 
 #[cfg(test)]

@@ -6,7 +6,9 @@
 
 use w3_client::melee::Race;
 use w3_client::melee::lan_launch::run_match;
-use w3_client::menu::{DEFAULT_PLAYER_NAME, Handicap, LaunchConfig, PlayerColor, RoomSlot};
+use w3_client::menu::{
+    DEFAULT_PLAYER_NAME, Handicap, LaunchConfig, MapIdentity, PlayerColor, RoomSlot,
+};
 
 fn main() {
     w3_net::init_logging();
@@ -35,6 +37,8 @@ fn main() {
         slots: vec![RoomSlot::for_index(0), RoomSlot::for_index(1)],
         session_id: 0,
         room_slot: label.saturating_sub(1),
+        // CLI 夹具无房主权威摘要：装配前同源校验豁免。
+        expected_identity: MapIdentity::default(),
     };
     run_match(&config);
 }

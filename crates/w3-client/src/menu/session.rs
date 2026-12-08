@@ -1,10 +1,12 @@
 //! 自建 TCP 房间会话（房主星型中心，借鉴 War3 W3GS 房间层语义）。
 //!
 //! 与官方 W3GS **不兼容**：精简定长整数消息、独立魔数、无 0xF7 头、
-//! 不做地图下载 / CRC-16；UDP 广播只负责发现（见 [`super::discovery`]），
-//! 加入请求 / 权威槽位广播 / 聊天与设置变更 / 倒计时与开始都走这里的有序
-//! 可靠通道。对局阶段仍是既有 `w3-net` / `w3-relay` 的 UDP lockstep 帧流
-//! （ADR 0005），本模块不碰 `RtsMatch`、不进状态哈希 / 快照 / 权威命令。
+//! 不做地图文件下载 / CRC-16；UDP 广播只负责发现（见 [`super::discovery`]），
+//! 加入请求 / 权威槽位广播 / 导出身份摘要同步 / 聊天与设置变更 / 倒计时 /
+//! 载入预检确认 / 开始都走这里的有序可靠通道。两端只交换**摘要**与会话
+//! 参数，资产本体留在各自玩家本机（ADR 0001）。对局阶段仍是既有
+//! `w3-net` / `w3-relay` 的 UDP lockstep 帧流（ADR 0005），本模块不碰
+//! `RtsMatch`、不进状态哈希 / 快照 / 权威命令。
 //!
 //! 只用 `std::net`，零新增依赖；所有 socket 非阻塞，由 egui 宿主每帧驱动，
 //! MUST NOT 阻塞窗口事件循环（ADR 0002 §5 表现层边界）。
@@ -14,12 +16,17 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
+use super::map_identity::MapIdentity;
 use super::state::{Handicap, MapOptions, PlayerColor, RoomSlot, SlotKind};
 use crate::melee::Race;
 
 /// 会话魔数 / 版本；与发现层 `W3LN` / `W3LS` 分流。
+///
+/// v2 起 `JoinAccept` 带导出身份摘要、`CountdownStart` 带秒数、`MapOptions`
+/// 升级为固定 4 字节结构化编码，并追加 `MapIdentity` / `LoadComplete` 两类
+/// 消息；消息 kind 只追加、不复用、不改名（ADR 0005 §3 同精神）。
 pub const SESSION_MAGIC: &[u8; 4] = b"W3LR";
-pub const SESSION_VERSION: u8 = 1;
+pub const SESSION_VERSION: u8 = 2;
 /// 8 字节头：magic 4 + version 1 + kind 1 + length 2（小端，含头）。
 pub const SESSION_HEADER: usize = 8;
 /// 整包与单字符串上限，防畸形包撑爆房间状态。
@@ -44,6 +51,10 @@ pub enum MessageKind {
     CountdownStart = 8,
     StartGame = 9,
     Leave = 10,
+    /// 房主权威导出身份摘要广播（导出目录变更后同步）。
+    MapIdentity = 11,
+    /// 加入方装配前同源预检完成确认。
+    LoadComplete = 12,
 }
 
 impl MessageKind {
@@ -59,6 +70,8 @@ impl MessageKind {
             8 => Self::CountdownStart,
             9 => Self::StartGame,
             10 => Self::Leave,
+            11 => Self::MapIdentity,
+            12 => Self::LoadComplete,
             _ => return None,
         })
     }
@@ -99,6 +112,8 @@ pub enum RoomMessage {
         slots: Vec<RoomSlot>,
         /// 房主会话票据（稳定派生，仅会话层一致性留痕，不进权威状态）。
         session_id: u64,
+        /// 房主本机导出数据的权威身份摘要（加入方据此核对同源）。
+        identity: MapIdentity,
     },
     JoinReject {
         reason: RejectReason,
@@ -120,8 +135,18 @@ pub enum RoomMessage {
     MapOptions {
         options: MapOptions,
     },
-    CountdownStart,
+    /// 房主权威导出身份摘要（加入方比对本机导出，不一致显式拒绝开局）。
+    MapIdentity {
+        identity: MapIdentity,
+    },
+    CountdownStart {
+        seconds: u8,
+    },
     StartGame,
+    /// 加入方装配前同源预检完成（房主收齐后才广播 `StartGame`）。
+    LoadComplete {
+        slot: u8,
+    },
     Leave {
         slot: u8,
     },
@@ -137,8 +162,10 @@ impl RoomMessage {
             Self::SlotRequest { .. } => MessageKind::SlotRequest,
             Self::Chat { .. } => MessageKind::Chat,
             Self::MapOptions { .. } => MessageKind::MapOptions,
-            Self::CountdownStart => MessageKind::CountdownStart,
+            Self::MapIdentity { .. } => MessageKind::MapIdentity,
+            Self::CountdownStart { .. } => MessageKind::CountdownStart,
             Self::StartGame => MessageKind::StartGame,
+            Self::LoadComplete { .. } => MessageKind::LoadComplete,
             Self::Leave { .. } => MessageKind::Leave,
         }
     }
@@ -156,17 +183,19 @@ impl RoomMessage {
                 options,
                 slots,
                 session_id,
+                identity,
             } => {
                 payload.push(*slot);
                 put_string(&mut payload, game_name)?;
                 put_string(&mut payload, map_name)?;
                 put_string(&mut payload, relay)?;
-                payload.push(options_bits(options));
+                payload.extend_from_slice(&options.encode_bytes());
                 payload.push(slots.len() as u8);
                 for slot in slots {
                     put_slot(&mut payload, slot);
                 }
                 payload.extend_from_slice(&session_id.to_le_bytes());
+                payload.extend_from_slice(&identity.encode());
             }
             Self::JoinReject { reason } => payload.push(*reason as u8),
             Self::SlotUpdate { index, slot } | Self::SlotRequest { index, slot } => {
@@ -177,8 +206,11 @@ impl RoomMessage {
                 payload.push(*sender);
                 put_string(&mut payload, text)?;
             }
-            Self::MapOptions { options } => payload.push(options_bits(options)),
-            Self::CountdownStart | Self::StartGame => {}
+            Self::MapOptions { options } => payload.extend_from_slice(&options.encode_bytes()),
+            Self::MapIdentity { identity } => payload.extend_from_slice(&identity.encode()),
+            Self::CountdownStart { seconds } => payload.push(*seconds),
+            Self::StartGame => {}
+            Self::LoadComplete { slot } => payload.push(*slot),
             Self::Leave { slot } => payload.push(*slot),
         }
         let len = SESSION_HEADER
@@ -227,13 +259,14 @@ impl RoomMessage {
                 let game_name = reader.string()?;
                 let map_name = reader.string()?;
                 let relay = reader.string()?;
-                let options = read_options(reader.byte()?);
+                let options = read_options(&mut reader)?;
                 let count = reader.byte()? as usize;
                 let mut slots = Vec::with_capacity(count);
                 for _ in 0..count {
                     slots.push(read_slot(&mut reader)?);
                 }
                 let session_id = reader.u64()?;
+                let identity = MapIdentity::decode(reader.array16()?);
                 Self::JoinAccept {
                     slot,
                     game_name,
@@ -242,6 +275,7 @@ impl RoomMessage {
                     options,
                     slots,
                     session_id,
+                    identity,
                 }
             }
             MessageKind::JoinReject => Self::JoinReject {
@@ -262,10 +296,18 @@ impl RoomMessage {
                 text: reader.string()?,
             },
             MessageKind::MapOptions => Self::MapOptions {
-                options: read_options(reader.byte()?),
+                options: read_options(&mut reader)?,
             },
-            MessageKind::CountdownStart => Self::CountdownStart,
+            MessageKind::MapIdentity => Self::MapIdentity {
+                identity: MapIdentity::decode(reader.array16()?),
+            },
+            MessageKind::CountdownStart => Self::CountdownStart {
+                seconds: reader.byte()?,
+            },
             MessageKind::StartGame => Self::StartGame,
+            MessageKind::LoadComplete => Self::LoadComplete {
+                slot: reader.byte()?,
+            },
             MessageKind::Leave => Self::Leave {
                 slot: reader.byte()?,
             },
@@ -369,22 +411,9 @@ fn read_slot(reader: &mut Reader<'_>) -> Result<RoomSlot, String> {
     })
 }
 
-fn options_bits(options: &MapOptions) -> u8 {
-    let mut bits = 0;
-    if options.revealed {
-        bits |= 1;
-    }
-    if options.teams_together {
-        bits |= 2;
-    }
-    bits
-}
-
-fn read_options(bits: u8) -> MapOptions {
-    MapOptions {
-        revealed: bits & 1 != 0,
-        teams_together: bits & 2 != 0,
-    }
+/// 房间选项共用 `MapOptions` 的固定 4 字节严格编解码。
+fn read_options(reader: &mut Reader<'_>) -> Result<MapOptions, String> {
+    MapOptions::decode_bytes(reader.array4()?)
 }
 
 /// 只读游标：越界 / 无效 UTF-8 / 尾字节一律显式失败。
@@ -421,6 +450,38 @@ impl<'a> Reader<'a> {
             .map_err(|_| "session_decode: reason=truncated_u64".to_owned())?;
         self.cursor = end;
         Ok(u64::from_le_bytes(raw))
+    }
+
+    /// 固定 4 字节（结构化房间选项），越界显式失败。
+    fn array4(&mut self) -> Result<[u8; 4], String> {
+        let end = self
+            .cursor
+            .checked_add(4)
+            .ok_or("session_decode: reason=array4_length_overflow")?;
+        let raw: [u8; 4] = self
+            .bytes
+            .get(self.cursor..end)
+            .ok_or("session_decode: reason=truncated_array4")?
+            .try_into()
+            .map_err(|_| "session_decode: reason=truncated_array4".to_owned())?;
+        self.cursor = end;
+        Ok(raw)
+    }
+
+    /// 固定 16 字节（导出身份摘要），越界显式失败。
+    fn array16(&mut self) -> Result<[u8; 16], String> {
+        let end = self
+            .cursor
+            .checked_add(16)
+            .ok_or("session_decode: reason=array16_length_overflow")?;
+        let raw: [u8; 16] = self
+            .bytes
+            .get(self.cursor..end)
+            .ok_or("session_decode: reason=truncated_array16")?
+            .try_into()
+            .map_err(|_| "session_decode: reason=truncated_array16".to_owned())?;
+        self.cursor = end;
+        Ok(raw)
     }
 
     fn string(&mut self) -> Result<String, String> {
@@ -466,6 +527,11 @@ pub enum RoomEvent {
     Chat {
         client: usize,
         text: String,
+    },
+    /// 加入方装配前同源预检完成；`slot` 由房主按连接绑定核对。
+    LoadComplete {
+        client: usize,
+        slot: u8,
     },
     Disconnected {
         client: usize,
@@ -647,6 +713,20 @@ impl RoomHost {
         self.clients.get(client).and_then(|client| client.slot)
     }
 
+    /// 当前在场真人槽位（房主 0 + 已接受的加入方槽位，稳定升序）。
+    pub fn accepted_slots(&self) -> Vec<u8> {
+        let mut slots = vec![0];
+        slots.extend(
+            self.clients
+                .iter()
+                .filter(|client| client.alive)
+                .filter_map(|client| client.slot),
+        );
+        slots.sort_unstable();
+        slots.dedup();
+        slots
+    }
+
     fn send_to(&mut self, client: usize, message: &RoomMessage) -> Result<(), String> {
         let bytes = message.encode()?;
         self.clients
@@ -690,6 +770,9 @@ fn collect_event(events: &mut Vec<RoomEvent>, client: usize, message: RoomMessag
             });
         }
         RoomMessage::Chat { text, .. } => events.push(RoomEvent::Chat { client, text }),
+        RoomMessage::LoadComplete { slot } => {
+            events.push(RoomEvent::LoadComplete { client, slot });
+        }
         _ => {
             log::debug!(target: "w3_client", "room host ignored message: client={} kind={:?}", client, message.kind());
         }

@@ -812,6 +812,12 @@ pub struct MeleeMechanismsConstants {
     pub repurchase_interact_radius_raw: i64,
     /// 块二：R3.2 / R5.4 / R5.6 / R4.5 可注入战斗机制常量（默认中性）。
     pub combat: CombatConstants,
+    /// 房间队伍归属冻结常量段：席位 1 / 2 的经典队伍编号（1..=4，
+    /// `0` 表示独立阵营）。由装配层把房间权威槽位冻结进定义层内容，
+    /// 经 `defs_hash` / `content_hash` 快照头与 Ready 摘要同源核对，
+    /// 权威结算（胜负 / 索敌）只读消费；运行期无热更新入口。
+    /// 默认 `[0, 0]` 使每名玩家自成阵营，既有逐帧行为逐字节不变。
+    pub player_teams: [u8; 2],
 }
 
 impl Default for MeleeMechanismsConstants {
@@ -829,6 +835,7 @@ impl Default for MeleeMechanismsConstants {
             repurchase_ratio_percent: SYNTHETIC_REPURCHASE_RATIO_PERCENT,
             repurchase_interact_radius_raw: SYNTHETIC_REPURCHASE_INTERACT_RADIUS_RAW,
             combat: CombatConstants::default(),
+            player_teams: [0, 0],
         }
     }
 }
@@ -906,6 +913,35 @@ impl MeleeMechanismsConstants {
         hasher.write_i64(self.repurchase_ratio_percent);
         hasher.write_i64(self.repurchase_interact_radius_raw);
         self.combat.hash(hasher);
+        // 房间队伍归属冻结常量段：只追加编码、不递增 CONTENT_HASH_SCHEMA，
+        // 沿用既有定义层追加口径（不改动三版本号）。改任一队伍编号即
+        // 改变 defs_hash / content_hash，联机两端不一致由 Ready 摘要拒绝。
+        for &team in &self.player_teams {
+            hasher.write_u8(team);
+        }
+    }
+
+    /// 席位 1 / 2 的队伍编号；`0` 或未登记席位返回 `None`（独立阵营）。
+    pub fn team_of(&self, player: u8) -> Option<u8> {
+        let index = usize::from(player.checked_sub(1)?);
+        self.player_teams
+            .get(index)
+            .copied()
+            .filter(|team| *team != 0)
+    }
+
+    /// 稳定阵营键：同队共享，独立玩家以 `256 + player` 隔离，
+    /// MUST NOT 与经典队伍编号 1..=4 冲突。
+    pub fn alliance_key(&self, player: u8) -> u16 {
+        match self.team_of(player) {
+            Some(team) => u16::from(team),
+            None => 256 + u16::from(player),
+        }
+    }
+
+    /// 两玩家是否同阵营（含自身）；独立玩家只与自身同阵营。
+    pub fn are_allies(&self, a: u8, b: u8) -> bool {
+        a == b || self.alliance_key(a) == self.alliance_key(b)
     }
 }
 

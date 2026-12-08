@@ -18,8 +18,11 @@ pub const DISCOVERY_PORT: u16 = 9130;
 /// 房主监听搜索请求的端口：与浏览端口分离，同机双窗口不抢端口。
 pub const DISCOVERY_HOST_PORT: u16 = 9131;
 /// beacon 魔数与版本；版本不符的包一律显式丢弃。
+///
+/// v2 起尾部携带完整 4 字节结构化房间选项（与 TCP 会话同源），不再只有
+/// 两个布尔位；UDP 发现层仍只负责发现，不进 lockstep 帧流。
 pub const BEACON_MAGIC: &[u8; 4] = b"W3LN";
-pub const BEACON_VERSION: u8 = 1;
+pub const BEACON_VERSION: u8 = 2;
 /// 加入方搜索请求（0x2F SEARCHGAME 类比）。
 pub const SEARCH_MAGIC: &[u8; 4] = b"W3LQ";
 /// 房主对搜索请求的单播应答（0x30 GAMEINFO 类比）。
@@ -42,13 +45,12 @@ pub struct RoomBeacon {
     pub host: String,
     pub players: u8,
     pub capacity: u8,
-    pub revealed: bool,
-    pub teams_together: bool,
+    /// 完整结构化房间选项（与 TCP 会话共用 `MapOptions` 编解码）。
+    pub options: MapOptions,
 }
 
-/// 选项位：地图全亮 / 队伍同起点。
-const OPTION_REVEALED: u8 = 1 << 0;
-const OPTION_TEAMS_TOGETHER: u8 = 1 << 1;
+/// 尾部固定字节数：人数 / 容量 + 4 字节结构化选项。
+const BEACON_TAIL: usize = 6;
 
 impl RoomBeacon {
     /// 从房主设置派生广播内容；`players` 由大厅会话给出，不猜网络状态。
@@ -60,8 +62,7 @@ impl RoomBeacon {
             host: host.to_owned(),
             players,
             capacity: ROOM_SLOTS as u8,
-            revealed: settings.options.revealed,
-            teams_together: settings.options.teams_together,
+            options: settings.options,
         }
     }
 
@@ -74,15 +75,12 @@ impl RoomBeacon {
             host: self.host.clone(),
             players: self.players,
             capacity: self.capacity,
-            options: MapOptions {
-                revealed: self.revealed,
-                teams_together: self.teams_together,
-            },
+            options: self.options,
         }
     }
 
-    /// 编码为固定序短包。字段一律 `u8` 长度前缀 + UTF-8 字节，末尾两个
-    /// 字节分别为人数 / 容量与人数 / 选项位；无浮点、无 map、无 unknown 回显。
+    /// 编码为固定序短包。字段一律 `u8` 长度前缀 + UTF-8 字节，尾部为
+    /// 人数 / 容量与 4 字节结构化选项；无浮点、无 map、无 unknown 回显。
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(BEACON_MAGIC);
@@ -100,7 +98,7 @@ impl RoomBeacon {
         }
         out.push(self.players);
         out.push(self.capacity);
-        out.push(self.option_bits());
+        out.extend_from_slice(&self.options.encode_bytes());
         if out.len() > MAX_BEACON_BYTES {
             return Err(format!(
                 "beacon_encode: reason=beacon_too_long bytes={} limit={MAX_BEACON_BYTES}",
@@ -154,14 +152,19 @@ impl RoomBeacon {
             cursor = end;
         }
         let tail = bytes
-            .get(cursor..cursor + 3)
+            .get(cursor..cursor + BEACON_TAIL)
             .ok_or("beacon_decode: reason=missing_tail")?;
-        if cursor + 3 != bytes.len() {
+        if cursor + BEACON_TAIL != bytes.len() {
             return Err("beacon_decode: reason=trailing_bytes".into());
         }
         if fields[0].is_empty() || fields[2].is_empty() || tail[1] == 0 {
             return Err("beacon_decode: reason=empty_required_field".into());
         }
+        let option_bytes: [u8; 4] = tail[2..]
+            .try_into()
+            .map_err(|_| "beacon_decode: reason=option_length_mismatch".to_owned())?;
+        let options = MapOptions::decode_bytes(option_bytes)
+            .map_err(|error| format!("beacon_decode: reason=invalid_options detail={error}"))?;
         Ok(Self {
             game_name: fields.remove(0),
             map_name: fields.remove(0),
@@ -169,20 +172,8 @@ impl RoomBeacon {
             host: fields.remove(0),
             players: tail[0],
             capacity: tail[1],
-            revealed: tail[2] & OPTION_REVEALED != 0,
-            teams_together: tail[2] & OPTION_TEAMS_TOGETHER != 0,
+            options,
         })
-    }
-
-    fn option_bits(&self) -> u8 {
-        let mut bits = 0;
-        if self.revealed {
-            bits |= OPTION_REVEALED;
-        }
-        if self.teams_together {
-            bits |= OPTION_TEAMS_TOGETHER;
-        }
-        bits
     }
 }
 

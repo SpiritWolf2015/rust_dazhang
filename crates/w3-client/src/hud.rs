@@ -23,7 +23,7 @@ use w3_core::{
     BAG_SLOTS, DayNightPhase, DefId, EntityId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE,
     Snapshot, TownHallTier, WorldView,
 };
-use w3_render::display_hints;
+use w3_render::{TeamPalette, display_hints};
 
 #[path = "hud_skin.rs"]
 mod skin;
@@ -1009,6 +1009,9 @@ pub struct HudModel {
     /// （ADR 0002 §5 / R10.5）。真窗口技能特效 / HUD 绘制仍属 p13 8.1–8.2
     /// 人工验收项，本字段只提供可 CPU 验证的只读数据层，不冒充人工验收。
     pub ability: AbilityHudModel,
+    /// 房间颜色覆盖（纯表现层只读）：`owner → TEAM_COLORS` 索引，默认恒等。
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 §5）。
+    pub team_palette: TeamPalette,
 }
 
 /// 把世界坐标归一化到小地图 `[0, 1]` 区间。
@@ -1357,7 +1360,14 @@ impl HudModel {
             faction_overlay: false,
             ability,
             kinds,
+            team_palette: TeamPalette::default(),
         }
+    }
+
+    /// 注入装配层房间颜色覆盖；纯表现层，不触碰权威状态。
+    pub fn with_team_palette(mut self, palette: TeamPalette) -> Self {
+        self.team_palette = palette;
+        self
     }
 
     /// 注入装配层的实体类型标签并重新派生命令卡与选择面板。
@@ -1487,7 +1497,12 @@ pub fn draw_with_minimap(
         .show(ctx, |ui| {
             let painter = ui.painter().with_clip_rect(layout.content_rect());
             for unit in model.units.iter().filter(|unit| unit.alive) {
-                let hints = display_hints(unit.owner, unit.hp, unit.max_hp, unit.selected);
+                let hints = display_hints(
+                    model.team_palette.color_index(unit.owner),
+                    unit.hp,
+                    unit.max_hp,
+                    unit.selected,
+                );
                 let team_color = to_color(hints.team_color);
                 let center = egui::pos2(unit.screen[0], unit.screen[1]);
                 // 所有单位：小队伍色点，标示位置与敌我。

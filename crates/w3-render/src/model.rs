@@ -229,6 +229,45 @@ pub fn team_color(owner: u8) -> [f32; 4] {
     TEAM_COLORS[owner as usize % TEAM_COLORS.len()]
 }
 
+/// 房间颜色覆盖：`owner`（权威 `PlayerId`）→ `TEAM_COLORS` 索引。
+///
+/// 纯表现层参数，MUST NOT 进权威状态 / 状态哈希 / 快照。默认恒等映射，
+/// 使 `team_color(palette.color_index(owner)) == team_color(owner)`，
+/// 未注入房间颜色时所有既有呈现逐字节不变。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamPalette {
+    mapping: [u8; 12],
+}
+
+impl Default for TeamPalette {
+    fn default() -> Self {
+        let mut mapping = [0u8; 12];
+        for (index, value) in mapping.iter_mut().enumerate() {
+            *value = index as u8;
+        }
+        Self { mapping }
+    }
+}
+
+impl TeamPalette {
+    /// 给一个 `owner` 绑定房间颜色索引；越界显式失败，不静默回绕。
+    pub fn with_owner(mut self, owner: u8, color_index: u8) -> Result<Self, String> {
+        if color_index as usize >= TEAM_COLORS.len() {
+            return Err(format!(
+                "team_palette: reason=color_index_out_of_range index={color_index} limit={}",
+                TEAM_COLORS.len()
+            ));
+        }
+        self.mapping[owner as usize % self.mapping.len()] = color_index;
+        Ok(self)
+    }
+
+    /// 取该 `owner` 的队伍色索引（恒等映射时等于 `owner % 12`）。
+    pub fn color_index(self, owner: u8) -> u8 {
+        self.mapping[owner as usize % self.mapping.len()]
+    }
+}
+
 /// 解析后的模型：骨骼层级、动画序列、关键帧轨道、挂点与材质。
 #[derive(Clone, Debug, Default)]
 pub struct Model {
@@ -756,6 +795,29 @@ mod tests {
         assert_eq!(resolved.filter_mode, FilterMode::Blend);
         assert!(resolved.filter_mode.is_transparent());
         assert_eq!(resolved.team_color, team_color(2));
+    }
+
+    /// 房间颜色覆盖：默认恒等逐字节不变，注入后按 owner 取房间色，
+    /// 越界索引显式失败（改坏验红）。
+    #[test]
+    fn team_palette_overrides_owner_color_strictly() {
+        let identity = TeamPalette::default();
+        for owner in [0u8, 1, 2, 11, 12] {
+            assert_eq!(team_color(identity.color_index(owner)), team_color(owner));
+        }
+        let palette = TeamPalette::default()
+            .with_owner(1, 3)
+            .and_then(|palette| palette.with_owner(2, 11))
+            .unwrap();
+        assert_eq!(team_color(palette.color_index(1)), TEAM_COLORS[3]);
+        assert_eq!(team_color(palette.color_index(2)), TEAM_COLORS[11]);
+        assert_eq!(team_color(palette.color_index(3)), team_color(3));
+        assert!(
+            palette
+                .with_owner(4, 12)
+                .unwrap_err()
+                .contains("color_index_out_of_range")
+        );
     }
 
     #[test]

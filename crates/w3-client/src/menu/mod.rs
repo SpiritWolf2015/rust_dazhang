@@ -6,15 +6,18 @@
 //! 联机装配入口，UI 文案走 [`crate::i18n::MENU`]（ASCII、不进日志）。
 
 pub mod discovery;
+pub mod map_identity;
 pub mod session;
 pub mod state;
 pub mod ui;
 pub mod window;
 
+pub use map_identity::{MapIdentity, compute_identity, directory_digest, verify_identity};
 pub use state::{
-    DEFAULT_BIND, DEFAULT_DEFS_DIR, DEFAULT_GAME_NAME, DEFAULT_MAP_DIR, DEFAULT_MAP_NAME,
-    DEFAULT_PLAYER_NAME, DEFAULT_RELAY, Handicap, LanRoom, LaunchConfig, MapOptions, MenuAction,
-    MenuOutcome, MenuScreen, MenuState, PlayerColor, ROOM_SLOTS, RoomSettings, RoomSlot, SlotKind,
+    COUNTDOWN_SECONDS, DEFAULT_BIND, DEFAULT_DEFS_DIR, DEFAULT_GAME_NAME, DEFAULT_MAP_DIR,
+    DEFAULT_MAP_NAME, DEFAULT_PLAYER_NAME, DEFAULT_RELAY, GameSpeed, Handicap, LanRoom,
+    LaunchConfig, MapOptions, MenuAction, MenuOutcome, MenuScreen, MenuState, ObserverMode,
+    PlayerColor, ROOM_SLOTS, ResourceLevel, RoomSettings, RoomSlot, SlotKind,
 };
 pub use window::run_menu;
 

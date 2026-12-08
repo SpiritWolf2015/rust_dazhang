@@ -77,6 +77,10 @@ const WORKER_OFFSETS: [(i64, i64); 5] = [
 
 /// 每席位命令数：1 个主城 + `WORKER_OFFSETS` 个农民。
 pub(crate) const COMMANDS_PER_SEAT: u32 = 1 + WORKER_OFFSETS.len() as u32;
+/// 开局 `Spawn` 的 100% 血量初值（与既有逐字节基线一致）。
+pub(crate) const BASE_SPAWN_HP: i64 = 100;
+/// 房间 handicap 经典档位（与 `menu::state::Handicap::percent` 同源）。
+const HANDICAP_PERCENTS: [u8; 3] = [100, 75, 50];
 
 /// 冻结坐标到静态世界空间的整数投影分母。
 ///
@@ -187,11 +191,11 @@ pub(super) fn project_spawn_coordinates(commands: &[Command]) -> Result<Vec<Comm
 /// （`inject.rs:1268-1290`）的编译期常量，均为 `[待核]` 装配层占位值；
 /// `unit_def` 只作 FNV 定义层身份登记，不做定义层速度 / 伤害投影（定义层
 /// `spd` 为 Q47.16 raw 量级、建筑为 0，而 frame-0 `Spawn` 要求 `speed>0`）。
-fn spawn_kind(x: SimFixed, y: SimFixed, unit_def: w3_core::DefId) -> CommandKind {
+fn spawn_kind(x: SimFixed, y: SimFixed, hp: i64, unit_def: w3_core::DefId) -> CommandKind {
     CommandKind::Spawn {
         x,
         y,
-        hp: 100,
+        hp,
         speed: SimFixed::from_int(3).expect("lan_start: reason=bounded_spawn_speed"),
         attack_damage: 10,
         attack_range: SimFixed::from_int(10).expect("lan_start: reason=bounded_spawn_range"),
@@ -221,7 +225,34 @@ pub fn melee_start_commands(
             ));
         }
     }
-    assemble_start_commands(parsed, defs, &[(hall_id, worker_id); 2])
+    assemble_start_commands(
+        parsed,
+        defs,
+        &[(hall_id, worker_id); 2],
+        &[BASE_SPAWN_HP; 2],
+    )
+}
+
+/// 房间 handicap 档位 → 开局 `Spawn` 权威血量初值（整数、无浮点）。
+///
+/// 只接受经典 100 / 75 / 50 档，未知档位以英文 `key=value` 显式失败，
+/// 不静默回落 100%；两端房间槽位经 TCP 同步，帧 0 批因此同源。
+pub fn handicap_spawn_hp(percents: &[u8; 2]) -> Result<[i64; 2], String> {
+    let mut hps = [BASE_SPAWN_HP; 2];
+    for (seat, percent) in percents.iter().enumerate() {
+        if !HANDICAP_PERCENTS.contains(percent) {
+            return Err(format!(
+                "lan_start: reason=unknown_handicap_percent seat={seat} percent={percent}"
+            ));
+        }
+        if *percent == 0 {
+            return Err(format!(
+                "lan_start: reason=zero_handicap_percent seat={seat}"
+            ));
+        }
+        hps[seat] = BASE_SPAWN_HP * i64::from(*percent) / 100;
+    }
+    Ok(hps)
 }
 
 /// 房间选族 → 四族席位的稳定映射。
@@ -285,6 +316,7 @@ pub fn melee_start_commands_with_races(
     parsed: &ParsedMap,
     defs: &FrozenDefinitions,
     races: &[Race; 2],
+    handicaps: &[u8; 2],
 ) -> Result<Vec<Command>, String> {
     let ids = [
         race_start_ids(defs, races[0])?,
@@ -299,14 +331,16 @@ pub fn melee_start_commands_with_races(
             }
         }
     }
-    assemble_start_commands(parsed, defs, &ids)
+    assemble_start_commands(parsed, defs, &ids, &handicap_spawn_hp(handicaps)?)
 }
 
-/// 两席 `(主城, 农民)` 定义键 → 同一套帧 0 批装配（坐标 / 序号 / 数量同源）。
+/// 两席 `(主城, 农民)` 定义键 + 权威血量初值 → 同一套帧 0 批装配
+/// （坐标 / 序号 / 数量同源；hp 只作用于本席开局实体，不新增权威字段）。
 fn assemble_start_commands(
     parsed: &ParsedMap,
     defs: &FrozenDefinitions,
     ids: &[(DefId, DefId); 2],
+    hps: &[i64; 2],
 ) -> Result<Vec<Command>, String> {
     let seats = collect_seats(parsed, defs)?;
     let seat_count = u32::try_from(seats.len())
@@ -325,6 +359,7 @@ fn assemble_start_commands(
     let mut commands = Vec::with_capacity(seats.len() * COMMANDS_PER_SEAT as usize);
     for (seat_index, seat) in seats.iter().enumerate() {
         let (hall_id, worker_id) = ids[seat_index.min(ids.len() - 1)];
+        let hp = hps[seat_index.min(hps.len() - 1)];
         let base = MELEE_START_SEQUENCE_BASE + seat_index as u32 * COMMANDS_PER_SEAT;
         let hall_x = SimFixed::from_raw(seat.x_raw);
         let hall_y = SimFixed::from_raw(seat.y_raw);
@@ -332,7 +367,7 @@ fn assemble_start_commands(
             Frame::new(0),
             seat.seat,
             base,
-            spawn_kind(hall_x, hall_y, hall_id),
+            spawn_kind(hall_x, hall_y, hp, hall_id),
         ));
         for (slot, &(dx, dy)) in WORKER_OFFSETS.iter().enumerate() {
             let x = offset_position(hall_x, dx)?;
@@ -341,7 +376,7 @@ fn assemble_start_commands(
                 Frame::new(0),
                 seat.seat,
                 base + 1 + slot as u32,
-                spawn_kind(x, y, worker_id),
+                spawn_kind(x, y, hp, worker_id),
             ));
         }
     }

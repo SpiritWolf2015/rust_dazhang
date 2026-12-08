@@ -921,8 +921,8 @@ fn with_races_frame_zero_keeps_shape_and_is_deterministic() {
     let defs = race_definitions();
     let map = start_map();
     let races = [Race::NightElf, Race::Orc];
-    let first = melee_start_commands_with_races(&map, &defs, &races).unwrap();
-    let second = melee_start_commands_with_races(&map, &defs, &races).unwrap();
+    let first = melee_start_commands_with_races(&map, &defs, &races, &[100, 100]).unwrap();
+    let second = melee_start_commands_with_races(&map, &defs, &races, &[100, 100]).unwrap();
     assert_eq!(first, second, "reason=two_endpoints_must_match");
     assert_eq!(first.len(), 2 * COMMANDS_PER_SEAT as usize);
 
@@ -951,9 +951,56 @@ fn with_races_frame_zero_keeps_shape_and_is_deterministic() {
     }
     assert_eq!(def_ids.len(), 4, "reason=four_race_defs_expected");
     // 形态①元断言：换族后帧 0 批必须变化，防止判据恒真。
-    let changed = melee_start_commands_with_races(&map, &defs, &[Race::Human, Race::Orc]).unwrap();
+    let changed =
+        melee_start_commands_with_races(&map, &defs, &[Race::Human, Race::Orc], &[100, 100])
+            .unwrap();
     assert_ne!(
         first, changed,
         "reason=changing_race_must_change_frame_zero"
+    );
+}
+
+/// 房间 handicap 接线到帧 0 权威 `Spawn` 血量初值（形态①改坏验红）。
+///
+/// 只缩放本席开局实体 `hp`，坐标 / 序号 / 数量 / 定义键逐项不变；
+/// 未知档位显式失败，去掉 hp 接线或换错档位必使断言失败。
+#[test]
+fn handicap_scales_frame_zero_spawn_hp() {
+    let defs = race_definitions();
+    let map = start_map();
+    let races = [Race::Human, Race::Orc];
+    let full = melee_start_commands_with_races(&map, &defs, &races, &[100, 100]).unwrap();
+    let mixed = melee_start_commands_with_races(&map, &defs, &races, &[100, 75]).unwrap();
+    assert_eq!(full.len(), mixed.len());
+    let per_seat = COMMANDS_PER_SEAT as usize;
+    for (index, (baseline, scaled)) in full.iter().zip(mixed.iter()).enumerate() {
+        assert_eq!(baseline.execute_frame, scaled.execute_frame);
+        assert_eq!(baseline.player_id, scaled.player_id);
+        assert_eq!(baseline.sequence, scaled.sequence);
+        let (CommandKind::Spawn { hp: base_hp, .. }, CommandKind::Spawn { hp: scaled_hp, .. }) =
+            (baseline.kind, scaled.kind)
+        else {
+            panic!("reason=non_spawn_command");
+        };
+        assert_eq!(base_hp, BASE_SPAWN_HP);
+        let expected = if index < per_seat { 100 } else { 75 };
+        assert_eq!(
+            scaled_hp, expected,
+            "reason=handicap_seat_mismatch index={index}"
+        );
+        // 元断言：75% 档必须真的改变权威血量初值。
+        if index >= per_seat {
+            assert_ne!(base_hp, scaled_hp);
+        }
+    }
+    assert_ne!(
+        full, mixed,
+        "reason=changing_handicap_must_change_frame_zero"
+    );
+    assert_eq!(handicap_spawn_hp(&[100, 50]).unwrap(), [100, 50]);
+    let error = handicap_spawn_hp(&[100, 60]).unwrap_err();
+    assert!(
+        error.contains("reason=unknown_handicap_percent"),
+        "error={error}"
     );
 }

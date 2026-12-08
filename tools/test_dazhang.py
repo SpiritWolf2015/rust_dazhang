@@ -50,10 +50,12 @@ class CommandLayoutTests(unittest.TestCase):
             )
 
     def test_nocapture_goes_after_separator(self):
-        """--nocapture 是测试二进制参数，MUST 放在 `--` 之后。"""
+        """-j 属 cargo 参数区，MUST 排在 `--` 之前；--nocapture 排在 `--` 之后。"""
         with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
-            d, "run_command", return_value=0
-        ) as run:
+            d, "light_jobs", return_value=4
+        ), mock.patch.object(d, "run_command", return_value=0) as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             args = d.build_parser().parse_args(
                 ["test", "-p", "w3-core", "--test", "determinism", "--nocapture"]
             )
@@ -62,9 +64,10 @@ class CommandLayoutTests(unittest.TestCase):
                 run.call_args.args[0],
                 [
                     "cargo", "test", "-p", "w3-core", "--test", "determinism",
-                    "--", "--nocapture",
+                    "-j", "4", "--", "--nocapture",
                 ],
             )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
 
     def test_fmt_check_uses_cargo_fmt_check(self):
         """fmt --check 对齐提交前的 `cargo fmt --all -- --check` 口径。"""
@@ -200,6 +203,96 @@ class LightBuildTests(unittest.TestCase):
             self.assertEqual(d.run_command(["cargo", "build"], low_impact=True), 0)
         self.assertEqual(run.call_args.args[0], ["cargo", "build"])
         self.assertEqual(run.call_args.kwargs["creationflags"], 0x4000)
+
+
+class LightTestTests(unittest.TestCase):
+    def test_test_defaults_to_low_impact(self):
+        """test 默认走低影响模式，与 build 同口径。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "light_jobs", return_value=4
+        ), mock.patch.object(d, "run_command", return_value=0) as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            args = d.build_parser().parse_args(["test"])
+            self.assertEqual(d.cmd_test(args), 0)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "test", "--workspace", "-j", "4"]
+            )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
+
+    def test_test_full_speed_has_no_job_cap(self):
+        """test --full-speed 恢复 cargo 默认并发与正常优先级。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["test", "--full-speed"])
+            d.cmd_test(args)
+            self.assertEqual(run.call_args.args[0], ["cargo", "test", "--workspace"])
+            self.assertFalse(run.call_args.kwargs["low_impact"])
+
+    def test_test_explicit_light_matches_default(self):
+        """--light 是默认值的显式写法，两者命令一致。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "light_jobs", return_value=4
+        ), mock.patch.object(d, "run_command", return_value=0) as run, contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            args = d.build_parser().parse_args(["test", "--light"])
+            d.cmd_test(args)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "test", "--workspace", "-j", "4"]
+            )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
+
+    def test_test_jobs_override(self):
+        """--jobs 覆盖自动算出的并行数，低优先级仍保留。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["test", "--jobs", "2"])
+            d.cmd_test(args)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "test", "--workspace", "-j", "2"]
+            )
+            self.assertTrue(run.call_args.kwargs["low_impact"])
+
+    def test_test_full_speed_with_jobs(self):
+        """全速模式下 --jobs 仍可显式指定，但 SHALL NOT 降低优先级。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["test", "--full-speed", "--jobs", "8"])
+            d.cmd_test(args)
+            self.assertEqual(
+                run.call_args.args[0], ["cargo", "test", "--workspace", "-j", "8"]
+            )
+            self.assertFalse(run.call_args.kwargs["low_impact"])
+
+    def test_test_non_positive_jobs_rejected(self):
+        """非正数并发数直接报参数错误，SHALL NOT 启动 cargo。"""
+        with mock.patch.object(d, "require_tool", return_value=0), mock.patch.object(
+            d, "run_command", return_value=0
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            args = d.build_parser().parse_args(["test", "--jobs", "0"])
+            self.assertEqual(d.cmd_test(args), 2)
+            run.assert_not_called()
+
+    def test_test_modes_are_mutually_exclusive(self):
+        """--light 与 --full-speed 互斥，由 argparse 以退出码 2 拒绝。"""
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                d.build_parser().parse_args(["test", "--light", "--full-speed"])
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_build_and_test_share_speed_defaults(self):
+        """build / test 复用同一套参数定义，默认值与可选项 MUST 一致。"""
+        parser = d.build_parser()
+        build = parser.parse_args(["build"])
+        test = parser.parse_args(["test"])
+        self.assertEqual(build.speed, "light")
+        self.assertEqual(test.speed, "light")
+        self.assertIsNone(build.jobs)
+        self.assertIsNone(test.jobs)
 
 
 class ExportTests(unittest.TestCase):

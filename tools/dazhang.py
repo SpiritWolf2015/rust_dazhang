@@ -13,7 +13,7 @@
 - 外部命令一律列表形式的 subprocess 参数，SHALL NOT 经过 shell 解释。
 - 只读自检（doctor / env-check）缺项标 WARN，退出码仍为 0。
 - 依赖本机资产的动作支持 --dry-run，只打印命令、SHALL NOT 执行任何导出。
-- build 默认低影响模式（限并行 rustc 数 + 降低进程优先级），--full-speed 才恢复全速。
+- build / test 默认低影响模式（限并行 rustc 数 + 降低进程优先级），--full-speed 才恢复全速。
 - 退出码：0 成功、1 子命令失败、2 参数或前置条件不满足、127 命令未找到。
 """
 
@@ -182,46 +182,54 @@ def cargo_base(package: str | None) -> list[str]:
     return ["cargo", "-p", package] if package else ["cargo", "--workspace"]
 
 
-def cmd_build(args) -> int:
-    """build：默认低影响模式，--full-speed 才恢复 cargo 默认的全速并发。
+def run_cargo(argv: list[str], args, trailing: list[str] | None = None) -> int:
+    """给 cargo 命令附加低影响参数并执行；build / test 共用同一套口径。
 
     低影响 = 用 -j 限制并行 rustc 实例数（压住内存峰值）+ 降低进程优先级
     （压住 CPU 抢占）；两者都不改编译配置，产物与全速模式一致。
+    trailing 是 `--` 之后传给测试二进制的参数，MUST 排在 -j 之后，
+    否则 cargo 会把 -j 当成测试二进制的参数。
     """
-    if require_tool("cargo"):
-        return 2
     if args.jobs is not None and args.jobs <= 0:
         emit("ERROR: --jobs must be a positive integer")
         return 2
-    argv = ["cargo", "build"] + cargo_base(args.package)[1:]
-    if args.release:
-        argv.append("--release")
     low_impact = args.speed == "light"
     jobs = args.jobs
     if low_impact and jobs is None:
         jobs = light_jobs()
     if jobs is not None:
         argv += ["-j", str(jobs)]
+    if trailing:
+        argv += trailing
     if low_impact:
         emit(
-            f"light build: jobs={jobs} cpu={os.cpu_count() or 1} "
+            f"light mode: jobs={jobs} cpu={os.cpu_count() or 1} "
             "priority=below_normal; use --full-speed for default cargo behavior"
         )
     else:
-        emit("full-speed build: jobs=cargo_default priority=normal")
+        emit("full-speed mode: jobs=cargo_default priority=normal")
     return run_command(argv, low_impact=low_impact)
 
 
+def cmd_build(args) -> int:
+    """build：默认低影响模式，--full-speed 才恢复 cargo 默认的全速并发。"""
+    if require_tool("cargo"):
+        return 2
+    argv = ["cargo", "build"] + cargo_base(args.package)[1:]
+    if args.release:
+        argv.append("--release")
+    return run_cargo(argv, args)
+
+
 def cmd_test(args) -> int:
-    """test：跑全量测试或指定包的测试；--nocapture 放在 `--` 之后传给测试二进制。"""
+    """test：默认低影响模式；--nocapture 放在 `--` 之后传给测试二进制。"""
     if require_tool("cargo"):
         return 2
     argv = ["cargo", "test"] + cargo_base(args.package)[1:]
     if args.test:
         argv += ["--test", args.test]
-    if args.nocapture:
-        argv += ["--", "--nocapture"]
-    return run_command(argv)
+    trailing = ["--", "--nocapture"] if args.nocapture else None
+    return run_cargo(argv, args, trailing=trailing)
 
 
 def cmd_fmt(args) -> int:
@@ -314,6 +322,23 @@ def cmd_version(args) -> int:
     return 0
 
 
+def add_speed_arguments(parser: argparse.ArgumentParser) -> None:
+    """为 build / test 挂载同一套低影响参数，保证两个命令口径一致。"""
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--light", dest="speed", action="store_const", const="light", default="light",
+        help="low-impact mode (default): limited jobs and lower priority",
+    )
+    mode.add_argument(
+        "--full-speed", dest="speed", action="store_const", const="full",
+        help="restore cargo default parallelism and normal priority",
+    )
+    parser.add_argument(
+        "--jobs", type=int, default=None,
+        help="override parallel rustc count (default: half of logical CPUs, max 4)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """构造完整子命令集；--help 即 clone 后的上手清单。"""
     parser = argparse.ArgumentParser(
@@ -321,7 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="rust_dazhang unified dev/ops entry (cross-platform Python).",
         epilog=(
             "quick start: doctor -> build -> test -> check; "
-            "build defaults to low-impact, --full-speed restores full speed; "
+            "build and test default to low-impact, --full-speed restores full speed; "
             "export and smoke need local export data (ADR 0001)."
         ),
     )
@@ -338,25 +363,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_build.add_argument("-p", "--package", default=None, help="restrict to one crate")
     p_build.add_argument("--release", action="store_true", help="release profile")
-    mode = p_build.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--light", dest="speed", action="store_const", const="light", default="light",
-        help="low-impact mode (default): limited jobs and lower priority",
-    )
-    mode.add_argument(
-        "--full-speed", dest="speed", action="store_const", const="full",
-        help="restore cargo default parallelism and normal priority",
-    )
-    p_build.add_argument(
-        "--jobs", type=int, default=None,
-        help="override parallel rustc count (default: half of logical CPUs, max 4)",
-    )
+    add_speed_arguments(p_build)
     p_build.set_defaults(func=cmd_build)
 
-    p_test = sub.add_parser("test", help="cargo test (workspace or one package)")
+    p_test = sub.add_parser(
+        "test", help="cargo test (default: low-impact; --full-speed restores full speed)"
+    )
     p_test.add_argument("-p", "--package", default=None, help="restrict to one crate")
     p_test.add_argument("--test", default=None, help="one integration test target")
     p_test.add_argument("--nocapture", action="store_true", help="pass --nocapture")
+    add_speed_arguments(p_test)
     p_test.set_defaults(func=cmd_test)
 
     p_fmt = sub.add_parser("fmt", help="cargo fmt --all (optionally --check)")

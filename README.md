@@ -52,7 +52,7 @@ GPLv3 保证的是：任何分发的修改版都必须以同协议提供源码�
 
 ## 快速开始
 
-统一运维入口是 `python tools/dazhang.py`：`--help` 自描述全部子命令，`doctor` 只读自检本机工具链与导出数据状态，`build` / `test` / `check` / `export` / `smoke` 转发到现有脚本与 cargo。`build` 默认走低影响模式（限制并行 rustc 数并降低进程优先级，避免占满 CPU / 内存拖慢桌面），`--full-speed` 恢复 cargo 默认全速，`--jobs N` 可手动指定并行数。下面是等价的原生命令：
+统一运维入口是 `python tools/dazhang.py`：`--help` 自描述全部子命令，`doctor` 只读自检本机工具链与导出数据状态，`build` / `test` / `check` / `export` / `smoke` 转发到现有脚本与 cargo。`build` / `test` 默认走低影响模式（限制并行 rustc 数并降低进程优先级，避免占满 CPU / 内存拖慢桌面），`--full-speed` 恢复 cargo 默认全速，`--jobs N` 可手动指定并行数。下面是等价的原生命令：
 
 ```bash
 # 1. 复制本机配置（config.toml 已被 .gitignore 排除）

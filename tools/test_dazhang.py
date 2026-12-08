@@ -361,6 +361,15 @@ class EntryPointTests(unittest.TestCase):
             self.assertEqual(d.doctor(), 0)
         self.assertIn("WARN", out.getvalue())
 
+    def test_smoke_strips_remainder_separator(self):
+        """argparse.REMAINDER 会保留分隔用的 `--`，夹具不认识它，MUST 剥掉。"""
+        with mock.patch.object(d, "run_command", return_value=0) as run:
+            args = d.build_parser().parse_args(["smoke", "--", "--windows", "1"])
+            d.cmd_smoke(args)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[1], str(d.TOOLS / "lan_smoke.py"))
+            self.assertEqual(argv[2:], ["--windows", "1"])
+
     def test_missing_command_returns_127(self):
         """外部命令不存在时给干净的英文错误与 127，不抛 traceback。"""
         with mock.patch.object(

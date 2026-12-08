@@ -301,8 +301,15 @@ def cmd_export(args) -> int:
 
 
 def cmd_smoke(args) -> int:
-    """smoke：转发 lan_smoke.py，`--` 之后的参数原样透传给夹具。"""
-    return run_command(python_script("lan_smoke.py") + args.extra)
+    """smoke：转发 lan_smoke.py，`--` 之后的参数原样透传给夹具。
+
+    argparse.REMAINDER 会保留分隔用的 `--` 本身，而 lan_smoke.py 不认识它，
+    故转发前 MUST 剥掉首个 `--`；其余参数保持列表形式，不拼字符串。
+    """
+    extra = list(args.extra)
+    if extra and extra[0] == "--":
+        extra.pop(0)
+    return run_command(python_script("lan_smoke.py") + extra)
 
 
 # ---------------------------------------------------------------------------

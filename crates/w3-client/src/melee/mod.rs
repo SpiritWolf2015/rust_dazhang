@@ -18,6 +18,7 @@ pub mod lan_setup;
 pub mod lan_start;
 pub mod real_match;
 pub mod setup;
+pub mod start_locations;
 
 pub use ai::AiScript;
 pub use command_card::{
@@ -32,3 +33,7 @@ pub use real_match::{RealMatch, create_real_match};
 pub use setup::{
     AI_PLAYER, AiLayout, AiScriptTargets, EntityKind, LOCAL_PLAYER, MeleeSetup, synthetic_world,
 };
+
+#[cfg(test)]
+#[path = "axis_alignment_tests.rs"]
+mod axis_alignment_tests;

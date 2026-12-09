@@ -546,6 +546,7 @@ fn assemble_map_geometry(parsed: &ParsedMap, dynamic_units: bool) -> Result<Real
         },
         terrain_texture_layers: None,
         hud_skin_images: HudSkinImages::default(),
+        minimap_icon_specs: crate::minimap_raster::icon_specs(parsed),
         model_stats: ModelStats::default(),
     })
 }
@@ -558,7 +559,8 @@ pub struct RealMap {
     /// 真实地表 tileset 贴图的 CPU 副本（6 层 RGBA8）；`None` 回退调色板。
     /// 纯表现层数据，MUST NOT 进入权威状态 / 状态哈希 / 快照。
     pub terrain_tiles: Option<Vec<RgbaImage>>,
-    /// 真实 `war3mapMap.png` 小地图底图（RGBA8）；`None` 用纯色底。
+    /// 真实小地图底图（RGBA8）：`minimap_image` 配置图优先，缺图时由
+    /// `minimap_raster` 运行时栅格化 256×256；`None` 显式降级程序化底。
     pub minimap_image: Option<RgbaImage>,
     /// 静态摆放的真实 glTF 模型（预展开顶点）；空则回退程序化几何。
     pub static_model_vertices: Vec<SceneVertex>,
@@ -574,6 +576,9 @@ pub struct RealMap {
     /// 由 `ui_texture_dir` 逐张读取，仓库零资产；交给 `ClientApp` 上传成
     /// egui `TextureHandle` 后只读绘制，MUST NOT 进权威状态 / 哈希 / 快照。
     pub hud_skin_images: HudSkinImages,
+    /// 小地图静态图标规格（世界单位，装配期从 `units.yaml` 派生）。
+    /// 归一化由 `ClientApp` 用与单位点 / 视口框同一 `minimap_axis` 完成。
+    pub minimap_icon_specs: Vec<crate::minimap_raster::MinimapIconSpec>,
     /// 模型装配统计（只读诊断）。
     pub model_stats: ModelStats,
 }
@@ -609,10 +614,31 @@ fn assemble_map_assets(
         })?);
     }
     if let Some(image) = &paths.minimap_image {
+        // 第一级来源：`config.toml` 指向的本机合法真实底图优先。
         map.minimap_image = Some(load_rgba(image).map_err(|error| RealMapError::Texture {
             path: image.clone(),
             message: error.to_string(),
         })?);
+    } else {
+        // 第二级来源（Q3）：缺真图时在 `w3-client` 运行时由高度场 + 地表贴图
+        // 栅格化 256×256 真底图，产物只留本机内存、不写磁盘、不入库（ADR 0001）。
+        // 栅格化输入缺失时显式以英文结构化日志降级到程序化底，不静默画黑块。
+        let raster = match &map.terrain_tiles {
+            Some(tiles) => crate::minimap_raster::rasterize_minimap(parsed, tiles),
+            None => None,
+        };
+        if let Some(image) = raster {
+            log::info!(
+                target: "w3_client",
+                "minimap rasterized: source=exported_heightfield_and_tileset scope=presentation_only size=256"
+            );
+            map.minimap_image = Some(image);
+        } else {
+            log::warn!(
+                target: "w3_client",
+                "minimap raster unavailable: reason=missing_tileset_or_heightfield scope=presentation_only fallback=procedural_backdrop"
+            );
+        }
     }
     // 阶段 3：真实 glTF 模型。models_dir / slk_dir 未配置时优雅降级到程序化
     // 几何（CI / 未转换模型）；已配置但目录读取失败 MUST 显式报错。

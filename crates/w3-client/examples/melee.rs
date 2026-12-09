@@ -134,6 +134,7 @@ fn main() {
         .with_terrain_tiles(real_map.terrain_tiles)
         .with_terrain_texture_layers(real_map.terrain_texture_layers)
         .with_minimap_image(real_map.minimap_image)
+        .with_minimap_icon_specs(real_map.minimap_icon_specs)
         .with_static_model_vertices(real_map.static_model_vertices)
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))

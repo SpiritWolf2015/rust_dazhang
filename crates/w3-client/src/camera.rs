@@ -29,8 +29,15 @@ pub const MAX_ZOOM: f32 = 20.0;
 /// 以当前 Echo Isles 的开局主城和五个农民为取景对象，不以起始点标记为画面中心。
 /// 俯角与 FOV 保持不变；同时给宽窄视区保留模型边距。
 pub const OPENING_ZOOM: f32 = 14.0;
-/// 相对地图中心向开局实体群偏移，避免只对准主城而裁掉农民。
-pub const OPENING_PAN: [f32; 2] = [-67.0, 47.0];
+/// 一次性开局镜头焦点，由本地席 `sloc` 的冻结投影单源派生（D1 / ADR 0004）。
+///
+/// 与 `SeatPlan::camera_pan(seat)`、地形 `origin+(ix,iy)*cell`、小地图归一化轴
+/// 共用 WC3 X/Y 口径；基准是 `sloc` 落点，再加由同一冻结 `WORKER_OFFSETS` 簇
+/// 中心派生的**取景 pad**（只作用于表现层取景，MUST NOT 反写权威坐标）。
+/// 旧的「向开局实体群偏移」`[-67, 47]` 是硬编码的第二套落点口径，MUST NOT
+/// 再作为镜头焦点来源。`OPENING_ZOOM` / `OPENING_YAW` 只是取景缩放与朝向，
+/// 仍为表现层参数，MUST NOT 进权威状态 / 哈希 / 快照。
+pub const OPENING_PAN: [f32; 2] = crate::melee::start_locations::opening_pan();
 /// 开场视线朝地图内部，使农民横向展开，避免为纳入农民而露出地图外。
 const OPENING_YAW: f32 = -52.0_f32.to_radians();
 

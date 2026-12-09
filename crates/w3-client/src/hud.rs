@@ -850,6 +850,30 @@ impl MinimapPointCategory {
     }
 }
 
+/// 小地图静态图标类别（参考对照「小地图 4」分类口径）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MinimapIconKind {
+    /// `ngol` 金矿（原作 `minimap-gold.png` 类）。
+    GoldMine,
+    /// `sloc` 出生点。
+    StartLocation,
+    /// `nbmm_icon` 类中立建筑 / 商店。
+    NeutralBuilding,
+    /// `owner=12` 野怪（原作 `MinimapIconCreepLoc` 类）。
+    Creep,
+}
+
+/// 小地图静态图标（归一化到 `[0, 1]`，与单位点 / 视口框同一归一化轴）。
+///
+/// 由装配层从导出 `units.yaml` 派生后注入，纯表现层只读数据，MUST NOT
+/// 反写权威状态 / 进状态哈希 / 快照（R10.5 / ADR 0002 §5）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MinimapIcon {
+    pub nx: f32,
+    pub ny: f32,
+    pub kind: MinimapIconKind,
+}
+
 /// 小地图上的只读实体点（归一化到 `[0, 1]`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MinimapPoint {
@@ -937,6 +961,8 @@ pub struct MinimapModel {
     pub backdrop: Option<MinimapBackdrop>,
     /// 可选雾遮罩；底图 / 相机视口框独立于迷雾遮罩（R10.1）。
     pub fog: Option<MinimapFog>,
+    /// `ngol` / `sloc` / 中立建筑 / 野怪静态图标（与 `points` 共用同一轴）。
+    pub icons: Vec<MinimapIcon>,
 }
 
 /// 一帧 HUD 的全部只读展示数据；纯派生、owned，不持有权威状态句柄。
@@ -1014,13 +1040,32 @@ pub struct HudModel {
     pub team_palette: TeamPalette,
 }
 
-/// 把世界坐标归一化到小地图 `[0, 1]` 区间。
-fn normalize_world(raw: i64, extent: f32) -> f32 {
-    normalize_minimap_axis(raw as f64 / SCALE as f64, extent).clamp(0.0, 1.0)
+/// 把世界 X/Y 归一化到小地图 `[0, 1]`（仅 v 至多一次北朝上翻转）。
+///
+/// 与栅格 `(height-1-j)` 共享由 `north_up_axis_flip` 推出的同一次翻转判据，
+/// 底图 / 单位点 / 图标 / 视口框 / 迷雾遮罩 MUST 逐项对齐（D2 / D4）。
+fn normalize_world(raw: [i64; 2], extent: f32) -> [f32; 2] {
+    let (x, y) = (raw[0] as f64 / SCALE as f64, raw[1] as f64 / SCALE as f64);
+    [
+        crate::minimap_raster::presentation_x(x, extent),
+        crate::minimap_raster::presentation_y(y, extent),
+    ]
 }
 
-fn normalize_minimap_axis(world: f64, extent: f32) -> f32 {
-    (world / f64::from(extent.max(1.0)) + 0.5) as f32
+/// 迷雾三态格 → 呈现层行主序（与底图同一北朝上轴；纯只读值拷贝）。
+fn fog_opacities(grid: &FogGrid, flip: bool) -> Vec<u8> {
+    let side = grid.side();
+    let cells = grid.cells();
+    let mut opacities = Vec::with_capacity(cells.len());
+    for gy in 0..side {
+        let src = if flip { side - 1 - gy } else { gy };
+        for gx in 0..side {
+            if let Some(cell) = cells.get(src * side + gx) {
+                opacities.push(overlay_opacity(*cell));
+            }
+        }
+    }
+    opacities
 }
 
 /// 从只读视图派生小地图数据；在喂入 `points` 前完成迷雾可见性过滤。
@@ -1051,9 +1096,10 @@ fn derive_minimap(
         if !visible {
             continue;
         }
+        let [nx, ny] = normalize_world([entity.x, entity.y], extent);
         points.push(MinimapPoint {
-            nx: normalize_world(entity.x, extent),
-            ny: normalize_world(entity.y, extent),
+            nx,
+            ny,
             owner: entity.owner,
             selected: selection.contains(&entity.id),
             category: MinimapPointCategory::Entity,
@@ -1061,18 +1107,20 @@ fn derive_minimap(
     }
     if let Some(grid) = fog {
         for marker in grid.visible_markers() {
+            let [nx, ny] = normalize_world([marker.x, marker.y], extent);
             points.push(MinimapPoint {
-                nx: normalize_world(marker.x, extent),
-                ny: normalize_world(marker.y, extent),
+                nx,
+                ny,
                 owner: NEUTRAL_OWNER,
                 selected: false,
                 category: MinimapPointCategory::from_fog_category(marker.category),
             });
         }
     }
+    let flip = crate::minimap_raster::north_up_axis_flip(extent).unwrap_or(false);
     let fog_overlay = fog.map(|grid| MinimapFog {
         grid: grid.side(),
-        opacities: grid.cells().iter().copied().map(overlay_opacity).collect(),
+        opacities: fog_opacities(grid, flip),
     });
     MinimapModel {
         points,
@@ -1080,6 +1128,7 @@ fn derive_minimap(
         viewport: None,
         backdrop: None,
         fog: fog_overlay,
+        icons: Vec::new(),
     }
 }
 
@@ -1351,7 +1400,7 @@ impl HudModel {
             minimap: {
                 let mut minimap = derive_minimap(view, selection, extent, fog_grid, local_player);
                 minimap.viewport = mapper.viewport_ground_corners().map(|corners| {
-                    corners.map(|world| world.map(|axis| normalize_minimap_axis(axis, extent)))
+                    corners.map(|world| crate::minimap_raster::presentation_viewport(world, extent))
                 });
                 minimap
             },
@@ -1437,6 +1486,13 @@ impl HudModel {
     /// 注入真实小地图底图（纯表现层 CPU 降采样数据）；不改变任何权威状态。
     pub fn with_minimap_backdrop(mut self, backdrop: Option<MinimapBackdrop>) -> Self {
         self.minimap.backdrop = backdrop;
+        self
+    }
+
+    /// 注入归一化后的静态图标；与 `points` / `viewport` 共用同一归一化轴，
+    /// 由 `minimap_raster::normalize_icons` 派生（R10.1 / R13.6）。
+    pub fn with_minimap_icons(mut self, icons: Vec<MinimapIcon>) -> Self {
+        self.minimap.icons = icons;
         self
     }
 }

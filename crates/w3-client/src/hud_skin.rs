@@ -10,7 +10,7 @@ use w3_render::{StaticMarker, StaticShape, TerrainMesh, team_color};
 
 use super::{
     GRID_HEIGHT, GRID_WIDTH, HudInteraction, HudModel, HudSkinTextures, MinimapBackdrop,
-    MinimapFog, ViewportLayout, compat_action, slot, to_color,
+    MinimapFog, MinimapIconKind, ViewportLayout, compat_action, slot, to_color,
 };
 use crate::i18n::Texts;
 use crate::melee::command_card::{ButtonDef, CardCommand};
@@ -453,6 +453,28 @@ fn draw_fog_overlay(painter: &egui::Painter, rect: Rect, fog: &MinimapFog) {
     }
 }
 
+/// 静态图标颜色（参考对照「小地图 4」：金矿 / 出生点 / 中立 / 野怪分类）。
+/// 原作 `UI/Minimap/` 图标为可选叠加层；未上传时以稳定色块回退，不改底图。
+fn minimap_icon_color(kind: MinimapIconKind) -> Color32 {
+    match kind {
+        MinimapIconKind::GoldMine => SKIN_GOLD,
+        MinimapIconKind::StartLocation => Color32::from_rgb(235, 235, 235),
+        MinimapIconKind::NeutralBuilding => Color32::from_rgb(128, 128, 144),
+        MinimapIconKind::Creep => Color32::from_rgb(180, 72, 56),
+    }
+}
+
+/// 静态图标与单位点 / 视口框共用同一归一化轴与同一个开孔矩形。
+fn draw_minimap_icons(painter: &egui::Painter, inner: Rect, icons: &[super::MinimapIcon]) {
+    for icon in icons {
+        let center = pos2(
+            inner.min.x + icon.nx * inner.width(),
+            inner.min.y + icon.ny * inner.height(),
+        );
+        painter.circle_filled(center, 2.5, minimap_icon_color(icon.kind));
+    }
+}
+
 /// 小地图的裁剪、绘制和点击都使用同一个开孔。
 pub(super) fn draw_minimap_region(
     ui: &mut Ui,
@@ -467,6 +489,7 @@ pub(super) fn draw_minimap_region(
     if let Some(fog) = &model.minimap.fog {
         draw_fog_overlay(&painter, inner, fog);
     }
+    draw_minimap_icons(&painter, inner, &model.minimap.icons);
     for point in &model.minimap.points {
         let center = pos2(
             inner.min.x + point.nx * inner.width(),

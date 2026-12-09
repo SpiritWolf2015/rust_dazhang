@@ -55,8 +55,10 @@ use crate::runtime_models::RuntimeModelPlan;
 use crate::viewport::ViewportLayout;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
-/// 小地图底图的降采样网格边长（纯表现层参数，不进权威状态 / 哈希）。
-const MINIMAP_GRID: usize = 32;
+/// 真实小地图底图的降采样网格边长：与运行时栅格化 256×256 画布 1:1，
+/// Nearest 不拉伸（纯表现层参数，不进权威状态 / 哈希）。程序化降级底仍用
+/// `MINIMAP_PROCEDURAL_GRID=32`，两者不混用。
+const MINIMAP_RASTER_GRID: usize = crate::minimap_raster::MINIMAP_RASTER_SIZE;
 
 /// F1..F9 映射到编组编号（表现层，不进权威状态）。
 fn assign_group_number(key: KeyCode) -> Option<u8> {
@@ -217,6 +219,8 @@ pub struct ClientApp<P: StepDriver> {
     /// 真实小地图底图的 CPU 降采样颜色网格（纯表现层，注入后 HUD 只读绘制）。
     minimap_backdrop: Option<MinimapBackdrop>,
     terrain_minimap_backdrop: Option<MinimapBackdrop>,
+    /// 装配层注入的小地图静态图标规格（世界单位，表现层只读）。
+    minimap_icon_specs: Vec<crate::minimap_raster::MinimapIconSpec>,
     /// 装配层注入的实体类型标签（表现层专属，不进权威状态 / 哈希 / 快照）。
     entity_kinds: BTreeMap<u64, EntityKind>,
     /// 装配层注入的可移动性只读映射（由 client 侧冻结定义 `speed_raw`
@@ -317,6 +321,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             texts: ZH,
             minimap_backdrop: None,
             terrain_minimap_backdrop: None,
+            minimap_icon_specs: Vec::new(),
             entity_kinds: BTreeMap::new(),
             // 默认空映射：群体 Move 前由 `input::effective_movability` 从只读
             // 视图 `EntityView.speed` 现算兜底，所有实体都有可移动性判据，
@@ -634,7 +639,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// 由 [`Self::minimap_backdrop`] 降级到程序化彩色底图，不静默画黑块。
     pub fn with_minimap_image(mut self, image: Option<RgbaImage>) -> Self {
         self.minimap_backdrop = match image {
-            Some(image) => Some(minimap_backdrop(&image, MINIMAP_GRID)),
+            Some(image) => Some(minimap_backdrop(&image, MINIMAP_RASTER_GRID)),
             None => {
                 log::warn!(
                     target: "w3_client",
@@ -643,6 +648,16 @@ impl<P: StepDriver + 'static> ClientApp<P> {
                 None
             }
         };
+        self
+    }
+
+    /// 注入小地图静态图标规格（世界单位，纯表现层）；归一化在
+    /// `collect_hud_model` 用与单位点 / 视口框同一 `minimap_axis` 完成。
+    pub fn with_minimap_icon_specs(
+        mut self,
+        specs: Vec<crate::minimap_raster::MinimapIconSpec>,
+    ) -> Self {
+        self.minimap_icon_specs = specs;
         self
     }
 
@@ -875,6 +890,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_entity_defs(defs)
         .with_active_card(self.input.current_card())
         .with_minimap_backdrop(self.minimap_backdrop())
+        .with_minimap_icons(crate::minimap_raster::normalize_icons(
+            &self.minimap_icon_specs,
+            mapper.world_span as f32,
+        ))
         .with_faction(self.faction)
         .with_faction_overlay(self.faction_overlay)
         .with_team_palette(self.team_palette);
@@ -1124,7 +1143,15 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         // 小地图点击只平移表现层相机，MUST NOT 生成权威命令或改变哈希。
         if let Some(click) = interaction.minimap_click {
             let extent = hud_model.minimap.extent;
-            let target = [(click[0] - 0.5) * extent, (click[1] - 0.5) * extent];
+            // 与栅格 `(height-1-j)` / HUD `v=1.0-v` 共享的同一次北朝上翻转：
+            // 屏幕 Y 向下，故北朝上世界 Y 取反；只平移表现层相机。
+            let flip = crate::minimap_raster::north_up_axis_flip(extent).unwrap_or(false);
+            let target_y = if flip {
+                (0.5 - click[1]) * extent
+            } else {
+                (click[1] - 0.5) * extent
+            };
+            let target = [(click[0] - 0.5) * extent, target_y];
             let current = self.camera.pan();
             self.camera.apply(CameraAction::Pan([
                 target[0] - current[0],

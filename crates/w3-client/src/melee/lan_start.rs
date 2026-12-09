@@ -67,7 +67,7 @@ const MELEE_START_SEQUENCE_BASE: u32 = 10_000;
 /// 均严格大于农民半跨度之和 `6` / `4`；第一列与主城主体横距 `20` 也
 /// 严格大于 `3 + 6`（留 11 世界单位间隙），主城与农民簇清晰可辨。
 /// 判据与改坏验红见 `lan_start_tests.rs` 的 AABB 不交叠回归。
-const WORKER_OFFSETS: [(i64, i64); 5] = [
+pub(super) const WORKER_OFFSETS: [(i64, i64); 5] = [
     (1280, -640),
     (1280, 0),
     (1280, 640),

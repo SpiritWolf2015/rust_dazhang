@@ -27,6 +27,7 @@ use w3_core::{Command, CommandKind, FactionSlot, FrozenDefinitions, NEUTRAL_OWNE
 use w3_net::melee::{SEAT_ONE, SEAT_TWO};
 
 use super::lan_start::{COORDINATE_DIVISOR, START_LOCATION_ID};
+use super::start_locations::project_sloc;
 
 /// 经典可玩槽数量上限（0 起，故合法槽为 `0..PLAYABLE_SLOT_COUNT`）。
 /// 本项目席位编号取舍，不是参考项目或经典规则里的槽号起点事实。
@@ -93,18 +94,17 @@ impl SeatPlan {
                     "lan_seats: reason=start_location_slot_invalid index={index} owner={owner} max_slot={PLAYABLE_SLOT_COUNT}"
                 ));
             }
-            let frozen_x = w3_app::freeze_f64(placement.position.x).map_err(|error| {
-                format!("lan_seats: reason=invalid_start_x index={index} error={error}")
-            })?;
-            let frozen_y = w3_app::freeze_f64(placement.position.y).map_err(|error| {
-                format!("lan_seats: reason=invalid_start_y index={index} error={error}")
-            })?;
+            // 两席落点 / 开局镜头焦点的单源冻结投影（D1 / ADR 0004）：
+            // 与 `start_locations::EI_SLOC_WORLD`、地形 `WORLD_SCALE=1/64`、
+            // 小地图归一化轴共用同一 WC3 X/Y 口径，不平移 `centerOffset`。
+            let (focus_x, focus_y) = project_sloc(placement.position.x, placement.position.y)
+                .map_err(|error| format!("lan_seats: {error} index={index}"))?;
             slots.push(StartSlot {
                 slot: owner,
                 creation_number: placement.creation_number,
                 index,
-                x_raw: frozen_x.raw() / COORDINATE_DIVISOR,
-                y_raw: frozen_y.raw() / COORDINATE_DIVISOR,
+                x_raw: focus_x.raw(),
+                y_raw: focus_y.raw(),
             });
         }
         if slots.len() != 2 {

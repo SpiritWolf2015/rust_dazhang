@@ -11,6 +11,14 @@ use super::*;
 /// 归档内逻辑路径（3 个目录段 → 4 个 `..`）。
 const NAME: &str = "Units/Human/Footman/Footman.mdx";
 
+/// 既有渲染单测共用的贴图索引：样本模型的贴图落盘真值大小写不变。
+fn sample_index() -> TexturePathIndex {
+    TexturePathIndex::from([(
+        "textures/footman.png".to_string(),
+        "Textures/Footman.png".to_string(),
+    )])
+}
+
 /// 一个可直接渲染的小模型：1 三角形、1 材质、1 bone、1 attachment、2 pivots。
 fn sample_model() -> MdxModel {
     MdxModel {
@@ -135,7 +143,7 @@ fn u32_at(bin: &[u8], offset: usize) -> u32 {
 
 #[test]
 fn renders_expected_gltf_structure() {
-    let doc = render_gltf(&sample_model(), NAME).expect("reason=render_ok");
+    let doc = render_gltf(&sample_model(), NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     assert!(json.starts_with('{'), "reason=object_root");
     assert!(json.ends_with("}\n"), "reason=lf_trailing_newline");
@@ -175,7 +183,7 @@ fn renders_expected_gltf_structure() {
 
 #[test]
 fn json_numbers_are_vertex_counts_and_accessors_are_present() {
-    let doc = render_gltf(&sample_model(), NAME).expect("reason=render_ok");
+    let doc = render_gltf(&sample_model(), NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     // 4 个 accessor，每个引用一个 bufferView。
     assert_eq!(
@@ -201,7 +209,7 @@ fn json_numbers_are_vertex_counts_and_accessors_are_present() {
 
 #[test]
 fn buffer_views_are_four_byte_aligned_and_bounded() {
-    let doc = render_gltf(&sample_model(), NAME).expect("reason=render_ok");
+    let doc = render_gltf(&sample_model(), NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     for offset in extract_ints(&json, "byteOffset") {
         assert_eq!(offset % 4, 0, "reason=aligned_offset:{offset}");
@@ -217,7 +225,7 @@ fn buffer_views_are_four_byte_aligned_and_bounded() {
 
 #[test]
 fn bin_is_little_endian_and_coordinates_are_rotated() {
-    let doc = render_gltf(&sample_model(), NAME).expect("reason=render_ok");
+    let doc = render_gltf(&sample_model(), NAME, &sample_index()).expect("reason=render_ok");
     // 3 顶点 * (12 POS + 12 NORMAL + 8 UV) + 3 * 4 indices = 108 字节。
     assert_eq!(doc.bin.len(), 108, "reason=bin_length");
     // 第二个顶点 [1,2,3] → [x, z, -y] = [1, 3, -2]，偏移 12。
@@ -247,7 +255,7 @@ fn special_characters_in_names_are_escaped() {
     model.name = "a\"b".into();
     model.sequences[0].name = "seq\\name\n".into();
     model.bones[0].name = "bone\tname".into();
-    let doc = render_gltf(&model, NAME).expect("reason=render_ok");
+    let doc = render_gltf(&model, NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     assert_balanced(&json);
     assert!(json.contains("\\n"), "reason=escaped_newline");
@@ -257,8 +265,12 @@ fn special_characters_in_names_are_escaped() {
 
 #[test]
 fn backslashes_in_logical_name_are_normalized() {
-    let doc =
-        render_gltf(&sample_model(), r"Units\Human\Footman\Footman.mdx").expect("reason=render_ok");
+    let doc = render_gltf(
+        &sample_model(),
+        r"Units\Human\Footman\Footman.mdx",
+        &sample_index(),
+    )
+    .expect("reason=render_ok");
     let json = json_string(&doc);
     assert!(json.contains("\"uri\":\"Footman.bin\""), "reason=stem");
     assert!(
@@ -270,19 +282,28 @@ fn backslashes_in_logical_name_are_normalized() {
 #[test]
 fn ab_non_finite_values_rejected() {
     let good = sample_model();
-    assert!(render_gltf(&good, NAME).is_ok(), "正确模型必须渲染成功");
+    assert!(
+        render_gltf(&good, NAME, &sample_index()).is_ok(),
+        "正确模型必须渲染成功"
+    );
 
     let mut nan = good.clone();
     nan.geosets[0].positions[0][0] = f32::NAN;
     assert!(
-        matches!(render_gltf(&nan, NAME), Err(ExportError::BadAsset { .. })),
+        matches!(
+            render_gltf(&nan, NAME, &sample_index()),
+            Err(ExportError::BadAsset { .. })
+        ),
         "非有限顶点必须被拒绝"
     );
 
     let mut inf = good.clone();
     inf.geosets[0].uvs[0][0] = f32::INFINITY;
     assert!(
-        matches!(render_gltf(&inf, NAME), Err(ExportError::BadAsset { .. })),
+        matches!(
+            render_gltf(&inf, NAME, &sample_index()),
+            Err(ExportError::BadAsset { .. })
+        ),
         "非有限 UV 必须被拒绝"
     );
 
@@ -290,7 +311,7 @@ fn ab_non_finite_values_rejected() {
     bad_pivot.pivots[0][0] = f32::NAN;
     assert!(
         matches!(
-            render_gltf(&bad_pivot, NAME),
+            render_gltf(&bad_pivot, NAME, &sample_index()),
             Err(ExportError::BadAsset { .. })
         ),
         "非有限枢轴点必须被拒绝"
@@ -302,13 +323,19 @@ fn ab_parallel_length_mismatch_rejected() {
     let mut bad = sample_model();
     bad.geosets[0].normals.pop();
     assert!(
-        matches!(render_gltf(&bad, NAME), Err(ExportError::BadAsset { .. })),
+        matches!(
+            render_gltf(&bad, NAME, &sample_index()),
+            Err(ExportError::BadAsset { .. })
+        ),
         "法线长度不齐必须被拒绝"
     );
     let mut bad2 = sample_model();
     bad2.geosets[0].uvs.pop();
     assert!(
-        matches!(render_gltf(&bad2, NAME), Err(ExportError::BadAsset { .. })),
+        matches!(
+            render_gltf(&bad2, NAME, &sample_index()),
+            Err(ExportError::BadAsset { .. })
+        ),
         "UV 长度不齐必须被拒绝"
     );
 }
@@ -318,7 +345,10 @@ fn ab_index_out_of_range_rejected() {
     let mut bad = sample_model();
     bad.geosets[0].indices = vec![0, 1, 99];
     assert!(
-        matches!(render_gltf(&bad, NAME), Err(ExportError::BadAsset { .. })),
+        matches!(
+            render_gltf(&bad, NAME, &sample_index()),
+            Err(ExportError::BadAsset { .. })
+        ),
         "索引越界必须被拒绝"
     );
 }
@@ -326,13 +356,13 @@ fn ab_index_out_of_range_rejected() {
 #[test]
 fn ab_defect_state_output_differs_from_correct_state() {
     let good = sample_model();
-    let good_doc = render_gltf(&good, NAME).expect("reason=good_render");
+    let good_doc = render_gltf(&good, NAME, &sample_index()).expect("reason=good_render");
     let good_json = json_string(&good_doc);
 
     // 缺陷态 1：filterMode 0（非 MASK）→ JSON 必须不同。
     let mut no_mask = good.clone();
     no_mask.materials[0].filter_mode = 0;
-    let no_mask_doc = render_gltf(&no_mask, NAME).expect("reason=no_mask_render");
+    let no_mask_doc = render_gltf(&no_mask, NAME, &sample_index()).expect("reason=no_mask_render");
     let no_mask_json = json_string(&no_mask_doc);
     assert_ne!(good_json, no_mask_json, "filterMode 改变后 JSON 必须不同");
     assert!(good_json.contains("\"alphaMode\":\"MASK\""));
@@ -341,7 +371,7 @@ fn ab_defect_state_output_differs_from_correct_state() {
     // 缺陷态 2：翻转一个顶点坐标 → bin 必须不同。
     let mut moved = good.clone();
     moved.geosets[0].positions[1][0] += 1.0;
-    let moved_doc = render_gltf(&moved, NAME).expect("reason=moved_render");
+    let moved_doc = render_gltf(&moved, NAME, &sample_index()).expect("reason=moved_render");
     assert_ne!(good_doc.bin, moved_doc.bin, "顶点改变后 bin 必须不同");
 }
 
@@ -349,7 +379,7 @@ fn ab_defect_state_output_differs_from_correct_state() {
 fn material_index_out_of_range_is_not_referenced() {
     let mut model = sample_model();
     model.geosets[0].material_index = 99;
-    let doc = render_gltf(&model, NAME).expect("reason=render_ok");
+    let doc = render_gltf(&model, NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     assert_balanced(&json);
     // 越界材质索引不写出 material 引用，glTF 仍合法。
@@ -367,7 +397,7 @@ fn out_of_range_geoset_material_is_clamped_to_default() {
     let mut second = model.geosets[0].clone();
     second.material_index = 1;
     model.geosets.push(second);
-    let doc = render_gltf(&model, NAME).expect("reason=render_ok");
+    let doc = render_gltf(&model, NAME, &sample_index()).expect("reason=render_ok");
     let materials = extract_ints(&json_string(&doc), "material");
     assert_eq!(materials.len(), 2, "两个 geoset 都必须有材质");
     assert!(
@@ -383,7 +413,7 @@ fn model_without_material_or_texture_still_valid() {
     let mut model = sample_model();
     model.materials.clear();
     model.textures.clear();
-    let doc = render_gltf(&model, NAME).expect("reason=render_ok");
+    let doc = render_gltf(&model, NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     assert_balanced(&json);
     assert!(json.contains("\"images\":[]"), "reason=no_images");

@@ -56,10 +56,73 @@ fn report_separates_success_and_failure_entries() {
 fn single_asset_failure_returns_error_for_aggregation() {
     // 缺陷态：无归档时 read_from_archives 显式失败，交给上层汇总而非 panic。
     let dir = Path::new("target/unused_assets_probe");
-    let result = export_one(&[], dir, dir, dir, "Units/Foo.wav", AssetKind::Audio);
+    let result = export_one(
+        &[],
+        dir,
+        dir,
+        dir,
+        "Units/Foo.wav",
+        AssetKind::Audio,
+        &build_texture_index(&BTreeMap::new()),
+    );
     let reason = result.err().expect("reason=must_fail").to_string();
     assert!(reason.starts_with("export failed:"), "reason={reason}");
     assert!(!reason.contains('\\'), "失败原因不含本机路径分隔符");
+}
+
+#[test]
+fn texture_index_maps_lowercase_keys_to_listfile_case() {
+    // 合成 selected：小写归一键 → `(listfile)` 原始大小写逻辑名 + 类别。
+    let mut selected: BTreeMap<String, (String, AssetKind)> = BTreeMap::new();
+    let samples = [
+        (
+            "textures/buildings/human/townhall/townhallcastlekeep.blp",
+            r"textures\Buildings\Human\TownHall\TownHallCastleKeep.blp",
+        ),
+        (
+            "textures/units/orc/peon/peon.blp",
+            r"textures\Units\Orc\Peon\Peon.blp",
+        ),
+        (
+            "textures/units/orc/grunt/grunt.blp",
+            r"textures\Units\Orc\Grunt\Grunt.blp",
+        ),
+        (
+            "textures/buildings/orc/altarofstorms/altarofstorms.blp",
+            r"textures\Buildings\Orc\AltarOfStorms\AltarOfStorms.blp",
+        ),
+    ];
+    for (key, logical) in samples {
+        selected.insert(key.to_string(), (logical.to_string(), AssetKind::Texture));
+    }
+    // 元断言：索引只覆盖贴图类，模型 / 音频条目不得进入索引。
+    selected.insert(
+        "units/human/footman/footman.mdx".to_string(),
+        (
+            "Units/Human/Footman/Footman.mdx".to_string(),
+            AssetKind::Model,
+        ),
+    );
+    selected.insert(
+        "sound/orc/peon/yes.wav".to_string(),
+        ("Sound/Orc/Peon/Yes.wav".to_string(), AssetKind::Audio),
+    );
+
+    let index = build_texture_index(&selected);
+    assert_eq!(index.len(), samples.len(), "reason=textures_only");
+    for (key, logical) in samples {
+        let expected_key = format!("{}png", &key[..key.len() - 3]);
+        let expected_value = format!("{}png", &logical.replace('\\', "/")[..logical.len() - 3]);
+        assert_eq!(
+            index.get(&expected_key).map(String::as_str),
+            Some(expected_value.as_str()),
+            "reason=true_case_value"
+        );
+        assert_eq!(expected_key, expected_key.to_ascii_lowercase());
+        assert!(!expected_value.contains('\\'), "reason=forward_slashes");
+        // 缺陷态：真值大小写值必须保留大写段，否则 URI 与落盘仍不自洽。
+        assert_ne!(expected_key, expected_value, "reason=fixture_must_mismatch");
+    }
 }
 
 #[test]

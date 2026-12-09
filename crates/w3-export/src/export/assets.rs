@@ -74,7 +74,24 @@ pub struct AssetExportReport {
     pub failures: Vec<(String, String)>,
 }
 
-/// 转换并写出单个资产，返回该资产产出的「相对路径 → 字节数」条目。
+/// 由 `selected` 中的贴图条目构造「小写归一落盘相对路径 → 真值大小写落盘
+/// 相对路径」索引。键是相对 `textures/` 的小写 `/` 分隔 `.png` 形态，只用于
+/// 比较 / 去重；值保留 `(listfile)` 原始大小写。只覆盖贴图类，且与贴图落盘
+/// 分支用同一个 `with_suffix` 口径，保证 URI 与落盘同源（design.md D1）。
+fn build_texture_index(selected: &BTreeMap<String, (String, AssetKind)>) -> gltf::TexturePathIndex {
+    let mut index = gltf::TexturePathIndex::new();
+    for (normalized, (logical, kind)) in selected {
+        if matches!(kind, AssetKind::Texture) {
+            let key = with_suffix(normalized, ".png");
+            let value = with_suffix(&logical.replace('\\', "/"), ".png");
+            index.insert(key, value);
+        }
+    }
+    index
+}
+
+/// 转换并写出单个资产，返回该资产产出的「相对路径 → 字节数」条目；
+/// `texture_index` 只读传入 glTF 渲染层，用于解析贴图 URI 的真值大小写。
 fn export_one(
     archives: &[MpqArchive],
     textures: &Path,
@@ -82,6 +99,7 @@ fn export_one(
     audio: &Path,
     logical: &str,
     kind: AssetKind,
+    texture_index: &gltf::TexturePathIndex,
 ) -> Result<Vec<(String, usize)>, ExportError> {
     let bytes = read_from_archives(archives, logical)?;
     // 输出路径保留归档内原始大小写（Linux 文件系统区分大小写，贴图 URI
@@ -98,7 +116,7 @@ fn export_one(
         }
         AssetKind::Model => {
             let model = mdx::parse_mdx(&bytes)?;
-            let document = gltf::render_gltf(&model, &relative)?;
+            let document = gltf::render_gltf(&model, &relative, texture_index)?;
             let stem = with_suffix(&relative, "");
             let gltf_path = logical_to_path(models, &format!("{stem}.gltf"));
             let bin_path = logical_to_path(models, &format!("{stem}.bin"));
@@ -149,9 +167,20 @@ pub fn export_assets(
             .map_err(|error| ExportError::Io(format!("{}", error.kind())))?;
     }
 
+    // 模型转换前由 selected 预先派生贴图真值大小写索引，只读传给渲染层。
+    let texture_index = build_texture_index(&selected);
+
     let mut report = AssetExportReport::default();
     for (_, (logical, kind)) in selected {
-        match export_one(archives, &textures, &models, &audio, &logical, kind) {
+        match export_one(
+            archives,
+            &textures,
+            &models,
+            &audio,
+            &logical,
+            kind,
+            &texture_index,
+        ) {
             Ok(entries) => report.exported.extend(entries),
             Err(error) => report
                 .failures

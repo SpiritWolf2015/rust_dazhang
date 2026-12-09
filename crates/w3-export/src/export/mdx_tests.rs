@@ -5,6 +5,15 @@
 //! 后重写。每个正向断言配「改坏验红」元断言（CODEBUDDY.md §5 形态①）。
 
 use super::*;
+use crate::export::gltf::TexturePathIndex;
+
+/// glTF 渲染单测共用的贴图索引：样本 MDX 贴图落盘真值大小写不变。
+fn gltf_index() -> TexturePathIndex {
+    TexturePathIndex::from([(
+        "textures/roof.png".to_string(),
+        "Textures/Roof.png".to_string(),
+    )])
+}
 
 fn chunk(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -183,7 +192,7 @@ fn layered_team_color_material_keeps_diffuse_texture() {
     data.extend_from_slice(&chunk(b"TEXS", &texs));
     let model = parse_mdx(&data).unwrap();
     assert_eq!(model.materials[0].texture_path, "Textures/Roof.png");
-    let doc = super::super::gltf::render_gltf(&model, "sample.mdx").unwrap();
+    let doc = super::super::gltf::render_gltf(&model, "sample.mdx", &gltf_index()).unwrap();
     let json = String::from_utf8(doc.json).unwrap();
     assert!(json.contains("\"wc3TeamColorUnderlay\":true"));
     assert!(json.contains("\"wc3FilterMode\":0"));
@@ -218,7 +227,7 @@ fn stand_export_marks_only_hidden_geosets() {
     }
     data.extend_from_slice(&chunk(b"GEOA", &animations));
     let model = parse_mdx(&data).unwrap();
-    let doc = super::super::gltf::render_gltf(&model, "sample.mdx").unwrap();
+    let doc = super::super::gltf::render_gltf(&model, "sample.mdx", &gltf_index()).unwrap();
     let json = String::from_utf8(doc.json).unwrap();
     assert_eq!(json.matches("\"wc3HiddenInStand\":true").count(), 1);
     assert!(json.contains("\"name\":\"geoset_0\",\"extras\":{\"wc3HiddenInStand\":true}"));

@@ -1,0 +1,72 @@
+# Docker 构建上下文排除清单：只排除，不写任何本机绝对路径（ADR 0001）。
+# 必须保留 Cargo.toml / Cargo.lock / rust-toolchain.toml / crates/** /
+# tools/setup_protoc.py 与 proto 定义；** 覆盖任意层级（含根目录）。
+
+# Rust 构建产物与版本库元数据
+target/
+.git/
+
+# 本机配置与私有导出数据
+config.toml
+**/config.toml
+local_data/
+
+# 法律红线：与 .gitignore:26-52 一致的禁入后缀（含大写变体）
+**/*.mpq
+**/*.MPQ
+**/*.w3x
+**/*.w3m
+**/*.w3e
+**/*.w3i
+**/*.w3r
+**/*.w3u
+**/*.wpm
+**/*.doo
+**/*.blp
+**/*.BLP
+**/*.mdx
+**/*.MDX
+**/*.mdl
+**/*.MDL
+**/*.slk
+**/*.SLK
+**/*.tga
+**/*.pcx
+
+# 从 MPQ 导出的资产目录
+assets-export/
+assets/slk-exported/
+assets/map-parsed/
+assets/asset-converted/
+.cache/
+
+# 临时文件与 Python 字节码缓存
+**/*.log
+**/*.tmp
+**/*.py[cod]
+**/__pycache__/
+
+# 密钥类文件：一律不进构建上下文与镜像层
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*credentials*
+**/*secret*
+**/*ticket*
+
+# 本机工作文件与编辑器配置
+**/.DS_Store
+**/Thumbs.db
+**/.idea/
+**/.vscode/
+
+# 非构建输入：文档 / 规范 / 编辑器与 CI 配置
+*.md
+.codebuddy/
+.github/
+docs/
+openspec/

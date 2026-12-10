@@ -39,6 +39,13 @@ cargo test -p w3-core --lib
 cargo test -p w3-core --test determinism -- --nocapture
 ```
 
+在 Linux 上以容器构建并运行 relay 服务器，无需宿主预装 Rust / protoc；完整命令、UDP 端口映射与参数透传见 [`README.md` 的 Docker 小节](README.md#docker-构建与运行-w3-relay)。核心两条（仓库根执行）：
+
+```bash
+docker build -t w3-relay .
+docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee
+```
+
 ## 确定性是硬门禁
 
 改动以下任何一项，必须先让 `crates/w3-core/tests/determinism.rs` 全绿，并在 PR 描述里说明影响（契约见 [ADR 0002](docs/decisions/0002-determinism.md)）：

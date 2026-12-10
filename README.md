@@ -112,6 +112,31 @@ python tools/verify_all.py
 
 Rust 版本见 `rust-toolchain.toml`。`--lib` 跑各模块的单元测试；确定性验收是 `w3-core` 的集成测试，位于 `crates/w3-core/tests/determinism.rs`，覆盖双实例一致性、快照往返、回放，以及 P2 的移动 / 编队 / 障碍重规划 / 同帧死亡场景。`w3-content` 与 `w3-app` 用合成 fixture 测试，不依赖真实导出数据；全量测试与统一门禁见 `cargo test --workspace` / `python tools/verify_all.py`。
 
+## Docker 构建与运行 w3-relay
+
+根目录 `Dockerfile` 以多阶段构建交付 Linux 上的 relay 服务器：builder 阶段用 Rust stable 与固定 31.1 的 protoc 执行 `cargo build --release -p w3-relay`，runtime 阶段只 `COPY` 出 `w3-relay` 二进制，不带源码树 / `target/` / 构建工具链（ADR 0005）。在仓库根执行：
+
+```bash
+docker build -t w3-relay .
+docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee
+```
+
+`-p 9000:9000/udp` 把宿主机 UDP 9000 映射到容器 UDP 9000：relay 走 UDP 传输，`Dockerfile` 的 `EXPOSE 9000/udp` 只声明镜像端口、不会发布它，也不等同于 TCP。镜像默认显式绑 `0.0.0.0:9000`；CLI 的缺省地址是 `127.0.0.1:9000`，若在容器内沿用缺省回环地址，宿主机经端口映射会不可达。
+
+`docker run <image>` 之后的参数按 `<bind-address> <player-count> [--melee] [--startup-deadline <ticks>]` 原样透传给 `w3-relay` 的 CLI（`ENTRYPOINT ["w3-relay"]`、`CMD ["0.0.0.0:9000", "2"]`），与宿主直接 `cargo run -p w3-relay -- ...` 是同一套解析。`--melee` 进入 Melee 对战模式，此时 `<player-count>` 是**真人数**，只接受 1（`1=真人, 2=AI`）或 2（`1=真人, 2=真人`）；不带 `--melee` 时是默认普通 Relay 模式：
+
+```bash
+docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2
+```
+
+`--startup-deadline <ticks>` 只在 `--melee` 下可用，用来设置启动会话的失败上界（正整数 tick；不带该标志时用 CLI 缺省值），只作用于启动认证时钟，不进权威状态、不驱动 30 Hz 帧累加器（ADR 0002）。带该标志的变体：
+
+```bash
+docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee --startup-deadline 600
+```
+
+**容器构建与运行都不需要 `config.toml` 与本机导出数据**：relay 是 UDP 帧时钟权威、不读 `config.toml`（配置由 `w3-client` 读取）；`.dockerignore` 已把 `config.toml` / `local_data/` / MPQ 派生资产与导出目录 / 密钥排除在构建上下文之外，镜像与构建上下文不含任何游戏资产或密钥（ADR 0001）。这里只需自备 Docker；合法自备的经典客户端与本机导出数据只在跑可玩窗口（见「快速开始」第 3 档）时才有意义，与此处无界面的服务器容器是两回事。
+
 ## 目录（P0–P2）
 
 ```text

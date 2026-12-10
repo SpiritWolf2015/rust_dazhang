@@ -28,7 +28,7 @@ python tools/dazhang.py check        # 提交前统一门禁
 `protoc`（CI 由 `.github/workflows/ci.yml` 的 `setup-protoc` 提供）。版本见
 `NOTICE.md` 与 CI 配置；双平台保持同版本以保证生成结果一致（见
 [ADR 0005](docs/decisions/0005-protobuf-payload.md)）。跑 `check` 另需 Python
-3.12、Node 20 与 `@fission-ai/openspec@1.3.1`；只有跑可玩窗口才需要
+3.12、Node 24 与 `@fission-ai/openspec@1.3.1`；只有跑可玩窗口才需要
 `cp config.toml.example config.toml` 与本机导出数据（ADR 0001）。
 
 等价的原生命令（CI 与 `CODEBUDDY.md` §7 速查表使用这一口径）：

@@ -72,7 +72,7 @@ python tools/dazhang.py fmt --check
 
 `build` / `test` 默认低影响模式：并行 rustc 数取「逻辑 CPU 的一半、上限 4」，并降低进程优先级（Windows 优先级类 / POSIX nice），避免占满 CPU 与内存拖慢桌面；两者都不改编译配置，产物与全速一致。`--full-speed` 恢复 cargo 默认全速，`--jobs N` 手动指定并行数，`--light` 是默认值的显式写法（与 `--full-speed` 互斥）。
 
-**2. 跑统一门禁**：另需 Python 3.12、Node 20 与 `@fission-ai/openspec@1.3.1`（`verify_all.py` 会调 `openspec validate`，见 `.github/workflows/ci.yml`）；`check` 在缺 openspec CLI 时直接给出安装提示。
+**2. 跑统一门禁**：另需 Python 3.12、Node 24 与 `@fission-ai/openspec@1.3.1`（`verify_all.py` 会调 `openspec validate`，见 `.github/workflows/ci.yml`）；`check` 在缺 openspec CLI 时直接给出安装提示。
 
 ```bash
 npm install -g @fission-ai/openspec@1.3.1

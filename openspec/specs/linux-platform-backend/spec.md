@@ -98,7 +98,7 @@
 
 ### Requirement: 双平台统一门禁与资产扫描不变
 
-CI SHALL 继续以 `.github/workflows/ci.yml` 的 matrix（`ubuntu-latest` / `windows-latest`）跑同一单行入口 `python tools/verify_all.py`；`dtolnay/rust-toolchain@stable` + `rustfmt`、`arduino/setup-protoc@v3 version 31.1`、Python 3.12、Node 20、`openspec 1.3.1` 的工具链配置 MUST 保持不变。`prost` 生成代码在 Windows / Linux 双平台 SHALL 由同版本 `protoc 31.1` 保证字节一致（ADR 0005 §3、CODEBUDDY.md §4）。资产扫描（`verify_all.py::asset_scan` 的 BANNED_SUFFIXES / BANNED_DIRS）SHALL 不变，仓库 MUST NOT 因本 change 引入 MPQ 派生数据 / 导出 JSON / PNG / GLB / 音效（ADR 0001）。
+CI SHALL 继续以 `.github/workflows/ci.yml` 的 matrix（`ubuntu-latest` / `windows-latest`）跑同一单行入口 `python tools/verify_all.py`；protoc 31.1 SHALL 由跨平台 Python 脚本 `tools/setup_protoc.py` 安装（`ci-protoc-direct-install` 的 delta capability `ci-protoc-provisioning`），不再使用 `arduino/setup-protoc@v3`；官方 action 为 node24 runtime（`actions/checkout@v6` / `setup-python@v6` / `setup-node@v6`）、构建 `node-version: "24"`，`dtolnay/rust-toolchain@stable` + `rustfmt`、Python 3.12、`openspec 1.3.1` 的工具链配置 MUST 保持不变，双平台同版本 protoc 保证 `prost-build` 生成结果一致（ADR 0005 §3）。`prost` 生成代码在 Windows / Linux 双平台 SHALL 由同版本 `protoc 31.1` 保证字节一致（ADR 0005 §3、CODEBUDDY.md §4）。资产扫描（`verify_all.py::asset_scan` 的 BANNED_SUFFIXES / BANNED_DIRS）SHALL 不变，仓库 MUST NOT 因本 change 引入 MPQ 派生数据 / 导出 JSON / PNG / GLB / 音效（ADR 0001）。
 
 #### Scenario: 双平台 CI 全绿
 

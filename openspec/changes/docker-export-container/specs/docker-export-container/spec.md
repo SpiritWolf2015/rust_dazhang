@@ -10,7 +10,7 @@
 
 ### Requirement: 独立多阶段镜像只承接 `w3-export` 二进制
 
-系统 SHALL 提供独立多阶段 `Dockerfile.export`：builder 以 `rust:slim-bookworm` 与 `RUSTUP_TOOLCHAIN=stable` 执行 `cargo build --release -p w3-export`，runtime 以 `debian:bookworm-slim` 只 `COPY --from=builder` 承接 `w3-export` 二进制并声明 `ENTRYPOINT ["w3-export"]`；构建 MUST NOT 依赖宿主预装 Rust、MUST NOT 引入 protoc 供应逻辑或 `w3-net` 构建前提（`crates/w3-export/Cargo.toml:16-19`），MUST NOT 修改现有 `Dockerfile`（ADR 0005 无关）。
+系统 SHALL 提供独立多阶段 `Dockerfile.export`：builder 以 `rust:slim-trixie` 与 `RUSTUP_TOOLCHAIN=stable` 执行 `cargo build --release -p w3-export`，runtime 以 `debian:trixie-slim` 只 `COPY --from=builder` 承接 `w3-export` 二进制并声明 `ENTRYPOINT ["w3-export"]`；构建 MUST NOT 依赖宿主预装 Rust、MUST NOT 引入 protoc 供应逻辑或 `w3-net` 构建前提（`crates/w3-export/Cargo.toml:16-19`），MUST NOT 修改现有 `Dockerfile`（ADR 0005 无关）。
 
 #### Scenario: docker build 产出可运行镜像
 - **WHEN** 在仓库根执行 `docker build -f Dockerfile.export -t w3-export .`，构建上下文含 `Cargo.toml` / `Cargo.lock` / `rust-toolchain.toml` 与 `crates/w3-export/**`

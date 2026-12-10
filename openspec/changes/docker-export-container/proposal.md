@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- 新增根目录 `Dockerfile.export`（独立多阶段）：builder 用 `rust:slim-bookworm` + `RUSTUP_TOOLCHAIN=stable` 执行 `cargo build --release -p w3-export`；runtime 用 `debian:bookworm-slim` 只拷 `w3-export` 二进制、`ENTRYPOINT ["w3-export"]`（`design.md` D1）。`crates/w3-export/Cargo.toml:16-19` 不依赖 `w3-net` / `protoc`，builder 无需 protoc 31.1 供应逻辑。
+- 新增根目录 `Dockerfile.export`（独立多阶段）：builder 用 `rust:slim-trixie` + `RUSTUP_TOOLCHAIN=stable` 执行 `cargo build --release -p w3-export`；runtime 用 `debian:trixie-slim` 只拷 `w3-export` 二进制、`ENTRYPOINT ["w3-export"]`（`design.md` D1）。`crates/w3-export/Cargo.toml:16-19` 不依赖 `w3-net` / `protoc`，builder 无需 protoc 31.1 供应逻辑。
 - 复用现有 `.dockerignore` 保证构建上下文零资产；镜像与上下文 MUST NOT 含 MPQ / 派生资产 / `config.toml` / `local_data/` / 密钥 / 宿主机绝对路径（`design.md` D2 / D3）。
 - 文档增补可照抄命令：一条 `docker build -f Dockerfile.export -t w3-export .` 与 defs / map / assets 三类 `docker run`（`-v <本机 MPQ 目录>:/mpq:ro -v <本机输出目录>:/out`，参数与 `w3-export` CLI 一致）（`design.md` D5）。
 - 明确卷挂载约定：MPQ 只读卷、产物可写卷、不写死宿主机绝对路径、产物不入库、不发布 registry（`design.md` D3）。

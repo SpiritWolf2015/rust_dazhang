@@ -1,7 +1,7 @@
 # 多阶段构建：builder 编译 w3-relay，runtime 只承接二进制（ADR 0001 / ADR 0005）。
 
 # 构建阶段：官方 Rust stable 工具链 + 固定 31.1 的 protoc。
-FROM rust:slim-bookworm AS builder
+FROM rust:slim-trixie AS builder
 
 # rust-toolchain.toml 声明 stable，显式指定 RUSTUP_TOOLCHAIN=stable 与该通道保持一致；rustup 首次解析该通道会按需同步工具链，构建隐含 static.rust-lang.org 可达前提。
 ENV RUSTUP_TOOLCHAIN=stable
@@ -22,8 +22,8 @@ RUN python3 tools/setup_protoc.py --platform linux-x86_64 \
 
 RUN cargo build --release -p w3-relay
 
-# 运行阶段：与 builder 同为 bookworm 以匹配 glibc，带基本 shell 供列文件核验。
-FROM debian:bookworm-slim
+# 运行阶段：与 builder 同为 trixie 以匹配 glibc，带基本 shell 供列文件核验。
+FROM debian:trixie-slim
 COPY --from=builder /build/target/release/w3-relay /usr/local/bin/w3-relay
 
 # relay 走 UDP，默认显式绑 0.0.0.0 以便端口映射后宿主机可达。

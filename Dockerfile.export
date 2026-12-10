@@ -2,15 +2,15 @@
 # 构建上下文复用现有 .dockerignore，保证零资产 / 零密钥 / 零宿主机绝对路径。
 
 # 构建阶段：官方 Rust stable 工具链；w3-export 只依赖 flate2 / crc32fast，无需 protoc 供应逻辑与 python3。
-FROM rust:slim-bookworm AS builder
+FROM rust:slim-trixie AS builder
 # rust-toolchain.toml 声明 stable，显式指定 RUSTUP_TOOLCHAIN=stable 与该通道保持一致；rustup 首次解析该通道会按需同步工具链，构建隐含 static.rust-lang.org 可达前提。
 ENV RUSTUP_TOOLCHAIN=stable
 WORKDIR /build
 COPY . .
 RUN cargo build --release -p w3-export
 
-# 运行阶段：与 builder 同为 bookworm 以匹配 glibc，镜像不预置 /mpq / /out 数据。
-FROM debian:bookworm-slim
+# 运行阶段：与 builder 同为 trixie 以匹配 glibc，镜像不预置 /mpq / /out 数据。
+FROM debian:trixie-slim
 COPY --from=builder /build/target/release/w3-export /usr/local/bin/w3-export
 
 # MPQ 只读卷与产物可写卷由运行时提供（docker run -v <本机 MPQ 目录>:/mpq:ro -v <本机输出目录>:/out）；不写死宿主机路径。

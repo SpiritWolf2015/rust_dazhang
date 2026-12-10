@@ -84,6 +84,8 @@
 - **R-5 runtime 运行前提未在真容器核验** → glibc 外库 / CA 证书 / 时区未在真容器核验；4.1 / 4.2 人工验收核启动日志与 `ldd`，保持「**待人工验收、不标通过**」。锚：`critic` 代码门报告 R-5；`tasks.md` 4.1 / 4.2；`design.md` D1。
 - **处置边界**：R-1 / R-4 / R-5 的技术核验随真容器人工清单（第 4 组）待人工，R-2 / R-3 为流程性 residual 的如实处置登记；真容器人工清单、人工 push / CI 双平台 / archive 一律不标「已通过」，不以本机门禁全绿或文本推导冒充真容器验收（C2 / C5 / `design.md` D3 / D4）。
 
+- **基础镜像升级（2026-12-10 用户拍板，仅此一句补注）**：基础镜像 2026-12-10 按用户拍板升级为 trixie，历史 VM 验证记录为 bookworm 时点证据、如实保留；本 change 四件套只写「Rust stable 官方镜像 / 最小 Linux 基础镜像」、未写死 bookworm，改 `Dockerfile` 基础镜像标签不触发其解锁，本 change 四件套与「## 规格门」5 字段一字不改。锚：用户 2026-12-10 经 AskUserQuestion 拍板（仓库文件外证据 / 人工确认项）；`openspec/changes/docker-export-container/decision-memo.md`「## 基础镜像升级与规格解锁（2026-12-10）」。
+
 ### VM 真容器验证（2026-12-10）
 
 > 本小节如实登记本轮由 **AI 在本机 VirtualBox Debian 虚拟机上执行的真容器验证** 命令输出（**仓库文件外证据 / 命令输出**，用户 2026-12-10 要求「同步到本机的 virtualbox 的 Debian 虚拟机上测试 docker 功能，ip 是 192.168.56.12」）。这是 AI 执行的技术实证，**不是**「真窗口 / 真容器人工验收」的人工确认；`tasks.md` 第 4 组 4.1–4.3 仍保持 `- [ ]`「待人工验收」、不勾选、不冒充人工，用户如需把人工验收视为通过须由用户明确确认（不拿沉默当授权）。本小节为纯文档回填，`decision-memo.md` 不在 `tools/verify_all.py::spec_artifact_fingerprint()` 集合内（C9），本地提交 `061551b` 之后的登记不改四件套与「## 规格门」5 字段、**不触发 `CODEBUDDY.md §8` 规格解锁**；人工 push / CI 双平台 / `/opsx:archive` **仍待人工、不标通过**，MUST NOT 写成「用户已确认 / 人工验收通过 / 已解决全部 residual」。

@@ -1,6 +1,6 @@
 ---
 name: tooling-owner
-description: 跨平台工具脚本、CI 配置与根目录容器化交付文件的唯一实现所有者。涉及 tools/*.py / tools/*.mjs 门禁脚本、CI workflow 配置、离线工具安装脚本、根目录 Dockerfile / .dockerignore / docker-compose 与端到端门禁编排时委派给此代理。
+description: 跨平台工具脚本、CI 配置与根目录容器化交付文件的唯一实现所有者。涉及 tools/*.py / tools/*.mjs 门禁脚本、CI workflow 配置、离线工具安装脚本、根目录 Dockerfile*（含 Dockerfile.export）/ .dockerignore / docker-compose 与端到端门禁编排时委派给此代理。
 tools:
   - Read
   - Write
@@ -14,14 +14,14 @@ tools:
 
 ## 可写范围
 
-仅 `tools/`（跨平台 Python / Node 工具脚本）、`.github/`（CI workflow 配置）与仓库根的容器化交付文件（`Dockerfile`、`.dockerignore`、`docker-compose*.yml`，后者仅在 change 批准纳入时）。不得修改 `crates/**`、`openspec/`、`docs/`、`.codebuddy/`、其它根配置或 `CODEBUDDY.md`；需要改文档 / 规则时报告 leader 由对应 owner 处置。
+仅 `tools/`（跨平台 Python / Node 工具脚本）、`.github/`（CI workflow 配置）与仓库根的容器化交付文件（`Dockerfile*`（含 `Dockerfile.export`）、`.dockerignore`、`docker-compose*.yml`，compose 仅在 change 批准纳入时）。不得修改 `crates/**`、`openspec/`、`docs/`、`.codebuddy/`、其它根配置或 `CODEBUDDY.md`；需要改文档 / 规则时报告 leader 由对应 owner 处置。
 
 ## 职责
 
 - 维护 `tools/*.py` / `tools/*.mjs` 门禁与运维脚本：`verify_all.py`、`check_encoding.py`、`check_source_conventions.py`、`check_code_budget.py`、`check_commit_messages.py`、`dazhang.py`、`lan_smoke.py`、`guard_git_remote.py` 等。
 - 维护 `.github/workflows/ci.yml` 的双平台矩阵与 `python tools/verify_all.py` 统一门禁入口；CI 的 `run` 只写单行命令、不含 shell 语法。
 - 维护离线工具安装脚本（如 `tools/setup_protoc.py`）：按平台选择官方 release 资产、下载 / 解压 / 加 PATH、显式失败不静默降级。
-- 维护根目录容器化交付文件（`Dockerfile` / `.dockerignore`）：多阶段构建只承接 `w3-relay` 二进制、构建期 protoc 固定 31.1，构建上下文与最终镜像零资产 / 零密钥（ADR 0001 / ADR 0005）。
+- 维护根目录容器化交付文件（`Dockerfile*` / `.dockerignore`）：`Dockerfile` 的多阶段构建只承接 `w3-relay` 二进制、构建期 protoc 固定 31.1；`Dockerfile.export` 独立编译 `w3-export`、只承接其二进制；两者构建上下文与最终镜像均零资产 / 零密钥（ADR 0001 / ADR 0005）。
 - 写完后跑对应单测与统一门禁；发现工具链 / 门禁口径变化时报告 `spec-steward` 与 `docs-owner`，由它们同步规范与文档。
 
 ## 硬性规则

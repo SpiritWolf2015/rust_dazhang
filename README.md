@@ -137,6 +137,37 @@ docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee --startup-deadl
 
 **容器构建与运行都不需要 `config.toml` 与本机导出数据**：relay 是 UDP 帧时钟权威、不读 `config.toml`（配置由 `w3-client` 读取）；`.dockerignore` 已把 `config.toml` / `local_data/` / MPQ 派生资产与导出目录 / 密钥排除在构建上下文之外，镜像与构建上下文不含任何游戏资产或密钥（ADR 0001）。这里只需自备 Docker；合法自备的经典客户端与本机导出数据只在跑可玩窗口（见「快速开始」第 3 档）时才有意义，与此处无界面的服务器容器是两回事。
 
+## 使用 Docker 导出本机资源
+
+根目录 `Dockerfile.export` 以独立的多阶段构建在 Linux 上交付离线导出器 `w3-export`：builder 用 Rust stable 执行 `cargo build --release -p w3-export`（该 crate 只依赖 `flate2` / `crc32fast`，不需要 protoc 或 Python），runtime 只 `COPY --from=builder` 承接 `w3-export` 二进制，`ENTRYPOINT ["w3-export"]` 且不设默认 `CMD`（各模式互斥）、参数原样透传。构建上下文复用现有 `.dockerignore`，排除 MPQ 与派生资产 / `config.toml` / `local_data/` / 密钥 / `*.md` 等；镜像不预置 `/mpq` / `/out` / `/build` 数据、不写死宿主机绝对路径。在仓库根执行：
+
+```bash
+docker build -f Dockerfile.export -t w3-export .
+```
+
+下列命令请把 `<MPQ 目录>` 与 `<导出目录>` **替换为玩家本机合法自备的经典客户端目录**与本机输出目录：`-v <MPQ 目录>:/mpq:ro` 是**只读** MPQ 输入卷，`-v <导出目录>:/out` 是**可写**产物卷。镜像本身零资产、不含任何游戏资产或密钥；产物落到本机目录、不进仓库、不随发行物分发（ADR 0001）。**导出容器不需要 `config.toml`**（配置由 `w3-client` 读取）；`docker run w3-export` 之后的参数经 `ENTRYPOINT` 原样透传给 CLI，与宿主直接 `cargo run -p w3-export -- ...` 是同一套解析。
+
+导出表（defs，`--mpq` 可重复，多归档按传入顺序后者优先）：
+
+```bash
+docker run --rm -v <MPQ 目录>:/mpq:ro -v <导出目录>:/out w3-export --mpq /mpq/war3.mpq --mpq /mpq/War3Patch.mpq --defs-dir /out/tables
+```
+
+导出地图（map）：
+
+```bash
+docker run --rm -v <MPQ 目录>:/mpq:ro -v <导出目录>:/out w3-export --map /mpq/Maps/<file.w3x> --map-dir /out/maps/<slug>
+```
+
+导出资产（assets，可用可重复的 `--include <子串>` 限定范围）：
+
+```bash
+docker run --rm -v <MPQ 目录>:/mpq:ro -v <导出目录>:/out w3-export --mpq /mpq/war3.mpq --assets-dir /out/assets
+docker run --rm -v <MPQ 目录>:/mpq:ro -v <导出目录>:/out w3-export --mpq /mpq/war3.mpq --assets-dir /out/assets --include <子串>
+```
+
+`--include` 只保留逻辑名含所给子串的资产以缩小导出范围；`--list` / `--verify-pkware` / `--extract` 等其它模式也按同一套参数透传使用，各模式互斥。资产导出会打印 `asset export summary`，失败项逐条列出，`failed` 非空时以英文 `asset export completed with N failed assets` 与非零退出显式失败、不静默降级；未知名参数以英文结构化错误非零退出。导出格式与产物 schema 细节不在本文展开，以 `native-asset-export` 主 spec 与 `docs/references/EXPORT-YAML-SCHEMA.md` 为准。
+
 ## 目录（P0–P2）
 
 ```text

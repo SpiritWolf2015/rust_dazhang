@@ -102,7 +102,7 @@
 | `client-owner` | P6 可玩客户端集成层唯一实现所有者，守 ADR 0002 与只读表现边界 | `crates/w3-client/`、`crates/w3-render/` |
 | `net-owner` | `w3-net` / `w3-relay` 网络传输层唯一实现所有者，守 ADR 0002 与 ADR 0005 canonical 约束 | `crates/w3-net/`、`crates/w3-relay/` |
 | `asset-pipeline` | 跑上游 dev-setup、验证导出、记录 schema 变化 | 只读上游仓库，产物留本机 |
-| `tooling-owner` | 跨平台工具脚本 / CI 配置 / 根目录容器化交付文件的唯一实现所有者，守 ADR 0001 与 §2 脚本跨平台基线 | `tools/`、`.github/`、根目录 `Dockerfile` / `.dockerignore` / `docker-compose*.yml` |
+| `tooling-owner` | 跨平台工具脚本 / CI 配置 / 根目录容器化交付文件的唯一实现所有者，守 ADR 0001 与 §2 脚本跨平台基线 | `tools/`、`.github/`、根目录 `Dockerfile*`（含 `Dockerfile.export`）/ `.dockerignore` / `docker-compose*.yml` |
 | `critic` | 审查确定性、所有权、许可证、编码、资产入库 | **只读，不写任何文件** |
 | `docs-owner` | README / NOTICE / CONTRIBUTING / UPSTREAM 同步，维护参考项目矩阵 | 文档文件 |
 | `reference-researcher` | 按 `docs/references/UPSTREAM.md` 矩阵对五个参考项目（矩阵 T1–T7）做只读调研，产出带证据锚的对照报告 | **只读，不写任何文件** |

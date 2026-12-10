@@ -46,6 +46,12 @@ docker build -t w3-relay .
 docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee
 ```
 
+在 Linux 上以容器构建离线导出器 `w3-export` 同样无需宿主预装 Rust；完整的可照抄命令、只读 MPQ 卷 / 可写产物卷约定与资产合规说明见 [`README.md` 的导出器容器小节](README.md#使用-docker-导出本机资源)。核心一条（仓库根执行）：
+
+```bash
+docker build -f Dockerfile.export -t w3-export .
+```
+
 ## 确定性是硬门禁
 
 改动以下任何一项，必须先让 `crates/w3-core/tests/determinism.rs` 全绿，并在 PR 描述里说明影响（契约见 [ADR 0002](docs/decisions/0002-determinism.md)）：

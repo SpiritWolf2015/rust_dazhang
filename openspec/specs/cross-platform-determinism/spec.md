@@ -1,7 +1,7 @@
 # cross-platform-determinism Specification
 
 ## Purpose
-本规范定义跨平台确定性的离线验证契约：以硬编码的离线固定命令脚本逐帧打印 `compute_state_hash()` 的 golden hash 基线，Windows 本机与 Debian 12 (x86_64, `rustc 1.99.1`) VM 以同一源码、同一工具链各运行一次，两份 stdout 逐字节一致时，据此把「Windows + Linux x86_64 / rustc 1.99.1」这一组合记为 ADR 0002 跨平台确定性已验证；结论不扩大，macOS、其它 CPU 架构（ARM64）与其它 `rustc` 版本仍属待验证项。本 capability 是验证而非改动：工具只调用 `w3-core` 公开 API，不新增权威状态、不 bump `SNAPSHOT_VERSION`（当前 3）、不改状态哈希字段集合与快照头部布局，遵守 ADR 0002 确定性契约。跨平台逐字节 diff 走人工 / 独立流程、不纳入 `tools/verify_all.py` 或 CI，CI 双平台跑同一 `python tools/verify_all.py` 只验证工具链跨平台。
+本规范定义跨平台确定性的离线验证契约：以硬编码的离线固定命令脚本逐帧打印 `compute_state_hash()` 的 golden hash 基线，Windows 本机与 Debian 12 (x86_64, `rustc 1.99.1`) VM 以同一源码、同一工具链各运行一次，两份 stdout 逐字节一致时，据此把「Windows + Linux x86_64 / rustc 1.99.1」这一组合记为 ADR 0002 跨平台确定性已验证；结论不扩大，macOS、其它 CPU 架构（ARM64）与其它 `rustc` 版本仍属待验证项。本 capability 是验证而非改动：工具只调用 `w3-core` 公开 API，不新增权威状态、不 bump `SNAPSHOT_VERSION`（当前 3）、不改状态哈希字段集合与快照头部布局，遵守 ADR 0002 确定性契约。跨平台逐字节 diff 走人工 / 独立流程、不纳入 `tools/verify_all.py` 或 CI，CI 双平台跑同一 `python tools/scripts/verify_all.py` 只验证工具链跨平台。
 
 > 相关 ADR：ADR 0001（资产与法律）、ADR 0002（确定性契约）、ADR 0003（范围与分期）、ADR 0004（冻结坐标与定点单位）。
 
@@ -117,7 +117,7 @@ golden-hash 工具 SHALL 落在**独立可执行目标（example）**而非库�
 
 ### Requirement: CI 集成边界与门禁
 
-golden-hash 的跨平台 diff MUST NOT 纳入 `tools/verify_all.py` 或 CI 配置：`verify_all.py` 是**单次单平台**门禁，跨平台 diff 需要两端产物汇总后比对，不适合塞进单平台门禁；本 change MUST NOT 修改 `.github/workflows/ci.yml` / `tools/`（CI 改动属 CODEBUDDY.md §10 人工独占），golden-hash diff SHALL 列为人工 / 独立脚本流程。CI matrix（`ubuntu-latest` / `windows-latest`）跑同一单行 `python tools/verify_all.py` 的既有口径 SHALL 不变，且 MUST NOT 被表述为「已验证模拟内核跨平台确定性」（CODEBUDDY.md §2 / §4）。本 change 自身 MUST 通过 `openspec validate cross-platform-golden-hash` 与 `--strict`（`verify_all.py` 遍历所有 active change）。归档前 SHALL 复核主 `openspec/specs/` 只新增 `cross-platform-determinism/spec.md`、既有 7 个主 spec 零变化；归档顺序 SHALL 排在 `linux-winit-platform-backend` 之后（见 `design.md` D8 / Open Questions）。
+golden-hash 的跨平台 diff MUST NOT 纳入 `tools/verify_all.py` 或 CI 配置：`verify_all.py` 是**单次单平台**门禁，跨平台 diff 需要两端产物汇总后比对，不适合塞进单平台门禁；本 change MUST NOT 修改 `.github/workflows/ci.yml` / `tools/`（CI 改动属 CODEBUDDY.md §10 人工独占），golden-hash diff SHALL 列为人工 / 独立脚本流程。CI matrix（`ubuntu-latest` / `windows-latest`）跑同一单行 `python tools/scripts/verify_all.py` 的既有口径 SHALL 不变，且 MUST NOT 被表述为「已验证模拟内核跨平台确定性」（CODEBUDDY.md §2 / §4）。本 change 自身 MUST 通过 `openspec validate cross-platform-golden-hash` 与 `--strict`（`verify_all.py` 遍历所有 active change）。归档前 SHALL 复核主 `openspec/specs/` 只新增 `cross-platform-determinism/spec.md`、既有 7 个主 spec 零变化；归档顺序 SHALL 排在 `linux-winit-platform-backend` 之后（见 `design.md` D8 / Open Questions）。
 
 #### Scenario: CI 配置零改动
 

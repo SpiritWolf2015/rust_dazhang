@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """检查代码规模预算：单文件行数、函数体行数、总行数、模块文件数。
 
-用法：python tools/check_code_budget.py
-     python tools/check_code_budget.py --update-baseline
+用法：python tools/scripts/check_code_budget.py
+     python tools/scripts/check_code_budget.py --update-baseline
 
 只读统计 crates/**/*.rs，超阈值以英文报错并以非零退出码失败。
 阈值（用户 2026-12-02 二次拍板）：单文件 2000 行、单函数 200 行，
@@ -10,7 +10,7 @@
 计数口径：只数「非空、非纯注释的代码行」——不算注释与空行；
 不统计第三方库自动生成的代码（按路径与文件头标记排除）。
 物理行数只在报告中给出供参考。
-存量超阈值项登记在 tools/code_budget_baseline.json 执行 ratchet：
+存量超阈值项登记在 tools/scripts/code_budget_baseline.json 执行 ratchet：
 已登记项只许降不许升；未登记的新文件 / 新函数一律按硬阈值判定。
 --update-baseline 只允许把已有基线项下调；拆分 / 外置导致函数换文件时，
 仅当旧键已从当前统计中消失且函数名相同才允许继承旧上界（取 min），
@@ -27,9 +27,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 CRATES = ROOT / "crates"
-BASELINE = ROOT / "tools" / "code_budget_baseline.json"
+BASELINE = ROOT / "tools" / "scripts" / "code_budget_baseline.json"
 
 # 单一硬阈值（用户 2026-12-02 二次拍板），代码行口径。
 FILE_LIMIT = 2000

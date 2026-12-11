@@ -61,5 +61,5 @@
 
 #### Scenario: 全量门禁与离屏对照
 
-- **WHEN** 收尾执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`python tools/verify_all.py` 与 `render_probe` 离屏渲染
+- **WHEN** 收尾执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`python tools/scripts/verify_all.py` 与 `render_probe` 离屏渲染
 - **THEN** 门禁全绿、指纹不漂移，离屏图显示俯视树冠与完整内容区构图；真窗口观感仍归人工验收，不冒充已达成

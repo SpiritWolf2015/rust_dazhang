@@ -117,7 +117,7 @@
 #### Scenario: 实现缺陷导致的未命中仍显式失败
 
 - **WHEN** 构造索引有对应 `(listfile)` 项却查不到的未预期未命中构造样本并运行 `cargo test -p w3-export --lib` 负例单测
-- **THEN** 仍按 `CODEBUDDY.md §5` 返回英文错误文本、非零退出、不写出容错 `images[].uri`、不静默降级、错误文本不泄露本机绝对路径；`python tools/check_source_conventions.py` 通过
+- **THEN** 仍按 `CODEBUDDY.md §5` 返回英文错误文本、非零退出、不写出容错 `images[].uri`、不静默降级、错误文本不泄露本机绝对路径；`python tools/scripts/check_source_conventions.py` 通过
 
 #### Scenario: 确定性契约与零资产边界不变
 
@@ -130,7 +130,7 @@
 
 #### Scenario: VM 与 Windows 两端闭环
 
-- **WHEN** 两端各重新导出并运行 `cargo test -p w3-client --test playable_assets_regression -- --nocapture` 与 `python tools/verify_all.py`
+- **WHEN** 两端各重新导出并运行 `cargo test -p w3-client --test playable_assets_regression -- --nocapture` 与 `python tools/scripts/verify_all.py`
 - **THEN** 两端通过；导出 summary 与全量导出实测口径一致（`exported=16001 failed=1`，唯一失败 `Units\Undead\Ghoul\GhoulWarcry1.wav: adpcm initial sample truncated` 属已知格式缺陷、按 `CODEBUDDY.md §5` 显式非零退出）；表 19 张、地图 5 个 YAML、3264 glTF、6380 PNG、6357 音频；`git status --short` 干净
 
 #### Scenario: 内容层与配置零改动

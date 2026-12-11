@@ -2,12 +2,12 @@
 """本机 Melee 联机冒烟启动器（CLI 开发夹具入口，供人工验收复跑 / 证据采集）。
 
 用法（在仓库根目录）：
-    python tools/lan_smoke.py
-    python tools/lan_smoke.py --windows 1                 # 真人对 AI
-    python tools/lan_smoke.py --windows 2 --labels 2,1   # 双真人反序标签
-    python tools/lan_smoke.py --windows 2 --labels 1,1   # 双真人相同标签
-    python tools/lan_smoke.py --port 9000 --map-dir <dir> --defs-dir <dir>
-    python tools/lan_smoke.py --startup-deadline 1800     # 慢机器放宽启动期限
+    python tools/scripts/lan_smoke.py
+    python tools/scripts/lan_smoke.py --windows 1                 # 真人对 AI
+    python tools/scripts/lan_smoke.py --windows 2 --labels 2,1   # 双真人反序标签
+    python tools/scripts/lan_smoke.py --windows 2 --labels 1,1   # 双真人相同标签
+    python tools/scripts/lan_smoke.py --port 9000 --map-dir <dir> --defs-dir <dir>
+    python tools/scripts/lan_smoke.py --startup-deadline 1800     # 慢机器放宽启动期限
 
 只有一台机器时用回环地址同时拉起显式 Melee Relay 与可玩窗口；`--windows`
 是**真人数**：1 为 `1=真人, 2=AI`，2 为 `1=真人, 2=真人`：

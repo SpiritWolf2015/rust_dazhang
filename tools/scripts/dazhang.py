@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """rust_dazhang 统一运维入口（跨平台，Python 3，零第三方依赖）。
 
-用法：python tools/dazhang.py --help
+用法：python tools/scripts/dazhang.py --help
 
 形态上提供「一个 CLI 自描述全部运维动作」：clone 后先跑 `doctor` 看缺什么，
 再按 build / test / check / export / smoke 逐档上手。本脚本只做命令编排与
-前置条件校验，MUST NOT 重写 `tools/*.py` 已有的门禁 / 冒烟逻辑，也不读写
+前置条件校验，MUST NOT 重写 `tools/scripts/*.py` 已有的门禁 / 冒烟逻辑，也不读写
 权威状态、不替 cargo 做构建决策；所有实际动作转发到现有脚本或 cargo。
 
 约定：
@@ -26,8 +26,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-TOOLS = ROOT / "tools"
+ROOT = Path(__file__).resolve().parent.parent.parent
+TOOLS = ROOT / "tools" / "scripts"
 VERSION = "dazhang dev CLI 1.0.0"
 
 # protoc 版本由 CI 固定，双平台同版保证 prost-build 生成结果一致（ADR 0005）。
@@ -39,7 +39,7 @@ CONFIG_FILE = "config.toml"
 MAX_LIGHT_JOBS = 4
 # POSIX 下子进程提高的 nice 值（降低优先级）；Windows 用优先级类，不用 nice。
 LIGHT_NICE = 10
-# 统一门禁实际依赖的 tools/ 脚本，doctor 逐项报告，避免门禁跑挂了才发现缺文件。
+# 统一门禁实际依赖的 tools/scripts/ 脚本，doctor 逐项报告，避免门禁跑挂了才发现缺文件。
 GATE_SCRIPTS = (
     "verify_all.py",
     "check_encoding.py",
@@ -56,7 +56,7 @@ def emit(message: str) -> None:
 
 
 def python_script(name: str) -> list[str]:
-    """构造调用 tools/ 下某个脚本的命令（与 verify_all.py 同用 sys.executable）。"""
+    """构造调用 tools/scripts/ 下某个脚本的命令（与 verify_all.py 同用 sys.executable）。"""
     return [sys.executable, str(TOOLS / name)]
 
 
@@ -110,7 +110,7 @@ def require_tool(name: str) -> int:
     emit(f"ERROR: {name} not found on PATH")
     emit(
         f"HINT: install {name} and retry; "
-        "run `python tools/dazhang.py doctor` for details"
+        "run `python tools/scripts/dazhang.py doctor` for details"
     )
     return 2
 
@@ -168,7 +168,7 @@ def doctor() -> int:
     """doctor：环境 + 门禁脚本 + Cargo.lock 的只读自检，退出码为 0。"""
     report_environment()
     for name in GATE_SCRIPTS:
-        emit(f"tools/{name}: " + ("OK" if (TOOLS / name).is_file() else "WARN missing"))
+        emit(f"tools/scripts/{name}: " + ("OK" if (TOOLS / name).is_file() else "WARN missing"))
     emit("Cargo.lock: " + ("OK" if (ROOT / "Cargo.lock").is_file() else "WARN missing"))
     return 0
 
@@ -386,7 +386,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fmt.add_argument("--check", action="store_true", help="check only, reformat nothing")
     p_fmt.set_defaults(func=cmd_fmt)
 
-    p_check = sub.add_parser("check", help="run tools/verify_all.py gates")
+    p_check = sub.add_parser("check", help="run tools/scripts/verify_all.py gates")
     p_check.set_defaults(func=cmd_check)
 
     p_fp = sub.add_parser("fingerprint", help="print spec artifact fingerprint of a change")
@@ -401,7 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--dry-run", action="store_true", help="list commands, run nothing")
     p_export.set_defaults(func=cmd_export)
 
-    p_smoke = sub.add_parser("smoke", help="run tools/lan_smoke.py (pass-through args)")
+    p_smoke = sub.add_parser("smoke", help="run tools/scripts/lan_smoke.py (pass-through args)")
     p_smoke.add_argument("extra", nargs=argparse.REMAINDER, help="args after -- go to lan_smoke.py")
     p_smoke.set_defaults(func=cmd_smoke)
 

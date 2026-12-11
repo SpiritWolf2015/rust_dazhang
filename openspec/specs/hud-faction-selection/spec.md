@@ -93,5 +93,5 @@
 
 #### Scenario: CI 边界（C12 / C15）
 
-- **WHEN** CI 在 `ubuntu-latest` / `windows-latest` 跑 `python tools/verify_all.py`
+- **WHEN** CI 在 `ubuntu-latest` / `windows-latest` 跑 `python tools/scripts/verify_all.py`
 - **THEN** 只覆盖编译与 CPU 测试，MUST NOT 声称 CI 已验证 GPU 窗口链路或真实网格画面；规格门 `status: pending`（Q3 与 critic 推荐不同、§8 重走规格门，待用户第二次拍板）时 `spec_gate_check()` 变红是 fail-closed 正确信号，不绕过、不改门禁（主 `playable-window-entry/spec.md:173-176` / C15）

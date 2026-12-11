@@ -13,19 +13,19 @@
 
 ## 开发前
 
-推荐用统一运维入口 `python tools/dazhang.py`（完整用法与三档前置依赖见
+推荐用统一运维入口 `python tools/scripts/dazhang.py`（完整用法与三档前置依赖见
 [`README.md` 快速开始](README.md#快速开始)）：`--help` 列出全部子命令，`doctor`
 只读自检缺什么。
 
 ```bash
-python tools/dazhang.py doctor
-python tools/dazhang.py build        # 默认低影响，--full-speed 恢复全速
-python tools/dazhang.py test -p w3-core --test determinism --nocapture
-python tools/dazhang.py check        # 提交前统一门禁
+python tools/scripts/dazhang.py doctor
+python tools/scripts/dazhang.py build        # 默认低影响，--full-speed 恢复全速
+python tools/scripts/dazhang.py test -p w3-core --test determinism --nocapture
+python tools/scripts/dazhang.py check        # 提交前统一门禁
 ```
 
 `w3-net` 的 `build.rs` 用 `prost-build` 调用 `protoc` 生成消息类型，本机需安装
-`protoc`（CI 由 `tools/setup_protoc.py` 跨平台脚本安装）。版本见
+`protoc`（CI 由 `tools/scripts/setup_protoc.py` 跨平台脚本安装）。版本见
 `NOTICE.md` 与 CI 配置；双平台保持同版本以保证生成结果一致（见
 [ADR 0005](docs/decisions/0005-protobuf-payload.md)）。跑 `check` 另需 Python
 3.12、Node 24 与 `@fission-ai/openspec@1.3.1`；只有跑可玩窗口才需要
@@ -42,14 +42,14 @@ cargo test -p w3-core --test determinism -- --nocapture
 在 Linux 上以容器构建并运行 relay 服务器，无需宿主预装 Rust / protoc；完整命令、UDP 端口映射与参数透传见 [`README.md` 的 Docker 小节](README.md#docker-构建与运行-w3-relay)。核心两条（仓库根执行）：
 
 ```bash
-docker build -t w3-relay .
+docker build -f tools/docker/Dockerfile -t w3-relay .
 docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee
 ```
 
 在 Linux 上以容器构建离线导出器 `w3-export` 同样无需宿主预装 Rust；完整的可照抄命令、只读 MPQ 卷 / 可写产物卷约定与资产合规说明见 [`README.md` 的导出器容器小节](README.md#使用-docker-导出本机资源)。核心一条（仓库根执行）：
 
 ```bash
-docker build -f Dockerfile.export -t w3-export .
+docker build -f tools/docker/Dockerfile.export -t w3-export .
 ```
 
 ## 确定性是硬门禁
@@ -68,9 +68,9 @@ docker build -f Dockerfile.export -t w3-export .
 
 - 每个修复或功能配 1–3 个聚焦回归测试，走生产代码，用边界用例，不做网格扫描或全量穷举。
 - **写完 Rust 源码先运行 `cargo fmt --all`**，按 Rust 官方 `rustfmt` 默认风格自动排版（仓库无 `rustfmt.toml`）。
-- **提交前 MUST 运行 `cargo fmt --all -- --check` 与 `cargo test --workspace`**（或 `python tools/dazhang.py check`，内含这两步与其余门禁），不通过不得提交；`critic` 在提交前 review 会复跑格式校验。
+- **提交前 MUST 运行 `cargo fmt --all -- --check` 与 `cargo test --workspace`**（或 `python tools/scripts/dazhang.py check`，内含这两步与其余门禁），不通过不得提交；`critic` 在提交前 review 会复跑格式校验。
 - 单元测试随模块写在 `#[cfg(test)]` 里（`--lib`）；跨模块验收写成集成测试（`--test <name>`）。
-- **工具脚本一律用跨平台的 Python / Node**（`tools/*.py` / `tools/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内用 `os.name` / `process.platform` 判断，不维护两套脚本（见 `CODEBUDDY.md` 第 2 节）。
+- **工具脚本一律用跨平台的 Python / Node**（`tools/scripts/*.py` / `tools/scripts/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内用 `os.name` / `process.platform` 判断，不维护两套脚本（见 `CODEBUDDY.md` 第 2 节）。
 
 ## 分支与提交
 

@@ -10,7 +10,7 @@
 系统 SHALL 提供多阶段 `Dockerfile`：builder 阶段以 Rust stable 与固定 31.1 的 protoc 执行 `cargo build --release -p w3-relay`，runtime 阶段只承接编译出的 `w3-relay` 二进制；构建 MUST NOT 升级 protoc 版本、MUST NOT 依赖宿主预装 Rust / protoc 工具链（ADR 0005）。
 
 #### Scenario: docker build 产出可运行镜像
-- **WHEN** 在仓库根执行 `docker build`，构建上下文含 `Cargo.lock`、`crates/w3-net/build.rs` 与 proto 定义
+- **WHEN** 在仓库根执行 `docker build -f tools/docker/Dockerfile -t w3-relay .`，构建上下文含 `Cargo.lock`、`crates/w3-net/build.rs` 与 proto 定义
 - **THEN** builder 内 `prost-build::compile_protos` 由固定 31.1 的 protoc 成功生成消息类型，构建以零退出码产出只含 `w3-relay` 二进制的 runtime 镜像
 
 #### Scenario: protoc 版本口径自证
@@ -19,10 +19,10 @@
 
 ### Requirement: 构建上下文与最终镜像零资产边界
 
-`.dockerignore` SHALL 排除 `target/`、`.git/`、`local_data/`、`config.toml` 与 `.gitignore:26-52` 的禁入后缀；构建上下文与最终镜像 MUST NOT 含 MPQ 派生数据 / 导出 JSON / `config.toml` / `local_data/` / 密钥 / 本机绝对路径（ADR 0001）。
+`tools/docker/Dockerfile.dockerignore` 与 `tools/docker/Dockerfile.export.dockerignore` 双真值（两份 Dockerfile-specific ignore 内容一致、与各自 Dockerfile 同目录、优先于上下文根 `.dockerignore`、排除规则路径语义仍相对构建上下文根）SHALL 排除 `target/`、`.git/`、`local_data/`、`config.toml` 与 `.gitignore:26-52` 的禁入后缀；构建上下文与最终镜像 MUST NOT 含 MPQ 派生数据 / 导出 JSON / `config.toml` / `local_data/` / 密钥 / 本机绝对路径（ADR 0001）。
 
 #### Scenario: 构建上下文内容检查
-- **WHEN** 检查 `.dockerignore` 生效后 `docker build` 传入的上下文文件清单
+- **WHEN** 检查 `tools/docker/Dockerfile.dockerignore` 生效后 `docker build -f tools/docker/Dockerfile -t w3-relay .` 传入的上下文文件清单
 - **THEN** 清单不含 `target/`、`.git/`、`local_data/`、`config.toml`、`*.mpq` / `*.blp` / `*.mdx` / `*.slk` 等禁入后缀与导出目录
 
 #### Scenario: 最终镜像内容检查
@@ -55,14 +55,14 @@
 
 ### Requirement: 文档与统一门禁
 
-README / CONTRIBUTING 的 Docker 小节 SHALL 给出可照抄执行的 `docker build` / `docker run` 命令、UDP 端口映射与 `--melee` 用法；新增文本 MUST 满足 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格，统一门禁 MUST 保持通过（`CODEBUDDY.md §2` / §7）。
+README / CONTRIBUTING 的 Docker 小节 SHALL 给出可照抄执行的 `docker build -f tools/docker/Dockerfile -t w3-relay .` / `docker run` 命令、UDP 端口映射与 `--melee` 用法；新增文本 MUST 满足 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格，统一门禁 MUST 保持通过（`CODEBUDDY.md §2` / §7）。
 
 #### Scenario: 文档命令可照抄执行
-- **WHEN** 按 Docker 小节逐条复制 `docker build` 与 `docker run -p 9000:9000/udp` 命令执行
+- **WHEN** 按 Docker 小节逐条复制 `docker build -f tools/docker/Dockerfile -t w3-relay .` 与 `docker run -p 9000:9000/udp` 命令执行
 - **THEN** 构建与启动成功、小节所述 `--melee` 用法与镜像实际行为一致，无需要额外猜测的参数
 
 #### Scenario: 门禁命令验证
-- **WHEN** 依次执行 `python tools/check_encoding.py`、`cargo fmt --all -- --check`、`python tools/verify_all.py`、`openspec validate docker-linux-server-support` 与 `python tools/verify_all.py --fingerprint docker-linux-server-support`
+- **WHEN** 依次执行 `python tools/scripts/check_encoding.py`、`cargo fmt --all -- --check`、`python tools/scripts/verify_all.py`、`openspec validate docker-linux-server-support` 与 `python tools/scripts/verify_all.py --fingerprint docker-linux-server-support`
 - **THEN** 编码 / 格式 / 资产扫描 / 决策纪要 / 规格校验通过（规格门 `status: pending` 的 fail-closed 信号除外，见 `decision-memo.md`），指纹输出为单行 64 位小写 hex
 
 ### Requirement: 确定性契约与依赖面零影响
@@ -74,5 +74,5 @@ README / CONTRIBUTING 的 Docker 小节 SHALL 给出可照抄执行的 `docker b
 - **THEN** 三处均无变化；`cargo test --workspace`（统一门禁内）保持全绿，不新增权威状态、不 bump `SNAPSHOT_VERSION`
 
 #### Scenario: 交付面边界自证
-- **WHEN** 检查 `git diff -- .github/workflows/ci.yml`、`git ls-files` 新增项与 `python tools/check_source_conventions.py` 输出
-- **THEN** CI 双平台矩阵与 `python tools/verify_all.py` 入口不变、无镜像产物或资产入库、无 `.ps1` / `.sh` / `.bat` / `.cmd` 文件，`check_source_conventions.py` 通过
+- **WHEN** 检查 `git diff -- .github/workflows/ci.yml`、`git ls-files` 新增项与 `python tools/scripts/check_source_conventions.py` 输出
+- **THEN** CI 双平台矩阵与 `python tools/scripts/verify_all.py` 入口不变、无镜像产物或资产入库、无 `.ps1` / `.sh` / `.bat` / `.cmd` 文件，`check_source_conventions.py` 通过

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """统一门禁：编码、格式、测试、OpenSpec 校验、决策纪要、规则文档同步与资产扫描。
 
-本地与 CI 共用同一入口：python tools/verify_all.py
+本地与 CI 共用同一入口：python tools/scripts/verify_all.py
 所有输出为英文（日志/错误规则）。任一步失败返回非零退出码。
 """
 
@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 CHANGES_DIR = ROOT / "openspec" / "changes"
 
 # 禁止提交的游戏资产及其派生文件后缀。
@@ -317,18 +317,18 @@ def fingerprint_cli(change_name: str) -> int:
 
 def main() -> int:
     ok = True
-    ok &= run("encoding (UTF-8 no BOM, LF)", [sys.executable, "tools/check_encoding.py"])
+    ok &= run("encoding (UTF-8 no BOM, LF)", [sys.executable, "tools/scripts/check_encoding.py"])
     ok &= run(
         "code budget (file / function lines)",
-        [sys.executable, "tools/check_code_budget.py"],
+        [sys.executable, "tools/scripts/check_code_budget.py"],
     )
     ok &= run(
         "source conventions (comments / logs / scripts)",
-        [sys.executable, "tools/check_source_conventions.py"],
+        [sys.executable, "tools/scripts/check_source_conventions.py"],
     )
     ok &= run(
         "commit messages (Chinese description / Conventional Commits)",
-        [sys.executable, "tools/check_commit_messages.py"],
+        [sys.executable, "tools/scripts/check_commit_messages.py"],
     )
     ok &= run("cargo fmt", ["cargo", "fmt", "--all", "--", "--check"])
     ok &= run("cargo test", ["cargo", "test", "--workspace"])

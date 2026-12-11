@@ -52,11 +52,11 @@ GPLv3 保证的是：任何分发的修改版都必须以同协议提供源码�
 
 ## 快速开始
 
-统一运维入口是 `python tools/dazhang.py`，clone 后先跑 `--help` 自描述全部子命令、`doctor` 只读自检本机工具链与导出数据状态：
+统一运维入口是 `python tools/scripts/dazhang.py`，clone 后先跑 `--help` 自描述全部子命令、`doctor` 只读自检本机工具链与导出数据状态：
 
 ```bash
-python tools/dazhang.py --help
-python tools/dazhang.py doctor
+python tools/scripts/dazhang.py --help
+python tools/scripts/dazhang.py doctor
 ```
 
 按前置依赖分三档上手。
@@ -64,10 +64,10 @@ python tools/dazhang.py doctor
 **1. 只编译 / 测试**：只需 `protoc 31.1`（`w3-net` 的 `build.rs` 用 `prost-build` 生成消息类型），不需要 Python 门禁依赖、`config.toml` 或任何游戏资产。
 
 ```bash
-python tools/dazhang.py build
-python tools/dazhang.py test
-python tools/dazhang.py test -p w3-core --test determinism --nocapture
-python tools/dazhang.py fmt --check
+python tools/scripts/dazhang.py build
+python tools/scripts/dazhang.py test
+python tools/scripts/dazhang.py test -p w3-core --test determinism --nocapture
+python tools/scripts/dazhang.py fmt --check
 ```
 
 `build` / `test` 默认低影响模式：并行 rustc 数取「逻辑 CPU 的一半、上限 4」，并降低进程优先级（Windows 优先级类 / POSIX nice），避免占满 CPU 与内存拖慢桌面；两者都不改编译配置，产物与全速一致。`--full-speed` 恢复 cargo 默认全速，`--jobs N` 手动指定并行数，`--light` 是默认值的显式写法（与 `--full-speed` 互斥）。
@@ -76,19 +76,19 @@ python tools/dazhang.py fmt --check
 
 ```bash
 npm install -g @fission-ai/openspec@1.3.1
-python tools/dazhang.py check
+python tools/scripts/dazhang.py check
 ```
 
-**3. 跑可玩窗口**：需要合法自备的经典客户端 MPQ 与本机导出数据（ADR 0001）。`config.toml` 只在此时有意义；`export --dry-run` 只列命令、不执行导出。`--defs-mpq` 可重复，多归档按传入顺序后者优先覆盖；`smoke` 的 `--` 之后的参数原样透传给 `tools/lan_smoke.py`。
+**3. 跑可玩窗口**：需要合法自备的经典客户端 MPQ 与本机导出数据（ADR 0001）。`config.toml` 只在此时有意义；`export --dry-run` 只列命令、不执行导出。`--defs-mpq` 可重复，多归档按传入顺序后者优先覆盖；`smoke` 的 `--` 之后的参数原样透传给 `tools/scripts/lan_smoke.py`。
 
 ```bash
 cp config.toml.example config.toml
-python tools/dazhang.py export --defs-mpq <war3.mpq> --map <file.w3x> --dry-run
-python tools/dazhang.py export --defs-mpq <war3.mpq> --map <file.w3x>
-python tools/dazhang.py smoke -- --windows 1
+python tools/scripts/dazhang.py export --defs-mpq <war3.mpq> --map <file.w3x> --dry-run
+python tools/scripts/dazhang.py export --defs-mpq <war3.mpq> --map <file.w3x>
+python tools/scripts/dazhang.py smoke -- --windows 1
 ```
 
-其余子命令：`fingerprint <change>` 输出 active change 的四件套指纹，`version` 打印 CLI 版本，`help` 打印完整帮助。所有实际动作都转发到现有 `tools/*.py` 或 cargo，脚本只做命令编排与前置校验。
+其余子命令：`fingerprint <change>` 输出 active change 的四件套指纹，`version` 打印 CLI 版本，`help` 打印完整帮助。所有实际动作都转发到现有 `tools/scripts/*.py` 或 cargo，脚本只做命令编排与前置校验。
 
 等价的原生命令（CI 与 `CODEBUDDY.md` §7 速查表使用这一口径）：
 
@@ -107,21 +107,21 @@ cargo test -p w3-app
 
 # 4. 全量测试与统一门禁
 cargo test --workspace
-python tools/verify_all.py
+python tools/scripts/verify_all.py
 ```
 
-Rust 版本见 `rust-toolchain.toml`。`--lib` 跑各模块的单元测试；确定性验收是 `w3-core` 的集成测试，位于 `crates/w3-core/tests/determinism.rs`，覆盖双实例一致性、快照往返、回放，以及 P2 的移动 / 编队 / 障碍重规划 / 同帧死亡场景。`w3-content` 与 `w3-app` 用合成 fixture 测试，不依赖真实导出数据；全量测试与统一门禁见 `cargo test --workspace` / `python tools/verify_all.py`。
+Rust 版本见 `rust-toolchain.toml`。`--lib` 跑各模块的单元测试；确定性验收是 `w3-core` 的集成测试，位于 `crates/w3-core/tests/determinism.rs`，覆盖双实例一致性、快照往返、回放，以及 P2 的移动 / 编队 / 障碍重规划 / 同帧死亡场景。`w3-content` 与 `w3-app` 用合成 fixture 测试，不依赖真实导出数据；全量测试与统一门禁见 `cargo test --workspace` / `python tools/scripts/verify_all.py`。
 
 ## Docker 构建与运行 w3-relay
 
-根目录 `Dockerfile` 以多阶段构建交付 Linux 上的 relay 服务器：builder 阶段用 Rust stable 与固定 31.1 的 protoc 执行 `cargo build --release -p w3-relay`，runtime 阶段只 `COPY` 出 `w3-relay` 二进制，不带源码树 / `target/` / 构建工具链（ADR 0005）。在仓库根执行：
+`tools/docker/Dockerfile` 以多阶段构建交付 Linux 上的 relay 服务器：builder 阶段用 Rust stable 与固定 31.1 的 protoc 执行 `cargo build --release -p w3-relay`，runtime 阶段只 `COPY` 出 `w3-relay` 二进制，不带源码树 / `target/` / 构建工具链（ADR 0005）。在仓库根执行：
 
 ```bash
-docker build -t w3-relay .
+docker build -f tools/docker/Dockerfile -t w3-relay .
 docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee
 ```
 
-`-p 9000:9000/udp` 把宿主机 UDP 9000 映射到容器 UDP 9000：relay 走 UDP 传输，`Dockerfile` 的 `EXPOSE 9000/udp` 只声明镜像端口、不会发布它，也不等同于 TCP。镜像默认显式绑 `0.0.0.0:9000`；CLI 的缺省地址是 `127.0.0.1:9000`，若在容器内沿用缺省回环地址，宿主机经端口映射会不可达。
+`-p 9000:9000/udp` 把宿主机 UDP 9000 映射到容器 UDP 9000：relay 走 UDP 传输，`tools/docker/Dockerfile` 的 `EXPOSE 9000/udp` 只声明镜像端口、不会发布它，也不等同于 TCP。镜像默认显式绑 `0.0.0.0:9000`；CLI 的缺省地址是 `127.0.0.1:9000`，若在容器内沿用缺省回环地址，宿主机经端口映射会不可达。
 
 `docker run <image>` 之后的参数按 `<bind-address> <player-count> [--melee] [--startup-deadline <ticks>]` 原样透传给 `w3-relay` 的 CLI（`ENTRYPOINT ["w3-relay"]`、`CMD ["0.0.0.0:9000", "2"]`），与宿主直接 `cargo run -p w3-relay -- ...` 是同一套解析。`--melee` 进入 Melee 对战模式，此时 `<player-count>` 是**真人数**，只接受 1（`1=真人, 2=AI`）或 2（`1=真人, 2=真人`）；不带 `--melee` 时是默认普通 Relay 模式：
 
@@ -135,14 +135,14 @@ docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2
 docker run --rm -p 9000:9000/udp w3-relay 0.0.0.0:9000 2 --melee --startup-deadline 600
 ```
 
-**容器构建与运行都不需要 `config.toml` 与本机导出数据**：relay 是 UDP 帧时钟权威、不读 `config.toml`（配置由 `w3-client` 读取）；`.dockerignore` 已把 `config.toml` / `local_data/` / MPQ 派生资产与导出目录 / 密钥排除在构建上下文之外，镜像与构建上下文不含任何游戏资产或密钥（ADR 0001）。这里只需自备 Docker；合法自备的经典客户端与本机导出数据只在跑可玩窗口（见「快速开始」第 3 档）时才有意义，与此处无界面的服务器容器是两回事。
+**容器构建与运行都不需要 `config.toml` 与本机导出数据**：relay 是 UDP 帧时钟权威、不读 `config.toml`（配置由 `w3-client` 读取）；`tools/docker/Dockerfile.dockerignore` 已把 `config.toml` / `local_data/` / MPQ 派生资产与导出目录 / 密钥排除在构建上下文之外，镜像与构建上下文不含任何游戏资产或密钥（ADR 0001）。这里只需自备 Docker；合法自备的经典客户端与本机导出数据只在跑可玩窗口（见「快速开始」第 3 档）时才有意义，与此处无界面的服务器容器是两回事。
 
 ## 使用 Docker 导出本机资源
 
-根目录 `Dockerfile.export` 以独立的多阶段构建在 Linux 上交付离线导出器 `w3-export`：builder 用 Rust stable 执行 `cargo build --release -p w3-export`（该 crate 只依赖 `flate2` / `crc32fast`，不需要 protoc 或 Python），runtime 只 `COPY --from=builder` 承接 `w3-export` 二进制，`ENTRYPOINT ["w3-export"]` 且不设默认 `CMD`（各模式互斥）、参数原样透传。构建上下文复用现有 `.dockerignore`，排除 MPQ 与派生资产 / `config.toml` / `local_data/` / 密钥 / `*.md` 等；镜像不预置 `/mpq` / `/out` / `/build` 数据、不写死宿主机绝对路径。在仓库根执行：
+`tools/docker/Dockerfile.export` 以独立的多阶段构建在 Linux 上交付离线导出器 `w3-export`：builder 用 Rust stable 执行 `cargo build --release -p w3-export`（该 crate 只依赖 `flate2` / `crc32fast`，不需要 protoc 或 Python），runtime 只 `COPY --from=builder` 承接 `w3-export` 二进制，`ENTRYPOINT ["w3-export"]` 且不设默认 `CMD`（各模式互斥）、参数原样透传。构建上下文由 `tools/docker/Dockerfile.export.dockerignore` 与 `tools/docker/Dockerfile.dockerignore` 两份内容一致的 Dockerfile-specific ignore（「双真值」口径）排除 MPQ 与派生资产 / `config.toml` / `local_data/` / 密钥 / `*.md` 等；镜像不预置 `/mpq` / `/out` / `/build` 数据、不写死宿主机绝对路径。在仓库根执行：
 
 ```bash
-docker build -f Dockerfile.export -t w3-export .
+docker build -f tools/docker/Dockerfile.export -t w3-export .
 ```
 
 下列命令请把 `<MPQ 目录>` 与 `<导出目录>` **替换为玩家本机合法自备的经典客户端目录**与本机输出目录：`-v <MPQ 目录>:/mpq:ro` 是**只读** MPQ 输入卷，`-v <导出目录>:/out` 是**可写**产物卷。镜像本身零资产、不含任何游戏资产或密钥；产物落到本机目录、不进仓库、不随发行物分发（ADR 0001）。**导出容器不需要 `config.toml`**（配置由 `w3-client` 读取）；`docker run w3-export` 之后的参数经 `ENTRYPOINT` 原样透传给 CLI，与宿主直接 `cargo run -p w3-export -- ...` 是同一套解析。

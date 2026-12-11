@@ -97,5 +97,5 @@
 
 #### Scenario: 门禁与真窗口人工验收如实标注（C12 / C15）
 
-- **WHEN** 代码门 B1 触发 §9 解锁、四件套同步回查修订措辞后重走规格门，用户再拍一次并回填新指纹后运行 `python tools/verify_all.py` 与 `openspec validate --strict`
+- **WHEN** 代码门 B1 触发 §9 解锁、四件套同步回查修订措辞后重走规格门，用户再拍一次并回填新指纹后运行 `python tools/scripts/verify_all.py` 与 `openspec validate --strict`
 - **THEN** 编译与 CPU 侧门禁全绿；真窗口 GPU 清单项仍如实标注「未执行 / 待人工」、不冒充通过，CI MUST NOT 声称已验证 GPU 窗口链路或真实网格画面；`status: pending`（解锁重走门）期间 `spec_gate_check()` 变红属 fail-closed 正确信号、不绕过、不改门禁、不 self-approve（C12 / C15）

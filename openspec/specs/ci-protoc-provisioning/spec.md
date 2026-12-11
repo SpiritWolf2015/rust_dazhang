@@ -12,13 +12,13 @@ CI SHALL 在 `ubuntu-latest` / `windows-latest` 上由跨平台 Python 脚本从
 
 #### Scenario: 双平台资产名选择
 
-- **WHEN** 在 `verify` job 双平台矩阵各执行 `python tools/setup_protoc.py`
+- **WHEN** 在 `verify` job 双平台矩阵各执行 `python tools/scripts/setup_protoc.py`
 - **THEN** `ubuntu-latest` 取 `protoc-31.1-linux-x86_64.zip`、`windows-latest` 取 `protoc-31.1-win64.zip`，均从官方 v31.1 release 下载；MUST NOT 误取 linux-aarch_64 / osx-* / win32 等其它资产；平台差异在脚本内判断、不维护两套脚本
 
 #### Scenario: GITHUB_PATH 注入与后续步骤可用
 
 - **WHEN** 下载解压成功后脚本把解压出的 `bin` 目录追加到 `GITHUB_PATH`
-- **THEN** 后续 `python tools/verify_all.py` 内 `cargo test --workspace` 的 `w3-net` `build.rs` 能经 `prost-build` 找到同版本 `protoc`；脚本以英文结构化 `key=value` 输出资产名与安装结果、零退出码结束
+- **THEN** 后续 `python tools/scripts/verify_all.py` 内 `cargo test --workspace` 的 `w3-net` `build.rs` 能经 `prost-build` 找到同版本 `protoc`；脚本以英文结构化 `key=value` 输出资产名与安装结果、零退出码结束
 
 #### Scenario: 31.1 单一真值口径不被升级
 
@@ -42,16 +42,16 @@ CI SHALL 在 `ubuntu-latest` / `windows-latest` 上由跨平台 Python 脚本从
 #### Scenario: 未知平台与版本不符
 
 - **WHEN** `os.name` / `platform.machine()` 落在两资产映射之外，或 `protoc --version` 不等于 `libprotoc 31.1`
-- **THEN** 以英文 `problem=...` 结构化信息非零退出、不下载不解压不注入路径、不回退到系统 protoc；`python tools/check_source_conventions.py` 通过
+- **THEN** 以英文 `problem=...` 结构化信息非零退出、不下载不解压不注入路径、不回退到系统 protoc；`python tools/scripts/check_source_conventions.py` 通过
 
 ### Requirement: CI Setup protoc 步替换与双平台门禁不变
 
-`.github/workflows/ci.yml` 的 `Setup protoc` 步 SHALL 改为单行 `run: python tools/setup_protoc.py`，去掉 `uses: arduino/setup-protoc@v3` 与 `repo-token`；`verify` 双平台矩阵、`python tools/verify_all.py` 与「run 只写单行命令、不含 shell 语法」口径 MUST 不变（ADR 0005 §3 / `CODEBUDDY.md §4`）。
+`.github/workflows/ci.yml` 的 `Setup protoc` 步 SHALL 改为单行 `run: python tools/scripts/setup_protoc.py`，去掉 `uses: arduino/setup-protoc@v3` 与 `repo-token`；`verify` 双平台矩阵、`python tools/scripts/verify_all.py` 与「run 只写单行命令、不含 shell 语法」口径 MUST 不变（ADR 0005 §3 / `CODEBUDDY.md §4`）。
 
 #### Scenario: ci.yml diff 边界核对
 
 - **WHEN** 审阅 `.github/workflows/ci.yml` 的 diff
-- **THEN** 仅 `Setup protoc` 步变为单行 `run: python tools/setup_protoc.py`、无 `uses: arduino/setup-protoc@v3` / `repo-token`，`:1-6` 头部注释、`:48` 双平台矩阵、`:80` `python tools/verify_all.py` 与 `:58-59` 的 ADR 0005 注释均保持
+- **THEN** 仅 `Setup protoc` 步变为单行 `run: python tools/scripts/setup_protoc.py`、无 `uses: arduino/setup-protoc@v3` / `repo-token`，`:1-6` 头部注释、`:48` 双平台矩阵、`:80` `python tools/scripts/verify_all.py` 与 `:58-59` 的 ADR 0005 注释均保持
 
 #### Scenario: CI annotations 无 node20 警告（人工验收、不标通过）
 
@@ -60,7 +60,7 @@ CI SHALL 在 `ubuntu-latest` / `windows-latest` 上由跨平台 Python 脚本从
 
 #### Scenario: 双平台 prost-build 生成一致性（CI 验证）
 
-- **WHEN** CI 双平台各跑 `python tools/verify_all.py`（内含 `cargo test --workspace`）
+- **WHEN** CI 双平台各跑 `python tools/scripts/verify_all.py`（内含 `cargo test --workspace`）
 - **THEN** 两端通过、`prost` 生成代码由同版本 `protoc 31.1` 保证字节一致（ADR 0005 §3）；**该项属 CI 验证、待人工 push 后核验、不预先标通过**
 
 ### Requirement: 确定性契约与资产合规零影响
@@ -74,10 +74,10 @@ CI SHALL 在 `ubuntu-latest` / `windows-latest` 上由跨平台 Python 脚本从
 
 #### Scenario: 资产合规与工具脚本基线
 
-- **WHEN** 跑 `python tools/verify_all.py` 资产扫描、`git ls-files` 与 `python tools/check_source_conventions.py`
+- **WHEN** 跑 `python tools/scripts/verify_all.py` 资产扫描、`git ls-files` 与 `python tools/scripts/check_source_conventions.py`
 - **THEN** 无 protoc 二进制 / zip / `*.mpq` / `*.slk` / 导出 JSON / PNG / GLB / 音效入库；`Cargo.lock` / `NOTICE.md` 不变、无新增依赖；新脚本为 `tools/*.py` 跨平台脚本、无 `.ps1` / `.sh` / `.bat` / `.cmd`、UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格
 
 #### Scenario: 统一门禁与 ADR 引用一致性
 
-- **WHEN** 跑 `python tools/check_encoding.py`、`openspec validate ci-protoc-direct-install` 与 `python tools/verify_all.py --fingerprint ci-protoc-direct-install`
+- **WHEN** 跑 `python tools/scripts/check_encoding.py`、`openspec validate ci-protoc-direct-install` 与 `python tools/scripts/verify_all.py --fingerprint ci-protoc-direct-install`
 - **THEN** 编码基线通过、validate 通过、指纹为单行 64 位小写 hex；本 spec 引用 ADR 0005（主）/ ADR 0001 / ADR 0002 且 ADR 正文不改；`decision-memo.md`「## 规则文档同步」为「不适用 + 依据」，四件套不引用 `R-x.y`

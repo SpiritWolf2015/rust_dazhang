@@ -8,7 +8,7 @@
 本脚本**不纳入** verify_all.py 与 CI：8.6 是人工验收项，CI 只覆盖编译
 与 CPU 测试。请在具备回环 UDP 的桌面手动执行：
 
-    python tools/gameplay_online_smoke.py
+    python tools/scripts/gameplay_online_smoke.py
 
 日志写入临时目录，脚本结束自动清理，产物不入库。运行输出一律英文。
 """
@@ -24,7 +24,7 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 # Windows 下 cargo 产出的可执行文件带 .exe，其余平台不带。
 EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 RELAY_BIN = ROOT / "target" / "debug" / f"w3-relay{EXE_SUFFIX}"

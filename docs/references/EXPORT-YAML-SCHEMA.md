@@ -45,7 +45,7 @@ records:
 - `records` 内**所有单元格一律写成带引号的字符串**：避免 YAML 隐式类型把 `yes` / `no` / `1e3` / `0x` 推成布尔或科学计数法，导致 `de_i64` / `de_fixed_raw` 解析出的权威数值漂移。内容层 `de_*` 的 String 分支与 Number 分支共用 `decimal_to_i64`，结果一致。
 - 顶层元数据（`columns` / `rows` / `recordCount` / `headers`）保持原生类型，因为它们是 typed serde 字段。
 - `terrain-heightfield.yaml` / `units.yaml` / `doodads.yaml` 是 typed serde 结构，数值字段保持原生类型，不加引号。
-- 编码 UTF-8 无 BOM、LF、文件末尾换行、无行尾空格（`tools/check_encoding.py`）。源码注释中文、错误文本英文（CODEBUDDY.md §3）。
+- 编码 UTF-8 无 BOM、LF、文件末尾换行、无行尾空格（`tools/scripts/check_encoding.py`）。源码注释中文、错误文本英文（CODEBUDDY.md §3）。
 - glTF 模型交换格式本身是 JSON 标准，不在此 YAML 化范围内；`serde_json` 仅作为内存 `Value` 类型与 glTF 读取器保留。
 
 
@@ -94,7 +94,7 @@ records:
 | `Misc/*.yaml` | `MechanismValues` / `UnitRoles` / `ShopShelves` / `CampScripts` / `DropTables` / `NeutralCategories` / `UnitCombatTypes` / `DefIdAliases` | 内容层自定义结构表，War3 客户端不导出 |
 
 - `ShopShelves.yaml` 从 `Units/ItemData.slk` 逐条派生（`itemID` / `goldcost` / `class` / `stockMax` / `uses` / `usable` / `sellable`），效果三列保持中性；`MechanismValues.yaml` 为单行空对象；其余 6 张为空结构表。`source` 明写「无对应导出源」，不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
-- 语义与 `tools/gen_misc_tables.py` 一致，但由 Rust 导出器自带，CLI 一次产出完整 16 张、不依赖外部 Python 运行时。
+- 语义与 `tools/scripts/gen_misc_tables.py` 一致，但由 Rust 导出器自带，CLI 一次产出完整 16 张、不依赖外部 Python 运行时。
 - `recordCount` 恒等于 `records` 长度，由 `SlkTable::validate()` 校验。
 
 ### 标量约定实测口径（重要）

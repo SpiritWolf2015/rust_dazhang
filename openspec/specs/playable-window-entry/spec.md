@@ -172,7 +172,7 @@ example SHALL 为对局注入纯内存合成的冻结玩法定义（至少 `unit
 
 #### Scenario: CI 边界
 
-- **WHEN** CI 在 `ubuntu-latest` / `windows-latest` 跑 `python tools/verify_all.py`
+- **WHEN** CI 在 `ubuntu-latest` / `windows-latest` 跑 `python tools/scripts/verify_all.py`
 - **THEN** 只覆盖编译与 CPU 测试（含 `w3-core/tests/determinism.rs`、`w3-render/tests/isolation.rs`），且 MUST NOT 声称 CI 已验证 GPU 窗口链路
 
 ### Requirement: 内置开源字体与 HUD 文字可见
@@ -209,7 +209,7 @@ example SHALL 为对局注入纯内存合成的冻结玩法定义（至少 `unit
 
 #### Scenario: 依赖与资产扫描
 
-- **WHEN** 跑 `python tools/verify_all.py` 的资产扫描与 `git status`
+- **WHEN** 跑 `python tools/scripts/verify_all.py` 的资产扫描与 `git status`
 - **THEN** 无新增直接依赖、`Cargo.lock` 仅新增 `epaint_default_fonts`、无任何 MPQ 派生数据 / 导出资产 / 截图 / 日志被跟踪
 
 #### Scenario: 产物留本机

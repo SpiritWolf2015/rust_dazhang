@@ -12,7 +12,7 @@
 系统 SHALL 提供独立多阶段 `Dockerfile.export`：builder 以 `rust:slim-trixie` 与 `RUSTUP_TOOLCHAIN=stable` 执行 `cargo build --release -p w3-export`，runtime 以 `debian:trixie-slim` 只 `COPY --from=builder` 承接 `w3-export` 二进制并声明 `ENTRYPOINT ["w3-export"]`；构建 MUST NOT 依赖宿主预装 Rust、MUST NOT 引入 protoc 供应逻辑或 `w3-net` 构建前提（`crates/w3-export/Cargo.toml:16-19`），MUST NOT 修改现有 `Dockerfile`（ADR 0005 无关）。
 
 #### Scenario: docker build 产出可运行镜像
-- **WHEN** 在仓库根执行 `docker build -f Dockerfile.export -t w3-export .`，构建上下文含 `Cargo.toml` / `Cargo.lock` / `rust-toolchain.toml` 与 `crates/w3-export/**`
+- **WHEN** 在仓库根执行 `docker build -f tools/docker/Dockerfile.export -t w3-export .`，构建上下文含 `Cargo.toml` / `Cargo.lock` / `rust-toolchain.toml` 与 `crates/w3-export/**`
 - **THEN** builder 内 `cargo build --release -p w3-export` 成功、构建以零退出码产出 runtime 镜像，`docker run --rm --entrypoint w3-export w3-export` 可执行且不含源码树、`target/` 或构建工具链
 
 #### Scenario: 不触及现有服务器镜像定义
@@ -21,11 +21,11 @@
 
 ### Requirement: 构建上下文与最终镜像零资产边界
 
-复用现有 `.dockerignore` SHALL 使 `Dockerfile.export` 的构建上下文与最终镜像 MUST NOT 含 MPQ / MPQ 派生 YAML / PNG / GLB / 音效 / `config.toml` / `local_data/` / 密钥 / 宿主机绝对路径；镜像定义 MUST NOT 写死任何宿主机目录或用 `COPY` 把本机数据烤进镜像层（ADR 0001）。
+`tools/docker/Dockerfile.export.dockerignore` 与 `tools/docker/Dockerfile.dockerignore` 双真值（两份 Dockerfile-specific ignore 内容一致、与各自 Dockerfile 同目录、优先于上下文根 `.dockerignore`、排除规则路径语义仍相对构建上下文根）SHALL 使 `tools/docker/Dockerfile.export` 的构建上下文与最终镜像 MUST NOT 含 MPQ / MPQ 派生 YAML / PNG / GLB / 音效 / `config.toml` / `local_data/` / 密钥 / 宿主机绝对路径；镜像定义 MUST NOT 写死任何宿主机目录或用 `COPY` 把本机数据烤进镜像层（ADR 0001）。
 
 #### Scenario: 构建上下文内容检查
-- **WHEN** 检查 `.dockerignore` 生效后 `docker build -f Dockerfile.export` 传入的上下文文件清单
-- **THEN** 清单不含 `target/`、`.git/`、`local_data/`、`config.toml`、`*.mpq` / `*.blp` / `*.mdx` / `*.slk` 等禁入后缀与导出目录、密钥类文件（`.dockerignore:5-72`）
+- **WHEN** 检查 `tools/docker/Dockerfile.export.dockerignore` 生效后 `docker build -f tools/docker/Dockerfile.export -t w3-export .` 传入的上下文文件清单
+- **THEN** 清单不含 `target/`、`.git/`、`local_data/`、`config.toml`、`*.mpq` / `*.blp` / `*.mdx` / `*.slk` 等禁入后缀与导出目录、密钥类文件（`tools/docker/Dockerfile.export.dockerignore:10-77` 与 `tools/docker/Dockerfile.dockerignore:10-77` 双真值一致，排除规则路径语义仍相对构建上下文根）
 
 #### Scenario: 最终镜像内容检查
 - **WHEN** 对产出的 runtime 镜像执行文件系统检查（`docker run --entrypoint` 列文件 / `docker save` 检视层内容）
@@ -41,7 +41,7 @@
 
 #### Scenario: 产物可写卷
 - **WHEN** 以可写卷挂载本机输出目录并运行 defs / map / assets 任一导出命令
-- **THEN** 产物只落在宿主机对应输出目录、容器内产物卷与宿主目录一致、不入库且不被 `python tools/verify_all.py::asset_scan()` 检出的跟踪列表收录
+- **THEN** 产物只落在宿主机对应输出目录、容器内产物卷与宿主目录一致、不入库且不被 `python tools/scripts/verify_all.py::asset_scan()` 检出的跟踪列表收录
 
 ### Requirement: CLI 参数透传与三类导出行为一致
 
@@ -65,14 +65,14 @@
 
 ### Requirement: 文档命令可照抄与统一门禁
 
-README / CONTRIBUTING 的导出器容器小节 SHALL 给出可照抄执行的 `docker build -f Dockerfile.export -t w3-export .` 与 defs / map / assets 三类 `docker run`（含只读 / 可写卷参数）；新增文本 MUST 满足 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格，统一门禁 MUST 保持通过（`CODEBUDDY.md §2` / §7）。
+README / CONTRIBUTING 的导出器容器小节 SHALL 给出可照抄执行的 `docker build -f tools/docker/Dockerfile.export -t w3-export .` 与 defs / map / assets 三类 `docker run`（含只读 / 可写卷参数）；新增文本 MUST 满足 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格，统一门禁 MUST 保持通过（`CODEBUDDY.md §2` / §7）。
 
 #### Scenario: 文档命令可照抄执行
 - **WHEN** 按容器小节逐条复制 build 与三类 `docker run` 命令执行
 - **THEN** 构建与三类导出均按所述参数成功、无需要额外猜测的参数，小节所述卷约定与镜像实际行为一致
 
 #### Scenario: 门禁命令验证
-- **WHEN** 依次执行 `python tools/check_encoding.py`、`cargo fmt --all -- --check`、`python tools/verify_all.py`、`openspec validate docker-export-container` 与 `python tools/verify_all.py --fingerprint docker-export-container`
+- **WHEN** 依次执行 `python tools/scripts/check_encoding.py`、`cargo fmt --all -- --check`、`python tools/scripts/verify_all.py`、`openspec validate docker-export-container` 与 `python tools/scripts/verify_all.py --fingerprint docker-export-container`
 - **THEN** 编码 / 格式 / 资产扫描 / 决策纪要 / 规格校验通过（规格门 `status: pending` 的 fail-closed 信号除外，见 `decision-memo.md`），指纹输出为单行 64 位小写 hex
 
 ### Requirement: 确定性契约与依赖面零影响
@@ -84,5 +84,5 @@ README / CONTRIBUTING 的导出器容器小节 SHALL 给出可照抄执行的 `d
 - **THEN** 三处均无变化；三版本号仍为当前核对值 19（`crates/w3-core/src/snapshot.rs:159-160`、`crates/w3-net/src/packet.rs:97`），`cargo test --workspace`（统一门禁内）保持全绿，不新增权威状态、不 bump `SNAPSHOT_VERSION`、不声称 macOS / ARM64 / 其它 rustc 已验证
 
 #### Scenario: 交付面边界自证
-- **WHEN** 检查 `git diff -- .github/workflows/ci.yml`、`git ls-files` 新增项与 `python tools/check_source_conventions.py` 输出
-- **THEN** CI 双平台矩阵与 `python tools/verify_all.py` 入口不变、无镜像产物 / MPQ 派生资产 / `config.toml` / `local_data/` / 密钥入库、无平台专属脚本后缀，且无 registry 发布步骤
+- **WHEN** 检查 `git diff -- .github/workflows/ci.yml`、`git ls-files` 新增项与 `python tools/scripts/check_source_conventions.py` 输出
+- **THEN** CI 双平台矩阵与 `python tools/scripts/verify_all.py` 入口不变、无镜像产物 / MPQ 派生资产 / `config.toml` / `local_data/` / 密钥入库、无平台专属脚本后缀，且无 registry 发布步骤

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """检查仓库文本文件的编码基线：UTF-8 无 BOM、LF 换行。
 
-用法：python tools/check_encoding.py
+用法：python tools/scripts/check_encoding.py
 检查 git 跟踪与未跟踪（排除 gitignore）的文本文件；二进制文件按扩展名跳过。
 """
 

@@ -1,7 +1,7 @@
 # linux-platform-backend Specification
 
 ## Purpose
-本规范定义 Linux 平台后端的构建配置契约：为 `crates/w3-render/Cargo.toml` 与 `crates/w3-client/Cargo.toml` 追加 `[target.'cfg(target_os = "linux")'.dependencies]` 条件依赖，仅在 `target_os = "linux"` 下启用 winit 的 `x11` 平台后端、解除 Linux 全工作空间的编译阻塞；Windows 侧既有 `[dependencies]` 的 `winit`（`rwh_06`）与 `egui-winit`（`default-features = false`）配置保持零影响，win32 后端仍由 winit 的 target cfg 自动生效。本 capability 是纯构建配置改动，不触碰任何 `.rs` 逻辑；`w3-core` 保持零改动、不新增权威状态，状态哈希字段集合、由 `SNAPSHOT_VERSION`（当前 3）定义的快照与帧序均不变，遵守 ADR 0002 确定性契约。CI 双平台跑同一 `python tools/verify_all.py` 只验证工具链跨平台，不等于 ADR 0002 模拟内核确定性已达成——该结论归 `cross-platform-golden-hash` change。
+本规范定义 Linux 平台后端的构建配置契约：为 `crates/w3-render/Cargo.toml` 与 `crates/w3-client/Cargo.toml` 追加 `[target.'cfg(target_os = "linux")'.dependencies]` 条件依赖，仅在 `target_os = "linux"` 下启用 winit 的 `x11` 平台后端、解除 Linux 全工作空间的编译阻塞；Windows 侧既有 `[dependencies]` 的 `winit`（`rwh_06`）与 `egui-winit`（`default-features = false`）配置保持零影响，win32 后端仍由 winit 的 target cfg 自动生效。本 capability 是纯构建配置改动，不触碰任何 `.rs` 逻辑；`w3-core` 保持零改动、不新增权威状态，状态哈希字段集合、由 `SNAPSHOT_VERSION`（当前 3）定义的快照与帧序均不变，遵守 ADR 0002 确定性契约。CI 双平台跑同一 `python tools/scripts/verify_all.py` 只验证工具链跨平台，不等于 ADR 0002 模拟内核确定性已达成——该结论归 `cross-platform-golden-hash` change。
 
 > 相关 ADR：ADR 0001（资产与法律）、ADR 0002（确定性契约）、ADR 0004（冻结坐标与定点单位）、ADR 0005（protobuf / CI 双平台生成字节一致）。
 
@@ -23,7 +23,7 @@
 
 ### Requirement: Linux 工作空间可编译且测试全绿
 
-在 `target_os = "linux"` 上，系统 SHALL 使 `cargo test --workspace` 成功编译并执行全部测试，MUST NOT 触发 `winit` 的 `compile_error!("The platform you're compiling for is not supported by winit")`；`python tools/verify_all.py` SHALL 在 Linux 输出 `Verification OK`（编码 / `cargo fmt --all -- --check` / `cargo test --workspace` / `openspec validate` / 资产扫描全部通过）。VM 实测基线：`rustc/cargo 1.99.1`、`protoc 31.1`、`openspec 1.3.1` 下 24 项测试全绿（CODEBUDDY.md §2 / §7）。
+在 `target_os = "linux"` 上，系统 SHALL 使 `cargo test --workspace` 成功编译并执行全部测试，MUST NOT 触发 `winit` 的 `compile_error!("The platform you're compiling for is not supported by winit")`；`python tools/scripts/verify_all.py` SHALL 在 Linux 输出 `Verification OK`（编码 / `cargo fmt --all -- --check` / `cargo test --workspace` / `openspec validate` / 资产扫描全部通过）。VM 实测基线：`rustc/cargo 1.99.1`、`protoc 31.1`、`openspec 1.3.1` 下 24 项测试全绿（CODEBUDDY.md §2 / §7）。
 
 #### Scenario: Linux 编译不再阻塞
 
@@ -37,7 +37,7 @@
 
 ### Requirement: Windows 行为零影响
 
-在 `target_os = "windows"` 上，`[target.'cfg(target_os = "linux")'.dependencies]` MUST 不生效；`w3-render` / `w3-client` 的 `[dependencies]` 中 `winit = { version = "0.30", default-features = false, features = ["rwh_06"] }` SHALL 保持原样，win32 后端仍由 winit 的 target cfg 自动生效（ADR 0003 P6 集成收尾）。Windows 的 winit feature 集 MUST 仍为 `rwh_06`、MUST NOT 被强制启用 `x11` 或拉入 `x11-dl` / wayland 相关依赖；`cargo test --workspace` 与 `python tools/verify_all.py` 在 Windows SHALL 保持与改动前一致的结果。
+在 `target_os = "windows"` 上，`[target.'cfg(target_os = "linux")'.dependencies]` MUST 不生效；`w3-render` / `w3-client` 的 `[dependencies]` 中 `winit = { version = "0.30", default-features = false, features = ["rwh_06"] }` SHALL 保持原样，win32 后端仍由 winit 的 target cfg 自动生效（ADR 0003 P6 集成收尾）。Windows 的 winit feature 集 MUST 仍为 `rwh_06`、MUST NOT 被强制启用 `x11` 或拉入 `x11-dl` / wayland 相关依赖；`cargo test --workspace` 与 `python tools/scripts/verify_all.py` 在 Windows SHALL 保持与改动前一致的结果。
 
 #### Scenario: Windows feature 不变化
 
@@ -46,7 +46,7 @@
 
 #### Scenario: Windows 门禁不回归
 
-- **WHEN** 在 Windows 上执行 `python tools/verify_all.py`
+- **WHEN** 在 Windows 上执行 `python tools/scripts/verify_all.py`
 - **THEN** 与改动前一样输出 `Verification OK`，`cargo fmt` / `cargo test` / `openspec validate` / 资产扫描无回归
 
 ### Requirement: 最小 feature 集与 egui-winit 不动
@@ -98,11 +98,11 @@
 
 ### Requirement: 双平台统一门禁与资产扫描不变
 
-CI SHALL 继续以 `.github/workflows/ci.yml` 的 matrix（`ubuntu-latest` / `windows-latest`）跑同一单行入口 `python tools/verify_all.py`；protoc 31.1 SHALL 由跨平台 Python 脚本 `tools/setup_protoc.py` 安装（`ci-protoc-direct-install` 的 delta capability `ci-protoc-provisioning`），不再使用 `arduino/setup-protoc@v3`；官方 action 为 node24 runtime（`actions/checkout@v6` / `setup-python@v6` / `setup-node@v6`）、构建 `node-version: "24"`，`dtolnay/rust-toolchain@stable` + `rustfmt`、Python 3.12、`openspec 1.3.1` 的工具链配置 MUST 保持不变，双平台同版本 protoc 保证 `prost-build` 生成结果一致（ADR 0005 §3）。`prost` 生成代码在 Windows / Linux 双平台 SHALL 由同版本 `protoc 31.1` 保证字节一致（ADR 0005 §3、CODEBUDDY.md §4）。资产扫描（`verify_all.py::asset_scan` 的 BANNED_SUFFIXES / BANNED_DIRS）SHALL 不变，仓库 MUST NOT 因本 change 引入 MPQ 派生数据 / 导出 JSON / PNG / GLB / 音效（ADR 0001）。
+CI SHALL 继续以 `.github/workflows/ci.yml` 的 matrix（`ubuntu-latest` / `windows-latest`）跑同一单行入口 `python tools/scripts/verify_all.py`；protoc 31.1 SHALL 由跨平台 Python 脚本 `tools/setup_protoc.py` 安装（`ci-protoc-direct-install` 的 delta capability `ci-protoc-provisioning`），不再使用 `arduino/setup-protoc@v3`；官方 action 为 node24 runtime（`actions/checkout@v6` / `setup-python@v6` / `setup-node@v6`）、构建 `node-version: "24"`，`dtolnay/rust-toolchain@stable` + `rustfmt`、Python 3.12、`openspec 1.3.1` 的工具链配置 MUST 保持不变，双平台同版本 protoc 保证 `prost-build` 生成结果一致（ADR 0005 §3）。`prost` 生成代码在 Windows / Linux 双平台 SHALL 由同版本 `protoc 31.1` 保证字节一致（ADR 0005 §3、CODEBUDDY.md §4）。资产扫描（`verify_all.py::asset_scan` 的 BANNED_SUFFIXES / BANNED_DIRS）SHALL 不变，仓库 MUST NOT 因本 change 引入 MPQ 派生数据 / 导出 JSON / PNG / GLB / 音效（ADR 0001）。
 
 #### Scenario: 双平台 CI 全绿
 
-- **WHEN** CI matrix 在 `ubuntu-latest` 与 `windows-latest` 各执行 `python tools/verify_all.py`
+- **WHEN** CI matrix 在 `ubuntu-latest` 与 `windows-latest` 各执行 `python tools/scripts/verify_all.py`
 - **THEN** 两端均输出 `Verification OK`，Linux 由原先 `cargo test` 退出 101 转为通过，Windows 无回归
 
 #### Scenario: prost 生成字节与资产扫描

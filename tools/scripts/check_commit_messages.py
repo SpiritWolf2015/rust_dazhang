@@ -2,10 +2,10 @@
 """检查 git 提交信息：Conventional Commits 英文 type 前缀 + 中文描述 + 首行 <= 72 字符。
 
 用法：
-  python tools/check_commit_messages.py                  # 自动推断范围
-  python tools/check_commit_messages.py --base origin/main
-  python tools/check_commit_messages.py --base <sha>    # CI 传入 push / PR 的 base
-  python tools/check_commit_messages.py --count 5       # 检查最近 5 个
+  python tools/scripts/check_commit_messages.py                  # 自动推断范围
+  python tools/scripts/check_commit_messages.py --base origin/main
+  python tools/scripts/check_commit_messages.py --base <sha>    # CI 传入 push / PR 的 base
+  python tools/scripts/check_commit_messages.py --count 5       # 检查最近 5 个
 输出为英文（日志 / 错误规则）；注释中文。只用 Python 标准库，跨平台。
 """
 
@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 
 TYPE_RE = re.compile(
     r"^(feat|fix|docs|chore|refactor|test|perf|build|ci|style|revert)"

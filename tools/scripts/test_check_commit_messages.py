@@ -6,7 +6,7 @@
 抛 UnicodeDecodeError 或得到乱码，导致 commit message 门禁失败。本测试守住
 「显式 UTF-8 解码」契约，并给出反向验证（缺陷态必然失败）。
 
-本地入口：python -m unittest discover -s tools -p "test_*.py"
+本地入口：python -m unittest discover -s tools/scripts -p "test_*.py"
 输出为英文（日志 / 错误规则），注释与 docstring 中文。
 """
 

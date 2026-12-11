@@ -1,5 +1,10 @@
 # 导出器容器：builder 编译 w3-export，runtime 只承接二进制（ADR 0001）。
-# 构建上下文复用现有 .dockerignore，保证零资产 / 零密钥 / 零宿主机绝对路径。
+# 双真值口径：本 Dockerfile 的 Dockerfile-specific ignore 为同目录的
+# Dockerfile.export.dockerignore，优先于上下文根 .dockerignore；与另一份
+# Dockerfile.dockerignore 内容一致，构成双真值，改动须两份同步。
+# 排除规则路径语义相对构建上下文根（仓库根），构建上下文仍为仓库根，
+# 保证零资产 / 零密钥 / 零宿主机绝对路径（ADR 0001）。
+# 构建命令：docker build -f tools/docker/Dockerfile.export -t w3-export .（上下文为仓库根）。
 
 # 构建阶段：官方 Rust stable 工具链；w3-export 只依赖 flate2 / crc32fast，无需 protoc 供应逻辑与 python3。
 FROM rust:slim-trixie AS builder

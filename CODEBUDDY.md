@@ -14,20 +14,20 @@
 
 - 所有源码、配置与文档文件：**UTF-8 无 BOM**、**LF** 换行、文件末尾有换行、无行尾空格。
 - 权威文件：`.editorconfig`（编辑器）、`.gitattributes`（覆盖 `core.autocrlf=true`，消除 CRLF 警告）。
-- 检查命令：`python tools/check_encoding.py`（本地 pre-commit 与 CI 都执行）。
+- 检查命令：`python tools/scripts/check_encoding.py`（本地 pre-commit 与 CI 都执行）。
 - **Rust 源码格式一律遵循 Rust 官方 `rustfmt` 默认风格**（仓库无 `rustfmt.toml` / `.rustfmt.toml`）。所有写 Rust 源码的 subagent 写完后 MUST 运行 `cargo fmt --all` 格式化；提交前 MUST 运行 `cargo fmt --all -- --check` 校验，不通过不得提交。
 - Windows 注意：PowerShell 5.1 的 `-Encoding utf8` **会写入 BOM**，默认更是 UTF-16 LE；**禁止用 PowerShell 生成源码或配置文件**，改用 Write 工具、Node 或 Python（写文件时用 `UTF8Encoding($false)`）。终端使用 Windows Terminal 或 `chcp 65001`。
-- **工具脚本一律用跨平台运行时**：需要写工具 / 校验 / 生成脚本时，优先 Python（`tools/*.py`）或 Node（`tools/*.mjs`），**不写 Windows PowerShell（`.ps1`）或平台专属 shell 脚本（`.sh` / `.bat` / `.cmd`）**；入口统一为 `python tools/xxx.py` / `node tools/xxx.mjs`。这样既支持 Windows / Linux 跨平台使用，也避开上一条 PowerShell 5.x 无法输出 UTF-8 无 BOM 的编码坑。需要平台差异时在脚本内用 `os.name` / `process.platform` 判断，不维护两套脚本（现有 `verify_all.py::openspec_command()` 即为例）。
+- **工具脚本一律用跨平台运行时**：需要写工具 / 校验 / 生成脚本时，优先 Python（`tools/scripts/*.py`）或 Node（`tools/scripts/*.mjs`），**不写 Windows PowerShell（`.ps1`）或平台专属 shell 脚本（`.sh` / `.bat` / `.cmd`）**；入口统一为 `python tools/scripts/xxx.py` / `node tools/scripts/xxx.mjs`。这样既支持 Windows / Linux 跨平台使用，也避开上一条 PowerShell 5.x 无法输出 UTF-8 无 BOM 的编码坑。需要平台差异时在脚本内用 `os.name` / `process.platform` 判断，不维护两套脚本（现有 `verify_all.py::openspec_command()` 即为例）。
 - 本条只约束**工具链**跨平台；[ADR 0002](docs/decisions/0002-determinism.md) 的「模拟内核跨平台确定性」仍是待验证项，不得据本条声称已达成。
 - 中文注释本身不会乱码；乱码的根因是编码/换行不一致，不靠改变注释语言解决。注释语言是团队约定，编码基线才是防乱码手段。
-- **代码规模预算（2026-12-02 用户二次拍板）**：`tools/check_code_budget.py` 只读统计 `crates/**/*.rs` 的总行数 / 单文件行数 / 函数体行数 / 模块文件数，超阈值英文报错 + 非零退出，挂进 `tools/verify_all.py`；CI 的 `verify` job 双平台矩阵跑同一入口，故自动覆盖 Windows / Linux，另在 `conventions` job 加独立一步快速失败。阈值：**单文件 2000 行、单函数 200 行**，单一硬阈值，不另设目标值。计数口径为「非空、非纯注释的代码行」——**不算注释与空行**；**不统计第三方库自动生成的代码**（按路径 / 文件头标记排除；本项目 prost-build 产物在 `OUT_DIR`，由 `payload.rs` 的 `include!` 引入，不在 `crates/**/*.rs` 内）。物理行数只作报告，总行数 / 模块文件数只报告趋势、不设硬阈值；测试函数同样受 200 行约束、不豁免。存量超阈值项登记在 `tools/code_budget_baseline.json` 执行 ratchet：已登记项只许降不许升，未登记的新文件 / 新函数一律按硬阈值判定。`--update-baseline` 只允许下调已有项、绝不自动新增无来源的超阈值项（拆分 / 外置换路径时仅允许同名函数继承旧上界，取 min），禁止用它洗白新引入的超标代码；拆分存量后逐批跑该命令收紧基线，review 须核对基线 diff。内联 `#[cfg(test)] mod tests` 外置时统一命名为 `*_tests.rs`（配 `#[path = "..."] mod tests;`），保持同模块以继续访问私有项；MUST NOT 搬到 crate 根 `tests/` 目录而把内部 API 改成 `pub`。
+- **代码规模预算（2026-12-02 用户二次拍板）**：`tools/scripts/check_code_budget.py` 只读统计 `crates/**/*.rs` 的总行数 / 单文件行数 / 函数体行数 / 模块文件数，超阈值英文报错 + 非零退出，挂进 `tools/scripts/verify_all.py`；CI 的 `verify` job 双平台矩阵跑同一入口，故自动覆盖 Windows / Linux，另在 `conventions` job 加独立一步快速失败。阈值：**单文件 2000 行、单函数 200 行**，单一硬阈值，不另设目标值。计数口径为「非空、非纯注释的代码行」——**不算注释与空行**；**不统计第三方库自动生成的代码**（按路径 / 文件头标记排除；本项目 prost-build 产物在 `OUT_DIR`，由 `payload.rs` 的 `include!` 引入，不在 `crates/**/*.rs` 内）。物理行数只作报告，总行数 / 模块文件数只报告趋势、不设硬阈值；测试函数同样受 200 行约束、不豁免。存量超阈值项登记在 `tools/scripts/code_budget_baseline.json` 执行 ratchet：已登记项只许降不许升，未登记的新文件 / 新函数一律按硬阈值判定。`--update-baseline` 只允许下调已有项、绝不自动新增无来源的超阈值项（拆分 / 外置换路径时仅允许同名函数继承旧上界，取 min），禁止用它洗白新引入的超标代码；拆分存量后逐批跑该命令收紧基线，review 须核对基线 diff。内联 `#[cfg(test)] mod tests` 外置时统一命名为 `*_tests.rs`（配 `#[path = "..."] mod tests;`），保持同模块以继续访问私有项；MUST NOT 搬到 crate 根 `tests/` 目录而把内部 API 改成 `pub`。
 
 ## 3. 注释、日志与文案
 
 - **源码注释一律中文**，包括模块级 `//!`、所有 `pub` API 的 rustdoc `///`、行内 `//`；现有英文注释已全部重写。
 - **日志输出、错误信息一律英文**：`log` crate + `RUST_LOG`，结构化 `key=value`；`thiserror` / `anyhow` 错误文本与 `panic!` 文本用英文；禁止把中文路径或中文消息拼进日志，禁止散落的 `println!`。
 - **UI 文案走 i18n，可用中文**；UI 文本不进日志、不进权威状态、不进状态哈希。
-- 工具脚本（`tools/*.py`）的注释中文、运行输出英文，同样遵守本条。
+- 工具脚本（`tools/scripts/*.py`）的注释中文、运行输出英文，同样遵守本条。
 - **git 提交信息（commit message）描述一律中文**，与源码注释规则一致；Conventional Commits 的英文 type 前缀（`feat:` / `fix:` / `docs:` / `chore:` 等）保留，仅描述文本用中文。
 - 例外：由工具生成、会被自动覆盖的文件不纳入手工注释语言规则，其文本由生成器决定——包括 `Cargo.lock`、OpenSpec archive 生成的主 spec 标题，以及 `.codebuddy/commands/` 与 `.codebuddy/skills/` 中 OpenSpec init 生成的指令文件。项目自己编写的 `.codebuddy/agents/` 必须中文。
 
@@ -42,8 +42,8 @@
 - **所有与远端交换的命令一律由人工执行**，AI 不得代劳；这也包括"从远端同步到本地"的 `fetch` / `pull` / `clone`。
 - 三层技术强制：
   1. **文档约定**：本文件 + `CONTRIBUTING.md`。
-  2. **工具层**：`.codebuddy/settings.json` 的 `permissions.deny`（优先级最高，`bypassPermissions` 也不能绕过）+ `PreToolUse` hook `tools/guard_git_remote.py`（正则兜底，防止规则语法漏匹配）。
-  3. **CI / 本地门禁**：`tools/verify_all.py` + `.github/workflows/ci.yml`；CI 用 matrix 在 `ubuntu-latest` 与 `windows-latest` **双平台跑同一 `python tools/verify_all.py` 入口**，验证工具链跨平台（`run` 只写单行命令、不含 shell 语法，平台差异由 `verify_all.py` 内部 `os.name` 处理）。这**不等于** ADR 0002 模拟内核跨平台确定性已验证；若托管平台非 GitHub，把同一命令配到其流水线。
+  2. **工具层**：`.codebuddy/settings.json` 的 `permissions.deny`（优先级最高，`bypassPermissions` 也不能绕过）+ `PreToolUse` hook `tools/scripts/guard_git_remote.py`（正则兜底，防止规则语法漏匹配）。
+  3. **CI / 本地门禁**：`tools/scripts/verify_all.py` + `.github/workflows/ci.yml`；CI 用 matrix 在 `ubuntu-latest` 与 `windows-latest` **双平台跑同一 `python tools/scripts/verify_all.py` 入口**，验证工具链跨平台（`run` 只写单行命令、不含 shell 语法，平台差异由 `verify_all.py` 内部 `os.name` 处理）。这**不等于** ADR 0002 模拟内核跨平台确定性已验证；若托管平台非 GitHub，把同一命令配到其流水线。
 - 提交规范：Conventional Commits（英文 type 前缀 `feat:` / `fix:` / `docs:` / `chore:` 保留）、**中文描述首行 ≤ 72 字符**（语言规则见第 3 节）、一个改动一个 commit / PR、PR 描述约 15 行。
 
 ## 5. 确定性硬门禁（ADR 0002）
@@ -65,21 +65,21 @@
 
 | 用途 | 命令 |
 |---|---|
-| 统一运维入口（`--help` / `doctor` / `build` / `test` / `check`） | `python tools/dazhang.py --help` |
+| 统一运维入口（`--help` / `doctor` / `build` / `test` / `check`） | `python tools/scripts/dazhang.py --help` |
 | 单元测试 | `cargo test -p w3-core --lib` |
 | 确定性验收 | `cargo test -p w3-core --test determinism -- --nocapture` |
 | 内容层测试 | `cargo test -p w3-content` |
 | 全量测试 | `cargo test --workspace` |
 | 格式（提交前校验） | `cargo fmt --all -- --check` |
 | 格式（写完自动排版） | `cargo fmt --all` |
-| 编码 | `python tools/check_encoding.py` |
-| 源码约定 | `python tools/check_source_conventions.py` |
-| 提交信息 | `python tools/check_commit_messages.py` |
-| 统一门禁 | `python tools/verify_all.py` |
+| 编码 | `python tools/scripts/check_encoding.py` |
+| 源码约定 | `python tools/scripts/check_source_conventions.py` |
+| 提交信息 | `python tools/scripts/check_commit_messages.py` |
+| 统一门禁 | `python tools/scripts/verify_all.py` |
 | 端到端加载 | `cargo run -p w3-content --example load_export -- <map-dir> <table.json>` |
 | OpenSpec | `openspec list` / `openspec validate <change>` / `openspec archive <change> -y` |
 
-`python tools/dazhang.py` 是统一运维入口（完整用法与三档前置依赖见 `README.md`「快速开始」）：`--help` 自描述全部子命令，`doctor` 只读自检，`build` / `test` 默认低影响（`--full-speed` 恢复全速、`--jobs N` 手动并行数），`check` 转发本表的统一门禁。脚本只做命令编排与前置校验，不重写门禁逻辑；**CI 不经过该入口**，仍直接跑 `python tools/verify_all.py`。
+`python tools/scripts/dazhang.py` 是统一运维入口（完整用法与三档前置依赖见 `README.md`「快速开始」）：`--help` 自描述全部子命令，`doctor` 只读自检，`build` / `test` 默认低影响（`--full-speed` 恢复全速、`--jobs N` 手动并行数），`check` 转发本表的统一门禁。脚本只做命令编排与前置校验，不重写门禁逻辑；**CI 不经过该入口**，仍直接跑 `python tools/scripts/verify_all.py`。
 
 ## 8. OpenSpec 工作流
 
@@ -102,20 +102,20 @@
 | `client-owner` | P6 可玩客户端集成层唯一实现所有者，守 ADR 0002 与只读表现边界 | `crates/w3-client/`、`crates/w3-render/` |
 | `net-owner` | `w3-net` / `w3-relay` 网络传输层唯一实现所有者，守 ADR 0002 与 ADR 0005 canonical 约束 | `crates/w3-net/`、`crates/w3-relay/` |
 | `asset-pipeline` | 跑上游 dev-setup、验证导出、记录 schema 变化 | 只读上游仓库，产物留本机 |
-| `tooling-owner` | 跨平台工具脚本 / CI 配置 / 根目录容器化交付文件的唯一实现所有者，守 ADR 0001 与 §2 脚本跨平台基线 | `tools/`、`.github/`、根目录 `Dockerfile*`（含 `Dockerfile.export`）/ `.dockerignore` / `docker-compose*.yml` |
+| `tooling-owner` | 跨平台工具脚本 / CI 配置 / 容器化交付文件的唯一实现所有者，守 ADR 0001 与 §2 脚本跨平台基线 | `tools/scripts/`、`tools/docker/`、`.github/` |
 | `critic` | 审查确定性、所有权、许可证、编码、资产入库 | **只读，不写任何文件** |
 | `docs-owner` | README / NOTICE / CONTRIBUTING / UPSTREAM 同步，维护参考项目矩阵 | 文档文件 |
 | `reference-researcher` | 按 `docs/references/UPSTREAM.md` 矩阵对五个参考项目（矩阵 T1–T7）做只读调研，产出带证据锚的对照报告 | **只读，不写任何文件** |
 
 - 定义文件在 `.codebuddy/agents/`；每个 subagent 声明 own files 与 tools，继承 `permissions.deny`；critic 只读；Agent Team 的 leader 只编排不写。
-- 串联（**一次参考对照 + 一次规格门 + 一次代码门**）：`reference-researcher` 按 `docs/references/UPSTREAM.md` 矩阵出「参考对照报告」（凡 T1–T7 命中的 change MUST 有）→ `/opsx:propose` → `spec-steward` 产出四件套（含 `design.md`「## 参考项目对照」）与 `decision-memo.md` → **规格门**：`critic` 按清单第 7 / 10 项与 §8 四件套一致性审规格，按输出格式出报告，**由人拍板**（不拿沉默当授权）；批准记录（`status: approved` + 四件套指纹）写进 `decision-memo.md` 的「规格门」小节（格式见 `openspec/decision-memo.template.md`），此后**规格锁定**并由 `verify_all.py` 机械校验 → `/opsx:apply`（对应 owner）→ `critic` 代码门（全清单）→ 本地 commit → **人工 push** → CI 在 Windows / Linux 双平台跑 `python tools/verify_all.py` 门禁 → `/opsx:archive`。
+- 串联（**一次参考对照 + 一次规格门 + 一次代码门**）：`reference-researcher` 按 `docs/references/UPSTREAM.md` 矩阵出「参考对照报告」（凡 T1–T7 命中的 change MUST 有）→ `/opsx:propose` → `spec-steward` 产出四件套（含 `design.md`「## 参考项目对照」）与 `decision-memo.md` → **规格门**：`critic` 按清单第 7 / 10 项与 §8 四件套一致性审规格，按输出格式出报告，**由人拍板**（不拿沉默当授权）；批准记录（`status: approved` + 四件套指纹）写进 `decision-memo.md` 的「规格门」小节（格式见 `openspec/decision-memo.template.md`），此后**规格锁定**并由 `verify_all.py` 机械校验 → `/opsx:apply`（对应 owner）→ `critic` 代码门（全清单）→ 本地 commit → **人工 push** → CI 在 Windows / Linux 双平台跑 `python tools/scripts/verify_all.py` 门禁 → `/opsx:archive`。
 - **规格锁定与重审**：实现期确需改动四件套任一 artifact 即视为解锁（指纹失配由 `verify_all.py` 判定），MUST 按 §8 同步回查其余三份，由 `spec-steward` 修订后**重走规格门**（重新出报告、重新由人拍板），不得由实现方自行放行。目标与方向已清楚的小改动、纯文档 / 规则改动可显式声明省略规格门，但人工清单如实标注与 `verify_all.py` 门禁不可省。
 - **Rust 源码格式化门禁（所有写 Rust 的 subagent）**：写代码时即按 `rustfmt` 默认风格组织；写完后先 `cargo fmt --all`，提交前 `cargo fmt --all -- --check`；`critic` 在提交前 review MUST 复跑该校验，不通过不得提交。提交信息描述按第 3 节用中文。
 - **只读参考项目共五个**（见第 1 节 / `docs/references/UPSTREAM.md`）：按「按任务类型的强制参考矩阵」**融入工作流**——凡 T1–T7 命中的 change MUST 经 `reference-researcher` 出对照报告、MUST 在 `design.md` 落「## 参考项目对照」、由 `critic` 第 12 项复核；`WarsmashModEngine` 是 Java / LibGDX 的 WC3 模拟器、AGPLv3，仅作 JASS / 玩法 / 格式语义参考，五个项目均不复制代码进仓库，AGPLv3 与 GPLv3 组合有条件，未经 ADR 0001 复核不得引入其代码；`ConcordRTS` 是 C++20 的 RA2/YR 引擎、GPL-3.0-only，仅作通用 RTS 引擎架构 / 确定性内核与表现层分离 / 平台适配与跨平台验收方法论参考（矩阵 T7），其 RA2/YR 专属格式、规则、数值、玩法 MUST NOT 作 WC3 事实来源（WC3 业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威）。
-- **工具脚本跨平台（所有 subagent）**：需要脚本时用 Python（`tools/*.py`）或 Node（`tools/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内判断，不维护两套。规则与理由见第 2 节。
+- **工具脚本跨平台（所有 subagent）**：需要脚本时用 Python（`tools/scripts/*.py`）或 Node（`tools/scripts/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内判断，不维护两套。规则与理由见第 2 节。
 
 - **WC3 业务规则基线（全局，所有 subagent 适用）**：`docs/references/WC3-MELEE-RULES.md` 是玩法实现的**需求源**，含 1.0 范围 S1–S6 与规则编号 `R-x.y`。凡涉及玩法 / 单位 / 建筑 / 资源 / 英雄 / 道具 / 野怪 / 中立建筑 / 联机 / 回放的 change，MUST 在 proposal / design / specs / tasks 引用规则编号；`critic` 按清单第 13 项复核符合性。规则与本机导出数据不符时先标 `[待核]` 并回到人拍板，不静默改规则（见该文 §14）。**特别注意 R1 实体分类与命令可移动性**——金矿 / 树木 / 主基地等建筑与资源点 MUST NOT 响应 `Move`。
-- **规则文档同步（正式规则，2026-11-22 用户拍板固化）**：`docs/references/WC3-MELEE-RULES.md` 是玩法实现的需求源，玩法 change 收尾 MUST 在 `decision-memo.md` 的「## 规则文档同步」小节给出「是否需同步本文」的结论并更新附录「规则 → 实现覆盖对照」与 §15 变更记录（见该文 §14 第 5 条）。`tools/verify_all.py::rule_doc_sync_check()` 做结构门禁——仅对过规格门 `status: approved` 且 `design.md` 引用 `R-x.y` 的玩法 change 校验该小节存在且非空，`pending` / `waived` / `legacy-exempt` / 省略说明 / 非玩法 change 豁免，不误伤历史归档 change；`openspec/config.yaml` 的 `rules.proposal` / `rules.tasks` 与 `openspec/decision-memo.template.md` 承载强制约定与骨架，`critic` 按清单第 13 项做内容层复核。结论的语义真实性（是否真同步、是否把规则编号引用冒充已实现、真窗口人工清单是否未标通过）由 `critic` 复核，机械门禁只校验结构、不冒充语义验证。
+- **规则文档同步（正式规则，2026-11-22 用户拍板固化）**：`docs/references/WC3-MELEE-RULES.md` 是玩法实现的需求源，玩法 change 收尾 MUST 在 `decision-memo.md` 的「## 规则文档同步」小节给出「是否需同步本文」的结论并更新附录「规则 → 实现覆盖对照」与 §15 变更记录（见该文 §14 第 5 条）。`tools/scripts/verify_all.py::rule_doc_sync_check()` 做结构门禁——仅对过规格门 `status: approved` 且 `design.md` 引用 `R-x.y` 的玩法 change 校验该小节存在且非空，`pending` / `waived` / `legacy-exempt` / 省略说明 / 非玩法 change 豁免，不误伤历史归档 change；`openspec/config.yaml` 的 `rules.proposal` / `rules.tasks` 与 `openspec/decision-memo.template.md` 承载强制约定与骨架，`critic` 按清单第 13 项做内容层复核。结论的语义真实性（是否真同步、是否把规则编号引用冒充已实现、真窗口人工清单是否未标通过）由 `critic` 复核，机械门禁只校验结构、不冒充语义验证。
 
 ## 10. AI 与人工的责任边界
 

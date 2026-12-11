@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """检查源码约定：中文注释、英文日志、禁散落 println!、工具脚本跨平台。
 
-用法：python tools/check_source_conventions.py
+用法：python tools/scripts/check_source_conventions.py
 输出为英文（日志 / 错误规则）；注释中文。只用 Python 标准库，跨平台。
 """
 
@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def has_cjk(text: str) -> bool:
@@ -112,12 +112,12 @@ def main() -> int:
                     f"{rel}:{lineno}: println!/eprintln! in library source"
                 )
 
-    tools_dir = ROOT / "tools"
+    tools_dir = ROOT / "tools" / "scripts"
     if tools_dir.is_dir():
         for script in tools_dir.iterdir():
             if script.is_file() and script.suffix.lower() in BANNED_SCRIPT_SUFFIXES:
                 problems.append(
-                    f"tools/{script.name}: platform-specific script not allowed"
+                    f"tools/scripts/{script.name}: platform-specific script not allowed"
                 )
 
     if problems:

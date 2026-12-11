@@ -101,7 +101,7 @@
 #### Scenario: 干净构造与防误用清单
 
 - **WHEN** 在干净环境构造暗夜族定义与机制冻结常量并核对常量落点、许可证与资产扫描
-- **THEN** 构造成功零文件 IO、B 类 `[待核]` 数值不冒充原版、不含 Warsmash `GRID_STEP=128` / `PATHING_RATIO=4` / `DYING_UNIT_VISION_RADIUS` / `abilityBehaviors/*.json` 数值与 rawcode / godot `FACTION_UNIT_ROSTERS.md:37-45` / `CLASSIC_RULES_BASELINE.md:15-19` 网页值 / `melee.jui`，`python tools/verify_all.py` 资产扫描绿、无新增未登记依赖、`NOTICE.md` / `Cargo.lock` 无 diff（ADR 0001 / ADR 0004 / R2 / §14 / Q3' / Q7）
+- **THEN** 构造成功零文件 IO、B 类 `[待核]` 数值不冒充原版、不含 Warsmash `GRID_STEP=128` / `PATHING_RATIO=4` / `DYING_UNIT_VISION_RADIUS` / `abilityBehaviors/*.json` 数值与 rawcode / godot `FACTION_UNIT_ROSTERS.md:37-45` / `CLASSIC_RULES_BASELINE.md:15-19` 网页值 / `melee.jui`，`python tools/scripts/verify_all.py` 资产扫描绿、无新增未登记依赖、`NOTICE.md` / `Cargo.lock` 无 diff（ADR 0001 / ADR 0004 / R2 / §14 / Q3' / Q7）
 
 ### Requirement: 真窗口人工验收与跨平台 / CI 按 Q8' 保持未勾
 

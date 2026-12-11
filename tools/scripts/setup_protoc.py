@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """在 CI runner 临时目录安装固定版本 protoc 31.1（跨平台、纯标准库）。
 
-用法：python tools/setup_protoc.py [--platform linux-x86_64|win64] [--asset-only]
+用法：python tools/scripts/setup_protoc.py [--platform linux-x86_64|win64] [--asset-only]
 
 按 os.name / platform.machine() 选择 protobuf 官方 v31.1 release 资产，
 下载到 RUNNER_TEMP（或新建临时目录）、解压、先用解压出的 protoc 校验版本，
@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-# 版本与官方 release 资产名锁定 31.1，口径同 tools/dazhang.py / README /
+# 版本与官方 release 资产名锁定 31.1，口径同 tools/scripts/dazhang.py / README /
 # CONTRIBUTING / ADR 0005；本 change 不升级 protoc、变的是谁来装。
 PROTOC_VERSION = "31.1"
 RELEASE_BASE = "https://github.com/protocolbuffers/protobuf/releases/download/v31.1"

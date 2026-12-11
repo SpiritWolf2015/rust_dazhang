@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """`verify_all.py` 的只读子命令与四件套指纹口径单元测试。
 
-本地入口：python -m unittest discover -s tools -p "test_*.py"
-或：python tools/test_verify_all.py
+本地入口：python -m unittest discover -s tools/scripts -p "test_*.py"
+或：python tools/scripts/test_verify_all.py
 所有输出为英文（日志/错误规则），注释与 docstring 中文。
 """
 

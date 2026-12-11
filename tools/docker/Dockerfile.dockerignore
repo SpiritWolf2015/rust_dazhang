@@ -1,3 +1,8 @@
+# 双真值口径：本文件为 Dockerfile-specific ignore，与对应 Dockerfile 同目录，
+# 优先于上下文根 .dockerignore；两份 ignore（Dockerfile.dockerignore /
+# Dockerfile.export.dockerignore）内容一致，构成双真值，改动须两份同步。
+# 排除规则路径语义仍相对构建上下文根，即 docker build ... . 的仓库根；
+# 构建上下文仍为仓库根，不收进 tools/docker/。
 # Docker 构建上下文排除清单：只排除，不写任何本机绝对路径（ADR 0001）。
 # 必须保留 Cargo.toml / Cargo.lock / rust-toolchain.toml / crates/** /
 # tools/setup_protoc.py 与 proto 定义；** 覆盖任意层级（含根目录）。

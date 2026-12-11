@@ -2,8 +2,8 @@
 # Windows / Linux 双平台跑同一 python 入口，验证工具链跨平台。
 # conventions job 为硬规则独立门禁（中文注释 / 英文日志 / UTF-8 无 BOM / 末尾换行 /
 # 行尾空格 / 禁散落 println! / 工具脚本跨平台），不依赖 Rust 工具链、失败快且结果可见。
-# run 只写单行命令、不含 shell 语法；平台差异由 tools/verify_all.py 内部（os.name）处理。
-# 若托管平台不使用 GitHub Actions，把 python tools/verify_all.py 配到其 CI 即可。
+# run 只写单行命令、不含 shell 语法；平台差异由 tools/scripts/verify_all.py 内部（os.name）处理。
+# 若托管平台不使用 GitHub Actions，把 python tools/scripts/verify_all.py 配到其 CI 即可。
 name: CI
 
 on:
@@ -27,19 +27,19 @@ jobs:
           python-version: "3.12"
 
       - name: Check encoding baseline
-        run: python tools/check_encoding.py
+        run: python tools/scripts/check_encoding.py
 
       - name: Check source conventions
-        run: python tools/check_source_conventions.py
+        run: python tools/scripts/check_source_conventions.py
 
       # 代码规模预算：纯 Python 只读门禁，无需 Rust 工具链，放 conventions 快速失败。
-      # verify job 的双平台矩阵跑同一 python tools/verify_all.py 入口，
+      # verify job 的双平台矩阵跑同一 python tools/scripts/verify_all.py 入口，
       # 预算门禁已挂进该入口，故自动覆盖 ubuntu-latest / windows-latest。
       - name: Check code budget
-        run: python tools/check_code_budget.py
+        run: python tools/scripts/check_code_budget.py
 
       - name: Check commit messages
-        run: python tools/check_commit_messages.py --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+        run: python tools/scripts/check_commit_messages.py --base "${{ github.event.pull_request.base.sha || github.event.before }}"
 
   verify:
     strategy:
@@ -58,7 +58,7 @@ jobs:
       # w3-net 的 build.rs 用 prost-build 调用 protoc 生成消息类型；由跨平台脚本
       # 在双平台装同版本 protoc 31.1，保证生成结果与字节编码一致（ADR 0005）。
       - name: Setup protoc
-        run: python tools/setup_protoc.py
+        run: python tools/scripts/setup_protoc.py
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -74,4 +74,4 @@ jobs:
         run: npm install -g @fission-ai/openspec@1.3.1
 
       - name: Run project gates
-        run: python tools/verify_all.py
+        run: python tools/scripts/verify_all.py

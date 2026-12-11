@@ -19,7 +19,7 @@
 #### Scenario: 两层张力与零资产合规
 
 - **WHEN** 核对技能定义来源、清单对齐层次与仓库跟踪文件
-- **THEN** 「清单结构 / 条目逐项对齐经典具名技能」与「合成原创命名、不冒充经典具名技能 / 数值」被显式区分为两个层次——对齐的是清单条目与分类、MUST NOT 照搬经典名称 / 四字符 rawcode / 数值；命名非经典具名、数值均 `[待核]`、以本机导出 SLK 人工核对、不静默改规则（`WC3-MELEE-RULES.md §14`）；SLK 四字符 ID 只作核对依据、不进权威状态 / 状态哈希 / 快照；无 `*.slk` / MPQ 派生 JSON / PNG / GLB 入库（`python tools/verify_all.py` 资产扫描通过），本机导出表规模元数据只登记规模与分类、不登记任何具体技能名 / rawcode / 数值（见 `design.md`「清单规模事实锚」，导出数据留玩家本机、gitignored `config.toml` 提供路径、不入库，ADR 0001）（R6 / R7.6 / ADR 0001 / 0002 / 0004 / `WC3-MELEE-RULES.md:7,124,351,374`）
+- **THEN** 「清单结构 / 条目逐项对齐经典具名技能」与「合成原创命名、不冒充经典具名技能 / 数值」被显式区分为两个层次——对齐的是清单条目与分类、MUST NOT 照搬经典名称 / 四字符 rawcode / 数值；命名非经典具名、数值均 `[待核]`、以本机导出 SLK 人工核对、不静默改规则（`WC3-MELEE-RULES.md §14`）；SLK 四字符 ID 只作核对依据、不进权威状态 / 状态哈希 / 快照；无 `*.slk` / MPQ 派生 JSON / PNG / GLB 入库（`python tools/scripts/verify_all.py` 资产扫描通过），本机导出表规模元数据只登记规模与分类、不登记任何具体技能名 / rawcode / 数值（见 `design.md`「清单规模事实锚」，导出数据留玩家本机、gitignored `config.toml` 提供路径、不入库，ADR 0001）（R6 / R7.6 / ADR 0001 / 0002 / 0004 / `WC3-MELEE-RULES.md:7,124,351,374`）
 
 ### Requirement: 英雄技能点 / 等级 / 学习 / 升级与大招
 
@@ -119,11 +119,11 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 #### Scenario: 表现层丢帧不改权威状态
 
 - **WHEN** 表现层渲染技能特效 / 冷却进度且动画丢帧或资源加载失败
-- **THEN** `compute_state_hash()` 与快照逐字节不变、无权威字段被反写；`python tools/verify_all.py` 资产扫描通过、无 AGPLv3 代码复制（R10.5 / ADR 0002 §5 / ADR 0001 / `UPSTREAM.md:109,114`）
+- **THEN** `compute_state_hash()` 与快照逐字节不变、无权威字段被反写；`python tools/scripts/verify_all.py` 资产扫描通过、无 AGPLv3 代码复制（R10.5 / ADR 0002 §5 / ADR 0001 / `UPSTREAM.md:109,114`）
 
 ### Requirement: 确定性验收与真窗口人工清单
 
-验收 SHALL 含 `cargo test -p w3-core --test determinism`、`cargo test --workspace`、`cargo fmt --all -- --check`、`python tools/verify_all.py` 与四族技能逐帧哈希一致 / 回放一致 / 旧 v8 拒绝；新增确定性回归 MUST 含形态①反向验证；真窗口 8.x 人工项 MUST 保持未勾「待人工」、不冒充通过（R12.4 / `CODEBUDDY.md §5` / §9）。
+验收 SHALL 含 `cargo test -p w3-core --test determinism`、`cargo test --workspace`、`cargo fmt --all -- --check`、`python tools/scripts/verify_all.py` 与四族技能逐帧哈希一致 / 回放一致 / 旧 v8 拒绝；新增确定性回归 MUST 含形态①反向验证；真窗口 8.x 人工项 MUST 保持未勾「待人工」、不冒充通过（R12.4 / `CODEBUDDY.md §5` / §9）。
 
 #### Scenario: CPU 验收全绿且人工清单不冒充
 

@@ -51,13 +51,16 @@ const OPENING_YAW: f32 = -52.0_f32.to_radians();
 
 /// 开局眼位相对焦点的水平方位（弧度，从世界 +X 轴起算，Z 为正方向）。
 ///
-/// 按 `w3_render::Camera::eye_and_target` 的同一公式由 `CAMERA_HORIZONTAL`
-/// 与 `OPENING_YAW` 复算，供表现层静态 billboard 组面向开局相机使用；
-/// 纯 `f32` 只读派生，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002）。
+/// 真窗口联机路径 `with_local_seat` 只覆盖 `pan`，`yaw` 停在
+/// `CameraState::default()` 的 0（也对应经典 `Rotation=90 →
+/// horizontalAngle=0`）；`set_opening_view` 的 -52° 只属于单机 / 离屏
+/// 夹具。静态 billboard 必须面向**真窗口**相机，故本方位由 0 偏航与
+/// `CAMERA_HORIZONTAL` 复算，不与夹具口径混用（2026-12-12 真窗口截图
+/// 发现两者差 52° 会让树干斜插）。纯 `f32` 只读派生，MUST NOT 进
+/// 权威状态 / 哈希 / 快照（ADR 0002）。
 pub fn opening_camera_azimuth() -> f32 {
-    let (sin, cos) = OPENING_YAW.sin_cos();
     let [hx, hz] = w3_render::CAMERA_HORIZONTAL;
-    (-hx * sin + hz * cos).atan2(hx * cos + hz * sin)
+    hz.atan2(hx)
 }
 
 /// 归一化的相机输入动作；宿主把 winit 事件映射为此枚举。
@@ -212,11 +215,11 @@ mod tests {
         assert_eq!(state.zoom(), MIN_ZOOM);
     }
 
-    /// billboard 用的方位与 `Camera::eye_and_target` 的眼位水平分量同源，
-    /// 即静态面片始终跟随实际开局相机、不引入第二套朝向口径
-    /// （形态①改坏验红：方位返回独立常量即失败）。
+    /// billboard 用的方位与**真窗口**开局相机（yaw=0）的眼位水平分量同源，
+    /// 不混入单机 / 离屏夹具的 -52° 口径（形态①改坏验红：方位按夹具
+    /// 偏航复算即失败）。
     #[test]
-    fn opening_camera_azimuth_matches_eye_direction() {
+    fn opening_camera_azimuth_matches_true_window_eye_direction() {
         let azimuth = opening_camera_azimuth();
         // 元断言：方位有限且非零，防「0 与 0」自比较恒真。
         assert!(azimuth.is_finite() && azimuth.abs() > 0.1);
@@ -230,8 +233,10 @@ mod tests {
             cliff_layers: 0,
             water_level: 0.0,
         };
+        // 真窗口口径：只覆盖 pan / zoom，yaw 保持默认 0。
         let mut state = CameraState::new(2.5);
-        state.set_opening_view();
+        state.set_initial_view(OPENING_ZOOM, OPENING_PAN);
+        assert_eq!(state.camera().yaw, 0.0, "reason=true_window_yaw_is_zero");
         let (eye, target) = state.camera().eye_and_target(&terrain);
         let dx = eye[0] - target[0];
         let dz = eye[2] - target[2];

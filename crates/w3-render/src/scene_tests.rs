@@ -576,7 +576,11 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
     let land = build_terrain_vertex(&land_vertex, None, Some(&layers));
     assert_eq!(land.tex_mode, TEX_MODE_TEXTURE);
     assert_eq!(land.tex_layer, 13.0, "surface=3 应取 ground[3]");
-    assert_eq!(land.uv, [4.0, 2.0], "uv = world coordinate / 8");
+    assert_eq!(
+        land.uv,
+        [32.0 / TILE_REPEAT_WORLD, 16.0 / TILE_REPEAT_WORLD],
+        "uv = world coordinate / TILE_REPEAT_WORLD"
+    );
     assert_eq!(land.color, [1.0, 1.0, 1.0, 1.0], "陆地调制色为白色");
 
     // 水顶点：水层，浅蓝调制。
@@ -595,18 +599,19 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
     assert!(water.color[2] > water.color[0], "水调制色偏蓝");
 }
 
-/// 形态①反向验证：地表平铺周期 MUST 与 4×4 地形格对齐且细于旧值。
+/// 形态①反向验证：FOV35 联动口径下地表平铺周期 MUST 与 2×2 地形格对齐
+/// 且细于改造前 8.0（4×4 格）的放大块。
 ///
 /// 零资产 CPU 回归，只复算常量与 `camera_opening_visible_width` 同源公式：
-/// 旧值 16.0 作为反例，一屏仅约 2 个贴图周期、单周期约 322px；修复态
-/// 8.0 对应 4×4 格、约 161px，单屏约 4 个周期。上界防过度细化产生
-/// 摩尔纹，下界防退回旧的放大块，元断言保证反例确有新态差异。
+/// 改造前 8.0 作为反例，FOV35 + 眼距联动后可视宽度约 39.32 世界单位，
+/// 单周期约 260px 超出上界；修复态 4.0 对应 2×2 格、约 130px。上界防
+/// 纹理显粗，下界防过度细化产生摩尔纹，元断言保证反例确有新态差异。
 /// 判据是本机组图量级、`[待核]`，不进权威状态 / 哈希 / 快照。
 #[test]
 fn tile_repeat_world_aligns_cells_and_refines_ground_detail() {
-    const LEGACY_TILE_REPEAT_WORLD: f32 = 16.0;
+    const LEGACY_TILE_REPEAT_WORLD: f32 = 8.0;
     const TERRAIN_CELL_SIZE: f32 = 2.0;
-    const CELLS_PER_REPEAT: f32 = 4.0;
+    const CELLS_PER_REPEAT: f32 = 2.0;
     const PROBE_CONTENT_WIDTH_PX: f32 = 1280.0;
     const OPENING_TERRAIN_EXTENT: f32 = 258.0;
     const OPENING_ZOOM: f32 = 15.0;
@@ -663,6 +668,122 @@ fn tile_repeat_world_aligns_cells_and_refines_ground_detail() {
         Some(&test_layers()),
     );
     assert_eq!(land.uv[0], 1.0, "reason=one_uv_period_per_repeat_world");
+}
+
+/// 35° 允许下界 + 眼距 / 模型 / 纹理尺度联动口径的 CPU 回归（2.1 / 2.2）。
+///
+/// 判据读取具名常量、经 `camera_visible_width` 的同一条真实公式复算；把改造前
+/// 的 FOV 50° / 眼距 1.58429795 / 模型 2.0 / 平铺 8.0 作为缺陷态注入同一
+/// 闭包，证明「水平视野与经典内容区同量级、模型不过度放大、纹理不显粗」
+/// 必失败、正式态必通过，并加元断言防判据退化成恒真（形态①改坏验红）。
+/// `LEGACY_TO_CLASSIC_RATIO=1.79` 是本机离屏 A-B 量级、不是数据源数值或
+/// 经典事实；全部为纯表现层常量，不进权威状态 / 哈希 / 快照。
+#[test]
+fn fov35_lower_bound_and_linkage_scales_keep_classic_field_of_view() {
+    use crate::gpu::{CAMERA_EYE_SPAN_RATIO, CAMERA_VERTICAL_FOV_DEGREES, camera_visible_width};
+    use crate::model_geometry::MODEL_DISPLAY_SCALE;
+
+    const FOV_RANGE: std::ops::RangeInclusive<f32> = 35.0..=70.0;
+    const LEGACY_FOV_DEGREES: f32 = 50.0;
+    const LEGACY_FOV_LOWER_BOUND: f32 = 50.0;
+    const LEGACY_EYE_SPAN_RATIO: f32 = 1.58429795;
+    const LEGACY_MODEL_DISPLAY_SCALE: f32 = 2.0;
+    const LEGACY_TILE_REPEAT_WORLD: f32 = 8.0;
+    const LEGACY_TO_CLASSIC_RATIO: f32 = 1.79;
+    const EXTENT: f32 = 258.0;
+    const ZOOM: f32 = 15.0;
+    const PROBE_ASPECT: f32 = 2.5;
+    /// 水平视野相对经典内容区的允许倍率（同量级，主要剩 aspect 差异）。
+    const FIELD_RATIO_RANGE: std::ops::RangeInclusive<f32> = 0.95..=1.15;
+    /// 模型 / 平铺尺度相对视野收缩倍率的联动容差。
+    const LINKAGE_RANGE: std::ops::RangeInclusive<f32> = 0.75..=1.15;
+
+    // 四项判据：35° 下界、水平视野同量级、模型不过度放大、纹理不显粗。
+    let criterion = |fov: f32, eye: f32, model: f32, tile: f32| {
+        let legacy_width = camera_visible_width(
+            LEGACY_FOV_DEGREES,
+            LEGACY_EYE_SPAN_RATIO,
+            EXTENT,
+            ZOOM,
+            PROBE_ASPECT,
+        );
+        let width = camera_visible_width(fov, eye, EXTENT, ZOOM, PROBE_ASPECT);
+        let field_scale = width / legacy_width;
+        let field_ratio = width / (legacy_width / LEGACY_TO_CLASSIC_RATIO);
+        [
+            FOV_RANGE.contains(&fov) && (fov - 35.0).abs() < 1.0e-3,
+            FIELD_RATIO_RANGE.contains(&field_ratio),
+            LINKAGE_RANGE.contains(&((model / LEGACY_MODEL_DISPLAY_SCALE) / field_scale)),
+            LINKAGE_RANGE.contains(&((tile / LEGACY_TILE_REPEAT_WORLD) / field_scale)),
+        ]
+    };
+    let formal = criterion(
+        CAMERA_VERTICAL_FOV_DEGREES,
+        CAMERA_EYE_SPAN_RATIO,
+        MODEL_DISPLAY_SCALE,
+        TILE_REPEAT_WORLD,
+    );
+    assert!(
+        formal.iter().all(|ok| *ok),
+        "reason=formal_linkage_must_pass report={formal:?}"
+    );
+    // 区间下界退回 50° 即拒绝正式常量，元断言证明判据可真可假。
+    assert!(
+        !(LEGACY_FOV_LOWER_BOUND..=70.0).contains(&CAMERA_VERTICAL_FOV_DEGREES),
+        "reason=legacy_lower_bound_must_reject_35_degrees"
+    );
+    // 缺陷态经同一判据路径注入：FOV 退回 50°、FOV35 单独态、尺度单独退回。
+    let fov50 = criterion(
+        LEGACY_FOV_DEGREES,
+        CAMERA_EYE_SPAN_RATIO,
+        MODEL_DISPLAY_SCALE,
+        TILE_REPEAT_WORLD,
+    );
+    let fov35_only = criterion(
+        CAMERA_VERTICAL_FOV_DEGREES,
+        LEGACY_EYE_SPAN_RATIO,
+        LEGACY_MODEL_DISPLAY_SCALE,
+        LEGACY_TILE_REPEAT_WORLD,
+    );
+    let model_legacy = criterion(
+        CAMERA_VERTICAL_FOV_DEGREES,
+        CAMERA_EYE_SPAN_RATIO,
+        LEGACY_MODEL_DISPLAY_SCALE,
+        TILE_REPEAT_WORLD,
+    );
+    let tile_legacy = criterion(
+        CAMERA_VERTICAL_FOV_DEGREES,
+        CAMERA_EYE_SPAN_RATIO,
+        MODEL_DISPLAY_SCALE,
+        LEGACY_TILE_REPEAT_WORLD,
+    );
+    assert!(
+        !fov50[0] && !fov50[1],
+        "reason=legacy_fov_must_fail report={fov50:?}"
+    );
+    assert!(
+        !fov35_only[1] && !fov35_only[2] && !fov35_only[3],
+        "reason=fov_only_must_fail report={fov35_only:?}"
+    );
+    assert!(
+        !model_legacy[2],
+        "reason=legacy_model_must_fail report={model_legacy:?}"
+    );
+    assert!(
+        !tile_legacy[3],
+        "reason=legacy_tile_must_fail report={tile_legacy:?}"
+    );
+    // 全旧态作反例：区间与视野判据必假，而联动比值为 1（元断言防恒假）。
+    let legacy = criterion(
+        LEGACY_FOV_DEGREES,
+        LEGACY_EYE_SPAN_RATIO,
+        LEGACY_MODEL_DISPLAY_SCALE,
+        LEGACY_TILE_REPEAT_WORLD,
+    );
+    assert!(
+        !legacy[0] && !legacy[1] && legacy[2] && legacy[3],
+        "reason=criterion_must_not_be_constant report={legacy:?}"
+    );
 }
 
 #[test]

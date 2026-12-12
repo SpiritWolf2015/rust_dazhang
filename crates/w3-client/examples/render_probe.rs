@@ -13,6 +13,8 @@
 //!   `cargo run -p w3-client --example render_probe -- target/probe.png`
 //! 输出 PNG 留在本机 `target/`，绝不入库（ADR 0001）。全部是表现层数据，
 //! 不进入权威状态 / 状态哈希 / 快照（ADR 0002），`w3-core` 零改动。
+//! 基线口径随 `w3-render` 的 FOV35 联动尺度具名常量重标：每次出图打印
+//! FOV / 眼距 / 模型显示尺度 / 纹理平铺周期与复算可视宽度，供离屏 A-B 留档。
 
 use std::path::Path;
 
@@ -248,6 +250,7 @@ fn main() {
 
     w3_render::gpu::readback::write_png(Path::new(&out), &rgba, width, height)
         .expect("render_probe: reason=write_png_failed");
+    print_probe_baseline();
     println!(
         "probe written: path={} vertices={} texture_layers={} terrain_tiles={} zoom={} pan={:?}",
         out,
@@ -261,6 +264,19 @@ fn main() {
 
 // 批次 D 4.4 起不再构造对局 / 动态单位，故无需 spawn 探针函数；
 // 动态单位的真窗口观察归人工，不以离屏截图冒充。
+
+/// 打印 FOV35 联动离屏基线：具名常量 + 由同一公式复算的可视世界宽度。
+/// 结构化 `key=value` 英文诊断，供 A-B 命令输出留档，不进权威状态。
+fn print_probe_baseline() {
+    println!(
+        "probe baseline: fov_deg={} eye_span_ratio={} model_display_scale={} tile_repeat_world={} visible_width_z15={:.2}",
+        w3_render::CAMERA_VERTICAL_FOV_DEGREES,
+        w3_render::CAMERA_EYE_SPAN_RATIO,
+        w3_render::MODEL_DISPLAY_SCALE,
+        w3_render::TILE_REPEAT_WORLD,
+        w3_render::camera_opening_visible_width(258.0, 15.0, 2.5),
+    );
+}
 
 fn parse_probe_args(args: &[String]) -> (String, f32, [f32; 2], u32, u32, f32) {
     let out = args

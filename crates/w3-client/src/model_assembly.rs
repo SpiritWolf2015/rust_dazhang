@@ -544,8 +544,17 @@ mod tests {
             !rock_scale_criterion(2.0),
             "reason=enlarged_rock_must_fail_rock_criterion"
         );
-        // 动态单位尺度沿用既有两系数之积，不因岩石常量改变。
-        assert_eq!(MODEL_DISPLAY_SCALE * w3_render::ENTITY_DISPLAY_SCALE, 2.0);
+        // 动态单位尺度沿用两具名系数之积，不因岩石常量改变；FOV35 联动
+        // 校准后为 1.2，旧 FOV50 试验态 2.0 作反例，元断言防判据恒真。
+        let unit_scale = MODEL_DISPLAY_SCALE * w3_render::ENTITY_DISPLAY_SCALE;
+        assert!(
+            (unit_scale - 1.2).abs() < 1.0e-6,
+            "reason=linked_unit_scale_must_hold unit_scale={unit_scale}"
+        );
+        assert!(
+            (unit_scale - 2.0).abs() > 0.1,
+            "reason=legacy_unit_scale_must_differ unit_scale={unit_scale}"
+        );
     }
 
     #[test]

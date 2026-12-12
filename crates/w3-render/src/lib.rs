@@ -28,7 +28,8 @@ pub use gpu::{
     GpuContext, RendererApp, SceneViewport, ScreenProjection, camera_opening_fov_degrees,
     camera_opening_pitch_degrees, camera_opening_visible_width, camera_pitch_degrees_from_factors,
     camera_preset_distance_scale, camera_preset_fov_radians, camera_preset_height_factor,
-    camera_preset_pitch_degrees, render_headless_rgba, render_headless_rgba_with_textures,
+    camera_preset_pitch_degrees, camera_visible_width, render_headless_rgba,
+    render_headless_rgba_with_textures,
 };
 pub use model::{
     Attachment, Bone, FilterMode, GeosetAnim, Material, Model, ModelDocument, ModelLibrary,
@@ -43,6 +44,7 @@ pub use model_geometry::{
 pub use scene::{
     DisplayHints, FrameInput, Instance, LORDAERON_SUMMER_TILES, RenderFogVisibility, Scene,
     SceneVertex, StaticMarker, StaticShape, TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEXTURE,
-    TerrainTextureLayers, UNIT_MARKER_SIZE, display_hints, facing_to_radians, world_to_f32,
+    TILE_REPEAT_WORLD, TerrainTextureLayers, UNIT_MARKER_SIZE, display_hints, facing_to_radians,
+    world_to_f32,
 };
 pub use terrain::{TerrainMesh, TerrainVertex};

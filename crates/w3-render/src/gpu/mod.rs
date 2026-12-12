@@ -57,13 +57,22 @@ pub const CAMERA_OPENING_PRESET: usize = 0;
 pub const CAMERA_OPENING_PITCH_DEGREES: f32 = 56.0;
 /// 最近档俯角（度）；与开局档一起界定六档联动俯角区间。
 pub const CAMERA_CLOSEST_PITCH_DEGREES: f32 = 21.0;
-/// 垂直 FOV（度，表现层 `[待核]` 拍板值，六档恒定）。
-pub const CAMERA_VERTICAL_FOV_DEGREES: f32 = 50.0;
+/// 垂直 FOV（度，表现层 `[待核]` 视觉 oracle 拍板值，六档恒定）。
+///
+/// 35° 由 Warsmash 运行时垂直全角语义推导，作为本机组图校准起点，
+/// 不冒充已核实经典事实；不写入任何数据源 / MPQ 派生数值。与
+/// [`CAMERA_EYE_SPAN_RATIO`]、模型显示尺度、纹理平铺尺度联动校准，
+/// 只改本常量会过度放大模型并使纹理显粗（见 `scene_tests` 联动判据）。
+pub const CAMERA_VERTICAL_FOV_DEGREES: f32 = 35.0;
 /// 眼位水平方向系数（XZ 平面），保持既有取景朝向不变。
 pub const CAMERA_HORIZONTAL: [f32; 2] = [0.7, 0.9];
-/// 眼到目标直线距离与 `extent / zoom` 的比值；取改造前的尺度，
-/// 保证收窄俯角 / FOV 后 target 平面可视宽度仍在约 100 世界单位量级。
-pub const CAMERA_EYE_SPAN_RATIO: f32 = 1.58429795;
+/// 眼到目标直线距离与 `extent / zoom` 的比值（表现层 `[待核]` 视觉 oracle）。
+///
+/// 与 [`CAMERA_VERTICAL_FOV_DEGREES`] 联动校准：本机离屏 A-B 判据里改造前
+/// 眼距约为经典内容区 1.13 倍，收窄到 1.45 后水平视野约为经典内容区
+/// 1.11 倍，与内容区 aspect 的约 7% 差异同量级；且 MUST 由同一组具名常量供
+/// [`Camera::matrix`] / [`ScreenProjection`] / 视野宽度公式复用，不立第二套口径。
+pub const CAMERA_EYE_SPAN_RATIO: f32 = 1.45;
 /// 近裁剪面（世界单位）。
 pub const CAMERA_NEAR_PLANE: f32 = 1.0;
 /// 远裁剪面相对地形范围的倍率。
@@ -115,9 +124,33 @@ pub fn camera_opening_fov_degrees() -> f32 {
 }
 
 /// 开局档在 target 平面的可视世界宽度（16:9 / 4:3 等宽高比可代入）。
+///
+/// 由具名常量调 [`camera_visible_width`]，与 [`Camera::matrix`] 的透视参数
+/// 同源；表现层 `f32` 派生值，不进权威状态 / 状态哈希 / 快照。
 pub fn camera_opening_visible_width(extent: f32, zoom: f32, aspect: f32) -> f32 {
-    let eye_span = CAMERA_EYE_SPAN_RATIO * extent / zoom.max(0.05);
-    2.0 * eye_span * (camera_preset_fov_radians(CAMERA_OPENING_PRESET) * 0.5).tan() * aspect
+    camera_visible_width(
+        CAMERA_VERTICAL_FOV_DEGREES,
+        CAMERA_EYE_SPAN_RATIO,
+        extent,
+        zoom,
+        aspect,
+    )
+}
+
+/// 显式 FOV / 眼距口径下的 target 平面可视世界宽度（唯一公式）。
+///
+/// 供 CPU 判据把改造前的 FOV / 眼距常量作为缺陷态注入同一条真实判据路径，
+/// 不旁路模拟；正式渲染口径仍只由 [`camera_opening_visible_width`] 取具名常量。
+/// 纯表现层 `f32` 计算，MUST NOT 由墙钟 / 刷新率 / 权威状态推导。
+pub fn camera_visible_width(
+    fov_degrees: f32,
+    eye_span_ratio: f32,
+    extent: f32,
+    zoom: f32,
+    aspect: f32,
+) -> f32 {
+    let eye_span = eye_span_ratio * extent / zoom.max(0.05);
+    2.0 * eye_span * (fov_degrees.to_radians() * 0.5).tan() * aspect
 }
 
 /// 让 surface 与 app 共享窗口所有权：surface 持一个 Arc，app 持另一个 Arc
@@ -427,13 +460,17 @@ mod projection_tests {
         }
     }
 
-    /// 六档联动结构与开局取景的 CPU 判据（p24 1.2 / spec 六档语义与区间判据）。
+    /// 六档联动结构、35° 允许下界与开局取景的 CPU 判据（spec 六档语义与区间判据）。
     ///
-    /// 形态①反向验证：把俯角 / FOV 常量退回旧值时，下面的区间与元断言
+    /// 形态①反向验证：把区间下界 / FOV / 眼距常量退回旧值时，区间与元断言
     /// 必失败；旧几何（高度系数 1.1、FOV 0.9 rad）作为反例显式参与，
     /// 防止判据退化成与常量自比较的恒真式。
     #[test]
     fn opening_camera_geometry_is_recomputable_and_in_classic_range() {
+        const FOV_RANGE: std::ops::RangeInclusive<f32> = 35.0..=70.0;
+        const LEGACY_FOV_LOWER_BOUND: f32 = 50.0;
+        const LEGACY_FOV_DEGREES: f32 = 50.0;
+        const LEGACY_EYE_SPAN_RATIO: f32 = 1.58429795;
         let pitch = camera_opening_pitch_degrees();
         let fov = camera_opening_fov_degrees();
         assert!(
@@ -441,8 +478,15 @@ mod projection_tests {
             "pitch out of classic range: pitch={pitch}"
         );
         assert!(
-            (50.0..=70.0).contains(&fov),
+            FOV_RANGE.contains(&fov),
             "fov out of classic range: fov={fov}"
+        );
+        // 35° 允许下界：下界收窄回 50° 时正式常量必被拒，元断言防判据恒真。
+        assert!(FOV_RANGE.contains(&35.0));
+        assert!(!FOV_RANGE.contains(&34.0));
+        assert!(
+            !(LEGACY_FOV_LOWER_BOUND..=70.0).contains(&fov),
+            "narrowed lower bound must reject the 35 degree constant: fov={fov}"
         );
         assert!(
             (pitch - CAMERA_OPENING_PITCH_DEGREES).abs() < 1.0e-3,
@@ -453,8 +497,9 @@ mod projection_tests {
             "fov must be recomputed from radians: fov={fov}"
         );
 
-        // 反例：旧高度系数 1.1 复算约 44°、旧 FOV 0.9 rad 约 51.6°，
-        // 二者都落在判据之外，证明确有判别力（改坏验红的测试内形态①）。
+        // 反例：旧高度系数 1.1 复算约 44°、旧 FOV 0.9 rad 约 51.6°。
+        // 后者仍落在 35°–70° 区间内，故用它证明「复算值必须等于具名常量」
+        // 这条判据有判别力、不是把区间自比较当通过（形态①改坏验红）。
         let old_pitch = camera_pitch_degrees_from_factors(CAMERA_HORIZONTAL, 1.1);
         let old_fov = 0.9_f32.to_degrees();
         assert!(
@@ -462,7 +507,7 @@ mod projection_tests {
             "old pitch must differ from opening pitch: old={old_pitch} new={pitch}"
         );
         assert!(
-            (old_fov - fov).abs() < 5.0 && (old_fov - fov).abs() > 1.0,
+            FOV_RANGE.contains(&old_fov) && (old_fov - fov).abs() > 10.0,
             "old fov must not pass the opening fov criterion: old={old_fov} new={fov}"
         );
 
@@ -490,11 +535,24 @@ mod projection_tests {
             );
         }
 
-        // 视野尺度不退化：开局 zoom=7、16:9 下仍约 100 世界单位。
+        // 视野尺度不退化改为联动校准口径：开局 zoom=7、16:9 下约 60 世界
+        // 单位，与经典内容区同量级；改造前约 97（离屏 A-B 的 1.79 倍差距），
+        // 旧态由同一 `camera_visible_width` 公式注入并断言必失败（形态①）。
         let width = camera_opening_visible_width(258.0, 7.0, 16.0 / 9.0);
+        let legacy_width = camera_visible_width(
+            LEGACY_FOV_DEGREES,
+            LEGACY_EYE_SPAN_RATIO,
+            258.0,
+            7.0,
+            16.0 / 9.0,
+        );
         assert!(
-            (80.0..=120.0).contains(&width),
+            (45.0..=70.0).contains(&width),
             "opening visible width regressed: width={width}"
+        );
+        assert!(
+            !(45.0..=70.0).contains(&legacy_width),
+            "legacy fov and eye span must fail linkage criterion: legacy_width={legacy_width}"
         );
         // 与 `Camera::matrix` 同源：矩阵有限、拾取反投影仍可闭合。
         let camera = Camera::new(16.0 / 9.0).with_zoom(7.0);

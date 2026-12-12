@@ -39,7 +39,26 @@ pub const OPENING_ZOOM: f32 = 14.0;
 /// 仍为表现层参数，MUST NOT 进权威状态 / 哈希 / 快照。
 pub const OPENING_PAN: [f32; 2] = crate::melee::start_locations::opening_pan();
 /// 开场视线朝地图内部，使农民横向展开，避免为纳入农民而露出地图外。
+///
+/// 经典 `Rotation=90` 对应 `horizontalAngle=0`
+/// （`WarsmashModEngine/GameCameraManager.java:103`）、只读参考项目
+/// `rts_camera.gd` 亦以 `_yaw=0` 开局；但本机开局 `pan` / `zoom` 下改为 0
+/// 会让内容区角点反投影越过地图边界（`playable_assets_regression` 的平面
+/// 边界判据报红），故保留既有偏航，改由 [`opening_camera_azimuth`] 让静态
+/// billboard 组跟随实际相机方位，不引入第二套朝向口径。纯表现层 `[待核]`
+/// 参数、不进权威状态 / 哈希 / 快照。
 const OPENING_YAW: f32 = -52.0_f32.to_radians();
+
+/// 开局眼位相对焦点的水平方位（弧度，从世界 +X 轴起算，Z 为正方向）。
+///
+/// 按 `w3_render::Camera::eye_and_target` 的同一公式由 `CAMERA_HORIZONTAL`
+/// 与 `OPENING_YAW` 复算，供表现层静态 billboard 组面向开局相机使用；
+/// 纯 `f32` 只读派生，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002）。
+pub fn opening_camera_azimuth() -> f32 {
+    let (sin, cos) = OPENING_YAW.sin_cos();
+    let [hx, hz] = w3_render::CAMERA_HORIZONTAL;
+    (-hx * sin + hz * cos).atan2(hx * cos + hz * sin)
+}
 
 /// 归一化的相机输入动作；宿主把 winit 事件映射为此枚举。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,5 +210,34 @@ mod tests {
         assert_eq!(state.zoom(), MAX_ZOOM);
         state.set_initial_view(-5.0, [0.0, 0.0]);
         assert_eq!(state.zoom(), MIN_ZOOM);
+    }
+
+    /// billboard 用的方位与 `Camera::eye_and_target` 的眼位水平分量同源，
+    /// 即静态面片始终跟随实际开局相机、不引入第二套朝向口径
+    /// （形态①改坏验红：方位返回独立常量即失败）。
+    #[test]
+    fn opening_camera_azimuth_matches_eye_direction() {
+        let azimuth = opening_camera_azimuth();
+        // 元断言：方位有限且非零，防「0 与 0」自比较恒真。
+        assert!(azimuth.is_finite() && azimuth.abs() > 0.1);
+        let terrain = w3_render::TerrainMesh {
+            vertices: vec![w3_render::TerrainVertex::default(); 4],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            columns: 2,
+            rows: 2,
+            cell_size: 128.0,
+            origin: [0.0, 0.0],
+            cliff_layers: 0,
+            water_level: 0.0,
+        };
+        let mut state = CameraState::new(2.5);
+        state.set_opening_view();
+        let (eye, target) = state.camera().eye_and_target(&terrain);
+        let dx = eye[0] - target[0];
+        let dz = eye[2] - target[2];
+        assert!(
+            (dz.atan2(dx) - azimuth).abs() < 1.0e-5,
+            "reason=azimuth_must_match_camera_eye azimuth={azimuth} eye_dx={dx} eye_dz={dz}"
+        );
     }
 }

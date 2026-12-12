@@ -219,6 +219,56 @@ impl ModelCache {
     }
 }
 
+/// 静态树 billboard 组绕水平轴后仰的角度（度）。
+///
+/// 导出 glTF 的树冠是 bind pose 的竖直面片，斜俯视下竖直高度按 `cos(俯角)`
+/// 压缩成地面圆斑；经典 WC3 靠面向相机的 billboard 让面片正对视线，屏幕上
+/// 保持竖直树形。把面片绕相机右轴后仰「相机俯角」，即可让局部 +Y 对齐
+/// 相机 up、面片法线对齐视线。角度由 `w3_render::CAMERA_OPENING_PITCH_DEGREES`
+/// 同源派生，纯表现层 `[待核]` 参数、不进权威状态 / 哈希 / 快照。
+const TREE_BILLBOARD_TILT_DEGREES: f32 = 56.0;
+
+/// 绕单位轴旋转向量（罗德里格公式），只作用于表现层顶点。
+fn rotate_about_axis(v: [f32; 3], axis: [f32; 3], sin: f32, cos: f32) -> [f32; 3] {
+    let cross = [
+        axis[1] * v[2] - axis[2] * v[1],
+        axis[2] * v[0] - axis[0] * v[2],
+        axis[0] * v[1] - axis[1] * v[0],
+    ];
+    let dot = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+    let k = dot * (1.0 - cos);
+    [
+        v[0] * cos + cross[0] * sin + axis[0] * k,
+        v[1] * cos + cross[1] * sin + axis[1] * k,
+        v[2] * cos + cross[2] * sin + axis[2] * k,
+    ]
+}
+
+/// 把一组已展开的树冠顶点绕摆放原点后仰，使面片正对开局相机。
+///
+/// 轴为相机右方向 `[-sin(方位), 0, cos(方位)]`，Angle 为俯角；法线同步旋转
+/// 保证光照方向不失真。以地面摆放原点为旋转中心，贴地根部位移最小。
+/// 只改 `SceneVertex` 的位置 / 法线，不改 UV / 层 / 模式 / 顶点数。
+fn face_opening_camera(vertices: &mut [SceneVertex], origin: [f32; 3]) {
+    let azimuth = crate::camera::opening_camera_azimuth();
+    let axis = [-azimuth.sin(), 0.0, azimuth.cos()];
+    let (sin, cos) = TREE_BILLBOARD_TILT_DEGREES.to_radians().sin_cos();
+    for vertex in vertices {
+        let relative = [
+            vertex.position[0] - origin[0],
+            vertex.position[1] - origin[1],
+            vertex.position[2] - origin[2],
+        ];
+        let rotated = rotate_about_axis(relative, axis, sin, cos);
+        vertex.position = [
+            origin[0] + rotated[0],
+            origin[1] + rotated[1],
+            origin[2] + rotated[2],
+        ];
+        vertex.normal = rotate_about_axis(vertex.normal, axis, sin, cos);
+    }
+}
+
 /// 解析并展开单个摆放，追加到 `static_vertices`。
 ///
 /// 按候选顺序依次尝试，跳过上游空占位 / 损坏模型，取第一个能烘焙出真实网格
@@ -249,7 +299,10 @@ fn place_one(
     for path in &paths {
         // 借出缓存模型 → 展开后立即释放借用，避免与后续可变借用冲突。
         let expanded = cache.get(path).map(|model| expand_model(model, &transform));
-        if let Some(vertices) = expanded {
+        if let Some(mut vertices) = expanded {
+            if class == ModelClass::Tree {
+                face_opening_camera(&mut vertices, origin);
+            }
             static_vertices.extend(vertices);
             stats.resolved += 1;
             return;
@@ -527,5 +580,57 @@ mod tests {
         assert!((origin[0] - (128.0 * WORLD_SCALE) as f32).abs() < 1e-5);
         assert!((origin[2] - (256.0 * WORLD_SCALE) as f32).abs() < 1e-5);
         assert!(origin[1].is_finite(), "高度来自地形插值，必须有限");
+    }
+
+    /// 树 billboard 后仰角与相机俯角同源、局部 +Y 被旋到相机 up，
+    /// 法线同步旋转、顶点数不变；缺陷态（tilt=0 的 bind pose 竖直面片）
+    /// 必不满足（形态①改坏验红，元断言防恒真）。
+    #[test]
+    fn tree_billboard_faces_opening_camera_up() {
+        let pitch = w3_render::CAMERA_OPENING_PITCH_DEGREES.to_radians();
+        assert!(
+            (TREE_BILLBOARD_TILT_DEGREES.to_radians() - pitch).abs() < 1.0e-6,
+            "reason=billboard_tilt_must_match_camera_pitch"
+        );
+        let azimuth = crate::camera::opening_camera_azimuth();
+        let (sp, cp) = pitch.sin_cos();
+        let up = [-sp * azimuth.cos(), cp, -sp * azimuth.sin()];
+        let axis = [-azimuth.sin(), 0.0, azimuth.cos()];
+        let defective = rotate_about_axis([0.0, 10.0, 0.0], axis, 0.0, 1.0);
+        let defective_dot =
+            defective[0] / 10.0 * up[0] + defective[1] / 10.0 * up[1] + defective[2] / 10.0 * up[2];
+        assert!(
+            defective_dot < 0.9,
+            "reason=defect_state_must_not_align_with_camera_up dot={defective_dot}"
+        );
+
+        let origin = [4.0, 1.0, -2.0];
+        let mut vertices = vec![
+            SceneVertex::colored(origin, [0.0, 1.0, 0.0], [0.0; 4], -1.0),
+            SceneVertex::colored(
+                [origin[0], origin[1] + 10.0, origin[2]],
+                [0.0, 1.0, 0.0],
+                [0.0; 4],
+                -1.0,
+            ),
+        ];
+        face_opening_camera(&mut vertices, origin);
+        let dir = [
+            (vertices[1].position[0] - vertices[0].position[0]) / 10.0,
+            (vertices[1].position[1] - vertices[0].position[1]) / 10.0,
+            (vertices[1].position[2] - vertices[0].position[2]) / 10.0,
+        ];
+        let aligned = dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2];
+        assert!(
+            (aligned - 1.0).abs() < 1.0e-5,
+            "reason=tree_billboard_must_face_camera_up aligned={aligned}"
+        );
+        let normal = vertices[1].normal;
+        let normal_dot = normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2];
+        assert!(
+            (normal_dot - 1.0).abs() < 1.0e-5,
+            "reason=normal_must_rotate_with_billboard dot={normal_dot}"
+        );
+        assert_eq!(vertices.len(), 2, "reason=vertex_count_must_not_change");
     }
 }

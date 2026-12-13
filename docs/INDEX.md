@@ -1,0 +1,68 @@
+# 文档索引（唯一入口）
+
+本文件是 `docs/` 下所有文档的**唯一入口**。分层按「读者 × 稳定性」组织（借鉴 Linux 内核 `Documentation/index.rst:22-132` 的分组 toctree：读文档的人与文档的稳定程度分开编排），每个子目录自带索引文件。开发约定、业务规则与流程以 [`CODEBUDDY.md`](../CODEBUDDY.md) 为单一权威；本索引只做导航与引用，不另立规则。
+
+> 权威等级不是排序，而是**冲突裁决顺序**：下层与上层冲突时以上层为准并修正下层。
+
+## 权威等级
+
+| 等级 | 文件 / 目录 | 定位 | 可否被下层覆盖 |
+|---|---|---|---|
+| L0 开发约定唯一权威 | [`CODEBUDDY.md`](../CODEBUDDY.md) | 编码、Git 权限、OpenSpec 与 subagent 工作流；`CONTRIBUTING.md` / `openspec/config.yaml` / CI 只引用它 | 否 |
+| L0 业务规则唯一权威 | [`docs/references/WC3-MELEE-RULES.md`](references/WC3-MELEE-RULES.md) | WC3 对战业务规则（范围 S1–S6 与规则编号 `R-x.y`），玩法实现的**需求源**；活文档格式见其 §14 | 否 |
+| L1 决策理由 | [`docs/decisions/`](decisions/)（ADR 0001–0005） | 记「为什么决定」；spec 必须引用 ADR 编号，不与 ADR 打架 | 否 |
+| L1 系统规格 | [`openspec/specs/`](../openspec/specs/) | 记「系统该做什么」，主 specs 为 source of truth；当前 active change 以 `openspec list` 为准 | 否 |
+| L2 事实 / 证据层 | [`docs/references/`](references/) | 固定提交、参考矩阵、导出 schema、反编译工作流；每条事实带可核验 `file:line` / `路径:行号` 锚 | 否 |
+| L3 推导层 | [`docs/porting/`](porting/00-索引.md) | 移植复刻考古知识库：对上游固定提交的只读推导、对照与取舍（**非权威**） | **不得覆盖 L0–L2**；与权威冲突时回到人拍板，不静默改权威 |
+| L4 过程 / 辅助 | [`docs/roadmap/`](roadmap/)、`docs/development/`、`README.md` / `NOTICE.md` / `CONTRIBUTING.md` | 路线图、阶段状态、Windows 开发坑、命令速查与法律声明 | 否 |
+
+`docs/porting/` 属**推导层**：只记录「上游怎么实现、本项目借鉴什么 / 不借鉴什么」的可回溯推导，不承担规则、契约或许可证决策；不得据其改写 `WC3-MELEE-RULES.md` 的 `R-x.y`、ADR、主 specs 或 `CODEBUDDY.md`。
+
+## 分层索引（读者 × 稳定性）
+
+| 读者 | 从哪开始 | 稳定性 |
+|---|---|---|
+| 全体贡献者 | [`CODEBUDDY.md`](../CODEBUDDY.md) → [`CONTRIBUTING.md`](../CONTRIBUTING.md) → [`README.md`](../README.md) | 约定级（变更先改权威文件并说明影响面） |
+| 玩法 / 实现 owner | [`WC3-MELEE-RULES.md`](references/WC3-MELEE-RULES.md) §0 / §14 → [`openspec/specs/`](../openspec/specs/) | 规则级（规则编号不重排） |
+| 参考调研 / 考古 | [`UPSTREAM.md`](references/UPSTREAM.md) 矩阵 T1–T7 → [`docs/porting/00-索引.md`](porting/00-索引.md) | 证据级（固定提交锚）/ 推导级（只增不覆盖） |
+| 合规 / 法律 | [`NOTICE.md`](../NOTICE.md) → [`ADR 0001`](decisions/0001-license.md) | 决策级（ADR 正文不删改，复核记录追加） |
+| 运维 / 排障 | [`README.md`](../README.md)「快速开始」→ `docs/development/windows.md`（待补，由 `docs-owner` 维护） | 辅助级 |
+
+每个子目录必有索引文件（`docs/porting/**` 为 `00-索引.md`；`docs/references/` 以 [`UPSTREAM.md`](references/UPSTREAM.md) 与 [`WC3-MELEE-RULES.md`](references/WC3-MELEE-RULES.md) 承担入口职责，类比 Linux 内核每个子系统目录必有 `index.rst`）；写法约定由各目录的写作约定文件承载，流程由 `CODEBUDDY.md §8 / §9` 承载，契约由 `openspec/specs/` 与 ADR 承载（类比内核 `doc-guide/` 管怎么写、`process/` 管怎么开发、`ABI/` 是契约）。
+
+## 改名 / 重定向表
+
+类比 Linux 内核 `Documentation/.renames.txt` + `gen-redirects.py`（改名后旧链接仍可解析）：文档改名 / 迁移 MUST 先在本表登记，保留旧路径的重定向桩（内容为新相对链接与登记日期），并同步更新全仓交叉引用与 `file:line` 锚；历史条目只增不删、编号不重排。
+
+| 旧路径（相对仓库根） | 新路径 | 生效日期 | 重定向处置 |
+|---|---|---|---|
+| （暂无；首次改名时在此登记） | — | — | — |
+
+## 相对链接与 `file:line` 锚规则
+
+- **相对链接**：文档间一律用相对路径的 Markdown 链接（如 `[UPSTREAM.md](references/UPSTREAM.md)`、`[00-索引.md](porting/00-索引.md)`）；禁止在文档中写本机真实绝对路径作为仓库内固定值（本机路径只出现在 `config.toml.example` 的示例与 `UPSTREAM.md` 的本机记录中）。
+- **`file:line` 锚**：写作 `路径:行号` 或 `路径:起止行`（如 `references/UPSTREAM.md:14`）；跨目录引用写相对仓库根的完整相对路径，便于全仓检索核对。
+- **实测**：行号 MUST 由 `grep -n` / Read 实测取得，不凭记忆、不采信转述；引用活文档时附小节标题或规则编号（如 `WC3-MELEE-RULES.md §14`），避免行号漂移后语义失效。
+- **上游锚**：参考项目内的锚写 `token/相对路径:行号` 并标明固定提交（见 [`UPSTREAM.md`](references/UPSTREAM.md) 开头表格，如 `UPSTREAM.md:14`），形式为 `WarsmashModEngine/core/...:95-104`；不写上游在本机的绝对路径。
+- **状态标记**：`[已核]` / `[待核]` / `[取舍]` / `【待确认】` 的含义见 [`docs/porting/00-索引.md`](porting/00-索引.md)；`【待确认】` 不得写成确定结论。
+
+## 交叉引用规则
+
+- **自下而上**：推导层 / 证据层可引用权威层；权威层不引用推导层作为依据。文档与代码同步是硬条款（借鉴 Linux 内核 `process/4.Coding.rst:338-342`），实现变更后 MUST 回查本文分层索引、`UPSTREAM.md` 矩阵与受影响锚；文档贴代码防漂移（`doc-guide/kernel-doc.rst:9-10,47-49`）。
+- **职责分离**：`UPSTREAM.md` 管「上游参考项目」，`WC3-MELEE-RULES.md` 管「WC3 业务规则」，`docs/porting/` 管「推导过程」，`openspec/specs/` 管「系统该做什么」的规格化表达，ADR 管「为什么决定」；互不替代。
+- **owner 绑定**：文档归属由 `CODEBUDDY.md §9` 的 subagent 表与 `.codebuddy/agents/` 定义绑定（类比内核 `MAINTAINERS:7793-7805` 用 `F:` / `X:` 把文档绑到维护者）；新增文档或目录 MUST 同时更新本文分层索引、对应目录索引与 owner 定义，不允许只在某次会话里口头引用。
+- **不引入全局编号**：除 `docs/porting/**` 按知识库写作约定使用 `NN-主题-子主题.md` 与 `00-索引.md` 文件名序号外，其余文档不引入 `00-` 之类的编号前缀（Linux 内核唯一编号是 `process/1.Intro`～`8.Conclusion`）；`docs/porting/**` 的编号只增不覆盖、不重排。
+
+## 逐文件登记
+
+本表逐文件列出 `docs/` 下全部文档（不含本索引），是 `check_porting_docs.py` 的 INDEX 判据与人工导航的共同依据；新增文档 MUST 同步登记本表、对应目录索引与 owner 定义。
+
+| 分层 | 文档 |
+|---|---|
+| L1 决策理由 | [0001-license.md](decisions/0001-license.md) · [0002-determinism.md](decisions/0002-determinism.md) · [0003-scope.md](decisions/0003-scope.md) · [0004-frozen-coordinates.md](decisions/0004-frozen-coordinates.md) · [0005-protobuf-payload.md](decisions/0005-protobuf-payload.md) |
+| L2 事实 / 证据层 | [UPSTREAM.md](references/UPSTREAM.md) · [WC3-MELEE-RULES.md](references/WC3-MELEE-RULES.md) · [EXPORT-YAML-SCHEMA.md](references/EXPORT-YAML-SCHEMA.md) · [REVERSE-ENGINEERING-WORKFLOW.md](references/REVERSE-ENGINEERING-WORKFLOW.md) |
+| L3 推导层（知识库入口） | [00-索引.md](porting/00-索引.md) |
+| L3 推导层（warsmash） | [warsmash/00-索引.md](porting/warsmash/00-索引.md) · [01-相机与场景组织.md](porting/warsmash/details/01-相机与场景组织.md) |
+| L3 推导层（vera20k） | [vera20k/00-索引.md](porting/vera20k/00-索引.md) |
+| L3 推导层（对照 / 阶段 / 报告） | [comparison/00-索引.md](porting/comparison/00-索引.md) · [phases/00-索引.md](porting/phases/00-索引.md) · [reports/00-索引.md](porting/reports/00-索引.md) |
+| L4 过程 / 辅助 | [P8-human-orc-melee.md](roadmap/P8-human-orc-melee.md) |

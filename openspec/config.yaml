@@ -47,6 +47,21 @@ context: |
   WC3 Melee 业务规则基线与 1.0 范围以 docs/references/WC3-MELEE-RULES.md 为单一权威；
   玩法实现 / review / 单测 MUST 引用其规则编号 R-x.y；数值以本机导出 SLK 为准、不入库。
 
+  文档知识库信息架构（2026-12-13 用户拍板「一次性全量固化」移植复刻 subagent 工作流）：
+  docs/INDEX.md 是文档唯一入口并登记权威等级：CODEBUDDY.md / ADR / 主 openspec/specs/ 为权威层，
+  docs/references/WC3-MELEE-RULES.md 为玩法需求源，docs/porting/** 与考古结论为推导层资料、
+  不构成权威规格。docs/porting/00-索引.md 是移植知识库唯一入口与写作约定，
+  登记 details 条目、对照表与最近索引条目；上游 token -> 目录映射：
+  warsmash -> docs/porting/warsmash/、vera20k -> docs/porting/vera20k/，
+  任一上游语义结论 MUST 落到匹配 token 的目录，不跨 token 堆放。
+  考古 / 反编译结论属推导层而非权威事实，MUST 带可核验锚（上游路径 + 行号）并标明 [已核] / [待核]；
+  与权威层或 WC3-MELEE-RULES.md 冲突时以权威为准并回到人拍板，不静默改写。
+  WarsmashModEngine 为 AGPLv3 只读语义参考：用户拍板允许在 docs/porting/** 引用
+  带路径 / 行号锚的短代码片段作对照，仅对照用、不复制进 crates/ 实现、不引入依赖，
+  仍受 ADR 0001 资产与许可证边界约束；其余参考项目只读、不复制代码。
+  本信息架构只约束文档与成文流程，ADR 0002 帧同步契约不变：30 Hz 整数帧、稳定命令排序、
+  FNV-1a 状态哈希、SNAPSHOT_VERSION 快照及权威状态 / 哈希 / 快照集合一律不改。
+
 rules:
   proposal:
     - 引用相关 ADR 编号并标明路线图阶段（P0-P5）。
@@ -70,3 +85,4 @@ rules:
     - 涉及确定性代码的改动必须包含重跑 tests/determinism.rs 的任务。
     - 涉及确定性代码的新增回归测试，必须包含「反向验证（改坏验红）」任务：证明测试在缺陷态会失败、修复后通过（测试内反例元断言或 A-B 对照）；无法构造缺陷态时登记理由与替代证据。
     - 玩法 change 的 tasks MUST 含一条「规则文档同步核对」复选框任务（正式规则，已固化）：收尾回答是否需要同步 `docs/references/WC3-MELEE-RULES.md`，需同步则更新附录「规则 → 实现覆盖对照」对应行与 §15 变更记录，无需同步则写明依据。
+    - 任何新建/编辑 `docs/porting/**/*.md` 的任务 MUST 声明移植文档契约：文档类别、front matter（`status` / `owner` / `token` / `updated`）、最近 `docs/porting/00-索引.md` 的登记位置，以及 `python tools/scripts/check_porting_docs.py` 验证步骤；tasks 全部勾选后、归档前 MUST 由 `port-doc-syncer` 按上游 token 完成文档同步（details 条目 / 最近索引 / 对照表回写，只增不覆盖），并把「## 移植文档同步」结论写进 `decision-memo.md`。Why：`openspec apply` / `archive` 流程没有任何一步涉及知识库回写。豁免口径与现有「规则文档同步核对」及 `tools/scripts/verify_all.py::rule_doc_sync_check()` 一致：`pending` / `waived` / `legacy-exempt` / 省略说明 / 非玩法 change 不误伤；本条只约束新建 change 的成文，不追溯历史归档 change、不引入新 schema。

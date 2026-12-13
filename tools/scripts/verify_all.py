@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""统一门禁：编码、格式、测试、OpenSpec 校验、决策纪要、规则文档同步与资产扫描。
+"""统一门禁：编码、格式、测试、OpenSpec 校验、决策纪要、规则文档同步、资产扫描与移植知识库结构。
 
 本地与 CI 共用同一入口：python tools/scripts/verify_all.py
 所有输出为英文（日志/错误规则）。任一步失败返回非零退出码。
@@ -341,6 +341,10 @@ def main() -> int:
     ok &= run("openspec validate --all (main specs)", openspec_validate_all_command())
 
     ok &= asset_scan()
+    ok &= run(
+        "porting docs (layout / frontmatter / index / dead links / anchors / snippets / no-asset)",
+        [sys.executable, "tools/scripts/check_porting_docs.py"],
+    )
     ok &= decision_memo_check()
     ok &= spec_gate_check()
     ok &= rule_doc_sync_check()

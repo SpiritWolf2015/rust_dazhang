@@ -16,7 +16,7 @@
 
 use w3_core::SimFixed;
 
-use super::lan_start::{COORDINATE_DIVISOR, WORKER_OFFSETS};
+use super::lan_start::{COORDINATE_DIVISOR, opening_view_pad};
 
 /// 本机导出 `units.yaml` 两个 `sloc` 的冻结 WC3 X/Y（合成夹具锚，非读资产）。
 /// 只作编译期常量：联机路径的真值源始终是 `ParsedMap.units` 的 `sloc`。
@@ -48,26 +48,16 @@ pub fn project_sloc(x: f64, y: f64) -> Result<(SimFixed, SimFixed), String> {
 /// 本地席位一次性开局镜头焦点（表现层 `f32` 世界单位），由同一 `sloc` 落点
 /// 单源派生；镜头参数 MUST NOT 进权威状态 / 哈希 / 快照（R10.5 / ADR 0002）。
 ///
-/// `sloc` 落点即焦点基准，再加**取景 pad**：取自 `WORKER_OFFSETS`（同一冻结
-/// 开局农民偏移）按 `COORDINATE_DIVISOR` 投影后的簇中心，使一屏同时纳入主城
-/// 与农民簇（参考对照「出生点 4」相机开局取景由主城世界坐标单源派生）。pad
-/// 只作用于表现层取景，MUST NOT 反写权威坐标、不引入第二套落点坐标系。
+/// `sloc` 落点即焦点基准，再加**取景 pad**：复用 `lan_start::opening_view_pad()`
+/// （`WORKER_OFFSETS` 同一冻结开局农民偏移的簇中心之半），使一屏同时纳入主城
+/// 与农民簇（参考对照「出生点 4」相机开局取景由主城世界坐标单源派生）。
+/// 联机真窗口的 `SeatPlan::camera_pan` 走同一派生式，两席与单机夹具不出现
+/// 第二套硬编码焦点偏移；pad 只作用于表现层取景，MUST NOT 反写权威坐标。
 pub const fn opening_pan() -> [f32; 2] {
-    let mut sum_x = 0i64;
-    let mut sum_y = 0i64;
-    let mut index = 0;
-    while index < WORKER_OFFSETS.len() {
-        sum_x += WORKER_OFFSETS[index].0;
-        sum_y += WORKER_OFFSETS[index].1;
-        index += 1;
-    }
-    let count = WORKER_OFFSETS.len() as i64;
-    // 农民簇偏移中心经 `/64` 投影后的一半作为取景 pad（纯表现层参数）。
-    let pad_x = sum_x / count / COORDINATE_DIVISOR / 2;
-    let pad_y = sum_y / count / COORDINATE_DIVISOR / 2;
+    let pad = opening_view_pad();
     [
-        (EI_SLOC_WORLD[0].0 + pad_x) as f32,
-        (EI_SLOC_WORLD[0].1 + pad_y) as f32,
+        (EI_SLOC_WORLD[0].0 + pad[0]) as f32,
+        (EI_SLOC_WORLD[0].1 + pad[1]) as f32,
     ]
 }
 

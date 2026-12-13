@@ -26,7 +26,7 @@ use w3_content::{ParsedMap, UnitPlacement};
 use w3_core::{Command, CommandKind, FactionSlot, FrozenDefinitions, NEUTRAL_OWNER, SimFixed};
 use w3_net::melee::{SEAT_ONE, SEAT_TWO};
 
-use super::lan_start::{COORDINATE_DIVISOR, START_LOCATION_ID};
+use super::lan_start::{COORDINATE_DIVISOR, START_LOCATION_ID, opening_view_pad};
 use super::start_locations::project_sloc;
 
 /// 经典可玩槽数量上限（0 起，故合法槽为 `0..PLAYABLE_SLOT_COUNT`）。
@@ -205,12 +205,20 @@ impl SeatPlan {
 
     /// 席位对应的一次性开局镜头平移（表现层 `f32` 世界单位，纯只读派生）。
     ///
-    /// 由同一冻结投影坐标给出，不来自 CLI 标签、不来自镜头硬编码常量；
-    /// 镜头参数 MUST NOT 进权威状态 / 哈希 / 快照（R10.5 / ADR 0002）。
+    /// 由同一冻结投影坐标 + `lan_start::opening_view_pad()` 给出，与
+    /// `start_locations::opening_pan()` 的同源 pad 共用同一派生式：两席焦点
+    /// 都是「本席 `sloc` 落点 + 同一 `WORKER_OFFSETS` 簇中心之半」，不来自
+    /// CLI 标签、不来自镜头硬编码常量、不写死第二套偏移；缺 pad 会让农民
+    /// 大半落在内容区之外（真窗口看不到 5 个农民的根因）。镜头参数
+    /// MUST NOT 进权威状态 / 哈希 / 快照（R10.5 / ADR 0002）。
     pub fn camera_pan(&self, seat: u8) -> Option<[f32; 2]> {
         let (x, y) = self.focus(seat)?;
         let scale = w3_core::SCALE as f32;
-        Some([x.raw() as f32 / scale, y.raw() as f32 / scale])
+        let pad = opening_view_pad();
+        Some([
+            x.raw() as f32 / scale + pad[0] as f32,
+            y.raw() as f32 / scale + pad[1] as f32,
+        ])
     }
 
     /// 只重映射确认为可玩槽的预放实体；中立归内核中立哨兵，`sloc` 只作元数据。

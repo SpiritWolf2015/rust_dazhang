@@ -371,6 +371,17 @@ fn lan_opening_models_fit_both_content_viewports() {
         },
         &library,
     );
+    // 联机真窗口镜头：`with_local_seat(seat, seat_plan.camera_pan(seat))`
+    // 只覆盖 pan / zoom，yaw 保持默认 0；与单机夹具的 `OPENING_PAN`
+    // 共用 `opening_view_pad()` 同一派生式。
+    let seat_plan = w3_client::melee::lan_seats::SeatPlan::from_map(&parsed, &injected.definitions)
+        .expect("derive seat plan");
+    let true_window_pan = seat_plan.camera_pan(1).expect("seat one pan");
+    assert_eq!(
+        true_window_pan,
+        w3_client::OPENING_PAN,
+        "reason=lan_window_and_opening_pan_share_single_source"
+    );
     assert_opening_selection_cards(sim, &assets.terrain, &start_locations);
     for (w, h) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
         let [x, y, width, height] = ViewportLayout::new(w, h).content_physical(1.0);
@@ -405,12 +416,12 @@ fn lan_opening_models_fit_both_content_viewports() {
         }
         let boxes = scene.entity_screen_boxes(terrain, &projection);
         assert_eq!(boxes.len(), 6, "content aspect {w}:{h}");
-        // 边距是 FOV50 试验态按内容区 4% 标定的 `[待核]` 表现层判据。FOV35
-        // 联动校准把水平视野收窄到经典内容区同量级，固定 `OPENING_ZOOM` 下
-        // 外围开局实体可能落到内容区之外（已知限制，真窗口人工验收待人工），
-        // 故重标为「内容区 1% 正边距内至少 4 个实体完整可见」，仍强制投影
-        // 盒有限、正尺寸且落在同源视区口径内，不放宽成无边距 / 空画面。
-        let pad = f64::from(height) * 0.01;
+        // 内容区 4% 边距的 `[待核]` 表现层严格判据：6 个开局实体（主城 + 5
+        // 农民）屏幕盒 MUST 全部完整入镜。`render_probe.rs` 只渲静态摆放 /
+        // 地形、不构造动态实体，离屏 probe 结构上测不出农民出画，故本 CPU
+        // 屏幕盒判据是本轮「5 农民入镜」的核心自测；上一轮放宽成
+        // 「≥4 完整可见 + 1% 正边距」等于把缺陷放行，此处恢复严格口径。
+        let pad = f64::from(height) * 0.04;
         let fits = |min: [f64; 2], max: [f64; 2]| {
             min[0] >= f64::from(x) + pad
                 && min[1] >= f64::from(y) + pad
@@ -418,10 +429,7 @@ fn lan_opening_models_fit_both_content_viewports() {
                 && max[1] <= f64::from(y + height) - pad
         };
         // 元断言：判据可真可假，越界盒仍必被拒（防重标退化成恒真）。
-        assert!(
-            pad > 0.0 && pad < f64::from(height) * 0.04,
-            "reason=pad_must_stay_tight"
-        );
+        assert!(pad > 0.0, "reason=pad_must_stay_positive");
         assert!(fits(
             [f64::from(x) + pad * 2.0, f64::from(y) + pad * 2.0],
             [f64::from(x) + pad * 3.0, f64::from(y) + pad * 3.0]
@@ -443,14 +451,44 @@ fn lan_opening_models_fit_both_content_viewports() {
                 "degenerate projection box: viewport={w}:{h} id={} min={min:?} max={max:?}",
                 entity.id,
             );
-            if fits(min, max) {
-                fully_visible += 1;
-            }
+            assert!(
+                fits(min, max),
+                "opening entity outside content viewport: viewport={w}:{h} id={} min={min:?} max={max:?} pad={pad}",
+                entity.id
+            );
+            fully_visible += 1;
         }
-        assert!(
-            fully_visible >= 4,
-            "opening base must stay visible: viewport={w}:{h} fully_visible={fully_visible}"
+        assert_eq!(
+            fully_visible, 6,
+            "six opening entities must fit both content viewports: viewport={w}:{h}"
         );
+
+        // 同一严格判据再跑一次联机真窗口相机（yaw=0 + `camera_pan` pad）：
+        // 真窗口看不到 5 个农民的根因正在这条路径，夹具相机不能替它背书。
+        let mut window_state = CameraState::new(width as f32 / height as f32);
+        window_state.set_initial_view(w3_client::OPENING_ZOOM, true_window_pan);
+        assert_eq!(
+            window_state.camera().yaw,
+            0.0,
+            "reason=true_window_yaw_zero"
+        );
+        let window_projection = ScreenProjection::with_viewport(
+            &window_state.camera(),
+            terrain,
+            width as f32,
+            height as f32,
+            [x as f32, y as f32],
+        );
+        let window_boxes = scene.entity_screen_boxes(terrain, &window_projection);
+        assert_eq!(window_boxes.len(), 6, "true window content {w}:{h}");
+        for entity in &view.entities {
+            let (min, max) = window_boxes[&entity.id];
+            assert!(
+                fits(min, max),
+                "true window entity outside content viewport: viewport={w}:{h} id={} min={min:?} max={max:?} pad={pad}",
+                entity.id
+            );
+        }
     }
 }
 

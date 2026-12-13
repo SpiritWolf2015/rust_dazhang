@@ -54,26 +54,45 @@ const MELEE_START_SEQUENCE_BASE: u32 = 10_000;
 ///
 /// **间距实算依据（表现层 `[待核]` 装配参数，不冒充经典开局规则）**：
 /// 动态单位按 `scene.rs` 的 `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE`
-/// = 2 放大，即 `gltf_to_world` 的 `s = MODEL_WORLD_SCALE × 2 = 1/32`。
+/// = 1.2 放大，即 `gltf_to_world` 的 `s = MODEL_WORLD_SCALE × 1.2 = 3/160`。
 /// 本机导出的 `peasant` glTF 实体 geoset 局部跨度约 `129 × 69`（离线量测），
-/// 换算世界水平足迹约 `4.1 × 2.2`、保守半跨度 `3 × 2`；`town-hall`
-/// 实体主体局部跨度约 `360 × 366`，世界足迹约 `11.5 × 11.5`、保守半跨度
-/// `6 × 6`。旧偏移 `(256,0)…(384,±128)` 经 `raw/64` 只隔 4–6 世界单位，
+/// 换算世界水平足迹约 `2.4 × 1.3`、保守半跨度 `2 × 1`；`town-hall`
+/// 实体主体局部跨度约 `360 × 366`，世界足迹约 `6.8 × 6.9`、保守半跨度
+/// `4 × 4`。旧偏移 `(256,0)…(384,±128)` 经 `raw/64` 只隔 4–6 世界单位，
 /// 7 个实体互相穿插成「红白半透明碎片」。
 ///
 /// 现偏移按 `64 导出单位 = 1 世界单位`（`COORDINATE_DIVISOR` 同口径）取
-/// `(20,-10) (20,0) (20,10) (32,-10) (32,10)` 世界单位：同行农民横距
-/// `12`、同列纵距 `10`（与既有 `setup.rs:63` 的 `LOCAL_SPREAD=10` 同量级），
-/// 均严格大于农民半跨度之和 `6` / `4`；第一列与主城主体横距 `20` 也
-/// 严格大于 `3 + 6`（留 11 世界单位间隙），主城与农民簇清晰可辨。
-/// 判据与改坏验红见 `lan_start_tests.rs` 的 AABB 不交叠回归。
-pub(super) const WORKER_OFFSETS: [(i64, i64); 5] = [
-    (1280, -640),
-    (1280, 0),
-    (1280, 640),
-    (2048, -640),
-    (2048, 640),
-];
+/// `(6,-3) (6,0) (6,3) (10,-3) (10,3)` 世界单位（相对主城 3–5 tile 量级，
+/// 经典开局的一屏可辨簇）：同行农民横距 `4`、同列纵距 `3`，分别不小于
+/// 农民半跨度之和 `4` / `2`；第一列与主城主体横距 `6` 也不小于 `2 + 4`，
+/// 主城与农民簇清晰可辨且全部落在开局取景内。放大到 `20–32` 世界单位的
+/// 旧值会让大半农民超出约 21 世界单位的水平视野半宽，是真窗口「看不到 5
+/// 个农民」的根因；判据与改坏验红见 `lan_start_tests.rs` 的 AABB 不交叠
+/// 回归与 `playable_assets_regression` 的 6 实体入镜判据。
+pub(super) const WORKER_OFFSETS: [(i64, i64); 5] =
+    [(384, -192), (384, 0), (384, 192), (640, -192), (640, 192)];
+
+/// 开局取景 pad（世界单位，纯整数只读派生）。
+///
+/// 取 `WORKER_OFFSETS` 经 `COORDINATE_DIVISOR` 投影后的簇中心之半，与
+/// `start_locations::opening_pan()` / `SeatPlan::camera_pan` 共用同一来源；
+/// 两席与单机夹具因此不出现第二套硬编码焦点偏移。只作用于表现层取景，
+/// MUST NOT 反写权威坐标、不进状态哈希 / 快照（ADR 0002）。
+pub(super) const fn opening_view_pad() -> [i64; 2] {
+    let mut sum_x = 0i64;
+    let mut sum_y = 0i64;
+    let mut index = 0;
+    while index < WORKER_OFFSETS.len() {
+        sum_x += WORKER_OFFSETS[index].0;
+        sum_y += WORKER_OFFSETS[index].1;
+        index += 1;
+    }
+    let count = WORKER_OFFSETS.len() as i64;
+    [
+        sum_x / count / COORDINATE_DIVISOR / 2,
+        sum_y / count / COORDINATE_DIVISOR / 2,
+    ]
+}
 
 /// 每席位命令数：1 个主城 + `WORKER_OFFSETS` 个农民。
 pub(crate) const COMMANDS_PER_SEAT: u32 = 1 + WORKER_OFFSETS.len() as u32;

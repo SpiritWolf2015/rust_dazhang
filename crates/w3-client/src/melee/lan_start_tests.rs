@@ -28,13 +28,15 @@ fn within_static_world(value: SimFixed) -> bool {
 
 /// 动态实体在世界单位下的保守水平半跨度（`[待核]` 表现层参数）。
 ///
-/// 由本机导出 glTF 的实体 geoset 跨度离线量测：动态单位总放大
-/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE = 2`，即
-/// `s = MODEL_WORLD_SCALE × 2 = 1/32`；`peasant` 水平足迹约 `4.1 × 2.2`
-/// → 保守 `(3, 2)`；`town-hall` 主体水平足迹约 `11.5 × 11.5` → `(6, 6)`。
+/// 由本机导出 glTF 的实体 geoset 跨度离线量测：当前动态单位总放大
+/// `MODEL_DISPLAY_SCALE × ENTITY_DISPLAY_SCALE = 1.2`（FOV35 联动校准后的
+/// `MODEL_DISPLAY_SCALE`），即 `s = MODEL_WORLD_SCALE × 1.2 = 3/160`；
+/// `peasant` 水平足迹约 `2.4 × 1.3` → 保守 `(2, 1)`；`town-hall`
+/// 主体水平足迹约 `6.8 × 6.9` → `(4, 4)`。旧 `(3, 2)` / `(6, 6)` 是
+/// `MODEL_DISPLAY_SCALE=2` 时代的量测，随 FOV 联动已失效，须同步重标。
 /// 只作表现层不重叠判据，MUST NOT 进权威状态 / 哈希 / 快照。
-const WORKER_HALF_EXTENT: (i64, i64) = (3, 2);
-const HALL_HALF_EXTENT: (i64, i64) = (6, 6);
+const WORKER_HALF_EXTENT: (i64, i64) = (2, 1);
+const HALL_HALF_EXTENT: (i64, i64) = (4, 4);
 
 /// `WORKER_OFFSETS` 经 `COORDINATE_DIVISOR` 投影后的世界单位中心（纯整数）。
 fn offset_world_centers(offsets: &[(i64, i64); 5]) -> Vec<(i64, i64)> {
@@ -650,11 +652,9 @@ const LEGACY_WORKER_OFFSETS: [(i64, i64); 5] =
 #[test]
 fn opening_cluster_centers_clear_measured_model_footprints() {
     let centers = offset_world_centers(&WORKER_OFFSETS);
-    // 现偏移按 `64 导出单位 = 1 世界单位` 落成两列三行的清晰簇。
-    assert_eq!(
-        centers,
-        vec![(20, -10), (20, 0), (20, 10), (32, -10), (32, 10)]
-    );
+    // 现偏移按 `64 导出单位 = 1 世界单位` 落成两列三行的经典量级簇
+    // （3–5 tile，相对主城 +6~+10 世界单位）。
+    assert_eq!(centers, vec![(6, -3), (6, 0), (6, 3), (10, -3), (10, 3)]);
     assert!(
         cluster_not_overlapping(&centers),
         "reason=worker_centers_must_clear_hall_and_each_other"
@@ -675,10 +675,20 @@ fn opening_cluster_centers_clear_measured_model_footprints() {
     assert!(projected_space_criterion(&commands));
     assert_eq!(commands, expected_commands());
     assert_eq!(commands.len(), 2 * COMMANDS_PER_SEAT as usize);
-    // 实算世界间距证据：`peasant` 保守半跨度 `(5,3)`，主城 `(12,12)`。
-    assert!(20 >= HALL_HALF_EXTENT.0 + WORKER_HALF_EXTENT.0);
-    assert!(10 >= 2 * WORKER_HALF_EXTENT.1);
-    assert!(12 >= 2 * WORKER_HALF_EXTENT.0);
+    // 实算世界间距证据：`peasant` 保守半跨度 `(2,1)`，主城 `(4,4)`；
+    // 第一列与主城横距 `6`、同列纵距 `3`、两列横距 `4` 逐一不小于
+    // 对应半跨度之和，且全部落在约 21 世界单位的水平视野半宽内。
+    assert!(6 >= HALL_HALF_EXTENT.0 + WORKER_HALF_EXTENT.0);
+    assert!(3 >= 2 * WORKER_HALF_EXTENT.1);
+    assert!(4 >= 2 * WORKER_HALF_EXTENT.0);
+    let pad = opening_view_pad();
+    assert_eq!(pad, [3, 0], "reason=pad_from_same_worker_cluster");
+    assert!(
+        centers
+            .iter()
+            .all(|&(x, y)| (x - pad[0]).abs() <= 21 && (y - pad[1]).abs() <= 21),
+        "reason=cluster_stays_within_opening_horizontal_half_width"
+    );
 }
 
 /// 与 `LanOpening::from_injection_with_melee_start` 同构的 frame-0 命令流：

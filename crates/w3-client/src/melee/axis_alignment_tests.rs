@@ -27,7 +27,9 @@ use w3_net::melee::{SEAT_ONE, SEAT_TWO};
 use w3_render::{Camera, StaticShape, TerrainMesh};
 
 use super::lan_seats::SeatPlan;
-use super::lan_start::{COORDINATE_DIVISOR, melee_start_commands, project_spawn_coordinates};
+use super::lan_start::{
+    COORDINATE_DIVISOR, melee_start_commands, opening_view_pad, project_spawn_coordinates,
+};
 use crate::input::{derive_movability, filter_movable};
 use crate::minimap_axis::{normalized_axis, north_up_write_flip, write_row};
 use crate::real_map::{WORLD_SCALE, assemble_from};
@@ -506,8 +508,9 @@ fn reverse_validation_extra_flip_or_center_offset_shift_fails() {
     assert_eq!(a.compute_state_hash(), b.compute_state_hash());
 }
 
-/// 落点判据：两席主城落在 `sloc` 投影而非任一 `ngol`，镜头焦点由同一落点派生，
-/// 且不生成 `Move`（R1.1 / R1.4 / R13.5 / S1）。
+/// 落点判据：两席主城落在 `sloc` 投影而非任一 `ngol`，镜头焦点 = 同一 `sloc`
+/// 落点 + 同一 `WORKER_OFFSETS` 簇中心之半的取景 pad（单源派生，无第二套
+/// 硬编码偏移），且不生成 `Move`（R1.1 / R1.4 / R13.5 / S1）。
 fn landing_criterion(halls: [(f64, f64); 2], pan: [f32; 2], commands: &[Command]) -> bool {
     let slocs = [
         (
@@ -526,9 +529,14 @@ fn landing_criterion(halls: [(f64, f64); 2], pan: [f32; 2], commands: &[Command]
     let no_move = !commands
         .iter()
         .any(|command| matches!(command.kind, CommandKind::Move { .. }));
+    let pad = opening_view_pad();
     halls == slocs
         && !halls.iter().any(|hall| ngols.contains(hall))
-        && pan == [slocs[0].0 as f32, slocs[0].1 as f32]
+        && pan
+            == [
+                slocs[0].0 as f32 + pad[0] as f32,
+                slocs[0].1 as f32 + pad[1] as f32,
+            ]
         && no_move
 }
 
@@ -581,18 +589,36 @@ fn two_seat_halls_land_on_sloc_projection_and_focus_is_single_source() {
         [(-81.0, 46.0), (73.0, 46.0)],
         "reason=ei_sloc_projection"
     );
-    // 镜头焦点 = 同一落点派生（`camera_pan` 未引入第二套偏移）。
+    // 焦点 = 同一 `sloc` 落点 + 同一 `WORKER_OFFSETS` 簇中心派生 pad；
+    // `camera_pan` / `opening_pan` 共用 `opening_view_pad()`，未引入第二套偏移。
     let plan = SeatPlan::from_map(&fixture(), &defs()).expect("axis tests: reason=valid_plan");
     let focus = plan
         .focus(SEAT_ONE)
         .expect("axis tests: reason=seat_one_focus");
+    let pad = opening_view_pad();
     assert_eq!(
+        pan,
+        [
+            focus.0.raw() as f32 / SCALE as f32 + pad[0] as f32,
+            focus.1.raw() as f32 / SCALE as f32 + pad[1] as f32
+        ],
+        "reason=focus_from_same_landing_and_pad"
+    );
+    assert_eq!(
+        pan,
+        [
+            crate::melee::start_locations::opening_pan()[0],
+            crate::melee::start_locations::opening_pan()[1]
+        ],
+        "reason=lan_window_and_fixture_share_single_pad"
+    );
+    assert_ne!(
         pan,
         [
             focus.0.raw() as f32 / SCALE as f32,
             focus.1.raw() as f32 / SCALE as f32
         ],
-        "reason=focus_from_same_landing"
+        "reason=pad_is_not_zero"
     );
     // 主城（建筑）/ 金矿（资源点）按冻结定义 `speed_raw == 0`，不生成 `Move`。
     let entity_defs: BTreeMap<u64, DefId> = BTreeMap::from([
@@ -625,6 +651,15 @@ fn reverse_validation_legacy_offsets_fail_landing_criterion() {
     expansion[0] = EXPANSION_MINE_WORLD;
     defects.push((expansion, pan, "reason=expansion_mine"));
     defects.push((halls, LEGACY_OPENING_PAN, "reason=legacy_opening_pan"));
+    // 联机真窗口的无 pad 缺陷态：焦点退回纯 `sloc` 投影，农民大半出画。
+    defects.push((
+        halls,
+        [
+            frozen_world(EI_SLOC_EXPORT[0].0) as f32,
+            frozen_world(EI_SLOC_EXPORT[0].1) as f32,
+        ],
+        "reason=no_view_pad",
+    ));
     for (defect_halls, defect_pan, label) in defects {
         assert!(
             defect_halls != halls || defect_pan != pan,

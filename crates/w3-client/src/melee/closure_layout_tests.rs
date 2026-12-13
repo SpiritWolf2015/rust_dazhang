@@ -4,7 +4,8 @@
 //! 全部为 A 组内联合成 fixture（零资产、CI 可复现，`decision-memo.md`
 //! C11 白名单），不读本机导出数据；`FrozenDefinitions` 的键由
 //! `w3_app::definition_id`（FNV-1a 32）生成，MUST NOT 把合成整数段常量
-//! 当作可玩链路目标。
+//! 当作可玩链路目标。坐标常量是导出单位，期望值与读回关联一律按
+//! `COORDINATE_DIVISOR` 整数投影到玩法世界尺度（同源、不放宽判据）。
 
 use std::collections::BTreeSet;
 
@@ -19,6 +20,7 @@ use crate::accumulator::TICKS_PER_LOGIC_FRAME;
 use crate::app::StepDriver;
 use crate::client::FixedStepClient;
 use crate::input::ClientCommand;
+use crate::melee::lan_start::COORDINATE_DIVISOR;
 use crate::melee::setup::{AI_PLAYER, LOCAL_PLAYER};
 use crate::melee::{AiScript, MeleeDriver};
 
@@ -189,9 +191,12 @@ fn submitted_match(map: &ParsedMap, defs: &FrozenDefinitions) -> RtsMatch {
 }
 
 /// 按冻结坐标 + owner 从真实读回视图中定位唯一实体。
+///
+/// 期望值按 `COORDINATE_DIVISOR` 整数投影到玩法世界尺度，与
+/// `inject_map` 的冻结边界及 `ClosureLayout::associate` 同源。
 fn entity_at(view: &[EntityView], x: f64, y: f64, owner: u8) -> EntityId {
-    let fx = w3_app::freeze_f64(x).expect("bounded fixture x").raw();
-    let fy = w3_app::freeze_f64(y).expect("bounded fixture y").raw();
+    let fx = w3_app::freeze_f64(x).expect("bounded fixture x").raw() / COORDINATE_DIVISOR;
+    let fy = w3_app::freeze_f64(y).expect("bounded fixture y").raw() / COORDINATE_DIVISOR;
     let entity = view
         .iter()
         .find(|entity| entity.x == fx && entity.y == fy && entity.owner == owner)

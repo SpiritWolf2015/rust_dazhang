@@ -32,7 +32,7 @@ use w3_net::{ClientSession, NetError, Transport};
 use super::defs::Race;
 use super::lan_seats::SeatPlan;
 use super::lan_start::{
-    melee_start_commands, melee_start_commands_with_races, project_spawn_coordinates,
+    melee_start_commands, melee_start_commands_with_races, validate_opening_placements,
 };
 
 /// AI 席位启用 `run_ai` 的序列；避开真实摆放 Spawn 的 `Sequence=index+1`。
@@ -74,9 +74,10 @@ impl LanOpening {
     /// `parsed` 与 `defs` 是两端同源的冻结输入；`ai_target` 只取自
     /// `MeleeConfig::ai_target()`，即真人对 AI 时唯一 AI 目标席（2），双真人
     /// 为 `None`。`sloc` 只作元数据，只有确认为可玩槽的预放重映射，中立保留
-    /// 原归属；`Sequence` 撞既有段 / 冻结帧号不一致 / 投影失败 MUST 显式返回
-    /// 英文 `key=value` 错误，不静默降级。投影口径与 `inject_map` 1:1 冻结
-    /// 语义不同，属装配层呈现对齐（ADR 0004 §1，见 `lan_start.rs`）。
+    /// 原归属；`Sequence` 撞既有段 / 冻结帧号不一致 / 摆放批校验失败 MUST
+    /// 显式返回英文 `key=value` 错误，不静默降级。`inject_map` 已在冻结边界
+    /// 投影到玩法世界尺度，装配层只校验不再二次投影（ADR 0004 §1，见
+    /// `lan_start.rs`）。
     pub fn from_melee(
         injection: &Injection,
         parsed: &ParsedMap,
@@ -129,9 +130,9 @@ impl LanOpening {
         let plan = SeatPlan::from_map(parsed, defs)
             .map_err(|error| format!("lan_setup: reason=seat_plan_failed detail={error}"))?;
         let real_placements = plan.remap_spawns(&injection.spawn_commands, parsed)?;
-        // 真实摆放 Spawn 与新开局单位统一投影到静态世界空间，避免新旧两组
-        // 命令落在两个坐标空间（否则画面里仍只有静态树 / 中立野怪）。
-        let mut commands = project_spawn_coordinates(&real_placements)?;
+        // 注入摆放批已在冻结边界投影到玩法世界尺度；只校验口径、不再
+        // 二次投影，保证真实摆放与新增开局单位同处静态世界空间。
+        let mut commands = validate_opening_placements(&real_placements)?;
         commands.extend(start_commands);
         let gameplay = match ai_target {
             Some(target) => vec![GameplayCommand::new(

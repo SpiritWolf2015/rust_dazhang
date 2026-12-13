@@ -22,6 +22,7 @@ use super::replay_from_driver;
 use crate::accumulator::TICKS_PER_LOGIC_FRAME;
 use crate::app::StepDriver;
 use crate::melee::lan_setup::LanOpening;
+use crate::melee::lan_start::COORDINATE_DIVISOR;
 use crate::net_driver::NetSessionDriver;
 
 const SEED: u64 = 0x5eed;
@@ -170,9 +171,12 @@ fn apply_both(
 }
 
 /// 按冻结坐标 + owner 从只读视图中定位唯一实体。
+///
+/// 期望值按 `COORDINATE_DIVISOR` 整数投影到玩法世界尺度，与
+/// `inject_map` 的冻结边界同源（导出单位常量本身不改）。
 fn entity_at(view: &w3_core::WorldView, x: f64, y: f64, owner: u8) -> EntityId {
-    let fx = w3_app::freeze_f64(x).expect("bounded fixture x").raw();
-    let fy = w3_app::freeze_f64(y).expect("bounded fixture y").raw();
+    let fx = w3_app::freeze_f64(x).expect("bounded fixture x").raw() / COORDINATE_DIVISOR;
+    let fy = w3_app::freeze_f64(y).expect("bounded fixture y").raw() / COORDINATE_DIVISOR;
     let entity = view
         .entities
         .iter()

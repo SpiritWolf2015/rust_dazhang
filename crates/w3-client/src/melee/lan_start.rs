@@ -16,15 +16,15 @@
 //! MUST NOT 本地静默 `submit_command`；不新增权威状态字段、不改 FNV-1a
 //! 状态哈希字段集合或 `SNAPSHOT_VERSION` 快照（ADR 0002）。
 //!
-//! **装配层呈现对齐投影（诚实边界）**：`inject_map` 把导出坐标 1:1 冻结
-//! （ADR 0004 §1），动态实体经 `scene.rs:20` 的 `world_to_f32(raw)=raw/65536`
-//! 落在 ±8192 导出单位空间；而地形 / 树 / 标记按 `real_map.rs:40-44` 的
-//! `WORLD_SCALE=2/128=1/64` 缩放、相机 `OPENING_PAN` 与 `input.rs:325-327`
-//! 的 `freeze_point` 都在 ±128 静态世界空间。本模块对**全部**开局 Spawn
-//! 命令在装配层做 `raw/64` 纯整数投影，使双方与静态场景 / 相机 / 鼠标同源。
-//! 这是与 `inject_map` 的 1:1 冻结语义**不同的装配层口径**，不改 `w3-app`
-//! 注入口径、不动 `content_hash`（`world.identity()` 只取静态世界身份）、
-//! 不新增浮点→权威状态路径，也不冒充原版 / 1:1 复刻。
+//! **装配层呈现对齐口径（诚实边界）**：`inject_map` 已在冻结边界把导出
+//! 坐标按 `WORLD_COORDINATE_DIVISOR=64` 整数投影（ADR 0004 §1 / §3，与
+//! 本模块 `COORDINATE_DIVISOR` 同源），动态实体、静态世界、地形 / 树 /
+//! 标记（`WORLD_SCALE=2/128=1/64`）、相机 `OPENING_PAN` 与
+//! `input.rs` 的 `freeze_point` 同处 ±128 玩法世界空间。故本模块派生的
+//! 开局 Spawn 命令与注入摆放批 MUST NOT 再做第二次 `raw/64` 投影；
+//! 只新增整数偏移与校验，不改 `w3-app` 注入口径、不动 `content_hash`
+//! （`world.identity()` 只取静态世界身份）、不新增浮点→权威状态路径，
+//! 也不冒充原版 / 1:1 复刻。
 
 use w3_content::ParsedMap;
 use w3_core::{Command, CommandKind, DefId, FactionSlot, Frame, FrozenDefinitions, SimFixed};
@@ -157,14 +157,15 @@ fn offset_position(base: SimFixed, offset_export: i64) -> Result<SimFixed, Strin
     })
 }
 
-/// 把 `inject_map` 1:1 冻结的 `Spawn` 坐标统一投影到静态世界空间。
+/// 校验注入摆放批已落在玩法世界尺度，原样交出、不再二次投影。
 ///
-/// 只动 `CommandKind::Spawn` 的 `x` / `y`，`ExecuteFrame` / `PlayerId` /
-/// `Sequence` / 其余冻结初值与 `unit_def` 原样保留；`arrival` 由 `w3-net`
-/// 提交时分配，注入命令到此处 MUST 仍为 0，否则显式报错（不静默改写
-/// ADR 0002 §3 的到达序号）。非 `Spawn` 命令不允许混入开局摆放段。
-pub(super) fn project_spawn_coordinates(commands: &[Command]) -> Result<Vec<Command>, String> {
-    let mut projected = Vec::with_capacity(commands.len());
+/// `inject_map` 已在冻结边界完成 `freeze_f64(...).raw()/64` 投影，与
+/// `COORDINATE_DIVISOR` 同源；再除一次会让帧 0 摆放比静态场景 / 相机小
+/// 64 倍。`ExecuteFrame` / `PlayerId` / `Sequence` / 冻结初值与
+/// `unit_def` 一字不动；`arrival` 由 `w3-net` 提交时分配，注入命令到
+/// 此处 MUST 仍为 0，否则显式报错（不静默改写 ADR 0002 §3 的到达序号）。
+/// 非 `Spawn` 命令不允许混入开局摆放段。
+pub(super) fn validate_opening_placements(commands: &[Command]) -> Result<Vec<Command>, String> {
     for (index, command) in commands.iter().enumerate() {
         if command.arrival() != 0 {
             return Err(format!(
@@ -172,36 +173,13 @@ pub(super) fn project_spawn_coordinates(commands: &[Command]) -> Result<Vec<Comm
                 command.arrival()
             ));
         }
-        let CommandKind::Spawn {
-            x,
-            y,
-            hp,
-            speed,
-            attack_damage,
-            attack_range,
-            unit_def,
-        } = command.kind
-        else {
+        if !matches!(command.kind, CommandKind::Spawn { .. }) {
             return Err(format!(
                 "lan_start: reason=unexpected_command_kind index={index}"
             ));
-        };
-        projected.push(Command::new(
-            command.execute_frame,
-            command.player_id,
-            command.sequence,
-            CommandKind::Spawn {
-                x: SimFixed::from_raw(x.raw() / COORDINATE_DIVISOR),
-                y: SimFixed::from_raw(y.raw() / COORDINATE_DIVISOR),
-                hp,
-                speed,
-                attack_damage,
-                attack_range,
-                unit_def,
-            },
-        ));
+        }
     }
-    Ok(projected)
+    Ok(commands.to_vec())
 }
 
 /// 生成一条与 `inject_map` 冻结常量同口径的 `Spawn` 命令体。

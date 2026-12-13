@@ -63,6 +63,28 @@ const START_LOCATION_METADATA_ID: &str = "sloc";
 /// 该常量不参与（不冒充真值、不覆盖注入值）。
 const FALLBACK_ABILITY_DAMAGE: i64 = 10;
 
+/// 导出单位坐标 → 玩法世界尺度的整数投影分母。
+///
+/// 与 `w3-client::real_map::WORLD_SCALE = 2/128 = 1/64` 及
+/// `melee::lan_start::COORDINATE_DIVISOR = 64` 同源：导出 `tileSize=128`
+/// 对应玩法世界 1 tile = 2 单位。帧 0 命令、相机、地形 `TerrainMesh`
+/// 都用世界尺度，`StaticWorld` MUST 也用世界尺度，否则
+/// `derive_static_placements` 经 `cell_center` 派生出的静态预放实体
+/// 坐标会比帧 0 单位大 64 倍，被迷雾与视锥剔除（2026-12-13 CPU 全链
+/// 诊断 `opening_entity_chain.rs` 实测）。
+const WORLD_COORDINATE_DIVISOR: i64 = 64;
+
+/// 冻结 `f64` 导出坐标并整数投影到玩法世界尺度。
+///
+/// `freeze_f64` 只做 `f64 → Q47.16 raw` 位分解、不执行浮点算术；投影用
+/// 整数除法而非 `value / 64.0`，避免宿主浮点差异进入冻结边界
+/// （ADR 0004）。量化残差与装配层 `COORDINATE_DIVISOR` 口径一致。
+fn world_fixed(value: f64) -> Result<SimFixed, InjectError> {
+    Ok(SimFixed::from_raw(
+        freeze_f64(value)?.raw() / WORLD_COORDINATE_DIVISOR,
+    ))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InjectError {
     Frozen(FrozenError),
@@ -1280,12 +1302,12 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
 
     let width = heightfield.tilepoint_width.saturating_sub(1).max(1) as u32;
     let height = heightfield.tilepoint_height.saturating_sub(1).max(1) as u32;
-    let cell_size = freeze_f64(heightfield.tile_size.unwrap_or(DEFAULT_TILE_SIZE))?;
+    let cell_size = world_fixed(heightfield.tile_size.unwrap_or(DEFAULT_TILE_SIZE))?;
     if cell_size.raw() <= 0 {
         return Err(InjectError::InvalidCellSize);
     }
     let origin = match heightfield.center_offset {
-        Some(offset) => (freeze_f64(offset.x)?, freeze_f64(offset.y)?),
+        Some(offset) => (world_fixed(offset.x)?, world_fixed(offset.y)?),
         None => (SimFixed::ZERO, SimFixed::ZERO),
     };
 
@@ -1295,7 +1317,7 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
     for y in 0..height as usize {
         for x in 0..width as usize {
             let vertex = heightfield.height_at(x, y).unwrap_or(0.0);
-            heights.push(freeze_f64(vertex)?);
+            heights.push(world_fixed(vertex)?);
             blocked.push(false);
         }
     }
@@ -1308,8 +1330,8 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
         .iter()
         .enumerate()
         .map(|(index, unit)| {
-            let x = freeze_f64(unit.position.x)?;
-            let y = freeze_f64(unit.position.y)?;
+            let x = world_fixed(unit.position.x)?;
+            let y = world_fixed(unit.position.y)?;
             Ok(Command::new(
                 Frame::new(0),
                 owner_to_player(unit.owner),
@@ -1377,7 +1399,8 @@ fn build_static_placements(
             }
             continue;
         }
-        let cell = world.world_to_cell(freeze_f64(unit.position.x)?, freeze_f64(unit.position.y)?);
+        let cell =
+            world.world_to_cell(world_fixed(unit.position.x)?, world_fixed(unit.position.y)?);
         table.insert(
             index,
             StaticPlacement {

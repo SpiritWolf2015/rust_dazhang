@@ -28,7 +28,7 @@ use w3_render::{Camera, StaticShape, TerrainMesh};
 
 use super::lan_seats::SeatPlan;
 use super::lan_start::{
-    COORDINATE_DIVISOR, melee_start_commands, opening_view_pad, project_spawn_coordinates,
+    COORDINATE_DIVISOR, melee_start_commands, opening_view_pad, validate_opening_placements,
 };
 use crate::input::{derive_movability, filter_movable};
 use crate::minimap_axis::{normalized_axis, north_up_write_flip, write_row};
@@ -299,8 +299,9 @@ fn axis_alignment_verdict(f: &AxisFixture) -> Option<AxisVerdict> {
 fn sample(camera_y_flip: bool, minimap_y_flip: bool, center_offset_shift: bool) -> AxisFixture {
     let parsed = fixture();
     let injection = w3_app::inject_map(&parsed).expect("axis tests: reason=inject_valid");
-    let projected = project_spawn_coordinates(&injection.spawn_commands)
-        .expect("axis tests: reason=project_valid");
+    // 注入批已在冻结边界投影到玩法世界尺度，装配层只校验口径。
+    let projected = validate_opening_placements(&injection.spawn_commands)
+        .expect("axis tests: reason=placements_valid");
     let real = assemble_from(&parsed).expect("axis tests: reason=assemble_valid");
     let terrain: &TerrainMesh = &real.terrain;
     let plan = SeatPlan::from_map(&parsed, &defs()).expect("axis tests: reason=valid_plan");
@@ -321,7 +322,7 @@ fn sample(camera_y_flip: bool, minimap_y_flip: bool, center_offset_shift: bool) 
     let mut terrain_vertex = [[0.0; 2]; 2];
     for (i, &(x, y)) in landmarks.iter().enumerate() {
         let world = [frozen_world(x), frozen_world(y)];
-        // 权威层：投影后的摆放命令（与 frame-0 开局命令同源）。
+        // 权威层：冻结边界已投影的摆放命令（与 frame-0 开局命令同源）。
         let command = projected
             .iter()
             .find(|command| match command.kind {

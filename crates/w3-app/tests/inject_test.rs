@@ -78,7 +78,8 @@ fn inject_synthetic_map_and_run_frames() {
     let injection = inject_map(&map).unwrap();
     assert_eq!(injection.world.width(), 2);
     assert_eq!(injection.world.height(), 2);
-    assert_eq!(injection.world.cell_size(), SimFixed::ONE);
+    // 合成 fixture 的 tileSize=1 导出单位 → 1/64 玩法世界单位。
+    assert_eq!(injection.world.cell_size(), SimFixed::from_raw(1024));
     assert_eq!(injection.spawn_commands.len(), 2);
     assert_eq!(injection.content_hash, injection.world.identity());
 
@@ -86,8 +87,9 @@ fn inject_synthetic_map_and_run_frames() {
     sim.step(); // 第 0 帧执行出生命令。
     let view = sim.read_view();
     assert_eq!(view.entities.len(), 2);
-    assert_eq!(view.entities[0].x, freeze_f64(1.0).unwrap().raw());
-    assert_eq!(view.entities[1].x, freeze_f64(2.5).unwrap().raw());
+    // 导出坐标经 WORLD_COORDINATE_DIVISOR=64 整数投影到玩法世界尺度。
+    assert_eq!(view.entities[0].x, freeze_f64(1.0).unwrap().raw() / 64);
+    assert_eq!(view.entities[1].x, freeze_f64(2.5).unwrap().raw() / 64);
 
     // 注入的世界身份进入快照，恢复必须接受同一世界。
     let snapshot = sim.capture_snapshot();
@@ -117,9 +119,19 @@ fn echo_isles_header_drives_cell_size_and_origin() {
     let injection = inject_map(&echo_isles_shape_map()).unwrap();
     assert_eq!(injection.world.width(), 4);
     assert_eq!(injection.world.height(), 4);
-    assert_eq!(injection.world.cell_size(), freeze_f64(128.0).unwrap());
-    assert_eq!(injection.world.origin().0, freeze_f64(-8192.0).unwrap());
-    assert_eq!(injection.world.origin().1, freeze_f64(-6144.0).unwrap());
+    // `StaticWorld` 与帧 0 命令 / 相机 / 地形同用玩法世界尺度（导出值 /64）。
+    assert_eq!(
+        injection.world.cell_size(),
+        SimFixed::from_raw(freeze_f64(128.0).unwrap().raw() / 64)
+    );
+    assert_eq!(
+        injection.world.origin().0,
+        SimFixed::from_raw(freeze_f64(-8192.0).unwrap().raw() / 64)
+    );
+    assert_eq!(
+        injection.world.origin().1,
+        SimFixed::from_raw(freeze_f64(-6144.0).unwrap().raw() / 64)
+    );
     assert_eq!(injection.spawn_commands.len(), 1);
 
     let mut sim = create_match(&injection, 7);
@@ -524,16 +536,18 @@ fn static_placements_are_registered_as_pure_integers() {
     let first = table.get(&0).expect("reason=index_0_registered");
     assert_eq!(first.def_id, definition_id("AAAA"));
     assert_eq!(first.owner, 1);
-    let cell = injection
-        .world
-        .world_to_cell(freeze_f64(1.0).unwrap(), freeze_f64(1.0).unwrap());
+    let cell = injection.world.world_to_cell(
+        SimFixed::from_raw(freeze_f64(1.0).unwrap().raw() / 64),
+        SimFixed::from_raw(freeze_f64(1.0).unwrap().raw() / 64),
+    );
     assert_eq!((first.cell_x, first.cell_y), (cell.x, cell.y));
     let second = table.get(&1).expect("reason=index_1_registered");
     assert_eq!(second.def_id, definition_id("BBBB"));
     assert_eq!(second.owner, 2);
-    let cell = injection
-        .world
-        .world_to_cell(freeze_f64(2.5).unwrap(), freeze_f64(0.5).unwrap());
+    let cell = injection.world.world_to_cell(
+        SimFixed::from_raw(freeze_f64(2.5).unwrap().raw() / 64),
+        SimFixed::from_raw(freeze_f64(0.5).unwrap().raw() / 64),
+    );
     assert_eq!((second.cell_x, second.cell_y), (cell.x, cell.y));
     assert!(!table.contains_key(&2), "reason=start_location_is_metadata");
     assert!(

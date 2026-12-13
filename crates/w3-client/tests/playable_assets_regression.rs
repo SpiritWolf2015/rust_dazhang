@@ -430,18 +430,20 @@ fn assert_start_mine_visible_in_opening_day_sight(
         full_view.entities.iter().filter(|e| e.owner == 1).count() >= 6,
         "reason=dynamic_opening_entities_present"
     );
-    // 派生静态预放的权威 raw 按 ADR 0004 保留导出单位；呈现层静态标记 /
-    // 静态模型顶点由 `real_map::WORLD_SCALE=1/64` 投影到世界单位。判据
-    // 在 owned 只读视图拷贝上做同一投影，MUST NOT 反写 `RtsMatch`。
+    // 派生静态预放的权威 raw 已在 `inject_map` 冻结边界按
+    // `WORLD_SCALE=1/64` 整数投影到世界单位，与静态标记 / 静态模型顶点
+    // 同尺度；判据只读视图拷贝上不再做第二次投影，MUST NOT 反写
+    // `RtsMatch`（否则金矿会被迷雾 / 视锥再次剔除）。
     let derived_ids: std::collections::BTreeSet<u64> =
         derived_sources.entity_ids.iter().copied().collect();
-    let mut presentation_view = full_view.clone();
-    for entity in &mut presentation_view.entities {
-        if derived_ids.contains(&entity.id) {
-            entity.x /= 64;
-            entity.y /= 64;
-        }
-    }
+    let presentation_view = full_view.clone();
+    assert!(
+        presentation_view
+            .entities
+            .iter()
+            .any(|entity| derived_ids.contains(&entity.id)),
+        "reason=derived_placements_in_read_view"
+    );
     let mine_entity = presentation_view
         .entities
         .iter()

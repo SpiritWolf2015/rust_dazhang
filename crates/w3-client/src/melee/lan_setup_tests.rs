@@ -359,7 +359,8 @@ fn opening_with_melee_start_uplinks_projected_commands_via_submit_input_only() {
     );
     assert!(opening.gameplay_is_only_set_ai());
 
-    // 真实摆放段与新增开局段同处静态世界空间；旧入口保持未投影（对照）。
+    // 注入批已在冻结边界投影：真实摆放段与新增开局段、旧入口同处
+    // 静态世界空间，装配层 MUST NOT 二次投影。
     let before = spawn_coords(&fx.opening.commands);
     let after = spawn_coords(&opening.commands);
     assert_eq!(after.len(), opening.commands.len());
@@ -369,13 +370,25 @@ fn opening_with_melee_start_uplinks_projected_commands_via_submit_input_only() {
             .all(|&(x, y)| within_static_world(x) && within_static_world(y))
     );
     assert!(
-        !before
+        before
             .iter()
             .all(|&(x, y)| within_static_world(x) && within_static_world(y))
     );
-    for (unprojected, projected) in before.iter().zip(after.iter()) {
-        assert_eq!(projected.0, unprojected.0 / COORDINATE_DIVISOR);
-        assert_eq!(projected.1, unprojected.1 / COORDINATE_DIVISOR);
+    // 元断言：显式构造「退回导出尺度」的缺陷态，同一判据必失败（非恒真）。
+    let defect: Vec<(i64, i64)> = before
+        .iter()
+        .map(|&(x, y)| (x * COORDINATE_DIVISOR, y * COORDINATE_DIVISOR))
+        .collect();
+    assert_ne!(defect, before);
+    assert!(
+        !defect
+            .iter()
+            .all(|&(x, y)| within_static_world(x) && within_static_world(y)),
+        "reason=export_scale_placements_must_fail_static_world_criterion"
+    );
+    for (injected, opening_coord) in before.iter().zip(after.iter()) {
+        assert_eq!(opening_coord.0, injected.0, "reason=no_second_projection_x");
+        assert_eq!(opening_coord.1, injected.1, "reason=no_second_projection_y");
     }
 
     // 开局命令仍只经 `submit_input` 上行同一个 `CommandBatch`。

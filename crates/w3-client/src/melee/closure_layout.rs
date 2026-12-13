@@ -9,12 +9,17 @@
 //! 读回，MUST NOT 复现内核命令排序规则预测 ID、MUST NOT 硬编码合成开局 ID
 //! （C7 / design D2 备选 2）。缺必需摆放 MUST 显式报错、不静默回退合成默认
 //! （ADR 0004 / `openspec/config.yaml:45`）。
+//!
+//! 摆放坐标按 `COORDINATE_DIVISOR` 整数投影到玩法世界尺度，与
+//! `w3_app::inject_map` 的冻结边界同源；否则派生实体的权威坐标会比
+//! 帧 0 命令 / 相机 / 地形大 64 倍，读回关联必然失配。
 
 use std::collections::BTreeMap;
 
 use w3_content::{ParsedMap, UnitPlacement};
 use w3_core::{DefId, EntityId, EntityView, FrozenDefinitions};
 
+use super::lan_start::COORDINATE_DIVISOR;
 use super::setup::{AI_PLAYER, AiLayout, LOCAL_PLAYER};
 
 /// 各族主城 / 升级形态的 FourCC（melee 开局摆放的城镇大厅类）。
@@ -88,16 +93,19 @@ struct Association<'a> {
 fn associate<'a>(map: &'a ParsedMap, view: &[EntityView]) -> Result<Vec<Association<'a>>, String> {
     let mut refs = Vec::with_capacity(map.units.len());
     for (index, placement) in map.units.iter().enumerate() {
+        // 与注入冻结边界同源的整数投影：摆放导出坐标 → 玩法世界尺度。
         let x = w3_app::freeze_f64(placement.position.x)
             .map_err(|error| {
                 format!("closure layout: reason=invalid_x index={index} error={error}")
             })?
-            .raw();
+            .raw()
+            / COORDINATE_DIVISOR;
         let y = w3_app::freeze_f64(placement.position.y)
             .map_err(|error| {
                 format!("closure layout: reason=invalid_y index={index} error={error}")
             })?
-            .raw();
+            .raw()
+            / COORDINATE_DIVISOR;
         refs.push(PlacementRef {
             placement,
             index,

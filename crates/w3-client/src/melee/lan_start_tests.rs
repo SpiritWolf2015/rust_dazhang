@@ -2,8 +2,9 @@
 //!
 //! 覆盖命令数与席位、独立固定 `Sequence` 段、FNV `DefId` 键集合、冻结坐标
 //! 确定性、显式失败，以及 `CODEBUDDY.md §5` 形态①「改坏验红」元断言：
-//! 缺陷态（`unit_def=0` / `Sequence` 撞既有段 / 坐标篡改 / 去掉投影）必使
-//! 判据失败；投影后坐标落静态世界冻结范围（`WORLD_SCALE` 推导 ±129）。
+//! 缺陷态（`unit_def=0` / `Sequence` 撞既有段 / 坐标篡改 / 退回导出尺度
+//! 或二次投影）必使判据失败；冻结边界投影后坐标落静态世界冻结范围
+//! （`WORLD_SCALE` 推导 ±129）。
 
 use std::collections::BTreeSet;
 
@@ -392,19 +393,38 @@ fn defect_state_fails_start_criterion() {
     assert!(criterion(&formal, &defs, &injection));
 }
 
+/// 显式构造「未投影的导出尺度」缺陷态：摆放坐标放大 64 倍。
+fn unprojected_placements(commands: &[Command]) -> Vec<Command> {
+    commands
+        .iter()
+        .map(|command| {
+            let mut defect = *command;
+            if let CommandKind::Spawn { x, y, .. } = &mut defect.kind {
+                *x = SimFixed::from_raw(x.raw() * COORDINATE_DIVISOR);
+                *y = SimFixed::from_raw(y.raw() * COORDINATE_DIVISOR);
+            }
+            defect
+        })
+        .collect()
+}
+
 #[test]
-fn projection_places_real_placements_in_static_world_space() {
+fn injected_placements_are_already_in_static_world_space() {
     let injection =
         w3_app::inject_map(&start_map()).expect("lan_start tests: reason=valid_injection");
-    // 元断言：缺陷态「去掉投影」确实落在静态世界之外，判据非恒真。
-    assert!(!projected_space_criterion(&injection.spawn_commands));
+    // 正式态：注入批已在冻结边界投影，与静态世界 / 相机 / 鼠标同尺度。
+    assert!(projected_space_criterion(&injection.spawn_commands));
     assert!(!projected_space_criterion(&[]));
+    // 元断言：缺陷态「退回导出尺度」确实落在静态世界之外，判据非恒真。
+    let defect = unprojected_placements(&injection.spawn_commands);
+    assert_ne!(defect, injection.spawn_commands);
+    assert!(!projected_space_criterion(&defect));
 
-    let projected = project_spawn_coordinates(&injection.spawn_commands)
-        .expect("lan_start tests: reason=valid_projection");
-    assert_eq!(projected.len(), injection.spawn_commands.len());
-    assert!(projected_space_criterion(&projected));
-    for (before, after) in injection.spawn_commands.iter().zip(projected.iter()) {
+    let validated = validate_opening_placements(&injection.spawn_commands)
+        .expect("lan_start tests: reason=valid_placements");
+    assert_eq!(validated.len(), injection.spawn_commands.len());
+    assert!(projected_space_criterion(&validated));
+    for (before, after) in injection.spawn_commands.iter().zip(validated.iter()) {
         assert_eq!(before.execute_frame, after.execute_frame);
         assert_eq!(before.player_id, after.player_id);
         assert_eq!(before.sequence, after.sequence);
@@ -424,15 +444,10 @@ fn projection_places_real_placements_in_static_world_space() {
         else {
             panic!("lan_start tests: reason=spawn_kind_expected");
         };
-        assert_eq!(after_x.raw(), before_x.raw() / COORDINATE_DIVISOR);
-        assert_eq!(after_y.raw(), before_y.raw() / COORDINATE_DIVISOR);
-        // 除坐标外其余冻结初值与 `unit_def` 一字不动。
-        let mut restored = *after;
-        if let CommandKind::Spawn { x, y, .. } = &mut restored.kind {
-            *x = before_x;
-            *y = before_y;
-        }
-        assert_eq!(restored, *before);
+        // 装配层 MUST NOT 二次投影：坐标与冻结初值、`unit_def` 一字不动。
+        assert_eq!(after_x.raw(), before_x.raw());
+        assert_eq!(after_y.raw(), before_y.raw());
+        assert_eq!(after, before, "reason=no_second_projection");
     }
     // 正式态与新增开局命令在同一空间，且不与独立固定 `Sequence` 段相撞。
     let defs = fnv_definitions();
@@ -440,7 +455,7 @@ fn projection_places_real_placements_in_static_world_space() {
         .expect("lan_start tests: reason=valid_start_commands");
     assert!(projected_space_criterion(&start));
     assert!(criterion(&start, &defs, &injection_sequences()));
-    let injected: BTreeSet<(u8, u32)> = projected
+    let injected: BTreeSet<(u8, u32)> = validated
         .iter()
         .map(|command| (command.player_id, command.sequence))
         .collect();
@@ -692,13 +707,13 @@ fn opening_cluster_centers_clear_measured_model_footprints() {
 }
 
 /// 与 `LanOpening::from_injection_with_melee_start` 同构的 frame-0 命令流：
-/// 投影后的真实摆放 + 派生开局单位，命令序按内核稳定键复排后即
+/// 冻结边界已投影的真实摆放 + 派生开局单位，命令序按内核稳定键复排后即
 /// `EntityId - 1`（`w3-core` 的 `EntityStore` 从 1 递增分配）。
 fn opening_command_stream() -> Vec<Command> {
     let injection =
         w3_app::inject_map(&start_map()).expect("lan_start tests: reason=valid_injection");
     let mut commands =
-        project_spawn_coordinates(&injection.spawn_commands).expect("reason=valid_projection");
+        validate_opening_placements(&injection.spawn_commands).expect("reason=valid_placements");
     commands.extend(
         melee_start_commands(&start_map(), &fnv_definitions())
             .expect("lan_start tests: reason=valid_start_commands"),

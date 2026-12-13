@@ -818,7 +818,11 @@ fn replay_from_frame_zero_rebuilds_fog_and_state_hash() {
 #[test]
 fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
     let commands = move_script();
-    let (traces, from_zero) = replay_trace(&commands, 8);
+    // 昼视野放宽到 16 世界单位后，原 8 帧回放的位移不足一格，「探索层严格
+    // 更少」只剩格中心量化偶然（正式态会退化成相等）。把回放拉长到己方
+    // 单位真正跨出一个揭示圈，判据语义「中途加入无历史已探索层」不变、
+    // 判别力更强；MUST NOT 把 `<` 放宽成 `<=` 来迁就常量。
+    let (traces, from_zero) = replay_trace(&commands, 240);
     let final_tick = traces.last().expect("reason=missing_replay_trace").tick;
     let mut sim = build_match_from_commands(&commands);
     while sim.read_view().tick < final_tick {
@@ -834,10 +838,27 @@ fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
         &BTreeMap::<u64, DefId>::new(),
         PLAYER,
     );
+    // 元断言：回放末帧己方单位确已跨出单个揭示圈，防判据退化为量化偶然。
+    let own = view
+        .entities
+        .iter()
+        .find(|entity| entity.owner == PLAYER)
+        .expect("reason=missing_local_unit");
+    assert!(
+        own.x > FOG_SIGHT_DAY_RAW,
+        "reason=unit_moved_beyond_one_sight_circle x={} radius={}",
+        own.x,
+        FOG_SIGHT_DAY_RAW
+    );
     // Q7 结论未定：中途加入按当前帧起算，不冒充「从帧 0 重放派生」已核。
     assert!(
         mid_join.counts().explored < from_zero.counts().explored,
-        "reason=mid_join_explored_layer_is_degraded"
+        "reason=mid_join_explored_layer_is_degraded mid_join={} from_zero={} tick={} mid_fogged={} from_fogged={}",
+        mid_join.counts().explored,
+        from_zero.counts().explored,
+        final_tick,
+        mid_join.counts().fogged,
+        from_zero.counts().fogged
     );
     assert_eq!(
         mid_join.last_tick(),

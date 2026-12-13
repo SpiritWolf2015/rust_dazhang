@@ -277,12 +277,10 @@ fn local_assets_produce_nonempty_texture_array() {
 
 #[test]
 fn lan_opening_models_fit_both_content_viewports() {
-    use w3_client::CameraState;
     use w3_client::melee::lan_setup::LanOpening;
     use w3_client::runtime_models::{DerivedPlacementSources, bind_opening_entities};
-    use w3_client::viewport::ViewportLayout;
     use w3_core::{MatchConfig, RtsMatch};
-    use w3_render::{FrameInput, Model, ModelLibrary, Scene, ScreenProjection};
+    use w3_render::{FrameInput, Model, ModelLibrary, Scene};
 
     let root = workspace_root();
     let config = root.join("config.toml");
@@ -382,19 +380,135 @@ fn lan_opening_models_fit_both_content_viewports() {
         w3_client::OPENING_PAN,
         "reason=lan_window_and_opening_pan_share_single_source"
     );
+
+    // 金矿可见性与 6 盒入镜两条严格判据外置成同文件 helper，语义不改；
+    // 只把主测试函数压在 `check_code_budget.py` 的 200 行函数阈值内。
+    assert_start_mine_visible_in_opening_day_sight(&sim, &parsed, &derived_sources, &seat_plan);
+    assert_six_opening_boxes_fit_content_viewports(&view, &scene, &assets.terrain, true_window_pan);
     assert_opening_selection_cards(sim, &assets.terrain, &start_locations);
+}
+
+/// 真窗口「没有金矿」的表现层根因判据：帧 0 只读视图同时含动态开局
+/// 实体与派生中立静态预放。登记段派生实体保留导出中立归属（本机
+/// `ngol` owner=15），帧 0 重映射的中立预放用内核哨兵 0，两者都
+/// 不等于本席 1，故 MUST 靠昼视野揭示格才能进 `visible_entity_ids`；
+/// 否则 Scene 会因 MASKED 把金矿从可绘制实例里剔除。半径退回 12 时
+/// `distance_sq` 元断言与 `visible_entity_ids` 两条真实判据都必红。
+fn assert_start_mine_visible_in_opening_day_sight(
+    sim: &w3_core::RtsMatch,
+    parsed: &w3_content::ParsedMap,
+    derived_sources: &w3_client::runtime_models::DerivedPlacementSources,
+    seat_plan: &w3_client::melee::lan_seats::SeatPlan,
+) {
+    let full_view = sim.read_view();
+    let (focus_x, focus_y) = seat_plan.focus(1).expect("seat one focus");
+    let hall = [
+        focus_x.raw() as f64 / w3_core::SCALE as f64,
+        focus_y.raw() as f64 / w3_core::SCALE as f64,
+    ];
+    let mut mine: Option<(u64, [f64; 2], f64)> = None;
+    for (id, index) in derived_sources.pairs() {
+        let unit = &parsed.units[index];
+        if unit.type_id != "ngol" {
+            continue;
+        }
+        // 与 `COORDINATE_DIVISOR=64` 同口径的只读投影，只用于判据比较。
+        let point = [unit.position.x / 64.0, unit.position.y / 64.0];
+        let distance_sq = (point[0] - hall[0]).powi(2) + (point[1] - hall[1]).powi(2);
+        if mine.map_or(true, |(_, _, best)| distance_sq < best) {
+            mine = Some((id, point, distance_sq));
+        }
+    }
+    let (mine_id, mine_point, distance_sq) =
+        mine.expect("reason=ei_start_mine_in_derived_placements");
+    assert_eq!(mine_point, [-88.0, 56.0], "reason=ei_start_mine_projection");
+    assert!(
+        distance_sq > 144.0 && distance_sq < 256.0,
+        "reason=start_mine_needs_relaxed_day_sight distance_sq={distance_sq}"
+    );
+    assert!(
+        full_view.entities.iter().filter(|e| e.owner == 1).count() >= 6,
+        "reason=dynamic_opening_entities_present"
+    );
+    // 派生静态预放的权威 raw 按 ADR 0004 保留导出单位；呈现层静态标记 /
+    // 静态模型顶点由 `real_map::WORLD_SCALE=1/64` 投影到世界单位。判据
+    // 在 owned 只读视图拷贝上做同一投影，MUST NOT 反写 `RtsMatch`。
+    let derived_ids: std::collections::BTreeSet<u64> =
+        derived_sources.entity_ids.iter().copied().collect();
+    let mut presentation_view = full_view.clone();
+    for entity in &mut presentation_view.entities {
+        if derived_ids.contains(&entity.id) {
+            entity.x /= 64;
+            entity.y /= 64;
+        }
+    }
+    let mine_entity = presentation_view
+        .entities
+        .iter()
+        .find(|entity| entity.id == mine_id)
+        .expect("reason=mine_in_read_view");
+    assert!(
+        mine_entity.owner != 1 && mine_entity.owner != 2,
+        "reason=neutral_static_placement_not_a_seat owner={}",
+        mine_entity.owner
+    );
+    // 元断言：未观察的网格必为 MASKED，判据不是恒真。
+    assert!(
+        !w3_client::FogGrid::new(1).is_visible(mine_entity.x, mine_entity.y),
+        "reason=unobserved_mine_cell_is_masked"
+    );
+    let mut fog = w3_client::FogGrid::new(1);
+    fog.observe(
+        &presentation_view,
+        &sim.capture_snapshot(),
+        &[],
+        &std::collections::BTreeMap::new(),
+        1,
+    );
+    assert!(
+        fog.is_visible(mine_entity.x, mine_entity.y),
+        "reason=start_mine_cell_visible id={} x={} y={} cell={:?} hall={:?} point={:?}",
+        mine_id,
+        mine_entity.x,
+        mine_entity.y,
+        fog.cell_at(mine_entity.x, mine_entity.y),
+        hall,
+        mine_point
+    );
+    assert!(
+        fog.visible_entity_ids(&presentation_view)
+            .contains(&mine_id),
+        "reason=start_mine_entity_presented"
+    );
+}
+
+/// 内容区 4% 边距的 `[待核]` 严格判据：6 个开局实体（主城 + 5 农民）
+/// 屏幕盒 MUST 全部完整入镜，且真窗口 yaw=0 相机再跑一遍同一判据。
+/// `render_probe.rs` 只渲静态摆放 / 地形、不构造动态实体，离屏 probe
+/// 结构上测不出农民出画，故本 CPU 屏幕盒判据是「5 农民入镜」核心自测；
+/// 上一轮放宽成「≥4 完整可见 + 1% 正边距」等于把缺陷放行，此处保持
+/// 严格口径、不放宽来迁就相机方位变化。
+fn assert_six_opening_boxes_fit_content_viewports(
+    view: &w3_core::WorldView,
+    scene: &w3_render::Scene,
+    terrain: &w3_render::TerrainMesh,
+    true_window_pan: [f32; 2],
+) {
+    use w3_client::CameraState;
+    use w3_client::viewport::ViewportLayout;
+    use w3_render::ScreenProjection;
+
     for (w, h) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
         let [x, y, width, height] = ViewportLayout::new(w, h).content_physical(1.0);
         let mut state = CameraState::new(width as f32 / height as f32);
         state.set_opening_view();
         let projection = ScreenProjection::with_viewport(
             &state.camera(),
-            &assets.terrain,
+            terrain,
             width as f32,
             height as f32,
             [x as f32, y as f32],
         );
-        let terrain = &assets.terrain;
         let (eye, _) = state.camera().eye_and_target(terrain);
         assert!(eye[1] > 20.0 + w3_render::CAMERA_NEAR_PLANE);
         // 平面边界是快速几何判据，地形遮挡仍由真窗口核对。
@@ -416,11 +530,6 @@ fn lan_opening_models_fit_both_content_viewports() {
         }
         let boxes = scene.entity_screen_boxes(terrain, &projection);
         assert_eq!(boxes.len(), 6, "content aspect {w}:{h}");
-        // 内容区 4% 边距的 `[待核]` 表现层严格判据：6 个开局实体（主城 + 5
-        // 农民）屏幕盒 MUST 全部完整入镜。`render_probe.rs` 只渲静态摆放 /
-        // 地形、不构造动态实体，离屏 probe 结构上测不出农民出画，故本 CPU
-        // 屏幕盒判据是本轮「5 农民入镜」的核心自测；上一轮放宽成
-        // 「≥4 完整可见 + 1% 正边距」等于把缺陷放行，此处恢复严格口径。
         let pad = f64::from(height) * 0.04;
         let fits = |min: [f64; 2], max: [f64; 2]| {
             min[0] >= f64::from(x) + pad

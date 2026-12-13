@@ -49,7 +49,14 @@ pub const FOG_CELL_SPAN_RAW: i64 = 4 * SCALE;
 pub const FOG_HALF_EXTENT_RAW: i64 = (FOG_GRID_SIDE as i64) * FOG_CELL_SPAN_RAW / 2;
 
 /// 昼间视野半径（Q47.16 raw）`[待核]`；合成原创整数，非权威 / 导出事实。
-pub const FOG_SIGHT_DAY_RAW: i64 = 12 * SCALE;
+///
+/// 16 世界单位由真窗口根因反推：本席主城 `(-81,46)` 与起始金矿
+/// `(-88,56)` 相距 `sqrt(149)≈12.2` 世界单位，旧值 12 恰在揭示圈外；
+/// 揭示按格中心判定，起始矿所在格中心与主城相距 `sqrt(169)=13` 世界
+/// 单位，故取 16 留格半跨度余量。数值只属表现层合成编译期常量，
+/// 不含 Warsmash `GRID_STEP` / `PATHING_RATIO` 等 MPQ 派生或导出数值，
+/// MUST NOT 进权威状态 / 状态哈希 / 快照（R10.1 / R10.5 / ADR 0002）。
+pub const FOG_SIGHT_DAY_RAW: i64 = 16 * SCALE;
 
 /// 夜间视野半径（Q47.16 raw）`[待核]`；合成原创整数，昼值更大（R10.1 / R10.2）。
 pub const FOG_SIGHT_NIGHT_RAW: i64 = 7 * SCALE;
@@ -699,6 +706,88 @@ mod tests {
             sight_radius_raw(FogPhase::Night, true),
             FOG_SIGHT_FLYING_RAW,
             "reason=flying_night_unchanged"
+        );
+        // 昼值放宽到 16 后复核三值关系：昼仍严格大于夜、飞行值与昼同量级，
+        // 且飞行类别不受昼夜相位影响（R10.1 / R10.2 / R5.6）。
+        assert!(
+            FOG_SIGHT_NIGHT_RAW < FOG_SIGHT_DAY_RAW,
+            "reason=day_wider_than_night"
+        );
+        assert_eq!(
+            FOG_SIGHT_FLYING_RAW, FOG_SIGHT_DAY_RAW,
+            "reason=flying_matches_relaxed_day"
+        );
+    }
+
+    /// 真窗口「没有金矿」根因的 CPU 回归：中立静态预放金矿 MUST 落在
+    /// 主城开局昼视野揭示圈内，且经 `observe → visible_entity_ids` 真实
+    /// 派生路径被呈现。形态①：同一 `reveal_circle` 路径把半径退回 12
+    /// 必失败、恢复 16 通过；距离平方元断言防判据恒真。
+    #[test]
+    fn ei_start_mine_is_inside_opening_day_sight() {
+        const MINE_ID: u64 = 8;
+        let hall = (-81 * SCALE, 46 * SCALE);
+        let mine = (-88 * SCALE, 56 * SCALE);
+        let mut entities = vec![own_entity(1, hall.0, hall.1)];
+        // 五个农民沿 +X 展开（合成 fixture，不读导出数据、不进权威状态）。
+        for (index, dx) in [6i64, 7, 8, 9, 10].into_iter().enumerate() {
+            entities.push(own_entity(2 + index as u64, hall.0 + dx * SCALE, hall.1));
+        }
+        entities.push(EntityView {
+            id: MINE_ID,
+            x: mine.0,
+            y: mine.1,
+            facing: 0,
+            speed: 0,
+            hp: 100,
+            owner: 0,
+            alive: true,
+            has_target: false,
+        });
+        let view = WorldView {
+            tick: 0,
+            rng: 0,
+            entities,
+        };
+        // 与 `observe` 相同的揭示函数 / 可见集合判据，只有半径不同。
+        let mine_visible_with_radius = |radius_raw: i64| {
+            let mut grid = FogGrid::new(1);
+            grid.reveal_circle(hall.0, hall.1, radius_raw);
+            grid.visible_entity_ids(&view).contains(&MINE_ID)
+        };
+        let legacy = 12 * SCALE;
+        assert_ne!(
+            FOG_SIGHT_DAY_RAW, legacy,
+            "reason=day_radius_must_be_relaxed"
+        );
+        assert!(
+            !mine_visible_with_radius(legacy),
+            "reason=legacy_radius_hides_start_mine"
+        );
+        assert!(
+            mine_visible_with_radius(FOG_SIGHT_DAY_RAW),
+            "reason=formal_radius_reveals_start_mine"
+        );
+        // 正式生产路径：只读视图 + 只读快照 + 整数帧昼夜相位。
+        let mut grid = FogGrid::new(1);
+        grid.observe(&view, &owned_snapshot(), &[], &BTreeMap::new(), 1);
+        assert_eq!(grid.phase(), FogPhase::Day, "reason=opening_tick_is_day");
+        assert!(grid.is_visible(mine.0, mine.1), "reason=mine_cell_visible");
+        assert!(
+            grid.visible_entity_ids(&view).contains(&MINE_ID),
+            "reason=neutral_start_mine_is_presented"
+        );
+        // 元断言：矿到主城距离平方严格落在 12² 与 16² 之间，证明这条
+        // 判据确实依赖半径放宽，不是「恒真集合」自比较。
+        let dx = i128::from(mine.0 - hall.0);
+        let dy = i128::from(mine.1 - hall.1);
+        let distance_sq = dx * dx + dy * dy;
+        let legacy_sq = i128::from(legacy) * i128::from(legacy);
+        let formal_sq = i128::from(FOG_SIGHT_DAY_RAW) * i128::from(FOG_SIGHT_DAY_RAW);
+        assert_eq!(distance_sq, 149 * i128::from(SCALE) * i128::from(SCALE));
+        assert!(
+            distance_sq > legacy_sq && distance_sq < formal_sq,
+            "reason=radius_criterion_has_discriminating_power distance_sq={distance_sq}"
         );
     }
 

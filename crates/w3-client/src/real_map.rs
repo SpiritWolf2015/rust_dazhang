@@ -31,7 +31,8 @@ use w3_content::{
     TextureArray, UnitPlacement, load_rgba, load_tileset,
 };
 use w3_render::{
-    BakedModel, SceneVertex, StaticMarker, StaticShape, TerrainMesh, TerrainTextureLayers,
+    BakedModel, BillboardNodeGroup, SceneVertex, StaticMarker, StaticShape, TerrainMesh,
+    TerrainTextureLayers,
 };
 
 use crate::melee::lan_start::START_LOCATION_ID;
@@ -538,6 +539,7 @@ fn assemble_map_geometry(parsed: &ParsedMap, dynamic_units: bool) -> Result<Real
         terrain_tiles: None,
         minimap_image: None,
         static_model_vertices: Vec::new(),
+        billboard_node_groups: Vec::new(),
         entity_models: BTreeMap::new(),
         textures: TextureArray {
             size: w3_content::TEXTURE_LAYER_SIZE,
@@ -564,6 +566,11 @@ pub struct RealMap {
     pub minimap_image: Option<RgbaImage>,
     /// 静态摆放的真实 glTF 模型（预展开顶点）；空则回退程序化几何。
     pub static_model_vertices: Vec<SceneVertex>,
+    /// 静态树 / 装饰物的逐帧 billboard 节点组（pivot + 局部偏移范围）。
+    /// 由 [`crate::model_assembly`] 按 `ModelClass::Tree` 既有分类登记，经
+    /// `ClientApp` 注入 `Scene` 的每帧只读派生接缝；表现层只读派生数据，
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
+    pub billboard_node_groups: Vec<BillboardNodeGroup>,
     /// 动态实体类型键 → 真实烘焙模型。
     pub entity_models: BTreeMap<String, BakedModel>,
     /// 上传 GPU 的统一贴图数组（`texture_2d_array`）；空数组 = 顶点色路径。
@@ -651,6 +658,7 @@ fn assemble_map_assets(
         let assembled: AssembledModels =
             assemble_models(parsed, &map.terrain, catalog, dynamic_units);
         map.static_model_vertices = assembled.static_vertices;
+        map.billboard_node_groups = assembled.billboard_node_groups;
         map.entity_models = assembled.entity_models;
         map.textures = assembled.textures;
         map.model_stats = assembled.stats;

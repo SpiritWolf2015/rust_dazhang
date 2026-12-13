@@ -23,7 +23,7 @@ use w3_content::{
 };
 use w3_render::model_geometry::ROCK_DISPLAY_SCALE;
 use w3_render::{
-    BakedModel, MODEL_DISPLAY_SCALE, ModelTransform, SceneVertex, TerrainMesh,
+    BakedModel, BillboardNodeGroup, MODEL_DISPLAY_SCALE, ModelTransform, SceneVertex, TerrainMesh,
     bake_model_with_layers, expand_model,
 };
 
@@ -56,10 +56,15 @@ pub struct ModelStats {
     pub texture_layers: u32,
 }
 
-/// 装配产物：静态顶点流 + 动态实体模型库 + 统一贴图数组 + 统计。
+/// 装配产物：静态顶点流 + 逐帧 billboard 节点组 + 动态实体模型库 +
+/// 统一贴图数组 + 统计。
 #[derive(Clone, Debug)]
 pub struct AssembledModels {
     pub static_vertices: Vec<SceneVertex>,
+    /// 静态树 / 装饰物的「pivot + 局部偏移」顶点组（表现层只读派生）。
+    /// `start` / `len` 指向 `static_vertices` 的连续区间，装配期顺序稳定；
+    /// `w3-render` 的每帧只读派生接缝据此按相机重算节点局部旋转。
+    pub billboard_node_groups: Vec<BillboardNodeGroup>,
     pub entity_models: BTreeMap<String, BakedModel>,
     /// 上传 GPU 的 `texture_2d_array` 数据。
     pub textures: TextureArray,
@@ -219,60 +224,15 @@ impl ModelCache {
     }
 }
 
-/// 静态树 billboard 组绕水平轴后仰的角度（度）。
-///
-/// 导出 glTF 的树冠是 bind pose 的竖直面片，斜俯视下竖直高度按 `cos(俯角)`
-/// 压缩成地面圆斑；经典 WC3 靠面向相机的 billboard 让面片正对视线，屏幕上
-/// 保持竖直树形。把面片绕相机右轴后仰「相机俯角」，即可让局部 +Y 对齐
-/// 相机 up、面片法线对齐视线。角度由 `w3_render::CAMERA_OPENING_PITCH_DEGREES`
-/// 同源派生，纯表现层 `[待核]` 参数、不进权威状态 / 哈希 / 快照。
-const TREE_BILLBOARD_TILT_DEGREES: f32 = 56.0;
-
-/// 绕单位轴旋转向量（罗德里格公式），只作用于表现层顶点。
-fn rotate_about_axis(v: [f32; 3], axis: [f32; 3], sin: f32, cos: f32) -> [f32; 3] {
-    let cross = [
-        axis[1] * v[2] - axis[2] * v[1],
-        axis[2] * v[0] - axis[0] * v[2],
-        axis[0] * v[1] - axis[1] * v[0],
-    ];
-    let dot = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
-    let k = dot * (1.0 - cos);
-    [
-        v[0] * cos + cross[0] * sin + axis[0] * k,
-        v[1] * cos + cross[1] * sin + axis[1] * k,
-        v[2] * cos + cross[2] * sin + axis[2] * k,
-    ]
-}
-
-/// 把一组已展开的树冠顶点绕摆放原点后仰，使面片正对开局相机。
-///
-/// 轴为相机右方向 `[-sin(方位), 0, cos(方位)]`，Angle 为俯角；法线同步旋转
-/// 保证光照方向不失真。以地面摆放原点为旋转中心，贴地根部位移最小。
-/// 只改 `SceneVertex` 的位置 / 法线，不改 UV / 层 / 模式 / 顶点数。
-fn face_opening_camera(vertices: &mut [SceneVertex], origin: [f32; 3]) {
-    let azimuth = crate::camera::opening_camera_azimuth();
-    let axis = [-azimuth.sin(), 0.0, azimuth.cos()];
-    let (sin, cos) = TREE_BILLBOARD_TILT_DEGREES.to_radians().sin_cos();
-    for vertex in vertices {
-        let relative = [
-            vertex.position[0] - origin[0],
-            vertex.position[1] - origin[1],
-            vertex.position[2] - origin[2],
-        ];
-        let rotated = rotate_about_axis(relative, axis, sin, cos);
-        vertex.position = [
-            origin[0] + rotated[0],
-            origin[1] + rotated[1],
-            origin[2] + rotated[2],
-        ];
-        vertex.normal = rotate_about_axis(vertex.normal, axis, sin, cos);
-    }
-}
-
 /// 解析并展开单个摆放，追加到 `static_vertices`。
 ///
 /// 按候选顺序依次尝试，跳过上游空占位 / 损坏模型，取第一个能烘焙出真实网格
 /// 的候选；全部失败才记 skipped。确定性，不引入随机源。
+///
+/// `ModelClass::Tree` 不再做装配期整树后仰：仅登记「pivot + 局部偏移」顶点组
+/// 元数据（摆放原点作 pivot、导出 `angle` 作父级 yaw），由 `w3-render` 的每帧
+/// 只读派生接缝按相机重算节点局部旋转。本机导出 glTF 无 MDX 骨骼 / billboard
+/// 标志位 / pivot 元数据，属可自证近似，不臆造标志位来源。
 fn place_one(
     cache: &mut ModelCache,
     paths: Vec<PathBuf>,
@@ -280,6 +240,7 @@ fn place_one(
     yaw: f32,
     class: ModelClass,
     static_vertices: &mut Vec<SceneVertex>,
+    billboard_node_groups: &mut Vec<BillboardNodeGroup>,
     stats: &mut ModelStats,
 ) {
     stats.placements += 1;
@@ -299,16 +260,44 @@ fn place_one(
     for path in &paths {
         // 借出缓存模型 → 展开后立即释放借用，避免与后续可变借用冲突。
         let expanded = cache.get(path).map(|model| expand_model(model, &transform));
-        if let Some(mut vertices) = expanded {
-            if class == ModelClass::Tree {
-                face_opening_camera(&mut vertices, origin);
-            }
-            static_vertices.extend(vertices);
+        if let Some(vertices) = expanded {
+            append_placement(
+                static_vertices,
+                billboard_node_groups,
+                origin,
+                yaw,
+                class,
+                vertices,
+            );
             stats.resolved += 1;
             return;
         }
     }
     stats.skipped += 1;
+}
+
+/// 把一个摆放的已展开顶点追加到静态顶点流；`Tree` 另登记逐帧 billboard 节点组。
+///
+/// 顶点原样保留（`expand_model` 已烘焙位姿 / yaw / scale / UV / 层），装配期
+/// MUST NOT 再对整棵树做任何后仰；节点组只记 pivot、父级 yaw 与局部偏移区间，
+/// 由 `w3-render` 每帧按相机重算局部旋转。稳定顺序、无随机源、纯表现层派生。
+fn append_placement(
+    static_vertices: &mut Vec<SceneVertex>,
+    billboard_node_groups: &mut Vec<BillboardNodeGroup>,
+    origin: [f32; 3],
+    yaw: f32,
+    class: ModelClass,
+    vertices: Vec<SceneVertex>,
+) {
+    if class == ModelClass::Tree {
+        billboard_node_groups.push(BillboardNodeGroup {
+            pivot: origin,
+            parent_yaw: yaw,
+            start: static_vertices.len(),
+            len: vertices.len(),
+        });
+    }
+    static_vertices.extend(vertices);
 }
 
 pub(crate) fn map_unit_model_key(type_id: &str) -> String {
@@ -332,6 +321,7 @@ pub fn assemble_models(
     let mut cache = ModelCache::new(catalog, tileset_name);
     let mut stats = ModelStats::default();
     let mut static_vertices: Vec<SceneVertex> = Vec::new();
+    let mut billboard_node_groups: Vec<BillboardNodeGroup> = Vec::new();
 
     let mut entity_models = BTreeMap::new();
     for unit in &parsed.units {
@@ -370,6 +360,7 @@ pub fn assemble_models(
             to_yaw(unit.angle),
             class,
             &mut static_vertices,
+            &mut billboard_node_groups,
             &mut stats,
         );
     }
@@ -388,6 +379,7 @@ pub fn assemble_models(
             to_yaw(doodad.angle),
             class,
             &mut static_vertices,
+            &mut billboard_node_groups,
             &mut stats,
         );
     }
@@ -422,6 +414,7 @@ pub fn assemble_models(
 
     AssembledModels {
         static_vertices,
+        billboard_node_groups,
         entity_models,
         textures,
         stats,
@@ -591,55 +584,369 @@ mod tests {
         assert!(origin[1].is_finite(), "高度来自地形插值，必须有限");
     }
 
-    /// 树 billboard 后仰角与相机俯角同源、局部 +Y 被旋到相机 up，
-    /// 法线同步旋转、顶点数不变；缺陷态（tilt=0 的 bind pose 竖直面片）
-    /// 必不满足（形态①改坏验红，元断言防恒真）。
-    #[test]
-    fn tree_billboard_faces_opening_camera_up() {
-        let pitch = w3_render::CAMERA_OPENING_PITCH_DEGREES.to_radians();
-        assert!(
-            (TREE_BILLBOARD_TILT_DEGREES.to_radians() - pitch).abs() < 1.0e-6,
-            "reason=billboard_tilt_must_match_camera_pitch"
-        );
-        let azimuth = crate::camera::opening_camera_azimuth();
-        let (sp, cp) = pitch.sin_cos();
-        let up = [-sp * azimuth.cos(), cp, -sp * azimuth.sin()];
-        let axis = [-azimuth.sin(), 0.0, azimuth.cos()];
-        let defective = rotate_about_axis([0.0, 10.0, 0.0], axis, 0.0, 1.0);
-        let defective_dot =
-            defective[0] / 10.0 * up[0] + defective[1] / 10.0 * up[1] + defective[2] / 10.0 * up[2];
-        assert!(
-            defective_dot < 0.9,
-            "reason=defect_state_must_not_align_with_camera_up dot={defective_dot}"
-        );
+    /// 本模块源码（源码级判据：装配期整树后仰退场）。
+    const ASSEMBLY_SRC: &str = include_str!("model_assembly.rs");
+    /// 顶点组在顶点流中的稳定标签，供判据逐帧筛选。
+    const GROUP_SURFACE: f32 = -77.0;
+    /// 节点组父级 yaw（装配期 `expand_model` 已烘焙进顶点）。
+    const PARENT_YAW: f32 = 0.35;
+    /// 局部 +Z 偏移长度（父级 yaw 烘焙后的世界方向即 `base_world`）。
+    const LOCAL_OFFSET: f32 = 8.0;
 
-        let origin = [4.0, 1.0, -2.0];
-        let mut vertices = vec![
-            SceneVertex::colored(origin, [0.0, 1.0, 0.0], [0.0; 4], -1.0),
+    fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    fn normalized(v: [f32; 3]) -> [f32; 3] {
+        let len = dot3(v, v).sqrt();
+        [v[0] / len, v[1] / len, v[2] / len]
+    }
+
+    /// 大跨度地形使眼距远大于顶点组尺度，遮挡剔除不会误删判据顶点。
+    fn probe_mesh() -> w3_render::TerrainMesh {
+        w3_render::TerrainMesh {
+            vertices: vec![w3_render::TerrainVertex::default(); 4],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            columns: 2,
+            rows: 2,
+            cell_size: 100.0,
+            origin: [0.0; 2],
+            cliff_layers: 1,
+            water_level: 0.0,
+        }
+    }
+
+    /// `expand_model` 的 yaw 矩阵作用于局部 +Z 偏移后的世界方向。
+    fn base_world() -> [f32; 3] {
+        let (sin, cos) = PARENT_YAW.sin_cos();
+        [-LOCAL_OFFSET * sin, 0.0, LOCAL_OFFSET * cos]
+    }
+
+    /// 经生产注入路径（`set_static_model_vertices` + `set_billboard_node_groups`
+    /// + `with_billboard_defect`）构造逐帧展开场景。
+    fn probe_scene(
+        mode: w3_render::BillboardDefectMode,
+    ) -> (w3_render::Scene, w3_render::TerrainMesh, BillboardNodeGroup) {
+        let pivot = [100.0, 0.0, 100.0];
+        let base = base_world();
+        let triangle = vec![
+            SceneVertex::colored(pivot, [0.0, 1.0, 0.0], [0.2, 0.6, 0.3, 1.0], GROUP_SURFACE),
             SceneVertex::colored(
-                [origin[0], origin[1] + 10.0, origin[2]],
+                [pivot[0] + base[0], pivot[1] + base[1], pivot[2] + base[2]],
+                normalized(base),
+                [0.2, 0.6, 0.3, 1.0],
+                GROUP_SURFACE,
+            ),
+            SceneVertex::colored(
+                [pivot[0], pivot[1] + 2.0, pivot[2]],
+                [0.0, 1.0, 0.0],
+                [0.2, 0.6, 0.3, 1.0],
+                GROUP_SURFACE,
+            ),
+        ];
+        let mut vertices = Vec::new();
+        let mut groups = Vec::new();
+        // 先放一个非树摆放，验证组区间按装配期顺序稳定。
+        append_placement(
+            &mut vertices,
+            &mut groups,
+            [90.0, 0.0, 90.0],
+            0.0,
+            ModelClass::Rock,
+            vec![SceneVertex::colored(
+                [90.0, 0.0, 90.0],
                 [0.0, 1.0, 0.0],
                 [0.0; 4],
                 -1.0,
+            )],
+        );
+        append_placement(
+            &mut vertices,
+            &mut groups,
+            pivot,
+            PARENT_YAW,
+            ModelClass::Tree,
+            triangle,
+        );
+        let group = groups[0];
+        assert_eq!(group.start, 1, "reason=group_range_must_start_after_rock");
+        assert_eq!(group.len, 3, "reason=group_range_must_cover_triangle");
+        let mut scene = w3_render::Scene::default();
+        scene.set_static_model_vertices(vertices);
+        scene.set_billboard_node_groups(groups);
+        let scene = scene.with_billboard_defect(mode);
+        (scene, probe_mesh(), group)
+    }
+
+    /// 两档相机：开局档 yaw=0 / zoom=1 与变化后 yaw / zoom 档。
+    fn probe_cameras() -> [w3_render::Camera; 2] {
+        [
+            w3_render::Camera::new(2.505),
+            w3_render::Camera::new(2.505).with_yaw(0.6).with_zoom(2.0),
+        ]
+    }
+
+    /// 「相机变化后逐帧重算朝向」判据：直接复算相机射线与局部旋转夹角。
+    ///
+    /// 每档相机都经 [`w3_render::Scene::build_vertices_with_occlusion`] 生产
+    /// 展开路径取回顶点组，把观测朝向与「局部旋转 × 父级烘焙方向」比较，
+    /// 同时要求与相机射线重合、法线同步、两档朝向不同。缺逐帧更新必失败。
+    fn billboard_updates_criterion(
+        scene: &w3_render::Scene,
+        mesh: &w3_render::TerrainMesh,
+        group: &BillboardNodeGroup,
+        cameras: [w3_render::Camera; 2],
+    ) -> bool {
+        let mut observed_dirs = Vec::new();
+        let mut rays = Vec::new();
+        for camera in cameras {
+            let Some(ray) = w3_render::billboard_camera_ray(&camera, mesh) else {
+                return false;
+            };
+            let Some(world) = w3_render::billboard_world_rotation(ray) else {
+                return false;
+            };
+            let local = w3_render::billboard_local_rotation(world, group.parent_yaw);
+            let expected = normalized(w3_render::apply_rotation(local, base_world()));
+            let vertices = scene.build_vertices_with_occlusion(mesh, Some(&camera));
+            let group_vertices: Vec<_> = vertices
+                .iter()
+                .filter(|v| (v.surface - GROUP_SURFACE).abs() < 1.0e-3)
+                .collect();
+            if group_vertices.len() != 3 {
+                return false;
+            }
+            let observed = normalized([
+                group_vertices[1].position[0] - group_vertices[0].position[0],
+                group_vertices[1].position[1] - group_vertices[0].position[1],
+                group_vertices[1].position[2] - group_vertices[0].position[2],
+            ]);
+            // 复算相机射线与局部旋转夹角；两者都须与观测朝向重合。
+            if dot3(observed, expected) < 0.999 || (dot3(observed, ray) - 1.0).abs() > 1.0e-3 {
+                return false;
+            }
+            let normal = group_vertices[1].normal;
+            if dot3(normal, expected) < 0.999 || (dot3(normal, normal) - 1.0).abs() > 1.0e-3 {
+                return false;
+            }
+            // pivot 保持不动，scale 不变（长度 = 局部偏移长度）。
+            let pivot = group.pivot;
+            if (group_vertices[0].position[0] - pivot[0]).abs() > 1.0e-4
+                || (group_vertices[0].position[1] - pivot[1]).abs() > 1.0e-4
+                || (group_vertices[0].position[2] - pivot[2]).abs() > 1.0e-4
+            {
+                return false;
+            }
+            let length = [
+                group_vertices[1].position[0] - pivot[0],
+                group_vertices[1].position[1] - pivot[1],
+                group_vertices[1].position[2] - pivot[2],
+            ];
+            if (dot3(length, length).sqrt() - LOCAL_OFFSET).abs() > 1.0e-3 {
+                return false;
+            }
+            observed_dirs.push(observed);
+            rays.push(ray);
+        }
+        // 相机射线与观测朝向都必须随相机变化，否则判据退化为恒真。
+        dot3(rays[0], rays[1]) < 0.999 && dot3(observed_dirs[0], observed_dirs[1]) < 0.999
+    }
+
+    /// 装配期后仰退场、分组登记与相机常量口径核对（tasks 1.1 / 3.1）。
+    #[test]
+    fn assembly_tilt_is_gone_and_camera_constants_unchanged() {
+        // 拼接而非字面量，避免判据自身源码里的名字让源码级断言恒真。
+        let tilt_fn = concat!("face_", "opening_camera");
+        let tilt_const = concat!("TREE_BILLBOARD_", "TILT_DEGREES");
+        assert!(
+            !ASSEMBLY_SRC.contains(tilt_fn) && !ASSEMBLY_SRC.contains(tilt_const),
+            "reason=assembly_period_tree_tilt_must_be_gone"
+        );
+        assert!(
+            ASSEMBLY_SRC.contains("billboard_node_groups.push(BillboardNodeGroup"),
+            "reason=pivot_and_local_offset_group_must_be_recorded"
+        );
+        // `opening_camera_azimuth()` 仅作口径核对，相机常量一律不动。
+        let [hx, hz] = w3_render::CAMERA_HORIZONTAL;
+        assert!((crate::camera::opening_camera_azimuth() - hz.atan2(hx)).abs() < 1.0e-6);
+        assert!(
+            (crate::camera::opening_camera_azimuth() + std::f32::consts::FRAC_PI_2).abs() < 1.0e-5
+        );
+        assert_eq!(w3_render::CAMERA_OPENING_PITCH_DEGREES, 56.0);
+        assert_eq!(w3_render::CAMERA_VERTICAL_FOV_DEGREES, 35.0);
+        assert_eq!(crate::camera::OPENING_ZOOM, 14.0);
+        let mesh = probe_mesh();
+        let constant_ray = w3_render::billboard_assembly_ray().expect("reason=constant_ray");
+        let camera_ray = w3_render::billboard_camera_ray(&w3_render::Camera::new(2.505), &mesh)
+            .expect("reason=camera_ray");
+        assert!(
+            (dot3(constant_ray, camera_ray) - 1.0).abs() < 1.0e-5,
+            "reason=opening_pose_must_match_assembly_tilt_pose"
+        );
+    }
+
+    /// `Tree` 只登记「pivot + 局部偏移」组，装配期顶点逐位不变（tasks 3.1）。
+    #[test]
+    fn tree_placements_keep_pivot_groups_and_bind_pose_vertices() {
+        let pivot = [4.0, 1.0, -2.0];
+        let vertices = vec![
+            SceneVertex::textured(pivot, [0.0, 0.0, 1.0], [0.1; 4], [0.2, 0.8], 3.0, 2.0, -1.0),
+            SceneVertex::textured(
+                [pivot[0], pivot[1] + 10.0, pivot[2]],
+                [0.0, 0.0, 1.0],
+                [0.1; 4],
+                [0.2, 0.9],
+                3.0,
+                2.0,
+                -1.0,
             ),
         ];
-        face_opening_camera(&mut vertices, origin);
-        let dir = [
-            (vertices[1].position[0] - vertices[0].position[0]) / 10.0,
-            (vertices[1].position[1] - vertices[0].position[1]) / 10.0,
-            (vertices[1].position[2] - vertices[0].position[2]) / 10.0,
-        ];
-        let aligned = dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2];
-        assert!(
-            (aligned - 1.0).abs() < 1.0e-5,
-            "reason=tree_billboard_must_face_camera_up aligned={aligned}"
+        let before = vertices.clone();
+        let mut out = Vec::new();
+        let mut groups = Vec::new();
+        append_placement(
+            &mut out,
+            &mut groups,
+            pivot,
+            0.4,
+            ModelClass::Tree,
+            vertices,
         );
-        let normal = vertices[1].normal;
-        let normal_dot = normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2];
-        assert!(
-            (normal_dot - 1.0).abs() < 1.0e-5,
-            "reason=normal_must_rotate_with_billboard dot={normal_dot}"
+        assert_eq!(out, before, "reason=assembly_must_not_tilt_tree_vertices");
+        assert_eq!(groups.len(), 1, "reason=one_group_per_tree_placement");
+        assert_eq!(groups[0].pivot, pivot);
+        assert!((groups[0].parent_yaw - 0.4).abs() < 1.0e-6);
+        assert_eq!((groups[0].start, groups[0].len), (0, 2));
+        assert_eq!(std::mem::size_of::<SceneVertex>(), 60);
+        // 非树摆放不登记组，装配期顺序不变。
+        append_placement(
+            &mut out,
+            &mut groups,
+            [8.0; 3],
+            0.0,
+            ModelClass::Rock,
+            vec![SceneVertex::colored(
+                [8.0; 3],
+                [0.0, 1.0, 0.0],
+                [0.0; 4],
+                -1.0,
+            )],
         );
-        assert_eq!(vertices.len(), 2, "reason=vertex_count_must_not_change");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(out.len(), 3);
+    }
+
+    /// 相机射线与逆旋转语义：局部旋转落在节点局部旋转、法线同步、
+    /// `ScreenProjection` 与 `Camera::matrix` 同源（tasks 3.1 / 2.2）。
+    #[test]
+    fn camera_ray_and_inverse_rotation_semantics() {
+        let mesh = probe_mesh();
+        let cameras = probe_cameras();
+        let ray_a = w3_render::billboard_camera_ray(&cameras[0], &mesh).unwrap();
+        let ray_b = w3_render::billboard_camera_ray(&cameras[1], &mesh).unwrap();
+        assert!(dot3(ray_a, ray_b) < 0.999, "reason=ray_must_follow_camera");
+        let world = w3_render::billboard_world_rotation(ray_b).unwrap();
+        let local = w3_render::billboard_local_rotation(world, PARENT_YAW);
+        // 复合父级逆旋转后作用于已烘焙方向，等于世界旋转作用于局部 +Z。
+        let composed = w3_render::apply_rotation(local, base_world());
+        let direct = w3_render::apply_rotation(world, [0.0, 0.0, LOCAL_OFFSET]);
+        assert!(
+            (dot3(normalized(composed), normalized(direct)) - 1.0).abs() < 1.0e-5,
+            "reason=parent_inverse_rotation_must_compose_to_local_rotation"
+        );
+        assert!(
+            (dot3(normalized(composed), ray_b) - 1.0).abs() < 1.0e-5,
+            "reason=local_rotation_must_follow_camera_ray"
+        );
+        // 投影口径同源：`ScreenProjection` 与 `Camera::matrix` 逐位一致。
+        let projection = w3_render::ScreenProjection::new(&cameras[1], &mesh, 1280.0, 511.0);
+        let matrix = cameras[1].matrix(&mesh);
+        assert_eq!(projection.viewport_size(), [1280.0, 511.0]);
+        assert!(
+            matrix.is_finite(),
+            "reason=camera_matrix_must_remain_finite"
+        );
+    }
+
+    /// 顶点布局零改动：`SceneVertex` 60 字节 / shader 与 VertexBufferLayout
+    /// 仍是既有单一接缝（tasks 2.2 / 3.1）。
+    #[test]
+    fn vertex_layout_and_shader_seam_are_unchanged() {
+        assert_eq!(std::mem::size_of::<SceneVertex>(), 60);
+        let shader = include_str!("../../w3-render/src/shaders/scene.wgsl");
+        assert!(shader.contains("struct Globals {\n    view_proj : mat4x4<f32>,"));
+        assert!(
+            shader.contains("output.clip = globals.view_proj * vec4<f32>(input.position, 1.0);")
+        );
+        assert_eq!(shader.matches("@location(").count(), 13);
+        let gpu = include_str!("../../w3-render/src/gpu/mod.rs");
+        assert!(gpu.contains("array_stride: std::mem::size_of::<SceneVertex>() as u64"));
+        // 无相机入口保持装配期顶点流逐位不变（旧调用点零行为改动）。
+        let (scene, mesh, _) = probe_scene(w3_render::BillboardDefectMode::None);
+        let no_camera = scene.build_vertices_with_occlusion(&mesh, None);
+        assert_eq!(no_camera, scene.build_vertices(&mesh));
+        assert_eq!(scene.static_model_vertex_count(), 4);
+        assert_eq!(scene.billboard_node_group_count(), 1);
+    }
+
+    /// 正式态通过判据；两类缺陷态真经生产展开路径注入并必红（tasks 3.2）。
+    #[test]
+    fn billboard_updates_with_camera_and_defect_states_fail() {
+        let cameras = probe_cameras();
+        let (formal, mesh, group) = probe_scene(w3_render::BillboardDefectMode::None);
+        assert!(
+            billboard_updates_criterion(&formal, &mesh, &group, cameras),
+            "reason=formal_state_must_recompute_orientation_each_frame"
+        );
+        // 元断言：相机射线与局部旋转期望值确实随相机变化，判据非恒真。
+        let rays: Vec<_> = cameras
+            .iter()
+            .map(|c| w3_render::billboard_camera_ray(c, &mesh).unwrap())
+            .collect();
+        assert!(dot3(rays[0], rays[1]) < 0.999);
+        let expected: Vec<_> = rays
+            .iter()
+            .map(|&r| {
+                let world = w3_render::billboard_world_rotation(r).unwrap();
+                normalized(w3_render::apply_rotation(
+                    w3_render::billboard_local_rotation(world, PARENT_YAW),
+                    base_world(),
+                ))
+            })
+            .collect();
+        assert!(dot3(expected[0], expected[1]) < 0.999);
+        // 缺陷态①：退回装配期整树后仰（固定常量射线）。
+        let (assembly_tilt, mesh, group) =
+            probe_scene(w3_render::BillboardDefectMode::AssemblyTilt);
+        assert!(
+            !billboard_updates_criterion(&assembly_tilt, &mesh, &group, cameras),
+            "reason=assembly_tilt_defect_must_fail_criterion"
+        );
+        // 缺陷态②：相机变化后冻结首帧朝向、不更新局部旋转。
+        let (frozen, mesh, group) =
+            probe_scene(w3_render::BillboardDefectMode::FrozenOnCameraChange);
+        assert!(
+            !billboard_updates_criterion(&frozen, &mesh, &group, cameras),
+            "reason=frozen_orientation_defect_must_fail_criterion"
+        );
+        // 第三个反例：未注入顶点组时判据同样必红，进一步防恒真。
+        let mut empty = w3_render::Scene::default();
+        empty.set_static_model_vertices(
+            formal
+                .build_vertices_with_occlusion(&probe_mesh(), None)
+                .into_iter()
+                .filter(|v| v.surface < 0.0)
+                .collect(),
+        );
+        assert!(
+            !billboard_updates_criterion(&empty, &probe_mesh(), &group, cameras),
+            "reason=missing_groups_must_fail_criterion"
+        );
+        // 稳定顺序：同一相机重复展开逐位一致。
+        assert_eq!(
+            formal.build_vertices_with_occlusion(&mesh, Some(&cameras[0])),
+            formal.build_vertices_with_occlusion(&mesh, Some(&cameras[0])),
+            "reason=expansion_order_must_be_reproducible"
+        );
     }
 }

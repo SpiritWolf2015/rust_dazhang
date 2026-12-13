@@ -27,9 +27,9 @@ use egui_wgpu::ScreenDescriptor;
 use w3_content::RgbaImage;
 use w3_core::{CommandError, DefId, EntityId, Event, GameplayCommandError, Snapshot, WorldView};
 use w3_render::{
-    BakedModel, Camera, FrameInput, FrameProducer, GpuContext, ModelLibrary, RenderError,
-    RenderFogVisibility, Scene, SceneVertex, SceneViewport, StaticMarker, TeamPalette, TerrainMesh,
-    TerrainTextureLayers,
+    BakedModel, BillboardNodeGroup, Camera, FrameInput, FrameProducer, GpuContext, ModelLibrary,
+    RenderError, RenderFogVisibility, Scene, SceneVertex, SceneViewport, StaticMarker, TeamPalette,
+    TerrainMesh, TerrainTextureLayers,
 };
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -665,6 +665,13 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// 非空时替代程序化几何；既有入口不受影响。
     pub fn with_static_model_vertices(mut self, vertices: Vec<SceneVertex>) -> Self {
         self.scene.set_static_model_vertices(vertices);
+        self
+    }
+
+    /// 注入静态树 / 装饰物的逐帧 billboard 节点组（pivot + 局部偏移范围）。
+    /// 纯表现层只读派生，`Scene` 每帧按相机重算节点局部旋转；既有入口不受影响。
+    pub fn with_billboard_node_groups(mut self, groups: Vec<BillboardNodeGroup>) -> Self {
+        self.scene.set_billboard_node_groups(groups);
         self
     }
 

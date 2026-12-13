@@ -42,9 +42,11 @@ pub use model_geometry::{
     gltf_to_world,
 };
 pub use scene::{
-    DisplayHints, FrameInput, Instance, LORDAERON_SUMMER_TILES, RenderFogVisibility, Scene,
-    SceneVertex, StaticMarker, StaticShape, TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEXTURE,
-    TILE_REPEAT_WORLD, TerrainTextureLayers, UNIT_MARKER_SIZE, display_hints, facing_to_radians,
+    BillboardDefectMode, BillboardNodeGroup, BillboardRotation, DisplayHints, FrameInput, Instance,
+    LORDAERON_SUMMER_TILES, RenderFogVisibility, Scene, SceneVertex, StaticMarker, StaticShape,
+    TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEXTURE, TILE_REPEAT_WORLD, TerrainTextureLayers,
+    UNIT_MARKER_SIZE, apply_rotation, billboard_assembly_ray, billboard_camera_ray,
+    billboard_local_rotation, billboard_world_rotation, display_hints, facing_to_radians,
     world_to_f32,
 };
 pub use terrain::{TerrainMesh, TerrainVertex};

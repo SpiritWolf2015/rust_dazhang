@@ -136,6 +136,7 @@ fn main() {
         .with_minimap_image(real_map.minimap_image)
         .with_minimap_icon_specs(real_map.minimap_icon_specs)
         .with_static_model_vertices(real_map.static_model_vertices)
+        .with_billboard_node_groups(real_map.billboard_node_groups)
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))
         .with_hud_skin_images(real_map.hud_skin_images)

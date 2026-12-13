@@ -50,16 +50,29 @@ fn main() {
     let library = static_library();
 
     let mode = args.get(5).map(String::as_str).unwrap_or("");
+    // 离屏 A-B 夹具：argv[6] 可选 yaw 增量（度）、argv[5]="assembly-tilt"
+    // 走装配期后仰缺陷态，用于与正式态逐帧 billboard 对照；两档都只改
+    // 表现层相机 / 注入开关，不动相机常量与权威状态。
+    let yaw_degrees = args
+        .get(6)
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let billboard_defect = if mode == "assembly-tilt" {
+        w3_render::BillboardDefectMode::AssemblyTilt
+    } else {
+        w3_render::BillboardDefectMode::None
+    };
 
     // "units" 诊断：只渲动态单位（跳过静态摆放），确认主城 / 农民真实网格
     // 是否加载、是否贴地、彼此间距。仅诊断工具，不入库逻辑。
     let units_only = mode == "units";
-    let mut scene = Scene::default();
+    let mut scene = Scene::default().with_billboard_defect(billboard_defect);
     scene.set_terrain_tiles(map.terrain_tiles.clone());
     scene.set_terrain_texture_layers(map.terrain_texture_layers);
     if !units_only {
         scene.set_static_markers(map.markers.clone());
         scene.set_static_model_vertices(map.static_model_vertices.clone());
+        scene.set_billboard_node_groups(map.billboard_node_groups.clone());
     }
     scene.set_entity_models(map.entity_models.clone());
     scene.consume(
@@ -74,6 +87,7 @@ fn main() {
     state.apply(CameraAction::Resize(width, height));
     state.set_opening_view();
     state.set_initial_view(zoom, pan);
+    state.apply(CameraAction::Rotate(yaw_degrees.to_radians()));
     let view_proj: Camera = state.camera();
     // "no-occlusion" 模式输出剔除前基线，其余模式与真窗口一样做遮挡剔除。
     let occlusion_camera = if mode == "no-occlusion" {
@@ -189,77 +203,107 @@ fn main() {
     )
     .expect("render_probe: reason=headless_render_failed");
 
-    // "boxes" 诊断：把真实模型屏幕包围盒画成绿色描边（模拟 HUD 选中框），
-    // 把旧 `world_to_screen` 低空平面锚点画成红点（对比错位）。用于离屏
-    // 目视确认「选框贴合模型」这一用户问题是否修复。仅诊断工具。
+    // "boxes" 诊断保持既有语义，实现抽到独立函数以守住函数体行数预算。
     if mode == "boxes" {
-        use w3_render::ScreenProjection;
-        let proj =
-            ScreenProjection::new(&state.camera(), &map.terrain, width as f32, height as f32);
-        let boxes = scene.entity_screen_boxes(&map.terrain, &proj);
-        for (id, (bmin, bmax)) in &boxes {
-            println!(
-                "box id={} size=({:.0}x{:.0}) at=({:.0},{:.0})",
-                id,
-                bmax[0] - bmin[0],
-                bmax[1] - bmin[1],
-                bmin[0],
-                bmin[1],
-            );
-        }
-        let set = |rgba: &mut Vec<u8>, x: i64, y: i64, color: [u8; 3]| {
-            if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {
-                return;
-            }
-            let i = ((y as u32 * width + x as u32) * 4) as usize;
-            rgba[i] = color[0];
-            rgba[i + 1] = color[1];
-            rgba[i + 2] = color[2];
-            rgba[i + 3] = 255;
-        };
-        // 绿框：真实模型 box（粗 2px 描边）。
-        for (_, (min, max)) in &boxes {
-            let (x0, y0) = (min[0] as i64, min[1] as i64);
-            let (x1, y1) = (max[0] as i64, max[1] as i64);
-            for t in 0..2i64 {
-                for x in x0..=x1 {
-                    set(&mut rgba, x, y0 + t, [0, 255, 0]);
-                    set(&mut rgba, x, y1 - t, [0, 255, 0]);
-                }
-                for y in y0..=y1 {
-                    set(&mut rgba, x0 + t, y, [0, 255, 0]);
-                    set(&mut rgba, x1 - t, y, [0, 255, 0]);
-                }
-            }
-        }
-        // 红点：旧低空平面锚点（每个实体 5×5 方块，醒目对比）。
-        for entity in &view.entities {
-            let world = [
-                f64::from(w3_render::world_to_f32(entity.x)),
-                f64::from(w3_render::world_to_f32(entity.y)),
-            ];
-            let p = proj.world_to_screen(world);
-            for dx in -2..=2 {
-                for dy in -2..=2 {
-                    set(&mut rgba, p[0] as i64 + dx, p[1] as i64 + dy, [255, 0, 0]);
-                }
-            }
-        }
-        println!("boxes diag: entity_boxes={}", boxes.len());
+        draw_entity_box_diagnostics(
+            &mut rgba,
+            &scene,
+            &state.camera(),
+            &map.terrain,
+            &view,
+            width,
+            height,
+        );
     }
 
     w3_render::gpu::readback::write_png(Path::new(&out), &rgba, width, height)
         .expect("render_probe: reason=write_png_failed");
     print_probe_baseline();
+    print_billboard_baseline(
+        &map.billboard_node_groups,
+        &state.camera(),
+        &map.terrain,
+        billboard_defect,
+    );
     println!(
-        "probe written: path={} vertices={} texture_layers={} terrain_tiles={} zoom={} pan={:?}",
+        "probe written: path={} vertices={} texture_layers={} terrain_tiles={} zoom={} pan={:?} mode={} yaw_delta_deg={} billboard_defect={:?} billboard_groups={}",
         out,
         vertices.len(),
         map.textures.layer_count,
         map.terrain_tiles.as_ref().map_or(0, |t| t.len()),
         zoom,
         pan,
+        mode,
+        yaw_degrees,
+        billboard_defect,
+        map.billboard_node_groups.len(),
     );
+}
+
+/// "boxes" 诊断：真实模型屏幕包围盒画绿框、旧低空平面锚点画红点。
+///
+/// 用于离屏目视确认「选框贴合模型」的既有诊断语义，仅诊断工具、不入库逻辑。
+fn draw_entity_box_diagnostics(
+    rgba: &mut Vec<u8>,
+    scene: &Scene,
+    camera: &Camera,
+    terrain: &w3_render::TerrainMesh,
+    view: &WorldView,
+    width: u32,
+    height: u32,
+) {
+    use w3_render::ScreenProjection;
+    let proj = ScreenProjection::new(camera, terrain, width as f32, height as f32);
+    let boxes = scene.entity_screen_boxes(terrain, &proj);
+    for (id, (bmin, bmax)) in &boxes {
+        println!(
+            "box id={} size=({:.0}x{:.0}) at=({:.0},{:.0})",
+            id,
+            bmax[0] - bmin[0],
+            bmax[1] - bmin[1],
+            bmin[0],
+            bmin[1],
+        );
+    }
+    let set = |rgba: &mut Vec<u8>, x: i64, y: i64, color: [u8; 3]| {
+        if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {
+            return;
+        }
+        let i = ((y as u32 * width + x as u32) * 4) as usize;
+        rgba[i] = color[0];
+        rgba[i + 1] = color[1];
+        rgba[i + 2] = color[2];
+        rgba[i + 3] = 255;
+    };
+    // 绿框：真实模型 box（粗 2px 描边）。
+    for (_, (min, max)) in &boxes {
+        let (x0, y0) = (min[0] as i64, min[1] as i64);
+        let (x1, y1) = (max[0] as i64, max[1] as i64);
+        for t in 0..2i64 {
+            for x in x0..=x1 {
+                set(rgba, x, y0 + t, [0, 255, 0]);
+                set(rgba, x, y1 - t, [0, 255, 0]);
+            }
+            for y in y0..=y1 {
+                set(rgba, x0 + t, y, [0, 255, 0]);
+                set(rgba, x1 - t, y, [0, 255, 0]);
+            }
+        }
+    }
+    // 红点：旧低空平面锚点（每个实体 5×5 方块，醒目对比）。
+    for entity in &view.entities {
+        let world = [
+            f64::from(w3_render::world_to_f32(entity.x)),
+            f64::from(w3_render::world_to_f32(entity.y)),
+        ];
+        let p = proj.world_to_screen(world);
+        for dx in -2..=2 {
+            for dy in -2..=2 {
+                set(rgba, p[0] as i64 + dx, p[1] as i64 + dy, [255, 0, 0]);
+            }
+        }
+    }
+    println!("boxes diag: entity_boxes={}", boxes.len());
 }
 
 // 批次 D 4.4 起不再构造对局 / 动态单位，故无需 spawn 探针函数；
@@ -275,6 +319,47 @@ fn print_probe_baseline() {
         w3_render::MODEL_DISPLAY_SCALE,
         w3_render::TILE_REPEAT_WORLD,
         w3_render::camera_opening_visible_width(258.0, 15.0, 2.5),
+    );
+}
+
+/// 打印逐帧 billboard 的 CPU 数值基线，供离屏 A-B 留档（不进权威状态）。
+///
+/// 正式态打印由当前相机逆旋转射线复算的局部旋转列；装配期后仰缺陷态打印
+/// 固定常量射线。法线列长度为 1 表示 pivot / scale 未被拉伸。
+fn print_billboard_baseline(
+    groups: &[w3_render::BillboardNodeGroup],
+    camera: &Camera,
+    terrain: &w3_render::TerrainMesh,
+    defect: w3_render::BillboardDefectMode,
+) {
+    let ray = match defect {
+        w3_render::BillboardDefectMode::AssemblyTilt => w3_render::billboard_assembly_ray(),
+        _ => w3_render::billboard_camera_ray(camera, terrain),
+    };
+    let Some(ray) = ray else {
+        println!("billboard diag: reason=degenerate_camera_ray");
+        return;
+    };
+    let Some(world) = w3_render::billboard_world_rotation(ray) else {
+        println!("billboard diag: reason=degenerate_camera_rotation");
+        return;
+    };
+    let parent_yaw = groups.first().map_or(0.0, |g| g.parent_yaw);
+    let local = w3_render::billboard_local_rotation(world, parent_yaw);
+    let norm = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    println!(
+        "billboard diag: groups={} defect={:?} parent_yaw={:.4} ray=({:.4},{:.4},{:.4}) local_col1_len={:.6} local_col2=({:.4},{:.4},{:.4}) local_col3_len={:.6}",
+        groups.len(),
+        defect,
+        parent_yaw,
+        ray[0],
+        ray[1],
+        ray[2],
+        norm(local[0]),
+        local[2][0],
+        local[2][1],
+        local[2][2],
+        norm(local[2]),
     );
 }
 

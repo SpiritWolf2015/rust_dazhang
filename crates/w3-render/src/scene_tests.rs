@@ -1238,6 +1238,147 @@ fn build_vertices_with_occlusion_keeps_markers_and_dynamic_vertices() {
     );
 }
 
+/// 大跨度地形使眼距远大于顶点组尺度，遮挡剔除不误删判据顶点。
+fn billboard_terrain() -> TerrainMesh {
+    TerrainMesh {
+        vertices: vec![TerrainVertex::default(); 4],
+        indices: vec![0, 2, 1, 1, 2, 3],
+        columns: 2,
+        rows: 2,
+        cell_size: 100.0,
+        origin: [0.0; 2],
+        cliff_layers: 1,
+        water_level: 0.0,
+    }
+}
+
+/// 逐帧 billboard 判据夹具：pivot 附近一个三角形 + 一个非组顶点。
+fn billboard_fixture() -> (Vec<SceneVertex>, Vec<BillboardNodeGroup>) {
+    let pivot = [100.0, 0.0, 100.0];
+    let group = vec![
+        SceneVertex::colored(pivot, [0.0, 0.0, 1.0], [0.2; 4], -7.0),
+        SceneVertex::colored(
+            [pivot[0], pivot[1] + 10.0, pivot[2]],
+            [0.0, 0.0, 1.0],
+            [0.2; 4],
+            -7.0,
+        ),
+        SceneVertex::colored(
+            [pivot[0] + 2.0, pivot[1] + 10.0, pivot[2]],
+            [0.0, 0.0, 1.0],
+            [0.2; 4],
+            -7.0,
+        ),
+    ];
+    let mut vertices = vec![SceneVertex::colored(
+        [90.0, 0.0, 90.0],
+        [0.0, 1.0, 0.0],
+        [0.0; 4],
+        -9.0,
+    )];
+    let mut groups = Vec::new();
+    groups.push(BillboardNodeGroup {
+        pivot,
+        parent_yaw: 0.0,
+        start: vertices.len(),
+        len: group.len(),
+    });
+    vertices.extend(group);
+    (vertices, groups)
+}
+
+/// 相机变化前后顶点组位置与法线可复算，且稳定顺序不退化（tasks 2.1）。
+#[test]
+fn billboard_groups_expand_per_frame_from_camera_ray() {
+    let mesh = billboard_terrain();
+    let (vertices, groups) = billboard_fixture();
+    let mut scene = Scene::default();
+    scene.set_static_model_vertices(vertices.clone());
+    scene.set_billboard_node_groups(groups.clone());
+    let cameras = [
+        Camera::new(2.505),
+        Camera::new(2.505).with_yaw(0.7).with_zoom(1.5),
+    ];
+    let mut observed = Vec::new();
+    for camera in cameras {
+        let ray = billboard_camera_ray(&camera, &mesh).unwrap();
+        let world = billboard_world_rotation(ray).unwrap();
+        let local = billboard_local_rotation(world, groups[0].parent_yaw);
+        let expected = apply_rotation(local, [0.0, 10.0, 0.0]);
+        let frame = scene.build_vertices_with_occlusion(&mesh, Some(&camera));
+        let tagged: Vec<_> = frame
+            .iter()
+            .filter(|v| (v.surface + 7.0).abs() < 1.0e-3)
+            .collect();
+        assert_eq!(tagged.len(), 3, "reason=group_vertices_must_survive");
+        let direction = [
+            tagged[1].position[0] - tagged[0].position[0],
+            tagged[1].position[1] - tagged[0].position[1],
+            tagged[1].position[2] - tagged[0].position[2],
+        ];
+        assert!(
+            (direction[0] - expected[0]).abs() < 1.0e-3
+                && (direction[1] - expected[1]).abs() < 1.0e-3
+                && (direction[2] - expected[2]).abs() < 1.0e-3,
+            "reason=position_must_match_recomputed_local_rotation"
+        );
+        assert!(
+            (tagged[1].normal[0] - apply_rotation(local, [0.0, 0.0, 1.0])[0]).abs() < 1.0e-3,
+            "reason=normal_must_rotate_with_local_rotation"
+        );
+        assert_eq!(frame.len(), scene.build_vertices(&mesh).len());
+        assert_eq!(
+            frame,
+            scene.build_vertices_with_occlusion(&mesh, Some(&camera)),
+            "reason=stable_order_and_reproducible"
+        );
+        observed.push(direction);
+    }
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    assert!(
+        dot(observed[0], observed[1]) / 100.0 < 0.999,
+        "reason=camera_change_must_update_orientation"
+    );
+    // 元断言：无相机入口保持装配期顶点流逐位不变，判据非恒真。
+    let no_camera = scene.build_vertices_with_occlusion(&mesh, None);
+    let tagged: Vec<_> = no_camera
+        .iter()
+        .filter(|v| (v.surface + 7.0).abs() < 1.0e-3)
+        .collect();
+    assert_eq!(tagged[1].position, [100.0, 10.0, 100.0]);
+}
+
+/// 顶点组范围异常时显式报告并跳过该组，不 panic、不静默改权威状态。
+#[test]
+fn billboard_group_range_overflow_is_reported_and_skipped() {
+    let mesh = billboard_terrain();
+    let (vertices, _) = billboard_fixture();
+    let mut scene = Scene::default();
+    scene.set_static_model_vertices(vertices.clone());
+    scene.set_billboard_node_groups(vec![
+        BillboardNodeGroup {
+            pivot: [100.0, 0.0, 100.0],
+            parent_yaw: 0.0,
+            start: usize::MAX,
+            len: 3,
+        },
+        BillboardNodeGroup {
+            pivot: [100.0, 0.0, 100.0],
+            parent_yaw: 0.0,
+            start: 100,
+            len: 3,
+        },
+    ]);
+    let mut baseline = Scene::default();
+    baseline.set_static_model_vertices(vertices);
+    let camera = Camera::new(1.0);
+    assert_eq!(
+        scene.build_vertices_with_occlusion(&mesh, Some(&camera)),
+        baseline.build_vertices_with_occlusion(&mesh, Some(&camera)),
+        "reason=invalid_groups_must_not_change_vertex_stream"
+    );
+}
+
 /// 源码级判据：地表 / 水面不透明贴图 MUST 强制 alpha=1.0。
 ///
 /// 自研 BLP→PNG 导出的地表图集含 7.48%–16.86% 的 alpha=0 未填充块；若

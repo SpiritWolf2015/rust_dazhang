@@ -10,7 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use w3_content::RgbaImage;
 use w3_core::{ANGLE_SCALE, Event, EventKind, SCALE, WorldView};
 
-use crate::gpu::{CAMERA_NEAR_PLANE, Camera};
+use crate::gpu::{
+    CAMERA_HORIZONTAL, CAMERA_NEAR_PLANE, CAMERA_OPENING_PRESET, Camera,
+    camera_preset_pitch_degrees,
+};
 use crate::model::{ModelLibrary, REASON_ASSET_MISSING, TeamPalette, team_color};
 use crate::model_geometry::{
     BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model_with_team,
@@ -134,6 +137,183 @@ fn append_static_models_with_occlusion(
     }
     // 非 3 倍数尾部原样保留，维持旧行为的逐顶点顺序。
     vertices.extend_from_slice(chunks.remainder());
+}
+
+/// 3×3 旋转矩阵（列向量语义）：三列依次是局部 +X / +Y / +Z 变换后的世界方向。
+///
+/// 只承载逐帧 billboard 的纯表现层 `f32` 推导，MUST NOT 进入权威状态 /
+/// FNV-1a 状态哈希 / 快照 / `first_difference()`（ADR 0002）。
+pub type BillboardRotation = [[f32; 3]; 3];
+
+/// 逐帧 billboard 退化模式（仅供反向验证注入，生产实现恒为 [`Self::None`]）。
+///
+/// 参考 `CODEBUDDY.md §5` 形态① / ②：两类缺陷态都真经
+/// [`Scene::build_vertices_with_occlusion`] 的生产展开路径，只是把「按当前
+/// 相机射线重算」替换为固定射线来源，用以证明判据非恒真。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BillboardDefectMode {
+    /// 正式态：每帧由当前相机位姿的逆旋转射线重算节点局部旋转。
+    #[default]
+    None,
+    /// 缺陷态①：退回装配期一次性整树后仰，固定的常量射线不随相机更新。
+    AssemblyTilt,
+    /// 缺陷态②：相机变化后不更新，冻结在默认相机的首帧朝向。
+    FrozenOnCameraChange,
+}
+
+/// 逐帧 billboard 节点组：pivot + 局部偏移顶点组在静态顶点流中的范围。
+///
+/// 参考 Warsmash `viewer5/SkeletalNode.java:134-200`（三分支取 `billboardedVectors[6]`
+/// 求节点局部旋转、父级逆旋转参与复合）与 godot
+/// `tools/godot/import_billboard_pose.gd`（相机朝向替换源骨骼旋转、保留
+/// pivot / scale）的**语义**，不复制其代码。本机导出 glTF 无 MDX 骨骼节点 /
+/// billboard 标志位 / pivot 元数据，故由装配层按 `ModelClass::Tree` 既有分类
+/// 以摆放原点作 pivot、`static_model_vertices[start..start+len]` 的位置减
+/// `pivot` 作局部偏移；`parent_yaw` 是导出 `angle` 已烘焙进顶点的父级旋转。
+/// 全部为表现层只读派生数据，MUST NOT 进权威状态 / 状态哈希 / 快照。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BillboardNodeGroup {
+    /// 摆放原点（世界单位），节点旋转中心。
+    pub pivot: [f32; 3],
+    /// 装配期已烘焙进顶点与法线的父级 yaw（弧度）。
+    pub parent_yaw: f32,
+    /// 局部偏移顶点组在 `static_model_vertices` 中的起始下标。
+    pub start: usize,
+    /// 局部偏移顶点组的顶点数（保持装配期逐顶点顺序）。
+    pub len: usize,
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normalize3(v: [f32; 3]) -> Option<[f32; 3]> {
+    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if !length.is_finite() || length <= 1.0e-6 {
+        return None;
+    }
+    Some([v[0] / length, v[1] / length, v[2] / length])
+}
+
+/// 矩阵乘（列向量语义）：结果的第 `i` 列是 `a` 作用于 `b` 的第 `i` 列。
+fn mat_mul3(a: BillboardRotation, b: BillboardRotation) -> BillboardRotation {
+    [
+        apply_rotation(a, b[0]),
+        apply_rotation(a, b[1]),
+        apply_rotation(a, b[2]),
+    ]
+}
+
+/// 把旋转作用于向量：`r[0]·v.x + r[1]·v.y + r[2]·v.z`。
+pub fn apply_rotation(r: BillboardRotation, v: [f32; 3]) -> [f32; 3] {
+    [
+        r[0][0] * v[0] + r[1][0] * v[1] + r[2][0] * v[2],
+        r[0][1] * v[0] + r[1][1] * v[1] + r[2][1] * v[2],
+        r[0][2] * v[0] + r[1][2] * v[1] + r[2][2] * v[2],
+    ]
+}
+
+/// 世界空间相机射线（Warsmash `billboardedVectors[6]` 语义）。
+///
+/// `Camera::matrix` 的 `look_at_rh` 视矩阵是相机世界旋转的逆；取该逆的共轭
+/// （即相机世界旋转，列为 right / up / backward）把相机空间射线 `[0,0,-1]`
+/// 变换到世界空间，得到 `eye → target`。只由 [`Camera::eye_and_target`] 的
+/// 只读位姿与地形推导，与 `Camera::matrix` / `ScreenProjection` 同源、不立
+/// 第二套投影口径；退化位姿显式返回 `None`，不静默取随机朝向。
+pub fn billboard_camera_ray(camera: &Camera, terrain: &TerrainMesh) -> Option<[f32; 3]> {
+    let (eye, target) = camera.eye_and_target(terrain);
+    normalize3([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]])
+}
+
+/// 装配期一次性后仰对应的固定相机射线（仅供缺陷态注入与口径核对）。
+///
+/// 由 [`CAMERA_HORIZONTAL`] 与开局档俯角复算，与
+/// `w3-client::camera::opening_camera_azimuth()` 同源；不含相机运行时位姿、
+/// 不含任何 MDX 标志位臆造映射。纯表现层常量派生。
+pub fn billboard_assembly_ray() -> Option<[f32; 3]> {
+    let [hx, hz] = CAMERA_HORIZONTAL;
+    let horizontal = hx.hypot(hz);
+    let pitch = camera_preset_pitch_degrees(CAMERA_OPENING_PRESET).to_radians();
+    let (sin, cos) = pitch.sin_cos();
+    normalize3([-hx / horizontal * cos, -sin, -hz / horizontal * cos])
+}
+
+/// 由相机射线构造节点期望的世界旋转：局部 +Y → 相机 up、局部 +Z → 射线自身。
+///
+/// 三列为 `[-right, up, ray]`，与 godot `facing=Basis(cb.z, cb.y, -cb.x)`
+/// 的「相机朝向替换源骨骼旋转」方向一致；具体轴约定与 Warsmash 三分支
+/// `atan2` 角公式属可自证近似 / `[待核]` 语义推导，不冒充已核实经典事实，
+/// 不冻结进权威定义。垂直射线（right 退化）显式返回 `None`。
+pub fn billboard_world_rotation(ray: [f32; 3]) -> Option<BillboardRotation> {
+    let backward = [-ray[0], -ray[1], -ray[2]];
+    let right = normalize3(cross3([0.0, 1.0, 0.0], backward))?;
+    let up = cross3(backward, right);
+    Some([[-right[0], -right[1], -right[2]], up, ray])
+}
+
+/// 与节点父级逆旋转复合求局部旋转：`R_world · R_y(-parent_yaw)`。
+///
+/// 装配期 `expand_model` 已把 `R_y(yaw)` 烘焙进顶点与法线；把期望世界旋转
+/// 与父级逆旋转复合，得到直接作用于「顶点位置 - pivot」的增量旋转，语义对应
+/// Warsmash `SkeletalNode` 的 `parent.inverseWorldRotation` 复合，落在节点
+/// 局部旋转而非整棵树变换或投影矩阵 / 视口。
+pub fn billboard_local_rotation(world: BillboardRotation, parent_yaw: f32) -> BillboardRotation {
+    let (sin, cos) = parent_yaw.sin_cos();
+    let parent_inverse = [[cos, 0.0, -sin], [0.0, 1.0, 0.0], [sin, 0.0, cos]];
+    mat_mul3(world, parent_inverse)
+}
+
+/// 围绕 pivot 逐帧展开局部偏移顶点组，位置与法线同步旋转。
+///
+/// 只改 `SceneVertex` 的 `position` / `normal`，UV / 层 / 采样模式 / 顶点数 /
+/// 逐顶点顺序均不变；组范围异常时以英文结构化 `key=value` 日志明确报告并
+/// 跳过该组，不静默降级、不 panic。纯表现层只读派生，稳定顺序、无墙钟 /
+/// `HashMap` 迭代顺序 / 独立随机源。
+fn expand_billboard_node_groups(
+    vertices: &mut [SceneVertex],
+    groups: &[BillboardNodeGroup],
+    world: BillboardRotation,
+) {
+    for group in groups {
+        let Some(end) = group.start.checked_add(group.len) else {
+            log::warn!(
+                target: "w3_render",
+                "billboard group skipped: reason=range_overflow start={} len={}",
+                group.start,
+                group.len
+            );
+            continue;
+        };
+        let Some(slice) = vertices.get_mut(group.start..end) else {
+            log::warn!(
+                target: "w3_render",
+                "billboard group skipped: reason=range_out_of_bounds start={} len={} vertices={}",
+                group.start,
+                group.len,
+                vertices.len()
+            );
+            continue;
+        };
+        let local = billboard_local_rotation(world, group.parent_yaw);
+        for vertex in slice {
+            let offset = [
+                vertex.position[0] - group.pivot[0],
+                vertex.position[1] - group.pivot[1],
+                vertex.position[2] - group.pivot[2],
+            ];
+            let rotated = apply_rotation(local, offset);
+            vertex.position = [
+                group.pivot[0] + rotated[0],
+                group.pivot[1] + rotated[1],
+                group.pivot[2] + rotated[2],
+            ];
+            vertex.normal = apply_rotation(local, vertex.normal);
+        }
+    }
 }
 
 /// 地形 GPU 平铺贴图在统一 `texture_2d_array` 中的层索引。
@@ -261,6 +441,14 @@ pub struct Scene {
     /// 真实地图静态摆放的 glTF 模型（已按位姿预展开成 `SceneVertex`）。
     /// 由装配层注入，`build_vertices` 直接拼接；`consume` 不触碰。
     static_model_vertices: Vec<SceneVertex>,
+    /// 逐帧 billboard 的「pivot + 局部偏移」顶点组元数据（按装配期顺序）。
+    /// 由装配层经 [`Scene::set_billboard_node_groups`] 注入，只在
+    /// `build_vertices_with_occlusion` 每帧只读派生接缝内消费；纯表现层
+    /// 数据，MUST NOT 进权威状态 / 状态哈希 / 快照。
+    billboard_node_groups: Vec<BillboardNodeGroup>,
+    /// 逐帧 billboard 退化开关（仅供反向验证注入，生产态恒为
+    /// [`BillboardDefectMode::None`]）。
+    billboard_defect: BillboardDefectMode,
     /// 动态实体类型键 → 真实烘焙模型（按实例位姿逐帧展开）。
     /// `BTreeMap` 保证稳定迭代；缺键时该实例回退到程序化几何。
     entity_models: BTreeMap<String, BakedModel>,
@@ -1146,6 +1334,31 @@ impl Scene {
         self
     }
 
+    /// 注入逐帧 billboard 退化模式（仅供反向验证，生产态 MUST 保持默认）。
+    pub fn with_billboard_defect(mut self, mode: BillboardDefectMode) -> Self {
+        self.billboard_defect = mode;
+        self
+    }
+
+    /// 本帧节点期望的世界旋转：正式态由当前相机逆旋转射线导出。
+    ///
+    /// 两类缺陷态只替换射线来源（装配期常量射线 / 默认相机冻结射线），仍
+    /// 经同一展开路径，用于证明「相机变化后逐帧重算朝向」判据非恒真。
+    fn billboard_frame_rotation(
+        &self,
+        camera: &Camera,
+        terrain: &TerrainMesh,
+    ) -> Option<BillboardRotation> {
+        let ray = match self.billboard_defect {
+            BillboardDefectMode::None => billboard_camera_ray(camera, terrain)?,
+            BillboardDefectMode::AssemblyTilt => billboard_assembly_ray()?,
+            BillboardDefectMode::FrozenOnCameraChange => {
+                billboard_camera_ray(&Camera::default(), terrain)?
+            }
+        };
+        billboard_world_rotation(ray)
+    }
+
     /// 稳定顺序迭代所有实例（只读）。
     pub fn instances(&self) -> impl Iterator<Item = &Instance> {
         self.instances.values()
@@ -1207,6 +1420,17 @@ impl Scene {
     /// 纯表现层数据，`consume` 不触碰。
     pub fn set_static_model_vertices(&mut self, vertices: Vec<SceneVertex>) {
         self.static_model_vertices = vertices;
+    }
+
+    /// 注入静态树 / 装饰物的逐帧 billboard 节点组（pivot + 局部偏移范围）。
+    /// 纯表现层只读派生数据，`consume` 不触碰、不进权威状态 / 哈希 / 快照。
+    pub fn set_billboard_node_groups(&mut self, groups: Vec<BillboardNodeGroup>) {
+        self.billboard_node_groups = groups;
+    }
+
+    /// 逐帧 billboard 节点组数（只读，供验收 / 诊断）。
+    pub fn billboard_node_group_count(&self) -> usize {
+        self.billboard_node_groups.len()
     }
 
     /// 静态真实模型顶点数（只读，供验收 / 诊断）。
@@ -1277,20 +1501,35 @@ impl Scene {
                 ));
             }
         }
-        // 静态摆放先于动态单位，保证 readback 顺序稳定。
+        // 逐帧节点 billboard：有相机且有顶点组时，由当前相机逆旋转射线重算
+        // 局部旋转并围绕 pivot 展开；其余情况保持装配期顶点流逐位不变。
+        let mut expanded: Option<Vec<SceneVertex>> = None;
+        if let Some(camera) = camera
+            && !self.billboard_node_groups.is_empty()
+        {
+            if let Some(world) = self.billboard_frame_rotation(camera, terrain) {
+                let mut owned = self.static_model_vertices.clone();
+                expand_billboard_node_groups(&mut owned, &self.billboard_node_groups, world);
+                expanded = Some(owned);
+            } else {
+                log::warn!(
+                    target: "w3_render",
+                    "billboard frame skipped: reason=degenerate_camera_ray scope=presentation_only"
+                );
+            }
+        }
+        let static_models: &[SceneVertex] =
+            expanded.as_deref().unwrap_or(&self.static_model_vertices);
+        // 静态摆放先于动态单位，保证 readback 顺序稳定；遮挡剔除仍用同一
+        // `Option<&Camera>`，不出现第二套投影口径。
         if self.static_model_vertices.is_empty() {
             for marker in &self.static_markers {
                 append_static_marker(&mut vertices, marker, terrain);
             }
         } else if let Some((eye, target)) = camera.map(|c| c.eye_and_target(terrain)) {
-            append_static_models_with_occlusion(
-                &mut vertices,
-                &self.static_model_vertices,
-                eye,
-                target,
-            );
+            append_static_models_with_occlusion(&mut vertices, static_models, eye, target);
         } else {
-            vertices.extend_from_slice(&self.static_model_vertices);
+            vertices.extend_from_slice(static_models);
         }
         for instance in drawable {
             if !instance.alive {

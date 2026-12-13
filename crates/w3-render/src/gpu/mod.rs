@@ -64,15 +64,17 @@ pub const CAMERA_CLOSEST_PITCH_DEGREES: f32 = 21.0;
 /// [`CAMERA_EYE_SPAN_RATIO`]、模型显示尺度、纹理平铺尺度联动校准，
 /// 只改本常量会过度放大模型并使纹理显粗（见 `scene_tests` 联动判据）。
 pub const CAMERA_VERTICAL_FOV_DEGREES: f32 = 35.0;
-/// 眼位水平方向系数（XZ 平面）：经典水平角 0 对应方位 90°（眼位沿 +Z）。
+/// 眼位水平方向系数（XZ 平面）：经典水平角 0 对应方位 -90°（眼位沿 -Z）。
 ///
-/// `[0.0, 1.1401754]` 的模长与旧字面量 `[0.7, 0.9]` 的 `hypot` 逐位相同
+/// `[0.0, -1.1401754]` 的模长与旧字面量 `[0.7, 0.9]` 的 `hypot` 逐位相同
 /// （`f32` 位模式 `0x3f91f144`），故 [`camera_preset_height_factor`] /
 /// [`camera_preset_distance_scale`] / 俯角 / 眼距 / 六档联动全部不变，
-/// 只把水平朝向从约 52.1° 校正到 90°（Warsmash `Rotation=90 →
-/// horizontalAngle=0`，Z-up 下眼位 -Y 映射为本机 Y-up 的 +Z）。
-/// 旧 `[0.7, 0.9]` 是离屏夹具继承的非经典方位，差约 38°。
-pub const CAMERA_HORIZONTAL: [f32; 2] = [0.0, 1.1401754];
+/// 只把水平朝向从约 52.1° 校正到经典 -90°。Warsmash
+/// `GameCameraManager.java:103,109` 的 `horizontalAngle=0` 给出眼位方向
+/// `(0,-sin34,cos34)`（Z-up，导出 -Y 侧），项目 `world_z = export_y`，
+/// 故经典眼位在世界 -Z 侧；上一轮误映射成 +90° 使构图南北颠倒。
+/// 旧 `[0.7, 0.9]` 是离屏夹具继承的非经典方位。
+pub const CAMERA_HORIZONTAL: [f32; 2] = [0.0, -1.1401754];
 /// 眼到目标直线距离与 `extent / zoom` 的比值（表现层 `[待核]` 视觉 oracle）。
 ///
 /// 与 [`CAMERA_VERTICAL_FOV_DEGREES`] 联动校准：本机离屏 A-B 判据里改造前
@@ -467,8 +469,11 @@ mod projection_tests {
         }
     }
 
-    /// 经典眼位水平方位 90° 与模长守恒的 CPU 判据。
+    /// 经典眼位水平方位 -90° 与模长守恒的 CPU 判据。
     ///
+    /// Warsmash `GameCameraManager.java:103,109` 的 `horizontalAngle=0`
+    /// 给出眼位方向 `(0,-sin34,cos34)`（Z-up），即导出 -Y 侧；项目
+    /// `world_z = export_y`，故经典眼位在世界 -Z 侧、方位 -90°。
     /// 形态①：旧字面量 `[0.7, 0.9]` 的约 52.1° 方位必被同一判据拒绝；
     /// 模长逐位相同则俯角 / 眼距 / 六档联动 / 拾取同源性都不退化。
     #[test]
@@ -478,11 +483,11 @@ mod projection_tests {
         let legacy: [f32; 2] = [0.7, 0.9];
         let legacy_azimuth = legacy[1].atan2(legacy[0]).to_degrees();
         assert!(
-            (azimuth - 90.0).abs() < 1.0e-3,
-            "reason=azimuth_must_be_90 azimuth={azimuth}"
+            (azimuth + 90.0).abs() < 1.0e-3,
+            "reason=azimuth_must_be_minus_90 azimuth={azimuth}"
         );
         assert!(
-            (legacy_azimuth - 90.0).abs() > 30.0,
+            (legacy_azimuth + 90.0).abs() > 30.0,
             "reason=legacy_azimuth_must_fail criterion legacy={legacy_azimuth}"
         );
         assert_eq!(
@@ -499,8 +504,8 @@ mod projection_tests {
         let dx = eye[0] - target[0];
         let dz = eye[2] - target[2];
         assert!(
-            dx.abs() < 1.0e-4 && dz > 0.0,
-            "reason=eye_direction_is_plus_z dx={dx} dz={dz}"
+            dx.abs() < 1.0e-4 && dz < 0.0,
+            "reason=eye_direction_is_minus_z dx={dx} dz={dz}"
         );
         // `ScreenProjection` 仍与 `Camera::matrix` 同源，框选 / 拾取不退化。
         let projection = ScreenProjection::new(&camera, &terrain(), 1280.0, 720.0);

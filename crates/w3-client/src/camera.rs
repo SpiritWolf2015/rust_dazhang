@@ -57,7 +57,7 @@ const OPENING_YAW: f32 = -52.0_f32.to_radians();
 /// 夹具。静态 billboard 必须面向**真窗口**相机，故本方位由 0 偏航与
 /// `CAMERA_HORIZONTAL` 复算，不与夹具口径混用（2026-12-12 真窗口截图
 /// 发现两者差 52° 会让树干斜插）。`CAMERA_HORIZONTAL` 校正到经典
-/// 方位 90° 后本函数即 `π/2`（眼位沿 +Z），billboard 后仰轴随同源
+/// 方位 -90° 后本函数即 `-π/2`（眼位沿 -Z），billboard 后仰轴随同源
 /// 常量一起变化、模长与俯角不变。纯 `f32` 只读派生，MUST NOT 进
 /// 权威状态 / 哈希 / 快照（ADR 0002）。
 pub fn opening_camera_azimuth() -> f32 {
@@ -219,16 +219,17 @@ mod tests {
 
     /// billboard 用的方位与**真窗口**开局相机（yaw=0）的眼位水平分量同源，
     /// 不混入单机 / 离屏夹具的 -52° 口径（形态①改坏验红：方位按夹具
-    /// 偏航复算即失败）。`CAMERA_HORIZONTAL` 校正后重标为经典 90°：
-    /// 退回旧 `[0.7, 0.9]` 方位这条真实判据路径必红。
+    /// 偏航复算即失败）。经典水平角 0 对应眼位 -Y（Z-up）→ 世界 -Z，
+    /// 故 `CAMERA_HORIZONTAL` 校正为经典 -90°：退回旧 `[0.7, 0.9]`
+    /// 方位这条真实判据路径必红。
     #[test]
     fn opening_camera_azimuth_matches_true_window_eye_direction() {
         let azimuth = opening_camera_azimuth();
         // 元断言：方位有限且非零，防「0 与 0」自比较恒真。
         assert!(azimuth.is_finite() && azimuth.abs() > 0.1);
         assert!(
-            (azimuth.to_degrees() - 90.0).abs() < 1.0e-3,
-            "reason=classic_azimuth_is_90 degrees={}",
+            (azimuth.to_degrees() + 90.0).abs() < 1.0e-3,
+            "reason=classic_azimuth_is_minus_90 degrees={}",
             azimuth.to_degrees()
         );
         let terrain = w3_render::TerrainMesh {
@@ -253,8 +254,8 @@ mod tests {
             "reason=azimuth_must_match_camera_eye azimuth={azimuth} eye_dx={dx} eye_dz={dz}"
         );
         assert!(
-            dx.abs() < 1.0e-4 && dz > 0.0,
-            "reason=true_window_eye_is_plus_z eye_dx={dx} eye_dz={dz}"
+            dx.abs() < 1.0e-4 && dz < 0.0,
+            "reason=true_window_eye_is_minus_z eye_dx={dx} eye_dz={dz}"
         );
     }
 }

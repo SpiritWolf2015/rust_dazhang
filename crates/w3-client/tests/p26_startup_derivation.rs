@@ -688,12 +688,35 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
         let [x, y, width, height] = ViewportLayout::new(w, h).content_physical(1.0);
         let mut state = CameraState::new(width as f32 / height as f32);
         state.set_opening_view();
+        // 经典 -90° 方位下把夹具取景按同源口径换算：`OPENING_PAN` 是导出
+        // `sloc` 派生的绝对世界焦点，而 `Camera::eye_and_target` 的 `pan`
+        // 是相对地形中心的平移；旧 +90° 下叠加仍能覆盖实体，方位翻转后
+        // 眼位改到世界 -Z 侧，实体会全部落到相机背后。zoom / yaw 仍取
+        // `set_opening_view` 既有值，不改任何相机常量，只做表现层平移换算。
+        state.apply(w3_client::CameraAction::Pan([
+            -w3_client::OPENING_PAN[0],
+            -w3_client::OPENING_PAN[1],
+        ]));
         let projection = ScreenProjection::with_viewport(
             &state.camera(),
             &ground,
             width as f32,
             height as f32,
             [x as f32, y as f32],
+        );
+        // 元断言：同源投影对每个实体都给出有效屏幕盒，避免靠「相机背后
+        // 的确定 -1e6」静默通过视口判据。
+        assert!(
+            view.entities.iter().all(|entity| {
+                let screen = projection.world_to_screen([
+                    entity.x as f64 / SCALE as f64,
+                    entity.y as f64 / SCALE as f64,
+                ]);
+                screen
+                    .iter()
+                    .all(|value| value.is_finite() && *value > -1.0e5)
+            }),
+            "reason=all_derived_entities_are_in_front_of_camera viewport={w}:{h}"
         );
         let boxes = scene.entity_screen_boxes(&ground, &projection);
         assert_eq!(

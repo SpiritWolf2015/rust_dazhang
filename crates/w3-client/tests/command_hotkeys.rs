@@ -1479,11 +1479,37 @@ fn build_wired_app() -> ClientApp<FixedStepClient> {
     app
 }
 
-/// 经 `ClientApp::apply_input` 全屏框选（复用既有范例），断言选中非空。
+/// 经 `ClientApp::apply_input` 按同源投影反推的矩形框选，断言选中非空。
+///
+/// 经典方位校正为 -90° 后合成实体屏幕落点整体迁移到整窗之外，写死的
+/// `[0,0]~[1280,720]` 不再覆盖它们；矩形由与 `commit_selection` 同源的
+/// `ScreenMapper::entity_screen_box` 反推，只换算表现层拾取坐标。
 fn select_all_via_app(app: &mut ClientApp<FixedStepClient>) {
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
+    let mapper = app.screen_mapper();
+    let view = app.driver().sim().read_view();
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for entity in &view.entities {
+        if !entity.alive || entity.owner != 1 {
+            continue;
+        }
+        let world = [
+            entity.x as f64 / SCALE as f64,
+            entity.y as f64 / SCALE as f64,
+        ];
+        let (lo, hi) = mapper.entity_screen_box(entity.id, world);
+        for axis in 0..2 {
+            min[axis] = min[axis].min(lo[axis]);
+            max[axis] = max[axis].max(hi[axis]);
+        }
+    }
+    assert!(
+        min.iter().chain(max.iter()).all(|value| value.is_finite()),
+        "reason=own_entities_have_projected_boxes"
+    );
+    app.apply_input(InputAction::SelectStart([min[0] - 8.0, min[1] - 8.0]))
         .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
+    app.apply_input(InputAction::SelectEnd([max[0] + 8.0, max[1] + 8.0]))
         .unwrap();
     assert!(
         !app.selection().is_empty(),

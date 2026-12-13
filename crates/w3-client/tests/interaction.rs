@@ -88,6 +88,53 @@ fn legacy_movability() -> MovabilityMap {
     MovabilityMap::new()
 }
 
+/// 按当前同源投影反推覆盖己方实体屏幕盒的框选矩形。
+///
+/// 经典方位校正为 -90° 后眼位翻到世界 -Z 侧，合成实体屏幕落点整体迁移到
+/// 整窗之外，写死的 `[0,0]~[1280,720]` 不再覆盖它们。判据与
+/// `commit_selection` 完全同源（`ScreenMapper::entity_screen_box`），只换算
+/// 表现层拾取坐标，不触碰权威状态、命令语义与元断言判别力。
+fn projected_selection_rect(
+    mapper: &ScreenMapper,
+    view: &WorldView,
+    owner: u8,
+) -> ([f64; 2], [f64; 2]) {
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for entity in &view.entities {
+        if !entity.alive || entity.owner != owner {
+            continue;
+        }
+        let world = [
+            entity.x as f64 / SCALE as f64,
+            entity.y as f64 / SCALE as f64,
+        ];
+        let (lo, hi) = mapper.entity_screen_box(entity.id, world);
+        for axis in 0..2 {
+            min[axis] = min[axis].min(lo[axis]);
+            max[axis] = max[axis].max(hi[axis]);
+        }
+    }
+    assert!(
+        min.iter().chain(max.iter()).all(|value| value.is_finite()),
+        "reason=own_entities_have_projected_boxes"
+    );
+    ([min[0] - 8.0, min[1] - 8.0], [max[0] + 8.0, max[1] + 8.0])
+}
+
+/// 经 `ClientApp` 按同源投影矩形框选全部己方单位并断言选中非空。
+fn select_all_projected(app: &mut ClientApp<FixedStepClient>) {
+    let mapper = app.screen_mapper();
+    let view = app.driver().sim().read_view();
+    let (start, end) = projected_selection_rect(&mapper, &view, 1);
+    app.apply_input(InputAction::SelectStart(start)).unwrap();
+    app.apply_input(InputAction::SelectEnd(end)).unwrap();
+    assert!(
+        !app.selection().is_empty(),
+        "reason=selection_via_projected_rect"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // B4：HUD 只读，生命周期内权威状态哈希与快照不变
 // ---------------------------------------------------------------------------
@@ -377,14 +424,10 @@ fn context_action_generates_move_with_frozen_frame_and_frozen_coords() {
     let mut plain = build_app();
     let view = app.driver().sim().read_view();
     let mapper = app.screen_mapper();
-    // 框选全部己方单位（用世界坐标反推的屏幕点覆盖整屏）。
+    // 框选全部己方单位（按同源投影反推屏幕矩形覆盖实体屏幕盒）。
     let world = [0.0, 0.0];
     let center = mapper.world_to_screen(world);
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
-        .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
-        .unwrap();
-    assert!(!app.selection().is_empty());
+    select_all_projected(&mut app);
 
     // 取远离单位占位包围盒的空地点，确保右键走 Move 而非 Attack 分支。
     let target_point = [center[0] + 320.0, center[1] + 220.0];
@@ -426,10 +469,7 @@ fn context_action_generates_move_with_frozen_frame_and_frozen_coords() {
 #[test]
 fn gameplay_actions_generate_cast_train_cancel_train() {
     let mut app = build_app();
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
-        .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
-        .unwrap();
+    select_all_projected(&mut app);
 
     let train = app.apply_input(InputAction::Train).unwrap();
     assert_eq!(train.len(), 1);
@@ -505,10 +545,7 @@ fn frame_in_past_submission_is_an_explicit_error() {
 #[test]
 fn commands_carry_frozen_execute_frame_player_and_sequence() {
     let mut app = build_app();
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
-        .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
-        .unwrap();
+    select_all_projected(&mut app);
     let tick = app.driver().sim().read_view().tick;
     let train = app.apply_input(InputAction::Train).unwrap();
     let ClientCommand::Gameplay(command) = &train[0] else {
@@ -654,10 +691,11 @@ fn physical_mouse_picks_enemy_under_high_dpi() {
     let events: Vec<Event> = Vec::new();
     let mut input = InputState::new(1);
 
-    // 全屏框选（物理像素），选中己方单位。
+    // 物理像素框选：矩形按同源投影反推（高 DPI 与新方位共用同一真值源）。
+    let (start, end) = projected_selection_rect(&mapper, &view, 1);
     input
         .apply(
-            InputAction::SelectStart([0.0, 0.0]),
+            InputAction::SelectStart(start),
             &view,
             &mapper,
             &events,
@@ -666,7 +704,7 @@ fn physical_mouse_picks_enemy_under_high_dpi() {
         .unwrap();
     input
         .apply(
-            InputAction::SelectEnd([2880.0, 1620.0]),
+            InputAction::SelectEnd(end),
             &view,
             &mapper,
             &events,
@@ -804,10 +842,7 @@ fn client_app_train_command_reaches_the_kernel() {
     app.advance_with_ticks(TICKS_PER_LOGIC_FRAME);
 
     // 真窗口路径：框选 → 按 T → 命令经 ClientApp 提交 → 内核生效。
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
-        .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
-        .unwrap();
+    select_all_projected(&mut app);
     let commands = app.apply_input(InputAction::Train).unwrap();
     assert!(matches!(
         commands[0],

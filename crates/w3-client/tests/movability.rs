@@ -157,6 +157,39 @@ fn select_all(
         .unwrap();
 }
 
+/// 经典方位 -90° 后按同源投影反推框选矩形，替代写死的整屏坐标。
+///
+/// 与 `commit_selection` 共用 `ScreenMapper::entity_screen_box` 单一真值源，
+/// 只换算表现层拾取坐标，不改命令语义、哈希与元断言判别力。
+fn projected_app_selection(app: &mut ClientApp<FixedStepClient>) {
+    let mapper = app.screen_mapper();
+    let view = app.driver().sim().read_view();
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for entity in &view.entities {
+        if !entity.alive || entity.owner != 1 {
+            continue;
+        }
+        let world = [
+            entity.x as f64 / SCALE as f64,
+            entity.y as f64 / SCALE as f64,
+        ];
+        let (lo, hi) = mapper.entity_screen_box(entity.id, world);
+        for axis in 0..2 {
+            min[axis] = min[axis].min(lo[axis]);
+            max[axis] = max[axis].max(hi[axis]);
+        }
+    }
+    assert!(
+        min.iter().chain(max.iter()).all(|value| value.is_finite()),
+        "reason=own_entities_have_projected_boxes"
+    );
+    app.apply_input(InputAction::SelectStart([min[0] - 8.0, min[1] - 8.0]))
+        .unwrap();
+    app.apply_input(InputAction::SelectEnd([max[0] + 8.0, max[1] + 8.0]))
+        .unwrap();
+}
+
 /// 取出命令流里全部 `Move` 的目标实体 ID（按生成顺序，即稳定 EntityId 顺序）。
 fn move_targets(commands: &[ClientCommand]) -> Vec<u64> {
     commands
@@ -494,10 +527,7 @@ fn client_app_all_immovable_keeps_state_hash_and_snapshot() {
     let center = mapper.world_to_screen([0.0, 0.0]);
     let target = [center[0] + 320.0, center[1] + 220.0];
 
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
-        .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
-        .unwrap();
+    projected_app_selection(&mut app);
     assert!(
         !app.selection().is_empty(),
         "reason=selection_is_presentation_only"
@@ -948,10 +978,7 @@ fn human_new_buildings_all_immovable_keep_state_hash_and_snapshot() {
     let center = mapper.world_to_screen([0.0, 0.0]);
     let target = [center[0] + 320.0, center[1] + 220.0];
 
-    app.apply_input(InputAction::SelectStart([0.0, 0.0]))
-        .unwrap();
-    app.apply_input(InputAction::SelectEnd([1280.0, 720.0]))
-        .unwrap();
+    projected_app_selection(&mut app);
     assert!(!app.selection().is_empty());
     let commands = app.apply_input(InputAction::ContextAction(target)).unwrap();
     assert!(commands.is_empty(), "reason=no_commands_generated");

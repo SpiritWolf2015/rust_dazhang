@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_client::accumulator::TICKS_PER_LOGIC_FRAME;
-use w3_client::input::{InputAction, MovabilityMap};
+use w3_client::input::{InputAction, MovabilityMap, ScreenMapper};
 use w3_client::melee::lan_seats::SeatPlan;
 use w3_client::melee::lan_setup::LanOpening;
 use w3_client::net_driver::NetSessionDriver;
@@ -439,6 +439,54 @@ fn world_of(entity: &EntityView) -> [f64; 2] {
     ]
 }
 
+/// 经典 -90° 方位下把取景焦点按同源口径对准本席实体群。
+///
+/// `SeatPlan::camera_pan(seat)` 给的是绝对世界焦点，而
+/// `Camera::eye_and_target` 把 `pan` 定义为相对地形中心的平移；旧 +90°
+/// 方位下叠加后实体仍在相机前方，方位翻转到 -90° 后眼位改到世界 -Z 侧，
+/// 实体全部落到相机背后（`world_to_screen` 返回确定的 -1e6）。这里只做
+/// 一次表现层 `CameraAction::Pan` 换算（不改任何相机常量、不反写权威状态），
+/// 屏幕点随后仍由同一 `ScreenMapper` 反推，不写死数值。
+fn focus_seat_camera(app: &mut App) {
+    let ground = terrain();
+    let center = [
+        ground.origin[0] + ground.columns as f32 * ground.cell_size * 0.5,
+        ground.origin[1] + ground.rows as f32 * ground.cell_size * 0.5,
+    ];
+    app.apply_camera(w3_client::CameraAction::Pan([-center[0], -center[1]]));
+}
+
+/// 由同源投影反推一个「相机前方、远离所有非己方实体屏幕盒」的空地屏幕点，
+/// 使右键走 `Move` 而非 `Attack`；方位变化后自动跟随，不写死屏幕坐标。
+fn empty_ground_screen_point(
+    mapper: &ScreenMapper,
+    view: &WorldView,
+    seat: u8,
+    worker: &EntityView,
+) -> [f64; 2] {
+    let world = world_of(worker);
+    let point = mapper.world_to_screen([world[0], world[1] + 40.0]);
+    assert!(
+        point
+            .iter()
+            .all(|value| value.is_finite() && *value > -1.0e5),
+        "reason=target_point_must_be_in_front_of_camera"
+    );
+    // 与 `pick_enemy` 共用 `entity_screen_box` 单一真值源，留出拾取半径余量。
+    for entity in &view.entities {
+        if entity.owner == seat {
+            continue;
+        }
+        let (lo, hi) = mapper.entity_screen_box(entity.id, world_of(entity));
+        let hit = point[0] >= lo[0] - 24.0
+            && point[0] <= hi[0] + 24.0
+            && point[1] >= lo[1] - 24.0
+            && point[1] <= hi[1] + 24.0;
+        assert!(!hit, "reason=target_point_must_be_empty_ground");
+    }
+    point
+}
+
 fn positions(view: &WorldView, ids: &[u64]) -> Vec<(i64, i64)> {
     ids.iter()
         .map(|id| {
@@ -633,6 +681,7 @@ fn production_input_moves_both_seats_workers_in_both_views() {
             .apps
             .get_mut(&seat)
             .expect("p25 seat tests: reason=app_exists");
+        focus_seat_camera(app);
         let mapper = app.screen_mapper();
         let view = app.driver().view();
         let (_, workers) = seat_kind_ids(&commands, &view, seat);
@@ -642,7 +691,13 @@ fn production_input_moves_both_seats_workers_in_both_views() {
             .find(|entity| entity.id == workers[0])
             .expect("p25 seat tests: reason=worker_exists");
         let select_point = mapper.world_to_screen(world_of(worker));
-        let target_point = mapper.world_to_screen([0.0, -60.0]);
+        assert!(
+            select_point
+                .iter()
+                .all(|value| value.is_finite() && *value > -1.0e5),
+            "reason=worker_must_be_in_front_of_camera"
+        );
+        let target_point = empty_ground_screen_point(&mapper, &view, seat, worker);
         app.apply_input(InputAction::SelectStart(select_point))
             .expect("p25 seat tests: reason=select_start");
         let selected = app
@@ -743,6 +798,7 @@ fn mixed_selection_keeps_buildings_put_and_enemy_neutral_are_not_commanders() {
         .apps
         .get_mut(&SEAT_ONE)
         .expect("p25 seat tests: reason=app_exists");
+    focus_seat_camera(app);
     let mapper = app.screen_mapper();
     let view = app.driver().view();
     let (halls, workers) = seat_kind_ids(&commands, &view, SEAT_ONE);
@@ -772,6 +828,23 @@ fn mixed_selection_keeps_buildings_put_and_enemy_neutral_are_not_commanders() {
         .find(|entity| entity.owner == w3_core::NEUTRAL_OWNER)
         .expect("p25 seat tests: reason=neutral_exists");
     let neutral_point = mapper.world_to_screen(world_of(neutral));
+    // 框选外接矩形按同源投影反推，覆盖敌方 / 中立实体屏幕点以保留
+    // 「只有本席实体可指挥」判据的判别力；方位变化后自动跟随。
+    let mut frame_min = [f64::INFINITY; 2];
+    let mut frame_max = [f64::NEG_INFINITY; 2];
+    for point in [hall_point, worker_point, enemy_point, neutral_point] {
+        for axis in 0..2 {
+            frame_min[axis] = frame_min[axis].min(point[axis]);
+            frame_max[axis] = frame_max[axis].max(point[axis]);
+        }
+    }
+    assert!(
+        frame_min
+            .iter()
+            .chain(frame_max.iter())
+            .all(|value| value.is_finite() && *value > -1.0e5),
+        "reason=selection_frame_must_be_in_front_of_camera"
+    );
     // 冻结 UnitDef 可移动性：主城不可移动、农民可移动（R1.4 / R13.6）。
     let mut movability = MovabilityMap::new();
     movability.insert(halls[0], false);
@@ -785,13 +858,12 @@ fn mixed_selection_keeps_buildings_put_and_enemy_neutral_are_not_commanders() {
             .map(|unit| unit.speed_raw),
         Some(0)
     );
-    let _ = (enemy_point, neutral_point);
     // 直接走输入翻译层同一判据（生产 `apply_input` 已在上个测试覆盖接缝）。
     let mut input = w3_client::input::InputState::new(SEAT_ONE);
     let empty_events = [];
     input
         .apply(
-            InputAction::SelectStart(hall_point),
+            InputAction::SelectStart(frame_min),
             &view,
             &mapper,
             &empty_events,
@@ -800,7 +872,7 @@ fn mixed_selection_keeps_buildings_put_and_enemy_neutral_are_not_commanders() {
         .expect("p25 seat tests: reason=select_start");
     input
         .apply(
-            InputAction::SelectEnd(worker_point),
+            InputAction::SelectEnd(frame_max),
             &view,
             &mapper,
             &empty_events,
@@ -813,7 +885,7 @@ fn mixed_selection_keeps_buildings_put_and_enemy_neutral_are_not_commanders() {
             .iter()
             .any(|entity| entity.id == *id && entity.owner == SEAT_ONE)
     }));
-    let target_point = mapper.world_to_screen([0.0, -60.0]);
+    let target_point = empty_ground_screen_point(&mapper, &view, SEAT_ONE, worker);
     let produced = input
         .apply(
             InputAction::ContextAction(target_point),

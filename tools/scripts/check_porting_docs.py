@@ -10,7 +10,7 @@
   INDEX       —— 非索引文档登记进最近的 00-索引.md；docs/INDEX.md 覆盖全部 md。
   DEAD_LINK   —— 受检文档内相对链接目标可解析。
   ANCHOR      —— 考古文档每条结论段落带 路径:行号 锚，锚根落在 UPSTREAM.md 声明的参考项目内。
-  SNIPPET     —— 代码块是 <=15 行短片段、紧邻来源锚、不含完整可编译实现。
+  SNIPPET     —— 代码块是 <=15 行短片段（mermaid 图围栏 <=80 行）、紧邻来源锚、不含完整可编译实现。
   NO_ASSET    —— 不出现 MPQ 派生资产 / 导出路径的数据引用，资产文件不入库。
 
 判据防退化：--selftest 在临时目录构造合规迷你知识库，逐类注入缺陷态并断言
@@ -48,6 +48,10 @@ FM_REQUIRED = ("status", "owner", "token", "updated")
 STATUS_VALUES = {"骨架", "在写", "已核", "待核", "取舍", "待确认"}
 
 SNIPPET_MAX_LINES = 15
+# 图围栏语言集合：mermaid 流程图 / 时序图 / 类图 / 状态图是图形化推导示意、不是上游代码片段，
+# 按 docs/porting/00-索引.md 合规边界允许较完整呈现；独立行数上限防止围栏成为任意超长内容的后门。
+DIAGRAM_FENCE_LANGUAGES = {"mermaid"}
+DIAGRAM_MAX_LINES = 80
 # 格式模板围栏（front matter 写法示例）不是上游代码片段，豁免来源锚 / 完整实现检查，
 # 但仍受短片段行数上限约束，避免成为超长内容的后门。
 TEMPLATE_FENCE_LANGUAGES = {"yaml", "yml"}
@@ -485,7 +489,7 @@ def check_anchors(
 
 
 def check_snippets(root: Path, scanned: list[Path]) -> list[str]:
-    """SNIPPET：短片段、紧邻来源锚、不含完整可编译实现特征。"""
+    """SNIPPET：短片段 / 图围栏独立上限、紧邻来源锚、不含完整可编译实现特征。"""
     violations: list[str] = []
     for path in scanned:
         path_rel = rel(root, path)
@@ -494,13 +498,18 @@ def check_snippets(root: Path, scanned: list[Path]) -> list[str]:
             lineno = block.start + 1
             body = "\n".join(block.content)
             size = len(block.content)
-            if size > SNIPPET_MAX_LINES:
+            fence = lines[block.start].strip().lstrip("`").strip().lower()
+            is_diagram = fence in DIAGRAM_FENCE_LANGUAGES
+            # 图围栏按独立上限判红并标明 fence；模板 / 普通代码片段仍守 15 行上限。
+            limit = DIAGRAM_MAX_LINES if is_diagram else SNIPPET_MAX_LINES
+            if size > limit:
+                reason = "diagram_too_long" if is_diagram else "snippet_too_long"
+                suffix = f" fence={fence}" if is_diagram else ""
                 violations.append(
-                    f"reason=snippet_too_long path={path_rel} line={lineno} "
-                    f"lines={size} limit={SNIPPET_MAX_LINES}"
+                    f"reason={reason} path={path_rel} line={lineno} "
+                    f"lines={size} limit={limit}{suffix}"
                 )
             # front matter 写法示例等格式模板不是上游代码片段，只受行数上限约束。
-            fence = lines[block.start].strip().lstrip("`").strip().lower()
             if fence in TEMPLATE_FENCE_LANGUAGES:
                 continue
             window = (
@@ -750,6 +759,44 @@ def run_selftest() -> int:
         v = patch(entry, entries[entry] + "\n" + long_template)
         results.append(("TEMPLATE_TOO_LONG", has_reason(v, "snippet_too_long"), v))
         restore(entry)
+
+        # CASE：mermaid 图是图形化推导示意、非上游代码片段，按独立上限放行；仍须紧邻来源锚。
+        def mermaid_diagram(content_lines: int) -> str:
+            """生成合规 mermaid 流程图围栏，content_lines 为围栏内内容行数。"""
+            body = ["```mermaid", "flowchart TD"]
+            i = 0
+            while len(body) - 1 < content_lines:
+                body.append(f"    N{i}[节点{i}] --> N{i + 1}[节点{i + 1}]")
+                i += 1
+            body.append("```")
+            return "\n".join(body) + "\n"
+
+        diagram_anchor = "来源锚：`vera20k/src/net/lockstep.rs:42`\n\n"
+        v = patch(report, entries[report] + "\n" + diagram_anchor + mermaid_diagram(16))
+        results.append(("DIAGRAM_MERMAID_OK", not v, v))
+        v = patch(report, entries[report] + "\n" + diagram_anchor + mermaid_diagram(79))
+        results.append(("DIAGRAM_MERMAID_LONG_OK", not v, v))
+        v = patch(report, entries[report] + "\n" + diagram_anchor + mermaid_diagram(80))
+        results.append(("DIAGRAM_MERMAID_BOUNDARY_OK", not v, v))
+        v = patch(report, entries[report] + "\n" + diagram_anchor + mermaid_diagram(81))
+        results.append((
+            "DIAGRAM_MERMAID_TOO_LONG",
+            has_reason(v, "diagram_too_long")
+            and any("fence=mermaid" in line for line in v)
+            and not has_reason(v, "snippet_too_long"),
+            v,
+        ))
+        v = patch(report, entries[report] + "\n" + mermaid_diagram(16))
+        results.append((
+            "DIAGRAM_MERMAID_NO_ANCHOR",
+            has_reason(v, "snippet_no_anchor") and not has_reason(v, "snippet_too_long"),
+            v,
+        ))
+        # 非图围栏 16 行仍触发 15 行上限，图围栏豁免不得外溢到代码片段。
+        long_text_fence = "```text\n" + "".join(f"line {i}\n" for i in range(16)) + "```\n"
+        v = patch(report, entries[report] + "\n" + diagram_anchor + long_text_fence)
+        results.append(("DIAGRAM_CODE_FENCE_STILL_15", has_reason(v, "snippet_too_long"), v))
+        restore(report)
 
         # CASE：资产路径 / 导出目录作为数据引用。
         v = patch("docs/INDEX.md", entries["docs/INDEX.md"] + "\n[数据](porting/reports/units.mpq)\n")

@@ -19,6 +19,17 @@ impl EntityId {
     }
 }
 
+/// 权威实体标识集合（widget 层的「标识」部分）。
+///
+/// 字段分层（W/CWidget → CUnit → CPlayer 语义的 clean-room 承接）：
+/// - widget 层：标识 / 位置 / 生命 —— 标识由本集合以 `BTreeSet` 稳定序持有，
+///   位置与生命由 `RtsMatch` 的私有 `UnitState` 权威持有；
+/// - unit 层：类型 / 朝向 / 法力 / 防御·回复 / 能力列表 / 订单队列 /
+///   当前行为 / 冷却 / 死亡帧 / buff 表 —— 见 `UnitGameplayState` / `Order`；
+/// - player 层：种族 / 起点 / gold / lumber / foodCap / 科技 / 英雄 /
+///   handicap —— 见 `PlayerEconomy` / `FrozenDefinitions` 角色查表。
+/// 三层 owned 只读投影由 `gameplay_architecture::LayeredView` 提供，
+/// 表现层与数据注入层 MUST NOT 反写权威状态（ADR 0002 §5）。
 #[derive(Clone, Debug, Default)]
 pub struct EntityStore {
     next_id: u64,
@@ -59,6 +70,14 @@ impl EntityStore {
     /// 稳定 ID 顺序，绝不使用哈希容器的迭代顺序。
     pub fn iter(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.alive.iter().copied()
+    }
+
+    /// widget 层标识的 owned 只读投影，按稳定 `EntityId` 顺序（R1.4）。
+    ///
+    /// 位置 / 生命 / 朝向等更高层字段由唯一所有者持有，不在此集合；
+    /// 返回 owned 拷贝，修改它不影响模拟（ADR 0002 §5）。
+    pub fn stable_widget_ids(&self) -> Vec<EntityId> {
+        self.alive.iter().copied().collect()
     }
 
     pub fn next_id(&self) -> u64 {

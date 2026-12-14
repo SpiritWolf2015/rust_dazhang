@@ -28,6 +28,7 @@ pub mod faction_neutral;
 pub mod fixed;
 pub mod frame;
 pub mod gameplay;
+pub mod gameplay_architecture;
 pub mod item_shop;
 pub mod melee_mechanisms;
 pub mod nav;
@@ -75,6 +76,11 @@ pub use gameplay::{
     TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState, UnitDef, UnitGameplayState,
     UpgradeDef, VictoryState, WaveState, WorldGameplayState, decode_effect_kind, effect_kind_code,
     resolve_effects, restore_by_percent,
+};
+pub use gameplay_architecture::{
+    DefinitionLayerCounts, DefinitionTables, LAYER_FORMATION_OFFSETS, LAYERED_HASHED_FIELDS,
+    LayeredView, ORDER_SKELETON_PHASES, OrderPhase, OrderTarget, PlayerTier, UnitTier, WidgetTier,
+    formation_slot, order_skeleton_phases, order_target,
 };
 pub use item_shop::{
     BAG_SLOTS, ItemBag, ItemCategory, ItemShopConstants, ItemShopDefinitions, ItemShopFact,

@@ -62,7 +62,7 @@
 | L1 决策理由 | [0001-license.md](decisions/0001-license.md) · [0002-determinism.md](decisions/0002-determinism.md) · [0003-scope.md](decisions/0003-scope.md) · [0004-frozen-coordinates.md](decisions/0004-frozen-coordinates.md) · [0005-protobuf-payload.md](decisions/0005-protobuf-payload.md) |
 | L2 事实 / 证据层 | [UPSTREAM.md](references/UPSTREAM.md) · [WC3-MELEE-RULES.md](references/WC3-MELEE-RULES.md) · [EXPORT-YAML-SCHEMA.md](references/EXPORT-YAML-SCHEMA.md) · [REVERSE-ENGINEERING-WORKFLOW.md](references/REVERSE-ENGINEERING-WORKFLOW.md) |
 | L3 推导层（知识库入口） | [00-索引.md](porting/00-索引.md) |
-| L3 推导层（warsmash） | [warsmash/00-索引.md](porting/warsmash/00-索引.md) · [01-相机与场景组织.md](porting/warsmash/details/01-相机与场景组织.md) · [02-常驻实例与节点层.md](porting/warsmash/details/02-常驻实例与节点层.md) |
+| L3 推导层（warsmash） | [warsmash/00-索引.md](porting/warsmash/00-索引.md) · [01-相机与场景组织.md](porting/warsmash/details/01-相机与场景组织.md) · [02-常驻实例与节点层.md](porting/warsmash/details/02-常驻实例与节点层.md) · [03-玩法层组织与算法.md](porting/warsmash/details/03-玩法层组织与算法.md) |
 | L3 推导层（vera20k） | [vera20k/00-索引.md](porting/vera20k/00-索引.md) |
 | L3 推导层（对照 / 阶段 / 报告） | [comparison/00-索引.md](porting/comparison/00-索引.md) · [phases/00-索引.md](porting/phases/00-索引.md) · [reports/00-索引.md](porting/reports/00-索引.md) |
 | L4 过程 / 辅助 | [P8-human-orc-melee.md](roadmap/P8-human-orc-melee.md) |

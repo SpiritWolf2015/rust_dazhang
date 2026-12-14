@@ -1,4 +1,5 @@
 use super::*;
+use crate::gameplay_architecture::OrderPhase;
 
 impl RtsMatch {
     /// R5.3 完整按 DefId：查单位权威运行态 `UnitState.def_id` → 定义层
@@ -417,10 +418,18 @@ impl RtsMatch {
                 group,
                 append,
             } => {
-                // 执行时重新校验：被接收不等于可执行。
-                if !self.is_actionable(entity, command.player_id) {
+                // 执行时重新校验：被接收不等于可执行。订单骨架相位 1
+                // 「归属校验」→ 相位 2「目标」由 order_skeleton_target 派生，
+                // 相位 3/4「行为 begin / update」落在 assign_move /
+                // advance_motions，相位 5「帧计数递增」落在 clock.advance()，
+                // 全部处于既有 30 Hz 整数帧与稳定排序内（R12.2 / R12.7 / R11.4）。
+                if self
+                    .order_ownership_phase(entity, command.player_id)
+                    .is_none()
+                {
                     return;
                 }
+                let _order_target = self.order_skeleton_target(&command.kind);
                 // P18 / R1.4：命令分发处命中定义层可移动性过滤（只读派生，
                 // 不进权威状态 / 哈希 / 快照）。金矿 / 树木 / 建筑 / 资源点
                 // 等不可移动实体 MUST NOT 响应 `Move`、MUST NOT 改变位置；
@@ -569,6 +578,23 @@ impl RtsMatch {
                     *obstacles_changed = true;
                 }
             }
+        }
+    }
+
+    /// 订单骨架相位 1「归属校验」（`CPlayerUnitOrderExecutor` 语义）。
+    ///
+    /// 复用既有 `is_actionable`（存活 / 归属匹配 / 眩晕 / 中立登记 / 保留段），
+    /// 校验通过才进入相位 2「目标」；只读判据，不新增权威状态、不改帧相位、
+    /// 不引入 delta / 墙钟 / 渲染帧率（R1.4 / R12.2 / R12.7 / ADR 0002 §3）。
+    pub(super) fn order_ownership_phase(
+        &self,
+        entity: EntityId,
+        player_id: u8,
+    ) -> Option<OrderPhase> {
+        if self.is_actionable(entity, player_id) {
+            Some(OrderPhase::Target)
+        } else {
+            None
         }
     }
 

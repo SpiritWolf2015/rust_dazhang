@@ -1,6 +1,56 @@
 use super::*;
+use crate::gameplay_architecture::{
+    DefinitionTables, LayeredView, OrderPhase, OrderTarget, order_skeleton_phases, order_target,
+};
 
 impl RtsMatch {
+    /// 构造注入冻结定义后的 `C*Data` 分层查表只读视图（单位 / 技能 / 物品 /
+    /// 升级 / 玩家五张表）。只读借用 `defs`、不复制权威状态、无运行期热更新，
+    /// 不构成第二状态所有者（W/CSimulation 构造注入语义的 clean-room 承接）。
+    pub fn definition_tables(&self) -> DefinitionTables<'_> {
+        DefinitionTables::new(&self.defs)
+    }
+
+    /// widget → unit → player 三层字段分层的 owned 只读投影。
+    ///
+    /// 由 `read_view()` / `capture_snapshot()` / `definition_tables()` 派生，
+    /// 表现层只能消费 owned 拷贝，MUST NOT 反写权威状态（ADR 0002 §5）。
+    pub fn layered_view(&self) -> LayeredView {
+        let view = self.read_view();
+        let snapshot = self.capture_snapshot();
+        LayeredView::derive(&self.definition_tables(), &view, &snapshot)
+    }
+
+    /// 订单 / 行为状态机骨架的帧内相位序列（纯只读常量，不推进帧）。
+    pub fn order_skeleton(&self) -> [OrderPhase; 5] {
+        order_skeleton_phases()
+    }
+
+    /// 订单目标的只读派生（`COrder` 目标类型语义）。
+    pub fn order_skeleton_target(&self, kind: &CommandKind) -> OrderTarget {
+        order_target(kind)
+    }
+
+    /// 混合选中集合的 R1 可移动性过滤（定义层数据驱动，稳定 `EntityId` 顺序）。
+    ///
+    /// 只读派生，供输入翻译层生成 `Move` 命令；金矿 / 树木 / 主基地等
+    /// 建筑与资源点 MUST NOT 出现在结果中（R1.1 / R1.2 / R1.4 / R9.1 / R13.6）。
+    pub fn movable_selection(&self, selection: &[EntityId]) -> Vec<EntityId> {
+        let tables = self.definition_tables();
+        self.layered_view().movable_selection(&tables, selection)
+    }
+
+    /// 过滤后集合的稳定落点（与生产 `formation_slot` 同源，稳定 `EntityId` 顺序）。
+    pub fn movable_landings(
+        &self,
+        selection: &[EntityId],
+        goal: (SimFixed, SimFixed),
+    ) -> Vec<(EntityId, (SimFixed, SimFixed))> {
+        let tables = self.definition_tables();
+        self.layered_view()
+            .movable_landings(&tables, selection, goal, self.world.cell_size())
+    }
+
     /// P11 技能系统逐帧结算：按稳定 ID 顺序递减运行态，并从本帧唯一主 LCG
     /// 后继状态派生随机消费记录。此函数不推进 `self.rng`，不新增独立随机流。
     pub(super) fn advance_ability_system(&mut self, frame: Frame, rng_before: u64, rng_after: u64) {

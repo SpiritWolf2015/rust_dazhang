@@ -25,7 +25,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entity::EntityId;
 use crate::gameplay::DefId;
+use crate::gameplay_architecture::OrderPhase;
 use crate::state_hash::StateHasher;
+
+/// 技能运行态的行为骨架相位（`CBehavior` 语义）：按整数帧递减冷却 /
+/// 施法剩余帧属于 `BehaviorUpdate`，`BehaviorBegin` 由订单分发处建立。
+/// 纯编译期常量，无 delta / 墙钟 / 渲染帧率、不新增权威状态。
+pub const ABILITY_BEHAVIOR_TICK_PHASES: [OrderPhase; 2] =
+    [OrderPhase::BehaviorBegin, OrderPhase::BehaviorUpdate];
 
 /// 单次技能施放记录；全部为定宽整数与稳定 `EntityId` / `DefId`。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

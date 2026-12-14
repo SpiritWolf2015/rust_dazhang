@@ -1124,11 +1124,15 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         // alpha 只来自累加器余数，仅存在于表现层。
         let alpha = self.driver.interpolation_alpha();
         self.scene.interpolate_all(alpha);
-        // 每帧用当前相机重算剔除，随 pan / zoom / yaw 变化；矩阵同源。
-        let camera = self.camera.camera();
-        let vertices = self
-            .scene
-            .build_vertices_with_occlusion(&self.terrain, Some(&camera));
+        // 每帧参数逼近沿用 `CameraState::apply` / `set_initial_view` 既有
+        // 表现层入口（Warsmash `applyAtRate*` / `moveToAndFace` 语义），不另立
+        // 第二套相机口径；`ScreenProjection` 仍与 `Camera::matrix` 同源。
+        // 相位 update → startFrame → render：常驻实例 / 批次 / 节点槽位跨帧
+        // 复用、dirty 门控只重算相机与 billboard 节点，顶点布局零改动。
+        let mut camera = self.camera.camera();
+        self.scene.update(&mut camera, &self.terrain);
+        self.scene.start_frame(&self.terrain, Some(&camera));
+        let vertices = self.scene.render_vertices();
         let view_proj = camera.matrix(&self.terrain);
 
         let (width, height) = self.viewport_size();

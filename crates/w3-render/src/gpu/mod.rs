@@ -23,7 +23,7 @@ use w3_core::{Event, WorldView};
 
 use crate::error::RenderError;
 use crate::model::ModelLibrary;
-use crate::scene::{FrameInput, Scene, SceneVertex};
+use crate::scene::{BillboardRotation, FrameInput, Scene, SceneVertex, apply_rotation};
 use crate::terrain::TerrainMesh;
 
 use block_on::block_on;
@@ -196,12 +196,37 @@ pub trait FrameProducer {
     }
 }
 
+/// 相机空间基向量个数：6 个轴向 + 第 7 个相机前向射线。
+///
+/// 借鉴 Warsmash `viewer5/Camera.java` 的 `vectors[7]` /
+/// `billboardedVectorsBase[7]` / `billboardedVectors[7]` 语义（只借鉴设计
+/// 语义、不复制 AGPLv3 代码）；第 7 项即 `billboardedVectors[6]` 的相机
+/// 射线，与 `scene::billboard_camera_ray` 同源。纯表现层常量。
+pub const CAMERA_VECTOR_COUNT: usize = 7;
+/// 视锥平面数（左 / 右 / 下 / 上 / 近 / 远）。
+pub const CAMERA_PLANE_COUNT: usize = 6;
+/// 相机空间 7 个基向量（未变换的常量基，纯表现层 `f32`）。
+const BILLBOARDED_BASE: [[f32; 3]; CAMERA_VECTOR_COUNT] = [
+    [1.0, 0.0, 0.0],
+    [-1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, -1.0, 0.0],
+    [0.0, 0.0, 1.0],
+    [0.0, 0.0, -1.0],
+    [0.0, 0.0, -1.0],
+];
+
 /// 表现层相机：按地形范围生成 MVP（WebGPU 深度 0..1），支持平移 / 缩放 / 旋转。
 ///
 /// 全部字段都是**表现层专属**的 `f32` 状态，MUST NOT 反写 `RtsMatch`、
 /// 进入 FNV-1a 状态哈希或 `SNAPSHOT_VERSION`（当前 19）快照（design D5）。
 /// 默认参数（pan 为零、zoom 为 1、yaw 为 0）生成与 P3 既有验收一致的固定视角，
 /// 因此扩展后已有呈现基线不变。
+///
+/// 常驻状态（4 组矩阵、`location` / `rotation` / `inverseRotation`、三方向轴、
+/// 7 组向量、`planes[6]`、`dirty`）按 `update()` 的 dirty 门控 9 步重算，
+/// 静止帧复用缓存；`matrix()` 仍是 `ScreenProjection` 与拾取共用的唯一
+/// 公式来源，常驻缓存不构成第二套投影口径。
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     /// 视口宽高比。
@@ -212,6 +237,36 @@ pub struct Camera {
     pub zoom: f32,
     /// 绕 Y 轴旋转（弧度）。
     pub yaw: f32,
+    /// 相机世界位置（`eye`），仅在 dirty 帧重算。
+    location: [f32; 3],
+    /// 相机世界旋转（列向量语义），`viewMatrix` 3×3 的共轭。
+    rotation: BillboardRotation,
+    /// `rotation` 的共轭（相机世界旋转的逆）。
+    inverse_rotation: BillboardRotation,
+    /// 三方向轴：世界空间 right / up / backward。
+    direction_x: [f32; 3],
+    direction_y: [f32; 3],
+    direction_z: [f32; 3],
+    /// 投影矩阵。
+    projection_matrix: glam::Mat4,
+    /// 观察矩阵。
+    view_matrix: glam::Mat4,
+    /// 投影 × 观察矩阵（与 `matrix()` 输出逐位一致）。
+    view_projection_matrix: glam::Mat4,
+    /// `view_projection_matrix` 的逆。
+    inverse_view_projection_matrix: glam::Mat4,
+    /// 7 个世界轴向量（静止帧复用缓存）。
+    vectors: [[f32; 3]; CAMERA_VECTOR_COUNT],
+    /// 7 个相机空间常量基向量。
+    billboarded_vectors_base: [[f32; 3]; CAMERA_VECTOR_COUNT],
+    /// 7 个由 `inverseRotation` 变换后的 billboard 向量。
+    billboarded_vectors: [[f32; 3]; CAMERA_VECTOR_COUNT],
+    /// 从 `viewProjectionMatrix` 提取的 6 个视锥平面（`[nx, ny, nz, d]`）。
+    planes: [[f32; 4]; CAMERA_PLANE_COUNT],
+    /// 常驻缓存是否过期；所有 setter MUST 置 `true`。
+    dirty: bool,
+    /// `update()` 实际重算次数（表现层诊断计数，不进权威状态 / 哈希）。
+    recalculations: u64,
 }
 
 impl Default for Camera {
@@ -221,6 +276,22 @@ impl Default for Camera {
             pan: [0.0; 2],
             zoom: 1.0,
             yaw: 0.0,
+            location: [0.0; 3],
+            rotation: [[0.0; 3]; 3],
+            inverse_rotation: [[0.0; 3]; 3],
+            direction_x: [0.0; 3],
+            direction_y: [0.0; 3],
+            direction_z: [0.0; 3],
+            projection_matrix: glam::Mat4::IDENTITY,
+            view_matrix: glam::Mat4::IDENTITY,
+            view_projection_matrix: glam::Mat4::IDENTITY,
+            inverse_view_projection_matrix: glam::Mat4::IDENTITY,
+            vectors: [[0.0; 3]; CAMERA_VECTOR_COUNT],
+            billboarded_vectors_base: BILLBOARDED_BASE,
+            billboarded_vectors: [[0.0; 3]; CAMERA_VECTOR_COUNT],
+            planes: [[0.0; 4]; CAMERA_PLANE_COUNT],
+            dirty: true,
+            recalculations: 0,
         }
     }
 }
@@ -234,9 +305,17 @@ impl Camera {
         }
     }
 
+    /// 设置宽高比（窗口 `Resized` 输入映射专用，链式构造）。
+    pub fn with_aspect(mut self, aspect: f32) -> Self {
+        self.aspect = aspect;
+        self.dirty = true;
+        self
+    }
+
     /// 设置平移（表现层输入映射专用，链式构造）。
     pub fn with_pan(mut self, pan: [f32; 2]) -> Self {
         self.pan = pan;
+        self.dirty = true;
         self
     }
 
@@ -247,13 +326,153 @@ impl Camera {
         } else {
             1.0
         };
+        self.dirty = true;
         self
     }
 
     /// 设置绕 Y 轴旋转（弧度）。
     pub fn with_yaw(mut self, yaw: f32) -> Self {
         self.yaw = if yaw.is_finite() { yaw } else { 0.0 };
+        self.dirty = true;
         self
+    }
+
+    /// 常驻缓存是否过期（只读，供 dirty 门控回归核对）。
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// 实际重算次数（只读诊断，静止帧 MUST NOT 增长）。
+    pub fn recalculations(&self) -> u64 {
+        self.recalculations
+    }
+
+    /// 常驻 4 组矩阵（投影 / 观察 / 投影×观察 / 其逆，只读）。
+    pub fn matrices(&self) -> [glam::Mat4; 4] {
+        [
+            self.projection_matrix,
+            self.view_matrix,
+            self.view_projection_matrix,
+            self.inverse_view_projection_matrix,
+        ]
+    }
+
+    /// 三方向轴（世界空间 right / up / backward，只读）。
+    pub fn directions(&self) -> [[f32; 3]; 3] {
+        [self.direction_x, self.direction_y, self.direction_z]
+    }
+
+    /// 7 个变换后的 billboard 向量（只读）；第 7 项是相机世界射线。
+    pub fn billboarded_vectors(&self) -> [[f32; 3]; CAMERA_VECTOR_COUNT] {
+        self.billboarded_vectors
+    }
+
+    /// 7 个常量基向量（只读，供复算判据核对）。
+    pub fn billboarded_vectors_base(&self) -> [[f32; 3]; CAMERA_VECTOR_COUNT] {
+        self.billboarded_vectors_base
+    }
+
+    /// 6 个视锥平面（只读，供 `test_sphere` 剔除）。
+    pub fn planes(&self) -> [[f32; 4]; CAMERA_PLANE_COUNT] {
+        self.planes
+    }
+
+    /// 相机世界位置（只读）。
+    pub fn location(&self) -> [f32; 3] {
+        self.location
+    }
+
+    /// 视锥球体剔除：`camera.planes` 的 6 个半空间全部满足才可见。
+    ///
+    /// 纯表现层 `f32` 判据，无墙钟 / 集合迭代 / 独立随机源；未 `update()`
+    /// 的相机平面为零向量，等价于「不剔除」，不静默改画面语义。
+    pub fn test_sphere(&self, center: [f32; 3], radius: f32) -> bool {
+        self.planes.iter().all(|plane| {
+            plane[0] * center[0] + plane[1] * center[1] + plane[2] * center[2] + plane[3] >= -radius
+        })
+    }
+
+    /// 仅 dirty 时按 9 步重算常驻缓存并清 dirty，静止帧复用缓存。
+    ///
+    /// 步骤：① 投影矩阵 → ② `rotation.toMatrix(viewMatrix)` + translate →
+    /// ③ `inverseRotation` 共轭 → ④ `viewProjectionMatrix` → ⑤ `unpackPlanes`
+    /// → ⑥ `inverseViewMatrix` 求逆 → ⑦ 三方向轴变换 →
+    /// ⑧ `inverseViewProjectionMatrix` 求逆 → ⑨ 7 个 `billboardedVectors`
+    /// 变换 → `dirty=false`。④ 直接复用 [`Self::matrix`] 的同一公式结果，
+    /// 故 `ScreenProjection` / 拾取仍是唯一投影口径。
+    /// 所有缓存都是表现层只读派生，MUST NOT 写回权威状态 / 哈希 / 快照。
+    pub fn update(&mut self, terrain: &TerrainMesh) {
+        if !self.dirty {
+            return;
+        }
+        // ① 投影矩阵：与 `matrix()` 的 `perspective_rh` 参数同源。
+        let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
+        self.projection_matrix = glam::Mat4::perspective_rh(
+            camera_preset_fov_radians(CAMERA_OPENING_PRESET),
+            self.aspect.max(0.001),
+            CAMERA_NEAR_PLANE,
+            extent * CAMERA_FAR_PLANE_EXTENT_RATIO,
+        );
+        // ② viewMatrix + translate；`location` 与 `eye_and_target` 同源。
+        let (eye, target) = self.eye_and_target(terrain);
+        self.location = eye;
+        self.view_matrix = glam::Mat4::look_at_rh(
+            glam::Vec3::from(eye),
+            glam::Vec3::from(target),
+            glam::Vec3::Y,
+        );
+        // ③ inverseRotation 共轭：viewMatrix 3×3 是相机世界旋转的转置。
+        self.rotation = std::array::from_fn(|i| {
+            [
+                self.view_matrix.col(0)[i],
+                self.view_matrix.col(1)[i],
+                self.view_matrix.col(2)[i],
+            ]
+        });
+        self.inverse_rotation = std::array::from_fn(|i| {
+            [
+                self.rotation[0][i],
+                self.rotation[1][i],
+                self.rotation[2][i],
+            ]
+        });
+        // ④ viewProjectionMatrix：与 `matrix()` 输出逐位一致。
+        self.view_projection_matrix = self.projection_matrix * self.view_matrix;
+        debug_assert_eq!(
+            self.view_projection_matrix.to_cols_array(),
+            self.matrix(terrain).to_cols_array(),
+            "reason=camera_cache_must_share_matrix_seam"
+        );
+        // ⑤ unpackPlanes：从 viewProjectionMatrix 提取 6 个视锥平面。
+        self.planes = unpack_planes(self.view_projection_matrix);
+        // ⑥ inverseViewMatrix 求逆（步骤 ⑦ 的中间量，不作为第 5 组常驻矩阵）。
+        let inverse_view_matrix = self.view_matrix.inverse();
+        // ⑦ 三方向轴变换：由 inverseViewMatrix 的列取相机世界旋转轴。
+        self.direction_x = [
+            inverse_view_matrix.col(0)[0],
+            inverse_view_matrix.col(0)[1],
+            inverse_view_matrix.col(0)[2],
+        ];
+        self.direction_y = [
+            inverse_view_matrix.col(1)[0],
+            inverse_view_matrix.col(1)[1],
+            inverse_view_matrix.col(1)[2],
+        ];
+        self.direction_z = [
+            inverse_view_matrix.col(2)[0],
+            inverse_view_matrix.col(2)[1],
+            inverse_view_matrix.col(2)[2],
+        ];
+        // ⑧ inverseViewProjectionMatrix 求逆。
+        self.inverse_view_projection_matrix = self.view_projection_matrix.inverse();
+        // ⑨ 7 个 billboardedVectors 变换；`vectors` 保留上一帧缓存供复用。
+        for index in 0..CAMERA_VECTOR_COUNT {
+            self.billboarded_vectors[index] =
+                apply_rotation(self.rotation, self.billboarded_vectors_base[index]);
+        }
+        self.vectors = self.billboarded_vectors;
+        self.recalculations += 1;
+        self.dirty = false;
     }
 
     /// 观察矩阵的眼位与焦点，公式与 [`Camera::matrix`] 共用的唯一真值源。
@@ -296,6 +515,48 @@ impl Camera {
         );
         proj * view
     }
+}
+
+/// 从 `viewProjectionMatrix` 提取 6 个视锥平面（Gribb / Hartmann 行提取）。
+///
+/// WebGPU 深度 0..1 下近平面取第 2 行、远平面取 `row3 - row2`；归一化后
+/// 平面为 `[nx, ny, nz, d]`，内侧满足 `n·p + d >= 0`。纯表现层 `f32`
+/// 派生，无随机源、无集合迭代顺序，不进权威状态 / 哈希 / 快照。
+fn unpack_planes(matrix: glam::Mat4) -> [[f32; 4]; CAMERA_PLANE_COUNT] {
+    let row = |r: usize| {
+        [
+            matrix.col(0)[r],
+            matrix.col(1)[r],
+            matrix.col(2)[r],
+            matrix.col(3)[r],
+        ]
+    };
+    let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
+    let combine = |a: [f32; 4], b: [f32; 4], sign: f32| {
+        std::array::from_fn::<f32, 4, _>(|i| a[i] + sign * b[i])
+    };
+    let planes = [
+        combine(r3, r0, 1.0),
+        combine(r3, r0, -1.0),
+        combine(r3, r1, 1.0),
+        combine(r3, r1, -1.0),
+        r2,
+        combine(r3, r2, -1.0),
+    ];
+    std::array::from_fn(|index| {
+        let plane = planes[index];
+        let length = plane[0].hypot(plane[1]).hypot(plane[2]);
+        if !length.is_finite() || length <= 1.0e-9 {
+            [0.0; 4]
+        } else {
+            [
+                plane[0] / length,
+                plane[1] / length,
+                plane[2] / length,
+                plane[3] / length,
+            ]
+        }
+    })
 }
 
 /// 屏幕 ↔ 世界（XZ 平面）的拾取投影，与 [`Camera::matrix`] 由同一组参数构造。

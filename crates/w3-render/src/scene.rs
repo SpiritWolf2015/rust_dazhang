@@ -118,7 +118,7 @@ fn triangle_occludes_sightline(centroid: [f32; 3], eye: [f32; 3], target: [f32; 
 }
 
 /// 按视线通道整三角形剔除静态真实模型顶点，保持原有顺序。
-fn append_static_models_with_occlusion(
+pub(crate) fn append_static_models_with_occlusion(
     vertices: &mut Vec<SceneVertex>,
     models: &[SceneVertex],
     eye: [f32; 3],
@@ -273,7 +273,7 @@ pub fn billboard_local_rotation(world: BillboardRotation, parent_yaw: f32) -> Bi
 /// 逐顶点顺序均不变；组范围异常时以英文结构化 `key=value` 日志明确报告并
 /// 跳过该组，不静默降级、不 panic。纯表现层只读派生，稳定顺序、无墙钟 /
 /// `HashMap` 迭代顺序 / 独立随机源。
-fn expand_billboard_node_groups(
+pub(crate) fn expand_billboard_node_groups(
     vertices: &mut [SceneVertex],
     groups: &[BillboardNodeGroup],
     world: BillboardRotation,
@@ -477,6 +477,95 @@ pub struct Scene {
     /// 由装配层经 `set_team_palette` 注入，`sync` 只把它用于实例队伍色，
     /// MUST NOT 反写权威状态 / 进状态哈希 / 快照（ADR 0002）。
     team_palette: TeamPalette,
+    /// 常驻实例 / 批次 / 游标 / 节点层（方案 1）：`update → startFrame → render`
+    /// 相位，容量与槽位跨帧复用；纯表现层只读派生，不进权威状态 / 哈希 /
+    /// 快照（ADR 0002 / design D1）。
+    resident: crate::resident::ResidentScene,
+}
+
+/// 按迷雾可见性筛选动态实例（自由函数，便于字段级借用下构造常驻槽位）。
+///
+/// 纯函数、稳定 `BTreeMap` 顺序、无随机源；与 [`Scene::drawable_instances`]
+/// 共用同一实现，避免常驻组织另立第二套实例顺序口径。
+pub(crate) fn drawable_instances<'a>(
+    instances: &'a BTreeMap<u64, Instance>,
+    remembered_instances: &'a BTreeMap<u64, Instance>,
+    fog_visibility: Option<&'a RenderFogVisibility>,
+) -> Vec<&'a Instance> {
+    let Some(fog) = fog_visibility else {
+        return instances
+            .values()
+            .filter(|instance| instance.alive)
+            .collect();
+    };
+    let mut drawable: BTreeMap<u64, &Instance> = BTreeMap::new();
+    for (&id, instance) in instances {
+        if instance.alive && fog.visible_entity_ids.contains(&id) {
+            drawable.insert(id, instance);
+        }
+    }
+    for (&id, instance) in remembered_instances {
+        if instance.alive
+            && fog.remembered_entity_ids.contains(&id)
+            && !fog.visible_entity_ids.contains(&id)
+            && !drawable.contains_key(&id)
+        {
+            drawable.insert(id, instance);
+        }
+    }
+    drawable.into_values().collect()
+}
+
+/// 单个存活实例的真实顶点流（自由函数，供常驻展开与屏幕包围盒共用）。
+pub(crate) fn instance_vertices(
+    instance: &Instance,
+    terrain: &TerrainMesh,
+    entity_models: &BTreeMap<String, BakedModel>,
+) -> Vec<SceneVertex> {
+    let Some(key) = instance.model_key.as_deref() else {
+        return Vec::new();
+    };
+    if let Some(model) = entity_models.get(key) {
+        if !model.is_empty() {
+            let transform = ModelTransform {
+                origin: [
+                    instance.x,
+                    terrain.height_at_world(instance.x, instance.y),
+                    instance.y,
+                ],
+                yaw: instance.facing,
+                scale: MODEL_DISPLAY_SCALE * ENTITY_DISPLAY_SCALE,
+            };
+            return expand_model_with_team(model, &transform, instance.team);
+        }
+    }
+    // 真实网格缺失（本机资产缺失 / 键未烘焙）：保留程序化标记作为最后
+    // 兜底，但 MUST 以英文结构化 `key=value` 日志明确报告，
+    // MUST NOT 静默降级、MUST NOT 冒充真实 glTF 网格（Q3 / C9 / D7）。
+    // 每帧每实体只记一次诊断在 `consume` 完成；这里只按实例位姿展开
+    // 明确默认几何（不同 key 不同形状，可辨），不改变模拟推进 / 哈希。
+    let mut vertices = Vec::new();
+    append_typed_marker(&mut vertices, instance, terrain, key);
+    vertices
+}
+
+/// 本帧节点期望的世界旋转：正式态由当前相机逆旋转射线导出。
+///
+/// 两类缺陷态只替换射线来源（装配期常量射线 / 默认相机冻结射线），仍
+/// 经同一展开路径，用于证明「相机变化后逐帧重算朝向」判据非恒真。
+pub(crate) fn billboard_frame_rotation(
+    defect: BillboardDefectMode,
+    camera: &Camera,
+    terrain: &TerrainMesh,
+) -> Option<BillboardRotation> {
+    let ray = match defect {
+        BillboardDefectMode::None => billboard_camera_ray(camera, terrain)?,
+        BillboardDefectMode::AssemblyTilt => billboard_assembly_ray()?,
+        BillboardDefectMode::FrozenOnCameraChange => {
+            billboard_camera_ray(&Camera::default(), terrain)?
+        }
+    };
+    billboard_world_rotation(ray)
 }
 
 fn switch_sequence(instance: &mut Instance, library: &ModelLibrary, name: &str) {
@@ -659,7 +748,7 @@ fn is_water_vertex(vertex: &TerrainVertex) -> bool {
 }
 
 /// 每个地块由四角共同选定底层与过渡块；两个三角形复用同一组选择。
-fn append_terrain_atlas_quad(
+pub(crate) fn append_terrain_atlas_quad(
     out: &mut Vec<SceneVertex>,
     terrain: &TerrainMesh,
     indices: &[u32],
@@ -736,7 +825,7 @@ fn append_terrain_atlas_quad(
 /// 顶点级过渡而非把浅水铺进绿地。`tex_layer` 在着色器里是
 /// `@interpolate(flat)`，跨水陆三角形取 provoking 顶点的层，水岸硬对齐格点、
 /// 不产生半透明插值伪影。纯表现层派生数据。
-fn build_terrain_vertex(
+pub(crate) fn build_terrain_vertex(
     vertex: &TerrainVertex,
     tiles: Option<&[RgbaImage]>,
     layers: Option<&TerrainTextureLayers>,
@@ -1016,7 +1105,7 @@ fn append_cone(
 
 /// 按类型键分派几何；不同键输出不同形状（design D5）。
 /// 全部为程序化几何、零资产读取，且不写回任何权威状态。
-fn append_typed_marker(
+pub(crate) fn append_typed_marker(
     vertices: &mut Vec<SceneVertex>,
     instance: &Instance,
     terrain: &TerrainMesh,
@@ -1075,7 +1164,7 @@ impl StaticMarker {
 }
 
 /// 追加一个静态摆放物；颜色由装配层给出（不用队伍色）。
-fn append_static_marker(
+pub(crate) fn append_static_marker(
     vertices: &mut Vec<SceneVertex>,
     marker: &StaticMarker,
     terrain: &TerrainMesh,
@@ -1302,29 +1391,11 @@ impl Scene {
     /// 已知态缓存；MASKED 格不呈现。重新进入 VISIBLE 时天然按当前实例重建，
     /// 不会把冻结态写回 `instances` 或任何权威状态。
     fn drawable_instances(&self) -> Vec<&Instance> {
-        let Some(fog) = &self.fog_visibility else {
-            return self
-                .instances
-                .values()
-                .filter(|instance| instance.alive)
-                .collect();
-        };
-        let mut drawable: BTreeMap<u64, &Instance> = BTreeMap::new();
-        for (&id, instance) in &self.instances {
-            if instance.alive && fog.visible_entity_ids.contains(&id) {
-                drawable.insert(id, instance);
-            }
-        }
-        for (&id, instance) in &self.remembered_instances {
-            if instance.alive
-                && fog.remembered_entity_ids.contains(&id)
-                && !fog.visible_entity_ids.contains(&id)
-                && !drawable.contains_key(&id)
-            {
-                drawable.insert(id, instance);
-            }
-        }
-        drawable.into_values().collect()
+        drawable_instances(
+            &self.instances,
+            &self.remembered_instances,
+            self.fog_visibility.as_ref(),
+        )
     }
 
     /// 注入「静默回退」退化实现（仅供反向验证，tasks 6.1 ④）。
@@ -1338,25 +1409,6 @@ impl Scene {
     pub fn with_billboard_defect(mut self, mode: BillboardDefectMode) -> Self {
         self.billboard_defect = mode;
         self
-    }
-
-    /// 本帧节点期望的世界旋转：正式态由当前相机逆旋转射线导出。
-    ///
-    /// 两类缺陷态只替换射线来源（装配期常量射线 / 默认相机冻结射线），仍
-    /// 经同一展开路径，用于证明「相机变化后逐帧重算朝向」判据非恒真。
-    fn billboard_frame_rotation(
-        &self,
-        camera: &Camera,
-        terrain: &TerrainMesh,
-    ) -> Option<BillboardRotation> {
-        let ray = match self.billboard_defect {
-            BillboardDefectMode::None => billboard_camera_ray(camera, terrain)?,
-            BillboardDefectMode::AssemblyTilt => billboard_assembly_ray()?,
-            BillboardDefectMode::FrozenOnCameraChange => {
-                billboard_camera_ray(&Camera::default(), terrain)?
-            }
-        };
-        billboard_world_rotation(ray)
     }
 
     /// 稳定顺序迭代所有实例（只读）。
@@ -1471,73 +1523,93 @@ impl Scene {
         terrain: &TerrainMesh,
         camera: Option<&Camera>,
     ) -> Vec<SceneVertex> {
-        let tiles = self.terrain_tiles.as_deref();
-        let drawable = self.drawable_instances();
-        let dynamic_model_estimate: usize = drawable
-            .iter()
-            .filter(|i| i.alive)
-            .filter_map(|i| i.model_key.as_deref())
-            .filter_map(|key| self.entity_models.get(key))
-            .map(|m| m.triangles.len() * 3)
-            .sum();
-        let mut vertices = Vec::with_capacity(
-            terrain.indices.len()
-                + self.static_model_vertices.len()
-                + dynamic_model_estimate
-                + (self.instances.len() + self.static_markers.len()) * 12,
-        );
-        let layers = self.terrain_texture_layers.as_ref();
-        for quad in terrain.indices.chunks(6) {
-            if let (Some(tiles), Some(layers)) = (tiles, layers) {
-                if append_terrain_atlas_quad(&mut vertices, terrain, quad, tiles, layers) {
-                    continue;
-                }
-            }
-            for &index in quad {
-                vertices.push(build_terrain_vertex(
-                    &terrain.vertices[index as usize],
-                    tiles,
-                    layers,
-                ));
-            }
-        }
-        // 逐帧节点 billboard：有相机且有顶点组时，由当前相机逆旋转射线重算
-        // 局部旋转并围绕 pivot 展开；其余情况保持装配期顶点流逐位不变。
-        let mut expanded: Option<Vec<SceneVertex>> = None;
-        if let Some(camera) = camera
-            && !self.billboard_node_groups.is_empty()
-        {
-            if let Some(world) = self.billboard_frame_rotation(camera, terrain) {
-                let mut owned = self.static_model_vertices.clone();
-                expand_billboard_node_groups(&mut owned, &self.billboard_node_groups, world);
-                expanded = Some(owned);
-            } else {
-                log::warn!(
-                    target: "w3_render",
-                    "billboard frame skipped: reason=degenerate_camera_ray scope=presentation_only"
-                );
-            }
-        }
-        let static_models: &[SceneVertex] =
-            expanded.as_deref().unwrap_or(&self.static_model_vertices);
-        // 静态摆放先于动态单位，保证 readback 顺序稳定；遮挡剔除仍用同一
-        // `Option<&Camera>`，不出现第二套投影口径。
-        if self.static_model_vertices.is_empty() {
-            for marker in &self.static_markers {
-                append_static_marker(&mut vertices, marker, terrain);
-            }
-        } else if let Some((eye, target)) = camera.map(|c| c.eye_and_target(terrain)) {
-            append_static_models_with_occlusion(&mut vertices, static_models, eye, target);
-        } else {
-            vertices.extend_from_slice(static_models);
-        }
-        for instance in drawable {
-            if !instance.alive {
-                continue;
-            }
-            vertices.extend(self.instance_vertices(instance, terrain));
-        }
+        let mut vertices = Vec::new();
+        let mut expanded_static = Vec::new();
+        self.write_vertices_into(&mut vertices, &mut expanded_static, terrain, camera);
         vertices
+    }
+
+    /// 把一帧场景写入调用方提供的常驻顶点槽位（不再是唯一展开方式）。
+    ///
+    /// 与 [`Self::build_vertices_with_occlusion`] 共用
+    /// `resident::write_scene_vertices` 同一实现，故逐顶点顺序 / 遮挡剔除 /
+    /// billboard 展开逐位一致；`out` 复用容量时跨帧不产生全量顶点流重建。
+    /// 纯表现层 `f32` 派生，稳定顺序、无随机源，不进权威状态 / 哈希 / 快照。
+    pub fn write_vertices_into(
+        &self,
+        out: &mut Vec<SceneVertex>,
+        expanded_static: &mut Vec<SceneVertex>,
+        terrain: &TerrainMesh,
+        camera: Option<&Camera>,
+    ) {
+        let read = crate::resident::SceneRead {
+            terrain_tiles: self.terrain_tiles.as_deref(),
+            terrain_texture_layers: self.terrain_texture_layers.as_ref(),
+            static_markers: &self.static_markers,
+            static_model_vertices: &self.static_model_vertices,
+            billboard_node_groups: &self.billboard_node_groups,
+            billboard_defect: self.billboard_defect,
+            entity_models: &self.entity_models,
+            instances_len: self.instances.len(),
+            drawable: self.drawable_instances(),
+        };
+        crate::resident::write_scene_vertices(out, expanded_static, &read, terrain, camera);
+    }
+
+    /// `update` 相位：`camera.update()` → 游标归零 → 内层更新 → 倒序收缩 →
+    /// 深度排序；剔除用 `camera.planes` + `testSphere`，呈现与拾取仍同源。
+    ///
+    /// 只读视图与表现层派生数据不反写 `RtsMatch`，不进权威状态 / 哈希 /
+    /// 快照；无墙钟 / `HashMap` 迭代顺序 / 表现层独立随机源。
+    pub fn update(&mut self, camera: &mut Camera, terrain: &TerrainMesh) {
+        let drawable = drawable_instances(
+            &self.instances,
+            &self.remembered_instances,
+            self.fog_visibility.as_ref(),
+        );
+        self.resident.update(
+            camera,
+            terrain,
+            &drawable,
+            &self.billboard_node_groups,
+            &self.static_model_vertices,
+        );
+    }
+
+    /// `startFrame` 相位：把排序后的场景展开进常驻顶点槽位（复用容量）。
+    pub fn start_frame(&mut self, terrain: &TerrainMesh, camera: Option<&Camera>) {
+        let read = crate::resident::SceneRead {
+            terrain_tiles: self.terrain_tiles.as_deref(),
+            terrain_texture_layers: self.terrain_texture_layers.as_ref(),
+            static_markers: &self.static_markers,
+            static_model_vertices: &self.static_model_vertices,
+            billboard_node_groups: &self.billboard_node_groups,
+            billboard_defect: self.billboard_defect,
+            entity_models: &self.entity_models,
+            instances_len: self.instances.len(),
+            drawable: drawable_instances(
+                &self.instances,
+                &self.remembered_instances,
+                self.fog_visibility.as_ref(),
+            ),
+        };
+        self.resident.start_frame(camera, terrain, &read);
+    }
+
+    /// `render` 相位：交出常驻顶点槽位的只读切片，不新建顶点流。
+    pub fn render_vertices(&self) -> &[SceneVertex] {
+        self.resident.render_vertices()
+    }
+
+    /// 常驻组织只读访问（供 CPU 回归核对容量 / 分配计数 / 稳定顺序）。
+    pub fn resident(&self) -> &crate::resident::ResidentScene {
+        &self.resident
+    }
+
+    /// 注入常驻组织退化模式（仅供反向验证，生产态 MUST 保持默认）。
+    pub fn with_resident_defect(mut self, defect: crate::resident::ResidentDefectMode) -> Self {
+        self.resident = self.resident.with_defect(defect);
+        self
     }
 
     /// 单个存活实例的真实顶点流：优先绑定的真实 glTF 网格，缺键回退程序化
@@ -1545,31 +1617,7 @@ impl Scene {
     /// 「用户看到的模型几何」与「HUD / 框选用的屏幕包围盒」逐顶点一致，
     /// 消除两套几何口径造成的选中框错位。纯表现层派生数据。
     fn instance_vertices(&self, instance: &Instance, terrain: &TerrainMesh) -> Vec<SceneVertex> {
-        let Some(key) = instance.model_key.as_deref() else {
-            return Vec::new();
-        };
-        if let Some(model) = self.entity_models.get(key) {
-            if !model.is_empty() {
-                let transform = ModelTransform {
-                    origin: [
-                        instance.x,
-                        terrain.height_at_world(instance.x, instance.y),
-                        instance.y,
-                    ],
-                    yaw: instance.facing,
-                    scale: MODEL_DISPLAY_SCALE * ENTITY_DISPLAY_SCALE,
-                };
-                return expand_model_with_team(model, &transform, instance.team);
-            }
-        }
-        // 真实网格缺失（本机资产缺失 / 键未烘焙）：保留程序化标记作为最后
-        // 兜底，但 MUST 以英文结构化 `key=value` 日志明确报告，
-        // MUST NOT 静默降级、MUST NOT 冒充真实 glTF 网格（Q3 / C9 / D7）。
-        // 每帧每实体只记一次诊断在 `consume` 完成；这里只按实例位姿展开
-        // 明确默认几何（不同 key 不同形状，可辨），不改变模拟推进 / 哈希。
-        let mut vertices = Vec::new();
-        append_typed_marker(&mut vertices, instance, terrain, key);
-        vertices
+        instance_vertices(instance, terrain, &self.entity_models)
     }
 
     /// 每个存活实体**真实模型顶点**投影到屏幕的包围盒（物理像素坐标），

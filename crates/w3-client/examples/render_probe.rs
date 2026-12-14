@@ -95,7 +95,25 @@ fn main() {
     } else {
         Some(&view_proj)
     };
-    let mut vertices = scene.build_vertices_with_occlusion(&map.terrain, occlusion_camera);
+    // 离屏 A-B：默认走「常驻实例 + 节点层」的 update → startFrame → render
+    // 相位；"legacy-stream" 模式退回每帧新建顶点流作对照。两档只改表现层
+    // 展开组织，不改相机常量 / 顶点布局 / 权威状态，图全部留本机 target/。
+    let resident_phase = mode != "legacy-stream";
+    let mut phase_camera = view_proj;
+    if resident_phase {
+        scene.update(&mut phase_camera, &map.terrain);
+    }
+    let frame_camera = if resident_phase {
+        occlusion_camera.map(|_| &phase_camera)
+    } else {
+        None
+    };
+    let mut vertices = if resident_phase {
+        scene.start_frame(&map.terrain, frame_camera);
+        scene.render_vertices().to_vec()
+    } else {
+        scene.build_vertices_with_occlusion(&map.terrain, occlusion_camera)
+    };
     if units_only {
         // 地形染成深色，突出动态单位模型。
         for v in &mut vertices {
@@ -226,7 +244,7 @@ fn main() {
         billboard_defect,
     );
     println!(
-        "probe written: path={} vertices={} texture_layers={} terrain_tiles={} zoom={} pan={:?} mode={} yaw_delta_deg={} billboard_defect={:?} billboard_groups={}",
+        "probe written: path={} vertices={} texture_layers={} terrain_tiles={} zoom={} pan={:?} mode={} resident_phase={} yaw_delta_deg={} billboard_defect={:?} billboard_groups={}",
         out,
         vertices.len(),
         map.textures.layer_count,
@@ -234,6 +252,7 @@ fn main() {
         zoom,
         pan,
         mode,
+        resident_phase,
         yaw_degrees,
         billboard_defect,
         map.billboard_node_groups.len(),

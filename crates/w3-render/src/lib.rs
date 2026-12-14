@@ -17,6 +17,8 @@ pub mod error;
 pub mod gpu;
 pub mod model;
 pub mod model_geometry;
+pub mod node;
+pub mod resident;
 pub mod scene;
 pub mod terrain;
 
@@ -40,6 +42,11 @@ pub use model_geometry::{
     BakedModel, BakedTriangle, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, MODEL_WORLD_SCALE,
     ModelTransform, bake_model, bake_model_textured, bake_model_with_layers, expand_model,
     gltf_to_world,
+};
+pub use node::{NodeLayer, NodeMatrix, SceneNode, mat_mul4, transform_point};
+pub use resident::{
+    InstanceSlot, RenderBatch, ResidentDefectMode, ResidentScene, instance_depth_compare,
+    visible_slots,
 };
 pub use scene::{
     BillboardDefectMode, BillboardNodeGroup, BillboardRotation, DisplayHints, FrameInput, Instance,

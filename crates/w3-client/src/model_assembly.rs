@@ -71,6 +71,23 @@ pub struct AssembledModels {
     pub stats: ModelStats,
 }
 
+impl AssembledModels {
+    /// 把装配期 `static_vertices` 对应的节点组登记成常驻节点层。
+    ///
+    /// `update → startFrame → render` 相位里，`Scene::update` 从注入的
+    /// 同一组 `billboard_node_groups` 以槽位复用构造常驻节点层；本方法
+    /// 供 CPU 回归核对装配产物与常驻组织一致，不新增顶点布局 / 着色器口径。
+    /// 纯表现层只读派生，不进权威状态 / 状态哈希 / 快照（ADR 0002）。
+    pub fn resident_node_layer(&self) -> w3_render::NodeLayer {
+        w3_render::NodeLayer::from_groups(&self.billboard_node_groups)
+    }
+
+    /// 常驻静态顶点槽位预算（装配期顶点数，跨帧复用不重建）。
+    pub fn resident_slot_budget(&self) -> usize {
+        self.static_vertices.len()
+    }
+}
+
 /// `doodadID` → 语义类别，用于 `file` 缺失时兜底到同类真实模型。
 /// 与 `real_map::doodad_marker` 的树 / 岩石分类保持一致，并补足植物 / 水体。
 fn doodad_class(id: &str) -> ModelClass {
@@ -948,5 +965,61 @@ mod tests {
             formal.build_vertices_with_occlusion(&mesh, Some(&cameras[0])),
             "reason=expansion_order_must_be_reproducible"
         );
+    }
+    /// 装配产物 `static_vertices` 接线为 `update → startFrame → render` 相位：
+    /// 常驻节点层与 Scene 一致、顶点流逐位同源、框选 / 拾取无第二套投影口径。
+    #[test]
+    fn resident_phase_keeps_assembly_vertices_and_projection_seam() {
+        let (scene_base, mesh, group) = probe_scene(w3_render::BillboardDefectMode::None);
+        let mut scene = scene_base;
+        // 装配产物登记成常驻节点层，槽位数与 `Scene::update` 构造的一致。
+        let assembled = AssembledModels {
+            static_vertices: scene.build_vertices_with_occlusion(&mesh, None),
+            billboard_node_groups: vec![group],
+            entity_models: BTreeMap::new(),
+            textures: w3_content::TextureArray {
+                size: 1,
+                layer_count: 0,
+                pixels: Vec::new(),
+            },
+            stats: ModelStats::default(),
+        };
+        assert_eq!(
+            assembled.resident_slot_budget(),
+            assembled.static_vertices.len()
+        );
+        assert_eq!(assembled.resident_node_layer().count(), 2);
+        let mut camera = probe_cameras()[1];
+        scene.update(&mut camera, &mesh);
+        scene.start_frame(&mesh, Some(&camera));
+        let stream = scene.render_vertices();
+        assert_eq!(
+            stream,
+            scene.build_vertices_with_occlusion(&mesh, Some(&camera)),
+            "reason=resident_stream_must_share_single_expansion_seam"
+        );
+        assert_eq!(scene.resident().nodes().count(), 2);
+        let allocations = scene.resident().allocations();
+        let capacity = scene.resident().vertex_capacity();
+        for _ in 0..3 {
+            scene.update(&mut camera, &mesh);
+            scene.start_frame(&mesh, Some(&camera));
+        }
+        assert_eq!(scene.resident().allocations(), allocations);
+        assert_eq!(scene.resident().vertex_capacity(), capacity);
+        // `ScreenProjection` / `Camera::matrix` 同源，框选与拾取不立第二口径。
+        let projection = w3_render::ScreenProjection::new(&camera, &mesh, 1280.0, 511.0);
+        assert_eq!(projection.viewport_size(), [1280.0, 511.0]);
+        assert!(camera.matrix(&mesh).is_finite());
+        assert_eq!(camera.matrices()[2], camera.matrix(&mesh));
+        assert!(
+            projection.screen_to_world([640.0, 255.0]).is_some(),
+            "reason=picking_must_stay_closed_under_same_projection"
+        );
+        // 元断言：相机 setter 置 dirty，常驻矩阵 MUST 随相机变化。
+        let before = camera.matrices()[2];
+        let mut moved = camera.with_yaw(1.2);
+        moved.update(&mesh);
+        assert_ne!(moved.matrices()[2], before);
     }
 }

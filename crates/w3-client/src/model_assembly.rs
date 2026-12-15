@@ -23,8 +23,8 @@ use w3_content::{
 };
 use w3_render::model_geometry::ROCK_DISPLAY_SCALE;
 use w3_render::{
-    BakedModel, BillboardNodeGroup, MODEL_DISPLAY_SCALE, ModelTransform, SceneVertex, TerrainMesh,
-    bake_model_with_layers, expand_model,
+    BakedModel, BillboardNodeGroup, Facing, MODEL_DISPLAY_SCALE, ModelTransform, SceneVertex,
+    TerrainMesh, bake_model_with_layers, expand_model,
 };
 
 use crate::melee::lan_start::START_LOCATION_ID;
@@ -144,9 +144,13 @@ fn to_model_class(shape: w3_render::StaticShape) -> ModelClass {
     }
 }
 
-/// 把导出的 `angle`（弧度）转成表现层 yaw；非有限值退化为 0。
-fn to_yaw(angle: f64) -> f32 {
-    if angle.is_finite() { angle as f32 } else { 0.0 }
+/// 静态摆放的朝向来源：导出 `angle`（弧度）经唯一 [`Facing`] 接缝规整。
+///
+/// 与动态实体的 `scene::facing_to_radians` 出自同一套朝向来源与同一手性
+/// 约定，MUST NOT 在此另取 yaw 符号；Z-up→Y-up 两支候选仍 `[待核]`、
+/// 须本项目两套来源实测裁决，裁决前不选定任一支冻结。
+fn to_facing(angle: f64) -> Facing {
+    Facing::from_export_radians(angle)
 }
 
 /// 摆放的世界坐标（缩放到玩法世界 + 贴地）。
@@ -254,7 +258,7 @@ fn place_one(
     cache: &mut ModelCache,
     paths: Vec<PathBuf>,
     origin: [f32; 3],
-    yaw: f32,
+    facing: Facing,
     class: ModelClass,
     static_vertices: &mut Vec<SceneVertex>,
     billboard_node_groups: &mut Vec<BillboardNodeGroup>,
@@ -269,11 +273,12 @@ fn place_one(
         stats.budget_truncated += 1;
         return;
     }
-    let transform = ModelTransform {
+    let transform = ModelTransform::from_facing(
         origin,
-        yaw,
-        scale: display_scale_for_class(class, ROCK_DISPLAY_SCALE),
-    };
+        display_scale_for_class(class, ROCK_DISPLAY_SCALE),
+        facing,
+    );
+    let yaw = transform.yaw;
     for path in &paths {
         // 借出缓存模型 → 展开后立即释放借用，避免与后续可变借用冲突。
         let expanded = cache.get(path).map(|model| expand_model(model, &transform));
@@ -374,7 +379,7 @@ pub fn assemble_models(
             &mut cache,
             paths,
             origin,
-            to_yaw(unit.angle),
+            to_facing(unit.angle),
             class,
             &mut static_vertices,
             &mut billboard_node_groups,
@@ -393,7 +398,7 @@ pub fn assemble_models(
             &mut cache,
             paths,
             origin,
-            to_yaw(doodad.angle),
+            to_facing(doodad.angle),
             class,
             &mut static_vertices,
             &mut billboard_node_groups,
@@ -579,10 +584,10 @@ mod tests {
     }
 
     #[test]
-    fn to_yaw_rejects_non_finite() {
-        assert_eq!(to_yaw(f64::NAN), 0.0);
-        assert_eq!(to_yaw(f64::INFINITY), 0.0);
-        assert!((to_yaw(1.5) - 1.5).abs() < 1e-6);
+    fn to_facing_rejects_non_finite() {
+        assert_eq!(to_facing(f64::NAN).radians(), 0.0);
+        assert_eq!(to_facing(f64::INFINITY).radians(), 0.0);
+        assert!((to_facing(1.5).radians() - 1.5).abs() < 1e-6);
     }
 
     #[test]

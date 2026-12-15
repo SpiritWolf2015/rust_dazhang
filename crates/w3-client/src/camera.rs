@@ -7,6 +7,8 @@
 
 use w3_render::Camera;
 
+use crate::viewport::ContentViewport;
+
 /// 平移步长（世界单位 / 按键事件）。
 pub const PAN_STEP: f32 = 32.0;
 /// 缩放步长（每次滚轮事件）。
@@ -35,31 +37,22 @@ pub const OPENING_ZOOM: f32 = 14.0;
 /// 共用 WC3 X/Y 口径；基准是 `sloc` 落点，再加由同一冻结 `WORKER_OFFSETS` 簇
 /// 中心派生的**取景 pad**（只作用于表现层取景，MUST NOT 反写权威坐标）。
 /// 旧的「向开局实体群偏移」`[-67, 47]` 是硬编码的第二套落点口径，MUST NOT
-/// 再作为镜头焦点来源。`OPENING_ZOOM` / `OPENING_YAW` 只是取景缩放与朝向，
-/// 仍为表现层参数，MUST NOT 进权威状态 / 哈希 / 快照。
+/// 再作为镜头焦点来源。`OPENING_ZOOM` 只是取景缩放，仍为表现层参数，
+/// MUST NOT 进权威状态 / 哈希 / 快照；开局取景距离 / 近远裁剪面口径仍
+/// `[待核]`、不冻结新常量。
 pub const OPENING_PAN: [f32; 2] = crate::melee::start_locations::opening_pan();
-/// 开场视线朝地图内部，使农民横向展开，避免为纳入农民而露出地图外。
-///
-/// 经典 `Rotation=90` 对应 `horizontalAngle=0`
-/// （`WarsmashModEngine/GameCameraManager.java:103`）、只读参考项目
-/// `rts_camera.gd` 亦以 `_yaw=0` 开局；但本机开局 `pan` / `zoom` 下改为 0
-/// 会让内容区角点反投影越过地图边界（`playable_assets_regression` 的平面
-/// 边界判据报红），故保留既有偏航，改由 [`opening_camera_azimuth`] 让静态
-/// billboard 组跟随实际相机方位，不引入第二套朝向口径。纯表现层 `[待核]`
-/// 参数、不进权威状态 / 哈希 / 快照。
-const OPENING_YAW: f32 = -52.0_f32.to_radians();
 
 /// 开局眼位相对焦点的水平方位（弧度，从世界 +X 轴起算，Z 为正方向）。
 ///
-/// 真窗口联机路径 `with_local_seat` 只覆盖 `pan`，`yaw` 停在
-/// `CameraState::default()` 的 0（也对应经典 `Rotation=90 →
-/// horizontalAngle=0`）；`set_opening_view` 的 -52° 只属于单机 / 离屏
-/// 夹具。静态 billboard 必须面向**真窗口**相机，故本方位由 0 偏航与
-/// `CAMERA_HORIZONTAL` 复算，不与夹具口径混用（2026-12-12 真窗口截图
-/// 发现两者差 52° 会让树干斜插）。`CAMERA_HORIZONTAL` 校正到经典
-/// 方位 -90° 后本函数即 `-π/2`（眼位沿 -Z），billboard 后仰轴随同源
-/// 常量一起变化、模长与俯角不变。纯 `f32` 只读派生，MUST NOT 进
-/// 权威状态 / 哈希 / 快照（ADR 0002）。
+/// 真窗口与单机 / 离屏夹具共用 `CameraState::default()` 的 0 偏航（也对应
+/// 经典 `Rotation=90 → horizontalAngle=0`），不再有夹具专用的 -52° 开局
+/// yaw；`with_local_seat` / `apply_local_seat` / `sync_local_seat` 的
+/// `Some(pan)` / `None` 两路分支与每帧入口因此落在同一套 yaw 口径上。
+/// 静态 billboard 由 0 偏航与 `CAMERA_HORIZONTAL` 复算，不与夹具口径混用
+/// （2026-12-12 真窗口截图发现两路差 52° 会让树干斜插）。
+/// `CAMERA_HORIZONTAL` 校正到经典方位 -90° 后本函数即 `-π/2`（眼位沿
+/// -Z），billboard 后仰轴随同源常量一起变化、模长与俯角不变。纯 `f32`
+/// 只读派生，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002）。
 pub fn opening_camera_azimuth() -> f32 {
     let [hx, hz] = w3_render::CAMERA_HORIZONTAL;
     hz.atan2(hx)
@@ -122,10 +115,23 @@ impl CameraState {
         }
     }
 
-    /// 设定可玩入口共享的开局取景。
+    /// 设定可玩入口共享的开局取景（真窗口与单机 / 离屏夹具同一口径）。
+    ///
+    /// 只覆盖缩放与焦点，`yaw` 保持 `CameraState::default()` 的单套口径；
+    /// 夹具专用的 -52° MUST NOT 经此入口或 `apply_local_seat` 的两路分支
+    /// 进入真窗口呈现路径。
     pub fn set_opening_view(&mut self) {
         self.set_initial_view(OPENING_ZOOM, OPENING_PAN);
-        self.yaw = OPENING_YAW;
+    }
+
+    /// 由内容区单一参数组更新宽高比（视口 / 投影 / 裁剪同源）。
+    ///
+    /// 只改 `aspect`，不涉及交换链尺寸以外的任何模拟状态，MUST NOT 触发
+    /// `step()`；`Resize` 动作保留给既有输入映射，其宽高亦来自同一组参数。
+    pub fn apply_content_viewport(&mut self, viewport: &ContentViewport) {
+        if viewport.aspect().is_finite() && viewport.aspect() > 0.0 {
+            self.aspect = viewport.aspect();
+        }
     }
 
     /// 应用一个归一化相机输入动作；`Resize` 只改宽高比。
@@ -217,9 +223,9 @@ mod tests {
         assert_eq!(state.zoom(), MIN_ZOOM);
     }
 
-    /// billboard 用的方位与**真窗口**开局相机（yaw=0）的眼位水平分量同源，
-    /// 不混入单机 / 离屏夹具的 -52° 口径（形态①改坏验红：方位按夹具
-    /// 偏航复算即失败）。经典水平角 0 对应眼位 -Y（Z-up）→ 世界 -Z，
+    /// billboard 用的方位与**真窗口**开局相机（单套 yaw=0）的眼位水平分量
+    /// 同源，不与夹具口径混用（形态①改坏验红：方位按旧夹具偏航复算即失败）。
+    /// 经典水平角 0 对应眼位 -Y（Z-up）→ 世界 -Z，
     /// 故 `CAMERA_HORIZONTAL` 校正为经典 -90°：退回旧 `[0.7, 0.9]`
     /// 方位这条真实判据路径必红。
     #[test]

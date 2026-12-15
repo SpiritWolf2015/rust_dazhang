@@ -23,7 +23,7 @@ use w3_client::runtime_models::{
     DerivedPlacementSources, bind_opening_entities, verify_opening_bindings,
 };
 use w3_client::viewport::ViewportLayout;
-use w3_client::{CameraState, ClientApp, FixedStepClient};
+use w3_client::{CameraAction, CameraState, ClientApp, FixedStepClient};
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
     Command, CommandKind, EntityId, Frame, FrozenDefinitions, MatchConfig, RtsMatch, SCALE,
@@ -36,9 +36,7 @@ use w3_net::melee::{
 use w3_net::packet::encode_commands;
 use w3_net::transport::{Endpoint, LoopbackBus, LoopbackTransport};
 use w3_net::{ClientSession, apply_frame};
-use w3_render::{
-    FrameInput, Model, ModelLibrary, Scene, ScreenProjection, TerrainMesh, TerrainVertex,
-};
+use w3_render::{FrameInput, Model, ModelLibrary, Scene, TerrainMesh, TerrainVertex};
 
 const SEED: u64 = 0x5eed;
 const RELAY_ID: u8 = 9;
@@ -637,6 +635,99 @@ fn immovable_derived(fx: &Fixture, derived: &DerivedPlacementSources) -> Vec<u64
         .collect()
 }
 
+/// 夹具取景焦点：只读视图里全部实体世界坐标的包围盒中心（表现层 `f32`）。
+///
+/// 单套 yaw=0 下 `Camera::eye_and_target` 的眼位在焦点 -Z 侧，旧夹具用
+/// `-OPENING_PAN` 把焦点推回地形中心会让实体落到相机背后；这里只给出世界
+/// 焦点，平移增量仍由 [`focus_pan`] 按生产公式反推，不新增第二套相机 / yaw
+/// 口径，不进权威状态、FNV-1a 状态哈希或快照。
+fn entity_focus(view: &WorldView) -> [f32; 2] {
+    assert!(!view.entities.is_empty(), "reason=focus_entities_non_empty");
+    let mut min = [f64::MAX, f64::MAX];
+    let mut max = [f64::MIN, f64::MIN];
+    for entity in &view.entities {
+        let world = [
+            entity.x as f64 / SCALE as f64,
+            entity.y as f64 / SCALE as f64,
+        ];
+        for axis in 0..2 {
+            min[axis] = min[axis].min(world[axis]);
+            max[axis] = max[axis].max(world[axis]);
+        }
+    }
+    [
+        ((min[0] + max[0]) * 0.5) as f32,
+        ((min[1] + max[1]) * 0.5) as f32,
+    ]
+}
+
+/// 把世界焦点转成表现层 `Pan` 增量：`Camera::eye_and_target` 的 `target`
+/// 就是「地形中心 + pan」，两者之差即唯一同源的平移量。
+fn focus_pan(camera: &w3_render::Camera, terrain: &TerrainMesh, focus: [f32; 2]) -> CameraAction {
+    let (_, target) = camera.eye_and_target(terrain);
+    CameraAction::Pan([focus[0] - target[0], focus[1] - target[2]])
+}
+
+/// 同源内容区判据：选中 / 定点用的屏幕点 MUST 落在 3D 内容区，不能是
+/// 相机背后的确定 `-1e6` 退化值。
+fn in_content_viewport(app: &ClientApp<FixedStepClient>, point: [f64; 2]) -> bool {
+    let [x, y, width, height] = app.content_viewport().rect();
+    point[0] >= f64::from(x)
+        && point[0] < f64::from(x) + f64::from(width)
+        && point[1] >= f64::from(y)
+        && point[1] < f64::from(y) + f64::from(height)
+}
+
+/// 由同源 `ContentViewport` / `ScreenMapper` 派生一个明确的地面定点。
+///
+/// 内容区中心屏幕点经 `screen_to_world` 反解到 y=0 地面，再用同一
+/// `freeze_point` 冻结边界自检；逐实体核对定点不与拾取包围盒相交，保证
+/// 经典 `M` 的 `AimPoint` 经 R1.4 过滤走 `Move` 而非 `Attack`。相机 yaw /
+/// zoom / pan 全部来自 `apply_local_seat` 的单套口径，不硬编码像素偏移、
+/// 不改权威状态 / 哈希 / 快照。
+fn ground_aim_point(app: &ClientApp<FixedStepClient>) -> [f64; 2] {
+    let mapper = app.screen_mapper();
+    let [x, y, width, height] = app.content_viewport().rect();
+    let point = [
+        f64::from(x) + f64::from(width) * 0.5,
+        f64::from(y) + f64::from(height) * 0.5,
+    ];
+    assert!(
+        in_content_viewport(app, point),
+        "reason=aim_point_in_content"
+    );
+    let world = mapper
+        .screen_to_world(point)
+        .expect("p26 tests: reason=ground_hit");
+    assert!(
+        world.iter().all(|value| value.is_finite()),
+        "reason=aim_ground_point_finite"
+    );
+    mapper
+        .freeze_point(point)
+        .expect("p26 tests: reason=freeze_ground_point");
+    // 元断言：定点不命中任何实体包围盒；容差取生产 `input.rs::PICK_RADIUS`
+    // 的两倍保守余量，命中即说明同源投影退化、`pick_enemy` 会转成 `Attack`。
+    let margin = 48.0;
+    let view = app.driver().view();
+    assert!(!view.entities.is_empty(), "reason=aim_entities_exist");
+    assert!(
+        view.entities.iter().all(|entity| {
+            let world = [
+                entity.x as f64 / SCALE as f64,
+                entity.y as f64 / SCALE as f64,
+            ];
+            let (min, max) = mapper.entity_screen_box(entity.id, world);
+            !(point[0] >= min[0] - margin
+                && point[0] <= max[0] + margin
+                && point[1] >= min[1] - margin
+                && point[1] <= max[1] + margin)
+        }),
+        "reason=aim_point_is_ground_not_entity"
+    );
+    point
+}
+
 fn wired_app(fx: &Fixture, offset: usize) -> (ClientApp<FixedStepClient>, DerivedPlacementSources) {
     let mut sim = create(fx);
     apply_zero(fx, &mut sim);
@@ -651,10 +742,20 @@ fn wired_app(fx: &Fixture, offset: usize) -> (ClientApp<FixedStepClient>, Derive
         &derived,
     )
     .expect("p26 tests: reason=bindings");
-    let app = ClientApp::new(FixedStepClient::from_match(sim), terrain(), lib, 0)
+    let terrain = terrain();
+    let mut app = ClientApp::new(FixedStepClient::from_match(sim), terrain.clone(), lib, 0)
         .with_movability(plan.opening_movability(&fx.opening.commands, &fx.defs, SEAT_ONE, offset))
         .with_start_locations(starts)
         .with_local_seat(SEAT_ONE, None);
+    // `with_local_seat` 的 `None` 分支经 `set_initial_view(OPENING_ZOOM,
+    // OPENING_PAN)` 落在单套 yaw=0；`OPENING_PAN` 是本席 `sloc` 派生的绝对
+    // 世界焦点，而 `Camera::eye_and_target` 的 `pan` 是相对合成地形中心的
+    // 平移。按同一生产公式把夹具焦点对齐到 `SeatPlan::camera_pan` 派生值，
+    // 只改表现层平移，yaw / zoom 与真窗口一致、不新增第二套夹具 yaw。
+    let focus = plan
+        .camera_pan(SEAT_ONE)
+        .expect("p26 tests: reason=seat_camera_pan");
+    app.apply_camera(focus_pan(&app.camera(), &terrain, focus));
     (app, derived)
 }
 
@@ -685,24 +786,28 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
         &lib,
     );
     for (w, h) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
-        let [x, y, width, height] = ViewportLayout::new(w, h).content_physical(1.0);
-        let mut state = CameraState::new(width as f32 / height as f32);
+        let viewport = ViewportLayout::new(w, h).content_viewport(1.0);
+        let [_, _, width, height] = viewport.rect();
+        let mut state = CameraState::new(viewport.aspect());
         state.set_opening_view();
-        // 经典 -90° 方位下把夹具取景按同源口径换算：`OPENING_PAN` 是导出
-        // `sloc` 派生的绝对世界焦点，而 `Camera::eye_and_target` 的 `pan`
-        // 是相对地形中心的平移；旧 +90° 下叠加仍能覆盖实体，方位翻转后
-        // 眼位改到世界 -Z 侧，实体会全部落到相机背后。zoom / yaw 仍取
-        // `set_opening_view` 既有值，不改任何相机常量，只做表现层平移换算。
-        state.apply(w3_client::CameraAction::Pan([
-            -w3_client::OPENING_PAN[0],
-            -w3_client::OPENING_PAN[1],
-        ]));
-        let projection = ScreenProjection::with_viewport(
-            &state.camera(),
-            &ground,
-            width as f32,
-            height as f32,
-            [x as f32, y as f32],
+        // 单套 yaw=0 下眼位在焦点 -Z 侧；夹具焦点按同一生产公式重算：
+        // `Camera::eye_and_target` 的 `target = 地形中心 + pan`，故把 pan
+        // 平移到 `view.entities` 的包围盒中心，再由 `ContentViewport::projection`
+        // 给出与呈现 / 拾取同源的投影。zoom / yaw 仍是 `set_opening_view`
+        // 既有值，不改相机常量、不引入第二套夹具 yaw 口径。
+        state.apply(focus_pan(&state.camera(), &ground, entity_focus(&view)));
+        let camera = state.camera();
+        assert_eq!(camera.yaw, 0.0, "reason=fixture_uses_single_yaw");
+        let (eye, target) = camera.eye_and_target(&ground);
+        assert!(
+            eye[2] < target[2],
+            "reason=eye_is_on_minus_z_side viewport={w}:{h}"
+        );
+        let projection = viewport.projection(&camera, &ground);
+        assert_eq!(
+            projection.viewport_size(),
+            [width as f32, height as f32],
+            "reason=projection_shares_content_viewport viewport={w}:{h}"
         );
         // 元断言：同源投影对每个实体都给出有效屏幕盒，避免靠「相机背后
         // 的确定 -1e6」静默通过视口判据。
@@ -822,6 +927,12 @@ fn r14_classic_m_key_only_moves_workers_and_static_placements_stay_still() {
     let mapper = app.screen_mapper();
     let hall_point = mapper.world_to_screen(command_world(hall_cmd));
     let worker_point = mapper.world_to_screen(command_world(worker_cmd));
+    // 单套 yaw=0 下选中点须由同源 `screen_mapper` 落在内容区内，不能是
+    // 相机背后的确定 -1e6；此元断言防「退化坐标碰巧框住全部实体」恒真。
+    assert!(
+        in_content_viewport(&app, hall_point) && in_content_viewport(&app, worker_point),
+        "reason=selection_points_in_content"
+    );
     app.apply_input(InputAction::SelectStart(hall_point))
         .expect("p26 tests: reason=select_start");
     app.apply_input(InputAction::SelectEnd(worker_point))
@@ -859,7 +970,7 @@ fn r14_classic_m_key_only_moves_workers_and_static_placements_stay_still() {
         .expect("p26 tests: reason=m_key");
     assert!(aim.is_empty(), "reason=move_aim_is_presentation_only");
     assert_eq!(app.input().aim(), AimState::Move);
-    let target = [hall_point[0] + 32.0, hall_point[1] + 32.0];
+    let target = ground_aim_point(&app);
     let produced = app
         .apply_input(InputAction::AimPoint(target))
         .expect("p26 tests: reason=aim_point");
@@ -939,6 +1050,10 @@ fn defect_unshifted_movability_moves_hall_under_classic_m_key() {
         })
         .expect("p26 tests: reason=hall_command");
     let point = mapper.world_to_screen(command_world(hall_cmd));
+    assert!(
+        in_content_viewport(&app, point),
+        "reason=hall_point_in_content"
+    );
     let worker_cmd = fx
         .opening
         .commands
@@ -949,6 +1064,10 @@ fn defect_unshifted_movability_moves_hall_under_classic_m_key() {
         })
         .expect("p26 tests: reason=worker_command");
     let worker_point = mapper.world_to_screen(command_world(worker_cmd));
+    assert!(
+        in_content_viewport(&app, worker_point),
+        "reason=worker_point_in_content"
+    );
     app.apply_input(InputAction::SelectStart(point))
         .expect("p26 tests: reason=select_start");
     app.apply_input(InputAction::SelectEnd(worker_point))
@@ -958,7 +1077,7 @@ fn defect_unshifted_movability_moves_hall_under_classic_m_key() {
     app.apply_input(InputAction::Hotkey('m'))
         .expect("p26 tests: reason=m_key");
     let produced = app
-        .apply_input(InputAction::AimPoint([point[0] + 32.0, point[1] + 32.0]))
+        .apply_input(InputAction::AimPoint(ground_aim_point(&app)))
         .expect("p26 tests: reason=aim_point");
     let movers: Vec<u64> = produced
         .iter()

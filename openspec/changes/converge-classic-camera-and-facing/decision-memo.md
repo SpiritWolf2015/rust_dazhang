@@ -65,7 +65,7 @@
 - **真窗口人工观感验收**（主城与 5 农民朝向、相机镜头角度与经典 / Warsmash 对照、内容区构图）→ 待人工，清单一律「待人工 / 不标通过」，离屏 A-B / CPU 回归不冒充已达成（`tasks.md` 组 5）。
 - **离屏 A-B 图与人工截图、VM 本机 `/root/camera_probe/` 导出证据**均留本机、不入库；其可核验性由人工核对，不存在仓库内 `file:line` 锚（C12）。
 - **CI 双平台门禁裁决** → 待人工 push 后由 CI Windows / Linux 跑同一 `python tools/scripts/verify_all.py` 入口给出，本机全绿不冒充 CI 通过（`CODEBUDDY.md §4 / §9`）。
-- **移植知识库回写是否完成** → **尚未同步**：本轮只写 `openspec/`、`docs/porting/**` 零改动；归档前由 `port-doc-syncer` 按 token 完成（详见「## 移植文档同步」），不拿沉默当已同步、不把推导层结论写成权威事实（C14）。
+- ~~**移植知识库回写是否完成**~~ → **已完成（2026-12-15 apply 批次）如实登记**：由 `port-doc-syncer` 按 token `warsmash` / `comparison` 回写取证结论并复跑 `check_porting_docs.py` 退出码 0（详见「## 移植文档同步」回填结论）；推导层结论不写成权威事实、上游锚与参考缺口仍 `[待核]`（C14）。
 - **后续批次 `apply` 的实施与结论** → 规格门 `status: approved` + 指纹回填后由 `client-owner`（视口 / 朝向）单一 owner 落地，本轮不勾 `tasks.md` 3.4、不冒充已实施。
 
 ## 停止条件（追加阶段 / 归档前）
@@ -85,6 +85,7 @@
 
 ## 移植文档同步
 
+- **回填结论（2026-12-15 apply 批次）：已同步（仅推导层取证结论，不冒充上游锚已复核）。** 由 `port-doc-syncer` 按 token `warsmash` / `comparison` 新增 `docs/porting/warsmash/details/05-经典相机真值链与朝向链.md` 与 `docs/porting/comparison/02-经典相机与朝向对照.md`（九段结构、front matter 四字段、逐条 `路径:行号` 锚、全锚 `[待核]`、`【待确认】` 显式登记、只增不覆盖、不重编号、不贴上游代码片段），并最小登记 5 处索引与 `docs/INDEX.md` 分层索引；`python tools/scripts/check_porting_docs.py` 退出码 0（files=14 violations=0 selftest=ok）、`python tools/scripts/check_encoding.py` 退出码 0。参考缺口、固定提交行号未复核 / 本地 HEAD 口径差、yaw 符号两支与真窗口人工清单仍 `[待核]` / 待人工，不因回写升格为已核（C11 / C14）。下方「本轮尚未同步」为成文期历史口径，保留不覆盖。
 - **本次 change 是否触及 `docs/porting/**`：触及（语义结论层面），但本轮尚未同步。** 本轮 `spec-steward` 成文期只写 `openspec/`（用户任务书边界 + `CODEBUDDY.md §9` 可写范围），`decision-memo.md` 三必填小节与 `design.md`「## 参考项目对照」已逐锚引用 Warsmash / godot 的相机姿态、视口、朝向链与坐标系手性结论，并复用 L3 推导层 `docs/porting/warsmash/details/01-相机与场景组织.md` 与 `04-联机与帧同步组织.md`（非权威、`[待核]`）；`docs/porting/**` 本轮零改动，**不拿沉默当已同步、不把推导层结论写成权威事实**（C11 / C14）。
 - **依据与落点**：按 `CODEBUDDY.md §9` 串联「一次考古对照 → 移植文档同步」与 `openspec/config.yaml:50-63` 的 token→目录映射，上游 token **`warsmash`** → `docs/porting/warsmash/`、横向对照 **`comparison`** → `docs/porting/comparison/`，不跨 token 堆放；`vera20k` 本主题无新命中（`UPSTREAM.md:106` / `:112`），不虚构条目。本轮属 `status: pending` 成文期、`rules.tasks` 的移植文档契约由 `tasks.md` 2.2 核对、归档前由 `tasks.md` 4.3 承接，故本小节如实写「尚未同步」。
 - **归档前由 `port-doc-syncer` 按 token 回写取证结论**（tasks 全部勾选后、归档之前）：按 `docs/porting/00-索引.md` 九段结构与 front matter 四字段（`status` / `owner: port-doc-syncer` / `token` / `updated`）新建 / 编辑 details 条目与横向对照，逐条给 `路径:行号` 锚，**只增不覆盖、不重编号、全锚 `[待核]`（本地 HEAD 口径差：critic 实测 `6dac6537` ≠ 纪要 `19b59bd6`，固定提交 `f9e0aeed…` 行号未复核，不写死任一为已核）、不贴上游代码片段**；回写 details 条目到最近 `docs/porting/warsmash/00-索引.md` 篇目表 / 最近索引条目、`docs/porting/comparison/00-索引.md` 对照表、`docs/porting/reports/00-索引.md` 报告归档、`docs/porting/00-索引.md` 目录清单与 `docs/INDEX.md` 分层索引。验证：复跑 `python tools/scripts/check_porting_docs.py` 退出码 0，并把「已同步」结论回填本小节；该结论不冒充 `W/` 上游锚已复核或参考缺口已解决。

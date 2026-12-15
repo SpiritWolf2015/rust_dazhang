@@ -18,6 +18,7 @@ pub mod gpu;
 pub mod model;
 pub mod model_geometry;
 pub mod node;
+pub mod orientation;
 pub mod resident;
 pub mod scene;
 pub mod terrain;
@@ -44,6 +45,9 @@ pub use model_geometry::{
     gltf_to_world,
 };
 pub use node::{NodeLayer, NodeMatrix, SceneNode, mat_mul4, transform_point};
+pub use orientation::{
+    Facing, FacingDefectMode, YAW_SIGN_CANDIDATES, YawSignCandidate, presentation_yaw,
+};
 pub use resident::{
     InstanceSlot, RenderBatch, ResidentDefectMode, ResidentScene, instance_depth_compare,
     visible_slots,

@@ -79,8 +79,13 @@ pub const CAMERA_HORIZONTAL: [f32; 2] = [0.0, -1.1401754];
 ///
 /// 与 [`CAMERA_VERTICAL_FOV_DEGREES`] 联动校准：本机离屏 A-B 判据里改造前
 /// 眼距约为经典内容区 1.13 倍，收窄到 1.45 后水平视野约为经典内容区
-/// 1.11 倍，与内容区 aspect 的约 7% 差异同量级；且 MUST 由同一组具名常量供
-/// [`Camera::matrix`] / [`ScreenProjection`] / 视野宽度公式复用，不立第二套口径。
+/// 1.11 倍；且 MUST 由同一组具名常量供 [`Camera::matrix`] /
+/// [`ScreenProjection`] / 视野宽度公式复用，不立第二套口径。
+///
+/// 本比值**只**决定眼距，与内容区 `aspect` / 内容区高比无关：内容区比例
+/// 与经典构图的差异 MUST 由视口口径吸收，MUST NOT 用本比值、模型显示尺度
+/// 或纹理平铺尺度做等价补偿掩盖。比例裁决属 `[待核]` 表现层参数、须真窗口
+/// 人工拍板后写入常量，本批次不冻结新值。
 pub const CAMERA_EYE_SPAN_RATIO: f32 = 1.45;
 /// 近裁剪面（世界单位）。
 pub const CAMERA_NEAR_PLANE: f32 = 1.0;
@@ -1923,5 +1928,71 @@ mod tests {
             Camera::new(1.5).with_zoom(1.5).matrix(&terrain),
             Camera::new(1.5).with_zoom(1.75).matrix(&terrain)
         );
+    }
+
+    /// 眼距不是内容区 `aspect` 的补偿量：比例差由视口口径（aspect）线性
+    /// 吸收，`camera_visible_width` 与 `Camera::matrix` 的具名常量同源。
+    /// 改坏验红：把「等价补偿眼距」注入同一生产公式即失败。
+    #[test]
+    fn eye_span_never_compensates_content_aspect() {
+        let terrain = {
+            let hf: w3_content::TerrainHeightfield = serde_yml::from_str(
+                r#"{"tilepointWidth":2,"tilepointHeight":2,"mapWidth":1,"mapHeight":1,
+                    "heights":[0,0,0,0]}"#,
+            )
+            .unwrap();
+            TerrainMesh::from_heightfield(&hf).unwrap()
+        };
+        let extent = 258.0;
+        let zoom = 14.0;
+        // 判据：同一 aspect 下显式眼距口径与正式具名常量口径逐位一致。
+        let no_compensation = |eye_span_ratio: f32, aspect: f32| {
+            let explicit = camera_visible_width(
+                CAMERA_VERTICAL_FOV_DEGREES,
+                eye_span_ratio,
+                extent,
+                zoom,
+                aspect,
+            );
+            let formal = camera_opening_visible_width(extent, zoom, aspect);
+            (explicit - formal).abs() < 1.0e-3
+        };
+        let aspects = [16.0 / 9.0, 4.0 / 3.0, 1920.0 / (1080.0 * 0.71)];
+        for aspect in aspects {
+            assert!(no_compensation(CAMERA_EYE_SPAN_RATIO, aspect));
+            // 眼距派生量与 aspect 无关（绝不随内容区比例变化）。
+            let expected_scale = CAMERA_EYE_SPAN_RATIO
+                / CAMERA_HORIZONTAL[0]
+                    .hypot(CAMERA_HORIZONTAL[1])
+                    .hypot(camera_preset_height_factor(CAMERA_OPENING_PRESET));
+            assert!(
+                (camera_preset_distance_scale(CAMERA_OPENING_PRESET) - expected_scale).abs()
+                    < 1.0e-6
+            );
+            // 可视宽度只由 aspect 线性吸收，眼距 / 模型 / 纹理尺度不变。
+            let unit = camera_visible_width(
+                CAMERA_VERTICAL_FOV_DEGREES,
+                CAMERA_EYE_SPAN_RATIO,
+                extent,
+                zoom,
+                1.0,
+            );
+            assert!(
+                (camera_opening_visible_width(extent, zoom, aspect) - unit * aspect).abs() < 1.0e-3
+            );
+            let camera = Camera::new(aspect);
+            assert!(
+                camera
+                    .matrix(&terrain)
+                    .to_cols_array()
+                    .iter()
+                    .all(|v| v.is_finite())
+            );
+        }
+        // 缺陷态：用眼距等价补偿掩盖 4:3 与 16:9 的比例差。
+        let compensated = CAMERA_EYE_SPAN_RATIO * (4.0 / 3.0) / (16.0 / 9.0);
+        assert!((compensated - CAMERA_EYE_SPAN_RATIO).abs() > 1.0e-3);
+        assert!(!no_compensation(compensated, 16.0 / 9.0));
+        assert!(no_compensation(CAMERA_EYE_SPAN_RATIO, 16.0 / 9.0));
     }
 }

@@ -286,6 +286,24 @@ impl Default for ModelTransform {
     }
 }
 
+impl ModelTransform {
+    /// 由唯一朝向来源构造位姿：静态摆放与动态实体 MUST 共用此接缝。
+    ///
+    /// `yaw` 只由 [`presentation_yaw`] 从同一 [`Facing`] 与同一未裁决口径
+    /// 派生，不在此处另取符号 / 另设补偿量；Z-up→Y-up 的两支候选仍
+    /// `[待核]`、须本项目两套来源实测裁决，裁决前不选定任一支冻结。
+    pub fn from_facing(origin: [f32; 3], scale: f32, facing: crate::orientation::Facing) -> Self {
+        Self {
+            origin,
+            yaw: crate::orientation::presentation_yaw(
+                facing,
+                crate::orientation::FacingDefectMode::None,
+            ),
+            scale,
+        }
+    }
+}
+
 /// glTF 局部顶点 → 玩法世界坐标。
 ///
 /// 上游 `wc3ToGltfVec3(x, y, z) = [x, z, -y]`：glTF 的 `y` 是高度、

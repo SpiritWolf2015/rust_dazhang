@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_content::RgbaImage;
-use w3_core::{ANGLE_SCALE, Event, EventKind, SCALE, WorldView};
+use w3_core::{Event, EventKind, SCALE, WorldView};
 
 use crate::gpu::{
     CAMERA_HORIZONTAL, CAMERA_NEAR_PLANE, CAMERA_OPENING_PRESET, Camera,
@@ -18,6 +18,7 @@ use crate::model::{ModelLibrary, REASON_ASSET_MISSING, TeamPalette, team_color};
 use crate::model_geometry::{
     BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model_with_team,
 };
+use crate::orientation::{Facing, FacingDefectMode, presentation_yaw};
 use crate::terrain::{TerrainMesh, TerrainVertex};
 
 /// 定点世界坐标（Q47.16）→ 表现层 `f32` 世界单位。
@@ -25,9 +26,14 @@ pub const fn world_to_f32(raw: i64) -> f32 {
     raw as f32 / SCALE as f32
 }
 
-/// 离散角（一整圈 = `ANGLE_SCALE`）→ 弧度，仅供表现层旋转。
+/// 动态实体朝向的唯一派生入口：离散角经同一 [`Facing`] 与同一
+/// [`presentation_yaw`] 接缝展开，与静态摆放不各自取符号。
+///
+/// Z-up→Y-up 的 yaw 符号两支候选仍 `[待核]`、须本项目两套来源实测裁决；
+/// 本函数只走未裁决的正式态，不选任一支冻结进常量。表现层 `f32` 派生，
+/// MUST NOT 进权威状态 / 哈希 / 快照。
 pub fn facing_to_radians(raw: i64) -> f32 {
-    raw as f32 / ANGLE_SCALE as f32 * std::f32::consts::TAU
+    presentation_yaw(Facing::from_discrete(raw), FacingDefectMode::None)
 }
 
 /// 一帧只读输入：调用方从 `RtsMatch::read_view()` / `drain_events()` 取得。
@@ -527,15 +533,15 @@ pub(crate) fn instance_vertices(
     };
     if let Some(model) = entity_models.get(key) {
         if !model.is_empty() {
-            let transform = ModelTransform {
-                origin: [
+            let transform = ModelTransform::from_facing(
+                [
                     instance.x,
                     terrain.height_at_world(instance.x, instance.y),
                     instance.y,
                 ],
-                yaw: instance.facing,
-                scale: MODEL_DISPLAY_SCALE * ENTITY_DISPLAY_SCALE,
-            };
+                MODEL_DISPLAY_SCALE * ENTITY_DISPLAY_SCALE,
+                Facing::from_radians(instance.facing),
+            );
             return expand_model_with_team(model, &transform, instance.team);
         }
     }

@@ -7,7 +7,7 @@
 use w3_client::{
     CameraAction, ClientApp, FixedStepClient, HudAssets, HudModel, TICKS_PER_LOGIC_FRAME,
     TICKS_PER_SECOND, ZH,
-    viewport::{BOTTOM_COLUMN_COUNT, ViewportLayout},
+    viewport::{BOTTOM_COLUMN_COUNT, ContentViewport, ViewportLayout},
 };
 use w3_core::{Event, SNAPSHOT_VERSION, SimFixed, StaticWorld};
 use w3_render::{ModelLibrary, ScreenProjection, TerrainMesh, TerrainVertex};
@@ -247,4 +247,54 @@ fn camera_operations_keep_per_frame_hash_and_snapshot_bytes() {
     assert_eq!(TICKS_PER_SECOND / TICKS_PER_LOGIC_FRAME, 30);
     // 冻结边界仍可用（不因视区改造新增浮点到权威状态路径）。
     assert!(SimFixed::from_int(1).is_ok());
+}
+
+/// 内容区矩形 / `aspect` / `Camera::matrix` / `ScreenProjection` / 视口与裁剪
+/// 由同一组参数构造：16:9 / 4:3 与高 DPI 下逐项核对，`Resize` 不推进模拟。
+#[test]
+fn content_viewport_group_drives_camera_projection_and_scissor() {
+    for (width, height, scale) in [(1920, 1080, 1.0), (1600, 1200, 1.0), (2160, 1620, 1.5)] {
+        let layout = ViewportLayout::from_physical(width, height, scale);
+        let group: ContentViewport = layout.content_viewport(scale);
+        let [x, y, content_width, content_height] = group.rect();
+        assert_eq!([x, content_width], [0, width]);
+        assert!(y > 0 && y + content_height <= height);
+        assert!((group.aspect() - content_width as f32 / content_height as f32).abs() < 1.0e-5);
+        assert!((group.height_ratio() - content_height as f32 / height as f32).abs() < 1.0e-4);
+
+        let mut app = build_app();
+        let tick_before = app.driver().sim().read_view().tick;
+        let hash_before = hash(&app);
+        let snapshot_before = snapshot_bytes(&app);
+        app.apply_camera(group.resize_action());
+        let camera = app.camera();
+        assert!((camera.aspect - group.aspect()).abs() < 1.0e-5);
+        assert!(
+            camera
+                .matrix(&synthetic_terrain())
+                .to_cols_array()
+                .iter()
+                .all(|v| v.is_finite())
+        );
+        let projection = group.projection(&camera, &synthetic_terrain());
+        assert_eq!(
+            projection.viewport_size(),
+            [content_width as f32, content_height as f32]
+        );
+        assert_eq!(projection.viewport_offset(), [x as f32, y as f32]);
+        // 无 GPU 的 CPU 回归路径不扣除 HUD：内容区组仍由同一 `ViewportLayout`
+        // 的整窗口径给出，视口与拾取仍同源，不出现第二套视口定义。
+        assert_eq!(app.content_viewport().rect(), [0, 0, 1280, 720]);
+        assert_eq!(
+            app.scene_viewport(),
+            app.content_viewport().scene_viewport()
+        );
+        assert_eq!(app.driver().sim().read_view().tick, tick_before);
+        assert_eq!(hash(&app), hash_before);
+        assert_eq!(snapshot_bytes(&app), snapshot_before);
+        assert_eq!(
+            app.driver().sim().capture_snapshot().version,
+            SNAPSHOT_VERSION
+        );
+    }
 }

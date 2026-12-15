@@ -38,7 +38,9 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::accumulator::{FrameAdvance, TICKS_PER_SECOND};
-use crate::camera::{CameraAction, CameraState, OPENING_ZOOM, PAN_STEP, YAW_STEP, ZOOM_STEP};
+use crate::camera::{
+    CameraAction, CameraState, OPENING_PAN, OPENING_ZOOM, PAN_STEP, YAW_STEP, ZOOM_STEP,
+};
 use crate::client::FixedStepClient;
 use crate::faction::FactionSelection;
 use crate::fog::FogGrid;
@@ -52,7 +54,7 @@ use crate::melee::EntityKind;
 use crate::melee::command_card::CommandCatalog;
 use crate::real_map::HudSkinImages;
 use crate::runtime_models::RuntimeModelPlan;
-use crate::viewport::ViewportLayout;
+use crate::viewport::{ContentViewport, ViewportLayout};
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// 真实小地图底图的降采样网格边长：与运行时栅格化 256×256 画布 1:1，
@@ -482,11 +484,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.input.set_local_player(seat);
         self.fog_local_player = seat;
         self.fog_grid = RefCell::new(FogGrid::new(seat));
-        if let Some(pan) = self.seat_camera_pan {
-            self.camera.set_initial_view(OPENING_ZOOM, pan);
-        } else {
-            self.camera.set_opening_view();
-        }
+        // 两路分支共用同一套开局 yaw 口径：`Some(pan)` 与 `None` 都只覆盖
+        // 缩放 / 焦点，`yaw` 停在 `CameraState::default()`，夹具专用 -52°
+        // MUST NOT 经 else 分支进入真窗口呈现路径。
+        let pan = self.seat_camera_pan.unwrap_or(OPENING_PAN);
+        self.camera.set_initial_view(OPENING_ZOOM, pan);
         log::info!(
             target: "w3_client",
             "local seat configured: seat={} scope=presentation_only",
@@ -553,8 +555,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         }
     }
 
-    /// 从驱动读取已绑定本席并只配置一次；重复 Welcome 不 rebase / 不改镜头。
-    fn sync_local_seat(&mut self) {
+    /// 从驱动读取已绑定本席并只配置一次（每帧入口，真窗口 `about_to_wait`
+    /// 与零资产 CPU 回归共用同一条链）；重复 Welcome 不 rebase / 不改镜头。
+    ///
+    /// `Some(pan)` / `None` 两路分支共用单套开局 yaw，夹具专用 -52° MUST NOT
+    /// 经本入口进入真窗口呈现路径。纯表现层，不推进模拟 / 不改哈希快照。
+    pub fn sync_local_seat(&mut self) {
         if self.local_seat.is_none() {
             if let Some(seat) = self.driver.bound_seat() {
                 self.apply_local_seat(seat);
@@ -1034,17 +1040,16 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         }
     }
 
+    /// 内容区单一参数组（矩形 / aspect / 高比同源），投影、视口、裁剪与
+    /// 拾取 MUST 全部从这里取；`Resized` 后只重算本组与交换链。
+    pub fn content_viewport(&self) -> ContentViewport {
+        self.viewport_layout()
+            .content_viewport(self.pixels_per_point() as f32)
+    }
+
     /// 3D 内容区物理矩形，与 `ScreenProjection::with_viewport` 同源。
     pub fn scene_viewport(&self) -> SceneViewport {
-        let [x, y, width, height] = self
-            .viewport_layout()
-            .content_physical(self.pixels_per_point() as f32);
-        SceneViewport {
-            x,
-            y,
-            width,
-            height,
-        }
+        self.content_viewport().scene_viewport()
     }
 
     fn pixels_per_point(&self) -> f64 {
@@ -1059,17 +1064,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             .max(1.0);
         // 拾取复用与 `render_one` 同源的 `Camera::matrix` 投影，消除
         // 「渲染用透视、拾取用线性」两套口径造成的框选 / 命中错位。
-        // 内容区矩形来自同一份 `ViewportLayout`：宽高给出视区尺寸、原点给出
-        // 整窗坐标偏移，与 `GpuContext::set_scene_viewport` 完全一致。
-        let scale = self.pixels_per_point() as f32;
-        let [x, y, content_width, content_height] = self.viewport_layout().content_physical(scale);
-        let projection = w3_render::ScreenProjection::with_viewport(
-            &self.camera.camera(),
-            &self.terrain,
-            content_width as f32,
-            content_height as f32,
-            [x as f32, y as f32],
-        );
+        // 矩形 / aspect / 矩阵 / 拾取来自同一份 `ContentViewport`：宽高给出
+        // 视区尺寸、原点给出整窗坐标偏移，与 `GpuContext::set_scene_viewport`
+        // 的视口与裁剪完全一致，框选与拾取不出现第二套投影口径。
+        let projection = self
+            .content_viewport()
+            .projection(&self.camera.camera(), &self.terrain);
         // winit 鼠标与 GPU 交换链是物理像素，egui HUD 是逻辑像素；把窗口
         // 缩放比交给 `ScreenMapper`，HUD 绘制前经 `to_logical` 换算。
         let pixels_per_point = self.pixels_per_point();
@@ -1451,16 +1451,10 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         // 交换链仍是整窗（egui 叠加层铺满），3D 场景视口按整窗扣除顶部
         // 细条与底部 HUD 后的内容区设置；aspect 只由内容区尺寸给出。
         let scale = window.scale_factor() as f32;
-        let layout = ViewportLayout::from_physical(size.width, size.height, scale);
-        let [x, y, content_width, content_height] = layout.content_physical(scale);
-        gpu.set_scene_viewport(SceneViewport {
-            x,
-            y,
-            width: content_width,
-            height: content_height,
-        });
-        self.camera
-            .apply(CameraAction::Resize(content_width, content_height));
+        let viewport =
+            ViewportLayout::from_physical(size.width, size.height, scale).content_viewport(scale);
+        gpu.set_scene_viewport(viewport.scene_viewport());
+        self.camera.apply_content_viewport(&viewport);
         self.egui_state = Some(egui_winit::State::new(
             self.egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -1518,22 +1512,16 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                // 只更新交换链、内容区视口与宽高比，MUST NOT 触发 step()。
+                // 只更新交换链、内容区视口与宽高比，MUST NOT 触发 step()；
+                // 视口 / 裁剪 / aspect / 投影由同一组内容区参数构造。
                 let scale = self.pixels_per_point() as f32;
-                let layout = ViewportLayout::from_physical(size.width, size.height, scale);
-                let [x, y, content_width, content_height] = layout.content_physical(scale);
-                let viewport = SceneViewport {
-                    x,
-                    y,
-                    width: content_width,
-                    height: content_height,
-                };
+                let viewport = ViewportLayout::from_physical(size.width, size.height, scale)
+                    .content_viewport(scale);
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(size.width, size.height);
-                    gpu.set_scene_viewport(viewport);
+                    gpu.set_scene_viewport(viewport.scene_viewport());
                 }
-                self.camera
-                    .apply(CameraAction::Resize(content_width, content_height));
+                self.camera.apply_content_viewport(&viewport);
             }
             WindowEvent::RedrawRequested => {
                 // 呈现只读：逻辑帧数在 about_to_wait 由整数 tick 决定。

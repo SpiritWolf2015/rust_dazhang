@@ -363,3 +363,46 @@ fn ordinary_entry_resync_starts_at_first_unapplied_frame() {
     assert_eq!(session.reconnect().cursor().next_frame, 2);
     assert_eq!(session.scheduler().next_applied_frame(), Some(2));
 }
+
+/// 1.5 / 客户端排队语义落在既有整数帧接缝内：乱序、重复与未来帧批
+/// 经 `FrameScheduler` 排队后 `pop_ready()` 只按连续整数帧放行，
+/// 重放不重复执行，逐帧模拟哈希一致且无首差异。
+#[test]
+fn pop_ready_releases_only_consecutive_integer_frames() {
+    use w3_core::{MatchConfig, RtsMatch, SimFixed, StaticWorld};
+
+    let (_bus, mut relay, client) = bus_pair();
+    let mut session = ClientSession::new(client, Endpoint::Loopback(0), 1, 0);
+    // 乱序投递：帧 2、帧 1、重复帧 0、未来帧 4、再帧 0、帧 3。
+    for frame in [2u64, 1, 0, 4, 0, 3] {
+        send_frame(&mut relay, 1, frame_commands(frame));
+    }
+    session.poll().unwrap();
+    assert_eq!(session.queued_frames(), vec![0, 1, 2, 3, 4]);
+    assert_eq!(session.scheduler().next_frame(), 5);
+
+    let mut a = RtsMatch::create_with_world(
+        MatchConfig::default(),
+        StaticWorld::open_world(8, 8, SimFixed::from_int(4).unwrap()),
+    );
+    let mut b = RtsMatch::create_with_world(
+        MatchConfig::default(),
+        StaticWorld::open_world(8, 8, SimFixed::from_int(4).unwrap()),
+    );
+    let mut frames = Vec::new();
+    while let Some(frame) = session.pop_ready() {
+        frames.push(frame.frame);
+        let hash_a = crate::frame::apply_frame(&mut a, &frame.commands, &frame.gameplay).unwrap();
+        let hash_b = crate::frame::apply_frame(&mut b, &frame.commands, &frame.gameplay).unwrap();
+        assert_eq!(hash_a, hash_b);
+        assert_eq!(a.first_difference(&b), None);
+        session.confirm_applied(frame.frame).unwrap();
+    }
+    assert_eq!(frames, (0..5).collect::<Vec<_>>());
+    assert_eq!(a.read_view().tick, 5, "exactly one step per frame");
+    assert_eq!(session.reconnect().applied_count(), 5);
+    // 元断言：按到达顺序放行 / 重放重复帧的反例必须被判据检出。
+    let arrival = vec![2u64, 1, 0, 4, 0, 3];
+    assert_ne!(arrival, frames, "criterion must detect arrival ordering");
+    assert_eq!(frames, (0..5).collect::<Vec<_>>());
+}

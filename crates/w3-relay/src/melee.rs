@@ -1,9 +1,13 @@
 //! 显式 Melee Relay：登记 / 等 Ready 与候选开局 → 一次封存帧 0 → 运行。
 //!
+//! 本继电器按 Warsmash 式专用服务器角色组织生命周期：会话令牌式席位
+//! 授权（`sessionToken` 语义）、`join` 计数 → `start` 门槛、按帧收集各端
+//! 输入并广播冻结帧批、`currentTurnTick` 式服务器侧节奏计数。令牌 / 席位 /
+//! 节奏计数都是服务器会话元数据，不进线格式、不进模拟权威状态、哈希或快照。
 //! Relay 只持有席位 / 帧权威与不可变命令日志，不加载地图、不持有
-//! `RtsMatch`、不推进模拟；墙钟只给启动失败上界，不驱动帧序。
-//! 帧 0 只在所有确认同源、完整批匹配、角色合法时封存一次，且先写
-//! `CommandLog` 再广播；运行期按有界帧窗口与稳定命令键收集独立命令。
+//! `RtsMatch`、不推进模拟、不成为第二状态所有者；墙钟只给启动失败上界，
+//! 不驱动帧序。帧 0 只在所有确认同源、完整批匹配、角色合法时封存一次，
+//! 且先写 `CommandLog` 再广播；运行期按有界帧窗口与稳定命令键收集独立命令。
 
 use std::collections::BTreeMap;
 
@@ -23,6 +27,18 @@ use w3_net::transport::{Endpoint, Transport};
 use w3_net::{NetError, ReliableSender, ack_packet, resync_replay_packet};
 
 use crate::{CommandLog, Lobby, RelayError};
+
+/// 服务器签发的会话令牌（`sessionToken` 语义）：绑定唯一授权席位，
+/// 只作会话元数据，不进 `W3N1` 线格式、不进模拟权威状态 / 哈希 / 快照。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SessionToken(u64);
+
+impl SessionToken {
+    /// 令牌的定宽数值，只用于结构化诊断输出。
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
 
 /// Melee 对局阶段。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +132,20 @@ pub struct MeleeRelay<T: Transport> {
     startup_ticks: u64,
     startup_deadline: u64,
     tick: u64,
+    /// `sessionTokenToPermittedSlot` 语义：令牌 → 唯一授权席位（会话元数据）。
+    permitted_slots: BTreeMap<SessionToken, u8>,
+    /// 已被端点认领的令牌；未认领令牌按升序供新端点取用。
+    claimed_tokens: BTreeMap<SessionToken, Endpoint>,
+    /// 端点 → 已签发令牌（重连沿用，不新增授权）。
+    endpoint_tokens: BTreeMap<Endpoint, SessionToken>,
+    /// `joinGame` 计数：已取得授权席位的端点数。
+    joined_count: usize,
+    /// `startGame` 门槛：仅当 join 计数达标才置真；不改 `MeleePhase`、
+    /// 不广播帧批，帧 0 唯一封存门仍由 `try_seal` 把守。
+    start_permitted: bool,
+    /// `currentTurnTick` 式服务器侧节奏计数：只随广播的冻结帧批递增，
+    /// 不是模拟时钟，不驱动客户端 30 Hz 累加器或 `step()` 次数。
+    server_turn_tick: u64,
 }
 
 impl<T: Transport> MeleeRelay<T> {
@@ -137,6 +167,14 @@ impl<T: Transport> MeleeRelay<T> {
     ) -> Result<Self, RelayError> {
         let config = MeleeConfig::new(human_count)
             .map_err(|error| RelayError::Lobby(format!("invalid melee configuration: {error}")))?;
+        // 每个真人席预授权一个会话令牌；令牌值等于席号，确定性且不含端点。
+        let permitted_slots = config
+            .seats
+            .iter()
+            .copied()
+            .filter(|&seat| config.is_human(seat))
+            .map(|seat| (SessionToken(u64::from(seat)), seat))
+            .collect();
         Ok(Self {
             transport,
             config,
@@ -153,6 +191,12 @@ impl<T: Transport> MeleeRelay<T> {
             startup_ticks: 0,
             startup_deadline: startup_deadline.max(1),
             tick: 0,
+            permitted_slots,
+            claimed_tokens: BTreeMap::new(),
+            endpoint_tokens: BTreeMap::new(),
+            joined_count: 0,
+            start_permitted: false,
+            server_turn_tick: 0,
         })
     }
 
@@ -190,6 +234,112 @@ impl<T: Transport> MeleeRelay<T> {
 
     pub fn transport(&self) -> &T {
         &self.transport
+    }
+
+    /// 已授权的令牌 → 席位表快照（会话元数据，不含端点与权威状态）。
+    pub fn authorized_seats(&self) -> Vec<(SessionToken, u8)> {
+        self.permitted_slots
+            .iter()
+            .map(|(&token, &seat)| (token, seat))
+            .collect()
+    }
+
+    /// 端点已签发的会话令牌；未授权端点返回 `None`。
+    pub fn session_token(&self, endpoint: &Endpoint) -> Option<SessionToken> {
+        self.endpoint_tokens.get(endpoint).copied()
+    }
+
+    /// 令牌绑定的唯一授权席位；未授权令牌返回 `None`。
+    pub fn permitted_slot(&self, token: SessionToken) -> Option<u8> {
+        self.permitted_slots.get(&token).copied()
+    }
+
+    /// `joinGame` 计数（已取得授权席位的端点数）。
+    pub fn joined_count(&self) -> usize {
+        self.joined_count
+    }
+
+    /// `startGame` 门槛是否已达成。
+    pub fn start_permitted(&self) -> bool {
+        self.start_permitted
+    }
+
+    /// `currentTurnTick` 式服务器侧节奏计数；只反映已广播的冻结帧批数。
+    pub fn server_turn_tick(&self) -> u64 {
+        self.server_turn_tick
+    }
+
+    /// `joinGame` 语义：端点凭授权令牌登记到唯一席位。
+    /// 未授权令牌 / 重复 `join` / 满员后新端一律以英文结构化 `key=value`
+    /// 原因显式失败，且不改变授权席位表与 `start` 条件；计数达标时自动
+    /// 进入 `startGame` 门槛，但仍不广播运行期帧批。
+    pub fn join(&mut self, endpoint: Endpoint, token: SessionToken) -> Result<u8, RelayError> {
+        let Some(&permitted) = self.permitted_slots.get(&token) else {
+            return Err(RelayError::Lobby(format!(
+                "unauthorized session token: action=reject token={} permitted={}",
+                token.value(),
+                self.permitted_slots.len()
+            )));
+        };
+        if self.endpoint_tokens.contains_key(&endpoint) {
+            return Err(RelayError::Lobby(format!(
+                "duplicate join: action=reject endpoint={endpoint:?} joined={} start_permitted={}",
+                self.joined_count, self.start_permitted
+            )));
+        }
+        let expected = usize::from(self.config.human_count);
+        if self.joined_count >= expected {
+            return Err(RelayError::Lobby(format!(
+                "lobby full: action=reject joined={} expected={expected} endpoint={endpoint:?}",
+                self.joined_count
+            )));
+        }
+        if let Some(claimed) = self.claimed_tokens.get(&token) {
+            return Err(RelayError::Lobby(format!(
+                "session token already claimed: action=reject token={} endpoint={claimed:?}",
+                token.value()
+            )));
+        }
+        let seat = self.lobby.join(endpoint.clone())?;
+        if seat != permitted {
+            return Err(RelayError::Lobby(format!(
+                "permitted slot mismatch: action=reject token={} permitted={permitted} assigned={seat}",
+                token.value()
+            )));
+        }
+        self.claimed_tokens.insert(token, endpoint.clone());
+        self.endpoint_tokens.insert(endpoint, token);
+        self.joined_count += 1;
+        self.downlink
+            .entry(seat)
+            .or_insert_with(|| ReliableSender::new(3));
+        log::info!(target: "w3_relay", "join_game: token={} seat={seat} joined={} expected={expected}", token.value(), self.joined_count);
+        if self.joined_count == expected {
+            self.start()?;
+        }
+        Ok(seat)
+    }
+
+    /// `startGame` 语义：join 计数达到配置的预期真人数才允许 start。
+    /// 只置生命周期门槛并记录结构化日志，不改 `MeleePhase`、不封帧、
+    /// 不广播运行期帧批；帧 0 仍由 `try_seal` 唯一封存。
+    pub fn start(&mut self) -> Result<(), RelayError> {
+        let expected = usize::from(self.config.human_count);
+        if self.start_permitted {
+            return Err(RelayError::Lobby(format!(
+                "duplicate start: action=reject joined={} expected={expected}",
+                self.joined_count
+            )));
+        }
+        if self.joined_count != expected {
+            return Err(RelayError::Lobby(format!(
+                "start before all humans joined: action=reject joined={} expected={expected}",
+                self.joined_count
+            )));
+        }
+        self.start_permitted = true;
+        log::info!(target: "w3_relay", "start_game: joined={} expected={} phase=starting frames_broadcast=0", self.joined_count, expected);
+        Ok(())
     }
 
     /// 处理所有待收包；启动期在新确认 / 候选到达时尝试唯一封存。
@@ -279,11 +429,21 @@ impl<T: Transport> MeleeRelay<T> {
                 "melee mode mismatch: expected={MELEE_MODE} found={mode}"
             ));
         }
-        let seat = match self.lobby.join(from.clone()) {
-            Ok(seat) => seat,
-            Err(error) => {
-                // 满员新端明确拒绝，不新增席、不重排已有端点。
-                log::warn!(target: "w3_relay", "registration rejected: reason={error} from={from:?}");
+        // 已授权端点重发 Hello（重传 / 重连）沿用原令牌与席位，不新增授权、
+        // 不改 start 条件；重复 Hello 只回 Welcome，不产生第二次 join。
+        let seat = if let Some(seat) = self.lobby.player_for(&from) {
+            log::debug!(target: "w3_relay", "duplicate hello relay: action=keep_original_seat endpoint={from:?} seat={seat} joined={}", self.joined_count);
+            seat
+        } else {
+            // 新端点领取下一个未认领的预授权令牌；令牌即授权席位。
+            let Some(token) = self
+                .permitted_slots
+                .keys()
+                .find(|token| !self.claimed_tokens.contains_key(*token))
+                .copied()
+            else {
+                // 满员后新端明确拒绝，不新增席、不重排已有端点。
+                log::warn!(target: "w3_relay", "registration rejected: reason=lobby_full joined={} expected={} from={from:?}", self.joined_count, self.config.human_count);
                 let reject = Packet::new(
                     PacketKind::Reject,
                     0,
@@ -293,11 +453,9 @@ impl<T: Transport> MeleeRelay<T> {
                 );
                 self.transport.send(&from, &reject.encode()?)?;
                 return Ok(());
-            }
+            };
+            self.join(from.clone(), token)?
         };
-        self.downlink
-            .entry(seat)
-            .or_insert_with(|| ReliableSender::new(3));
         let welcome = Packet::new(
             PacketKind::Welcome,
             0,
@@ -449,6 +607,11 @@ impl<T: Transport> MeleeRelay<T> {
         if !matches!(self.phase, MeleePhase::Starting) {
             return Ok(());
         }
+        // join 计数未达预期真人数（startGame 门槛未达成）时不封帧、
+        // 不广播；帧 0 唯一封存门仍以全部 Ready 同源与完整批匹配为准。
+        if !self.start_permitted {
+            return Ok(());
+        }
         let expected: Vec<u8> = self
             .config
             .seats
@@ -491,7 +654,8 @@ impl<T: Transport> MeleeRelay<T> {
         self.current_frame = 1;
         self.runtime_waited = 0;
         self.runtime.clear();
-        log::info!(target: "w3_relay", "melee frame zero sealed: human_count={} digest={:#x}", self.config.human_count, claim.digest);
+        self.server_turn_tick = self.server_turn_tick.saturating_add(1);
+        log::info!(target: "w3_relay", "melee frame zero sealed: human_count={} digest={:#x} server_turn_tick={}", self.config.human_count, claim.digest, self.server_turn_tick);
         Ok(())
     }
 
@@ -544,10 +708,20 @@ impl<T: Transport> MeleeRelay<T> {
         // 关闭后迟到 / 越界包不挪帧，清掉已关闭帧的残留缓存。
         self.runtime
             .retain(|&candidate, _| candidate >= self.current_frame);
+        self.server_turn_tick = self.server_turn_tick.saturating_add(1);
         Ok(())
     }
 
     fn broadcast_frame(&mut self, frame: FrameCommands) -> Result<(), RelayError> {
+        // 只由帧 0 唯一封存门与运行期关帧接缝调用：start 门槛未达成或
+        // 会话已失败时绝不广播；广播载荷只由输入命令编码，服务器不持有、
+        // 不下发游戏状态，也不成为第二状态所有者。
+        if !self.start_permitted || matches!(self.phase, MeleePhase::Failed { .. }) {
+            return Err(RelayError::Lobby(format!(
+                "frame broadcast before start: action=reject frame={} start_permitted={}",
+                frame.frame, self.start_permitted
+            )));
+        }
         let payload = encode_commands(&frame.commands, &frame.gameplay)?;
         for seat in self.lobby.players() {
             let Some(endpoint) = self.lobby.endpoint_for(seat).cloned() else {
@@ -640,3 +814,7 @@ impl<T: Transport> MeleeRelay<T> {
 #[cfg(test)]
 #[path = "melee_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "server_lifecycle_tests.rs"]
+mod server_lifecycle_tests;

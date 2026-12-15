@@ -111,7 +111,9 @@ pub fn ack_packet(sender: u8, acked_sequence: u32, frame: u64) -> Packet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packet::parse_ack;
+    use crate::frame::{FrameScheduler, apply_frame};
+    use crate::packet::{FrameCommands, decode_commands, encode_commands, parse_ack};
+    use w3_core::{Command, CommandKind, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld};
 
     fn data_packet() -> Packet {
         Packet::new(PacketKind::Input, 1, 0, 4, vec![1, 2, 3])
@@ -168,5 +170,93 @@ mod tests {
         let ack = ack_packet(2, 7, 4);
         assert_eq!(parse_ack(&ack.payload).unwrap(), 7);
         assert_eq!(ack.kind, PacketKind::Ack);
+    }
+
+    fn frame_payload(frame: u64) -> Vec<u8> {
+        let command = Command::new(Frame::new(frame), 1, frame as u32 + 1, CommandKind::Noop);
+        encode_commands(&[command], &[]).unwrap()
+    }
+
+    fn decode_frame(bytes: &[u8]) -> FrameCommands {
+        let packet = Packet::decode(bytes).unwrap();
+        let (commands, gameplay) = decode_commands(&packet.payload).unwrap();
+        FrameCommands {
+            frame: packet.frame,
+            commands,
+            gameplay,
+        }
+    }
+
+    fn new_match() -> RtsMatch {
+        RtsMatch::create_with_world(
+            MatchConfig::default(),
+            StaticWorld::open_world(8, 8, SimFixed::from_int(4).unwrap()),
+        )
+    }
+
+    /// 1.4 / 有序 UDP 与缺口重传：丢包由逻辑 tick 重传补齐、乱序按帧号
+    /// 排序、等同重传幂等，缺口补发不改变帧序与逐帧哈希。
+    #[test]
+    fn gap_retransmission_preserves_integer_frame_order() {
+        let mut sender = ReliableSender::new(2);
+        let mut receiver = ReliableReceiver::new();
+        let mut scheduler = FrameScheduler::new(0, 4);
+        let mut encoded = Vec::new();
+        for frame in 0..4u64 {
+            let packet = Packet::new(PacketKind::Frame, 0, 0, frame, frame_payload(frame));
+            encoded.push(sender.queue(packet).unwrap().1);
+        }
+        // 乱序投递：帧 1 首次发送丢弃，其余按 3 / 2 / 0 到达。
+        for &index in &[3usize, 2, 0] {
+            let packet = Packet::decode(&encoded[index]).unwrap();
+            let (is_new, sequence) = receiver.accept(packet.sequence);
+            assert!(is_new);
+            assert_eq!(sequence, packet.sequence);
+            scheduler.offer([decode_frame(&encoded[index])]);
+        }
+        // 帧 0 是连续首帧可放行，帧 1 缺口阻塞后续帧。
+        let head = scheduler.take_ready().expect("frame zero is contiguous");
+        assert_eq!(head.frame, 0);
+        assert!(scheduler.take_ready().is_none(), "gap must block release");
+        assert_eq!(scheduler.buffered_frames(), vec![2, 3]);
+
+        // 逻辑 tick 驱动重传（不读墙钟）补齐缺口。
+        let retransmissions = sender.tick(2);
+        assert_eq!(retransmissions.len(), 4);
+        let recovered = Packet::decode(&retransmissions[1]).unwrap();
+        assert_eq!(recovered.frame, 1);
+        let (is_new, _) = receiver.accept(recovered.sequence);
+        assert!(is_new, "dropped frame recovered by tick retransmission");
+        let (duplicate, _) = receiver.accept(recovered.sequence);
+        assert!(!duplicate, "equal retransmission must be idempotent");
+        let replay = decode_frame(&retransmissions[1]);
+        scheduler.offer([replay.clone()]);
+
+        let mut pending = vec![head];
+        while let Some(frame) = scheduler.take_ready() {
+            pending.push(frame);
+        }
+        let mut frames = Vec::new();
+        let mut a = new_match();
+        let mut b = new_match();
+        for frame in pending {
+            frames.push(frame.frame);
+            let hash_a = apply_frame(&mut a, &frame.commands, &frame.gameplay).unwrap();
+            let hash_b = apply_frame(&mut b, &frame.commands, &frame.gameplay).unwrap();
+            assert_eq!(hash_a, hash_b);
+            assert_eq!(a.first_difference(&b), None);
+            scheduler.commit_applied(frame.frame).unwrap();
+        }
+        assert_eq!(frames, (0..4).collect::<Vec<_>>());
+        assert_eq!(a.read_view().tick, 4, "exactly one step per frame");
+        // 缺口补齐后再补发同一帧不重复执行、不改帧序。
+        scheduler.offer([replay]);
+        assert!(scheduler.take_ready().is_none(), "replay must not repeat");
+        assert_eq!(scheduler.next_frame(), 4);
+
+        // 元断言：按到达顺序释放的反例不连续，判据非恒真。
+        let arrival = vec![3u64, 2, 0, 1];
+        assert_ne!(arrival, frames, "criterion must detect arrival ordering");
+        assert_eq!(frames, (0..4).collect::<Vec<_>>());
     }
 }

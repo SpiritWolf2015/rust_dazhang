@@ -20,7 +20,7 @@ use w3_net::{NetError, ReliableSender, ack_packet, resync_replay_packet};
 /// 显式 Melee Relay 状态机（P25 / v18）。
 pub mod melee;
 
-pub use melee::{MeleePhase, MeleeRelay};
+pub use melee::{MeleePhase, MeleeRelay, SessionToken};
 
 /// relay 侧错误；错误文本一律英文。
 #[derive(Debug, Error)]

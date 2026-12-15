@@ -7,6 +7,12 @@
 //! `confirm_applied()` 在 `apply_frame` 成功后才追加已应用记录并推进
 //! 游标；`fail_apply()` 保留该帧未提交，安全重试需显式 `recover_apply()`，
 //! 不能安全恢复则 `terminate_apply()` 以结构化英文原因终止该局。
+//!
+//! [`FrameScheduler`] 与 [`ClientSession::pop_ready`] 共同承接
+//! `GameTurnManager` / `QueuedMessage` 的「按帧 / turn 排队、本地追到才
+//! 放行」语义：收包与排队都不推进模拟，放行只按连续整数帧号，
+//! `apply_frame` 成功后才由 `confirm_applied()` 推进提交游标；
+//! 不引入 delta / 墙钟 / 渲染帧率 / 浮点数值。
 
 use std::collections::VecDeque;
 
@@ -162,6 +168,11 @@ impl<T: Transport> ClientSession<T> {
 
     pub fn scheduler(&self) -> &FrameScheduler {
         &self.scheduler
+    }
+
+    /// 待应用队列里的帧号（升序只读诊断）；不推进任何游标。
+    pub fn queued_frames(&self) -> Vec<u64> {
+        self.ready.iter().map(|frame| frame.frame).collect()
     }
 
     pub fn transport(&self) -> &T {
@@ -410,6 +421,8 @@ impl<T: Transport> ClientSession<T> {
 
     /// 取出下一帧待应用命令集（调度游标），**不**推进应用提交游标。
     /// 应用失败 / 终止时停止当次推进，不确认该帧。
+    /// 待应用队列由 `drain_scheduler()` 只按连续整数帧号填充，故放行
+    /// 序列恒为连续整数帧、重放不重复执行，与网络到达顺序无关。
     pub fn pop_ready(&mut self) -> Option<FrameCommands> {
         if !matches!(self.apply_state, ApplyFailure::None) {
             return None;

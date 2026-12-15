@@ -5,6 +5,12 @@
 //! 使本地分配的 `Command.arrival` 在每个客户端一致（ADR 0002）。
 //! relay 侧在收齐或超时后关闭帧，未提交玩家视为空输入，不无限等待。
 //!
+//! [`FrameScheduler`] 承接 `GameTurnManager` / `QueuedMessage` 的「按帧 /
+//! turn 排队、本地追到才放行」语义：只按连续整数帧号放行、已取出的帧
+//! 去重不重放，放行由 [`crate::session::ClientSession::pop_ready`] 交给
+//! 唯一推进接缝 `apply_frame`；不引入 delta、墙钟、渲染帧率或浮点数值，
+//! 逻辑 tick 驱动重传仍由 [`crate::reliable`] 承担。
+//!
 //! 自 `PROTOCOL_VERSION = 3` 起一帧同时含普通 `Command` 与玩法
 //! `GameplayCommand`：两类命令是两条独立队列、各自独立 `arrival`，
 //! 由统一归并视图 [`FrameInput`] 按 `(execute_frame, player_id,
@@ -182,6 +188,7 @@ pub enum FrameStep {
 }
 
 /// 客户端帧调度器：按帧号排序、去重，避免重放重复执行。
+/// 承接按帧 / turn 排队、本地追到才放行的语义，放行源只有整数帧号。
 pub struct FrameScheduler {
     next_frame: u64,
     buffered: BTreeMap<u64, FrameCommands>,
@@ -207,6 +214,11 @@ impl FrameScheduler {
 
     pub fn next_frame(&self) -> u64 {
         self.next_frame
+    }
+
+    /// 已缓存但尚未取出的帧号（升序只读诊断）；不推进任何游标。
+    pub fn buffered_frames(&self) -> Vec<u64> {
+        self.buffered.keys().copied().collect()
     }
 
     /// 把下一帧基准前移到 `frame`（中途加入 / relay 已推进时对齐）。
@@ -239,6 +251,8 @@ impl FrameScheduler {
 
     /// 取出下一帧权威命令集（只推进调度游标，不累计等待、不确认应用）；
     /// 供网络收包路径使用。取出后仍可从 [`Self::taken_frame`] 安全重试。
+    /// 只在 `buffered` 命中连续整数帧号 `next_frame` 时放行，缺帧不跳号、
+    /// 不按到达顺序、不读墙钟或 delta。
     pub fn take_ready(&mut self) -> Option<FrameCommands> {
         let mut frame = self.buffered.remove(&self.next_frame)?;
         let ready_frame = self.next_frame;
@@ -681,5 +695,69 @@ mod tests {
             .collect();
         assert_eq!(gameplay_keys, vec![(1, 3), (2, 0), (2, 2)]);
         assert_eq!(assembler.current_frame(), 6);
+    }
+
+    /// 缺陷态反例：以跳帧模拟 delta / 墙钟驱动排队，破坏连续整数帧序列。
+    fn delta_driven_release(frames: &[u64]) -> Vec<u64> {
+        frames.iter().copied().filter(|&frame| frame != 1).collect()
+    }
+
+    fn consecutive_sequence(start: u64, count: u64) -> Vec<u64> {
+        (start..start + count).collect()
+    }
+
+    /// 1.5 / 客户端排队语义：只按连续整数帧放行、重放不重复执行，
+    /// 判据能检出「引入 delta / 墙钟跳帧」的缺陷态（元断言防恒真）。
+    #[test]
+    fn scheduler_releases_only_consecutive_integer_frames_without_delta() {
+        let mut scheduler = FrameScheduler::new(0, 2);
+        // 乱序到达：先给帧 3 / 2 / 1，帧 0 缺失时不得放行。
+        scheduler.offer([frame_commands(3, vec![command(3, 1, 1)])]);
+        scheduler.offer([frame_commands(2, vec![command(2, 1, 1)])]);
+        scheduler.offer([frame_commands(1, vec![command(1, 1, 1)])]);
+        assert_eq!(scheduler.buffered_frames(), vec![1, 2, 3]);
+        assert!(scheduler.take_ready().is_none(), "gap must not advance");
+        assert_eq!(scheduler.next_frame(), 0);
+
+        scheduler.offer([frame_commands(0, vec![command(0, 1, 1)])]);
+        let mut released = Vec::new();
+        while let Some(frame) = scheduler.take_ready() {
+            released.push(frame.frame);
+        }
+        assert_eq!(released, consecutive_sequence(0, 4));
+        assert_eq!(scheduler.next_frame(), 4);
+        // 重放已取出帧不重复执行。
+        scheduler.offer([frame_commands(2, vec![command(2, 1, 1)])]);
+        assert!(scheduler.take_ready().is_none(), "replay must not repeat");
+
+        // 元断言：delta / 墙钟式跳帧反例必须被连续帧判据检出。
+        let degenerate = delta_driven_release(&released);
+        assert_ne!(degenerate, released, "criterion must detect delta skip");
+        assert_eq!(degenerate, vec![0, 2, 3]);
+        assert_eq!(released, consecutive_sequence(0, 4));
+    }
+
+    /// 1.3 / 命令排序不被服务器到达顺序覆盖：稳定键与元断言反例。
+    #[test]
+    fn arrival_order_does_not_override_stable_command_order() {
+        let mut commands = vec![command(1, 2, 1), command(1, 1, 9), command(1, 1, 2)];
+        let arrival_order = commands.clone();
+        stabilize(&mut commands);
+        let keys: Vec<_> = commands
+            .iter()
+            .map(|c| (c.execute_frame.value(), c.player_id, c.sequence))
+            .collect();
+        assert_eq!(keys, vec![(1, 1, 2), (1, 1, 9), (1, 2, 1)]);
+        // 缺陷态反例：按到达顺序覆盖稳定排序键。
+        let overridden: Vec<_> = commands.iter().rev().cloned().collect();
+        let overridden_keys: Vec<_> = overridden
+            .iter()
+            .map(|c| (c.execute_frame.value(), c.player_id, c.sequence))
+            .collect();
+        assert_ne!(
+            overridden_keys, keys,
+            "criterion must detect arrival override"
+        );
+        assert_ne!(arrival_order, commands);
     }
 }

@@ -48,8 +48,8 @@
 
 ## 待确认项（如实标注，不冒充已拍板）
 
-- **规格门批准拍板** → `status: pending`、由人拍板；本阶段不 self-approve、不回填 `fingerprint` / `approved_by` / `date`，不拿沉默当授权（C8 / P2）。
-- **取哪套方案**（方案 B 单点换算 / 方向 A 改 `eye_and_target` 语义 / 方向 C 只改文档 / 方向 D 在 `SeatPlan` 输出侧减中心）→ **回到人拍板、不预设结论**（用户只拍板「立项」、未拍板方案）。推荐「方案 B：装配 / 接线单点换算」，依据 C2–C6 与两处夹具既有换算；代价是要动 `app.rs` / `lan_launch.rs` 接线并同步重核 6 盒 / 平面边界判据与两处夹具，且构图会实际改变、须真窗口人工拍板；备选为方向 A（改动面更大），方向 C / D 已在 D1 否决。`design.md`「## Open Questions」给「推荐 + 依据 + 代价 + 备选」，结论改变四件套任一 artifact 时按 `CODEBUDDY.md §8` 同步回查其余三份、重算指纹并重走规格门。
+- ~~**规格门批准拍板**~~ → **已批准（2026-12-15）如实登记**：用户经本会话选项拍板「批准方案 B + approved（推荐）」，已置 `status: approved` + `fingerprint` / `approved_by` / `date` 五字段（见「## 规格门」）；`critic` 规格门初报 blocker=1（方向字母体系错位）已在成文期（`pending`、未锁定）按 `CODEBUDDY.md §8` 同步回查并修正、如实重算指纹，`critic` 定向复核 blocker=0，residual 由用户显式承接；不拿沉默当授权、不冒充 `[待核]` 项或真窗口人工清单已通过（C8 / P2）。
+- ~~**取哪套方案**~~ → **已拍板方案 B（2026-12-15）如实登记**：用户明确选择「批准方案 B + approved（推荐）」，锁定「装配 / 接线单点换算（`pan_rel = focus - terrain_center`）」为后续 apply 的规格方向；依据 C2–C6 与两处夹具既有换算，代价仍是要动 `app.rs` / `lan_launch.rs` 接线并同步重核 6 盒 / 平面边界判据与两处夹具，且构图会实际改变、须真窗口人工拍板，备选方向 A（改动面更大）与已否方向 C / D 不变。`design.md` D1 /「## Open Questions」的「推荐但待拍板」为成文期历史口径，拍板结论以本纪要「## 规格门」为准，不改四件套以免指纹漂移与规格解锁；实施期实测结论若改变四件套任一 artifact，MUST 按 `CODEBUDDY.md §8` 同步回查其余三份、重算指纹并重走规格门。
 - **真窗口地形中心的精确口径与偏移量级** → `[待核]`：`centerOffset` 缩放与 `origin` 语义须在 VM 用真实导出数据复核，本轮只给量级结论、不冻结数值（C6）。
 - **构图偏差是否构成用户所述「镜头角度与经典不一致」的根因** → `[待核]` 视觉 oracle、回到人拍板：上一轮 `docs/design/game/CAMERA_TRIAL.md:3,7` 与 `openspec/changes/converge-classic-camera-and-facing/design.md` D4 已明记实机校准未完成、不宣称 1:1 复刻，本轮取证只支撑口径差存在，不升格为已核实经典事实（C5 / C6）。
 - **内容区比例（约 76% vs 71%）与取景距离 / 近远裁剪面口径的裁决** → `[待核]`、须真窗口人工拍板；不作已核实经典事实、不冻结进权威定义（上一轮 `decision-memo.md` C6 / C9）。
@@ -64,7 +64,7 @@
 
 1. C1–C9 逐条仍有证据锚、无一条被本轮改动证伪；参考项目来源的锚仍指向 `UPSTREAM.md` 矩阵条目或参考项目内路径，零资产入库。
 2. 待确认项已清空或显式豁免；规格门已由人拍板 `status: approved`、`fingerprint` 回填、四件套指纹锁定，不以沉默当授权、不 self-approve；四件套任一改动致指纹失配即解锁，MUST 按 `CODEBUDDY.md §8` 回查四件套并重走规格门。
-3. 四件套一致性按 `CODEBUDDY.md §8` 回查：proposal 的 Scope ↔ 一份 delta 的 `#### Scenario:` ↔ design 的 alternatives /「## 参考项目对照」↔ tasks 步骤互不打架；`openspec validate align-opening-camera-focus-frame --strict` 通过、`python tools/scripts/check_encoding.py` 全绿、指纹由 `python tools/scripts/verify_all.py --fingerprint align-opening-camera-focus-frame` 如实记录为 `ff6aaab0e905adef2db22fdd92d8d0c7c6763601cfc000799e9d1b57d976eb8d`（本阶段不回填规格门字段，决策纪要不在指纹集合内）。
+3. 四件套一致性按 `CODEBUDDY.md §8` 回查：proposal 的 Scope ↔ 一份 delta 的 `#### Scenario:` ↔ design 的 alternatives /「## 参考项目对照」↔ tasks 步骤互不打架；`openspec validate align-opening-camera-focus-frame --strict` 通过、`python tools/scripts/check_encoding.py` 全绿、指纹由 `python tools/scripts/verify_all.py --fingerprint align-opening-camera-focus-frame` 如实记录为 `ff6aaab0e905adef2db22fdd92d8d0c7c6763601cfc000799e9d1b57d976eb8d`，已按 `status: approved` 五字段回填、四件套指纹锁定（决策纪要不在指纹集合内、回填不自指死锁）。
 4. 真窗口人工清单未逐项勾选前不得归档；GPU 端真实画面未验证项、无证据项如实标注未执行、不冒充通过、不提供替代。
 5. 归档时：delta 合并去向（`wc3-viewport-parity` 的 `## ADDED Requirements`）、未勾任务原因、已知限制承接（参考缺口、待确认项、真窗口人工验收未执行）如实登记；主 `openspec/specs/` 是否变化据实说明。
 6. 人工边界（非待拍板，仅登记）：本地 commit 由 AI（中文描述 + Conventional Commits 英文 type 前缀）；push / fetch / pull / clone 及任何远端同步、许可证变更、真窗口人工验收、归档人工独占（`CODEBUDDY.md §4 / §10`）。本轮只写 `openspec/changes/align-opening-camera-focus-frame/`、不 archive、不 apply（VM 内本地中文提交 `8dc7ff3` 仅保全立项产物、不属远端同步）；且编译 / 测试 / 门禁一律只在 VM 执行。
@@ -84,5 +84,8 @@
 
 ## 规格门
 
-- status: pending
-- reason: 用户 2026-12-15 明确拍板「虚拟机内梳理绝对焦点相对平移口径差立项」，本轮交付到取证结论固化 + 修正方案规格 + 规格门，由人拍板；方案取舍（推荐方案 B 单点换算 + 依据 + 代价 + 备选）、真窗口地形中心精确口径、构图偏差是否为症状根因与实机 1:1 视觉 oracle 均为 `[待核]` 待确认项，不 self-approve、不回填 `fingerprint` / `approved_by` / `date`、不拿沉默当授权。`status: pending` 时 `tools/scripts/verify_all.py::spec_gate_check()` 报 invalid status 令门禁变红是走规格门的正确 fail-closed 信号，不绕过、不改门禁；指纹由 `python tools/scripts/verify_all.py --fingerprint align-opening-camera-focus-frame` 如实记录供人拍板后回填（决策纪要不在四件套指纹集合内）。零改动结论若翻转或四件套任一改动致指纹失配须按 `CODEBUDDY.md §8` 回查四件套并重走规格门；本轮不 apply / 不写 `crates/`；ADR 0002 契约不动、零资产入库、AGPLv3 只借语义不复制代码 / GPLv3 不变、非玩法 change 不引规则编号；编译 / 测试 / 门禁一律只在 VM 执行。
+- status: approved
+- fingerprint: ff6aaab0e905adef2db22fdd92d8d0c7c6763601cfc000799e9d1b57d976eb8d
+- approved_by: 用户（2026-12-15 本会话选项「批准方案 B + approved（推荐）」）
+- date: 2026-12-15
+- reason: 用户 2026-12-15 拍板「虚拟机内梳理绝对焦点相对平移口径差立项」并批准规格门；经本会话选项明确拍板「批准方案 B + approved（推荐）」，锁定「装配 / 接线单点换算」为后续 apply 的规格方向。`critic` 规格门初报 blocker=1（design.md 与 decision-memo.md 方向字母体系错位、`方案 B` 与 `方向 B` 语义冲突）已在成文期（`status: pending`、未锁定）按 `CODEBUDDY.md §8` 同步回查并统一字母体系（A/C/D/E/F/G/H，`方案 B` 专指推荐方案）、订正「不 commit」/「两份 delta」措辞、如实重算指纹（旧 `880fc230…` 作废，现 `ff6aaab0e905adef2db22fdd92d8d0c7c6763601cfc000799e9d1b57d976eb8d`），`critic` 定向复核 blocker=0、清单 7/10/11③/12/13 与 ADR 0002 边界结论不变，由用户显式承接 residual：方案取舍已拍板但真窗口地形中心精确口径 / 构图偏差是否为症状根因与实机 1:1 视觉 oracle / 固定提交与本地 HEAD 口径差（critic 实测 `6dac6537` ≠ 纪要 `19b59bd6`）`[待核]`、`UPSTREAM.md:122` 参考缺口、真窗口人工清单待人工、移植文档尚未同步、`config.yaml` 与实测 `SNAPSHOT_VERSION` 12/19 口径差。`design.md` D1 的「推荐但待拍板」为成文期历史口径、拍板结论以本节为准，不改四件套以免指纹漂移与规格解锁；决策纪要不在 `spec_artifact_fingerprint()` 四件套集合内、回填不自指死锁；`status: approved` 后 `spec_gate_check()` 不再报 pending 红，验证由 `verify_all.py` 给出。零改动结论若翻转或四件套任一改动致指纹失配须按 `CODEBUDDY.md §8` 回查四件套并重走规格门；本轮交付到规格门批准、不 apply / 不写 `crates/`；ADR 0002 契约不动、零资产入库、AGPLv3 只借语义不复制代码 / GPLv3 不变、非玩法 change 不引规则编号；编译 / 测试 / 门禁一律只在 VM 执行。

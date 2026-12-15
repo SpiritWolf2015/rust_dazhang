@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- **交付范围（Scope）**：本 change 只交付「逐锚取证梳理 + 修正方案规格 + 规格门（`status: pending` 由人拍板）」——四件套与 `decision-memo.md` 一次成文；本轮只写 `openspec/changes/align-opening-camera-focus-frame/`，不改 `crates/` / `docs/` / `tools/` / `.github/` / `CODEBUDDY.md`，不 archive、不 commit、不回填规格门批准、不 self-approve、不 apply、不写实现代码。
+- **交付范围（Scope）**：本 change 只交付「逐锚取证梳理 + 修正方案规格 + 规格门（`status: pending` 由人拍板）」——四件套与 `decision-memo.md` 一次成文；本轮只写 `openspec/changes/align-opening-camera-focus-frame/`，不改 `crates/` / `docs/` / `tools/` / `.github/` / `CODEBUDDY.md`，不 archive、不 push、不回填规格门批准、不 self-approve、不 apply、不写实现代码；VM 内本地中文提交仅为保全立项产物（`8dc7ff3`），不属远端同步。
 - **规格层增补（不改既有 requirement 正文与 Scenario）**：精确复用 `wc3-viewport-parity` 既有 capability，以 `## ADDED Requirements` 增补一条「开局焦点绝对坐标与相机相对平移同源换算」，每条至少一个 `#### Scenario:`（WHEN/THEN）且对应可执行验证（CPU 回归 / 反向验证 / 真窗口人工清单）；不新建近重复 / broad catch-all capability。`#### Scenario:` MUST 覆盖 `Some(pan)` / `None` 两路分支与 `sync_local_seat` 每帧入口，避免后续 apply 只修一处。
 - **方案取舍与待确认项**：推荐「装配 / 接线单点换算（绝对焦点 − 地形中心 → 相对平移）」，备选「改 `eye_and_target` 为绝对焦点语义」「只更正文档命名」「在 `SeatPlan::camera_pan` 输出侧减中心」逐一给依据、代价与否决理由；**取哪套方案属待确认项、回到人拍板**，给「推荐 + 依据 + 代价 + 备选」，不拿沉默当授权、不静默冻结 `[待核]` 数值。
 - **验证与验收边界**：新增规格的验证契约含 CPU 回归 + 反向验证（改坏验红）、`cargo test -p w3-core --test determinism` 零改动基线、真窗口人工清单「待人工 / 不标通过」；CI MUST NOT 声称已验证 GPU 窗口或真实画面，构图变化的观感 MUST 由真窗口人工拍板。
@@ -22,7 +22,7 @@
 ### Modified Capabilities
 
 - `wc3-viewport-parity`: 精确复用既有路径。其 Purpose 明定「可玩窗口的经典 WC3 斜俯视相机几何、内容区视区与底部 HUD 构图的呈现层契约」，且自述为表现层观感契约、不引入玩法规则断言；本 change 的「开局焦点绝对坐标与相机相对平移同源换算」一条 `## ADDED Requirements` 落在同一 capability，补齐焦点语义与相机平移口径的行为契约。
-- 不采用 `lan-playable-window`（联机装配 / 帧同步契约、其既有 requirement 带玩法规则编号）/ `playable-window-entry`（窗口入口与拾取）/ `3d-rendering`（模型与朝向呈现）：本主题是相机取景焦点的表现层几何口径，不涉装配、入口、模型语义；两份 delta 均只追加 `## ADDED Requirements`、不改既有正文与 Scenario。
+- 不采用 `lan-playable-window`（联机装配 / 帧同步契约、其既有 requirement 带玩法规则编号）/ `playable-window-entry`（窗口入口与拾取）/ `3d-rendering`（模型与朝向呈现）：本主题是相机取景焦点的表现层几何口径，不涉装配、入口、模型语义；该 delta 只追加 `## ADDED Requirements`、不改既有正文与 Scenario。
 
 ## Impact
 

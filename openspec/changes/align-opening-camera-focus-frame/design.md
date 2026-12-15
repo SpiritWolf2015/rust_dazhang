@@ -15,7 +15,7 @@
 **Non-Goals:**
 
 - 不改玩法内核 / `w3-core` / 权威状态 / FNV-1a 状态哈希 / `SNAPSHOT_VERSION` 快照 / `first_difference()` / 网络载荷与 lockstep 命令帧（ADR 0002 / ADR 0005）；**ADR 0002 契约不动**。
-- 本轮不写 `crates/` 实现、不调参、不 archive、不 commit、不回填规格门批准、不 self-approve、不 apply；不复制 AGPLv3 代码、不引入 Java / LibGDX / Netty 依赖、不改许可证。
+- 本轮不写 `crates/` 实现、不调参、不 archive、不 push、不回填规格门批准、不 self-approve、不 apply（VM 内本地中文提交仅保全立项产物、不属远端同步）；不复制 AGPLv3 代码、不引入 Java / LibGDX / Netty 依赖、不改许可证。
 - 不预设方案取舍（「## Open Questions」待确认项、回到人拍板）；不以离屏 A-B / CPU 全绿 / CI 全绿冒充真窗口人工验收，不把构图偏差升格为已核实经典事实或 1:1 复刻。
 - 不引玩法规则编号 / 1.0 范围断言、不改规则文档；台账一律用「方向 A/B/C…」形式，不写会命中 `verify_all.py:40` 正则的编号形式（前几个 change 的已知知情项）。
 

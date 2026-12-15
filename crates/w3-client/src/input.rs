@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use w3_app::freeze_f64;
 use w3_core::{
-    Command, CommandKind, DefId, EntityId, Event, Frame, FrozenDefinitions, GameplayCommand,
-    GameplayCommandKind, SCALE, SimFixed, WorldView,
+    Command, CommandKind, DefId, DefinitionTables, EntityId, Event, Frame, FrozenDefinitions,
+    GameplayCommand, GameplayCommandKind, SCALE, SimFixed, WorldView,
 };
 
 use crate::melee::command_card::{CardCommand, CardId, CardKind, CommandCatalog};
@@ -42,20 +42,22 @@ pub type MovabilityMap = BTreeMap<u64, bool>;
 
 /// 装配期从 client 侧冻结定义派生 `EntityId → 可移动性` 映射（design D1）。
 ///
-/// 判据是 `UnitDef::speed_raw > 0`：`speed_raw == 0` 的建筑 / 资源点不可移动。
-/// `entity_defs` 是装配层记录的 `EntityId → DefId` 关联（不是运行时视图）。
-/// 定义缺失的实体按不可移动处理（显式保守，不放行未知类型）。
+/// 判据只由 [`DefinitionTables::is_movable_def`] 的定义层三层数据给出：
+/// 中立建筑类别 → 四族建筑角色（`is_building` 且非 `uprootable`）→
+/// `UnitDef::speed_raw`；MUST NOT 另立单判据、名称白名单或 `DefId` 数值白名单。
+/// 先用 `defs.units().contains_key(&def_id)` 判登记：未登记 `DefId` 在本层
+/// 显式保守记 `false`、不生成 `Move`（内核该查表的 `None => true` 是既有
+/// 语义、本 change 不修订，表现层不放行未知类型）；仅登记 `DefId` 才做只读
+/// 查表。`entity_defs` 是装配层记录的 `EntityId → DefId` 关联（不是运行时视图）。
 pub fn derive_movability(
     defs: &FrozenDefinitions,
     entity_defs: &BTreeMap<u64, DefId>,
 ) -> MovabilityMap {
+    let tables = DefinitionTables::new(defs);
     entity_defs
         .iter()
         .map(|(&id, &def_id)| {
-            let movable = defs
-                .units()
-                .get(&def_id)
-                .is_some_and(|unit| unit.speed_raw > 0);
+            let movable = defs.units().contains_key(&def_id) && tables.is_movable_def(def_id);
             (id, movable)
         })
         .collect()

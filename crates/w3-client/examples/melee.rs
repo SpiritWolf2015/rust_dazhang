@@ -33,11 +33,16 @@
 
 use std::path::Path;
 
+use w3_client::faction::FactionSelection;
 use w3_client::melee::closure_layout::ClosureLayout;
 use w3_client::melee::command_card::CommandCatalog;
 use w3_client::melee::lan_setup::LanOpening;
-use w3_client::melee::{AiScript, MeleeDriver, create_real_match};
+use w3_client::melee::setup::{AI_PLAYER, LOCAL_PLAYER};
+use w3_client::melee::{AiScript, MeleeDriver, Race, create_real_match};
 use w3_client::real_map::assemble_for_playable;
+use w3_client::runtime_models::{
+    DerivedPlacementSources, RuntimeModelPlan, bind_opening_entities, faction_model_keys,
+};
 use w3_client::{ClientApp, FixedStepClient};
 use w3_content::load_map;
 use w3_render::{Model, ModelLibrary};
@@ -136,12 +141,42 @@ fn main() {
     })
     .commands;
 
-    // 动态实体模型绑定：最小模型库只含 default 键，真实静态摆放由
-    // markers / terrain_tiles 呈现；entity_models 缺键沿用既有 default
-    // 程序化几何回退。entity_defs 是真实摆放 FourCC → FNV DefId 的只读
-    // 关联，供 HUD / 输入翻译动态实体分类查表（D2 / R10.5），纯表现层。
+    // 动态实体模型绑定：与联机入口同源，把真实 glTF 网格键逐项绑定到
+    // 静态摆放派生实体与帧 0 开局实体；缺资产时才沿用 default 回退。
+    // entity_defs 是真实摆放 FourCC → FNV DefId 的只读关联，供 HUD /
+    // 输入翻译动态实体分类查表（D2 / R10.5），纯表现层。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
+    let plan =
+        RuntimeModelPlan::from_faction(FactionSelection::with_races(Race::Human, Race::Human));
+    plan.bind_seats(&mut library);
+    let seat_keys = faction_model_keys(Race::Human);
+    library.bind_seat(LOCAL_PLAYER, seat_keys.unit, seat_keys.building);
+    library.bind_seat(AI_PLAYER, seat_keys.unit, seat_keys.building);
+    let derived = DerivedPlacementSources::new(
+        real.sim.definitions(),
+        &real.sim.static_placement_state(),
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
+        panic!("melee example: reason=derived_placement_sources_failed error={error}");
+    });
+    let (bound, start_locations) = bind_opening_entities(
+        &mut library,
+        &opening.commands,
+        &parsed.units,
+        &real_map.entity_models,
+        &derived,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "opening entity bindings failed: error={}", error);
+        panic!("melee example: reason=opening_entity_bindings_failed error={error}");
+    });
+    log::info!(
+        target: "w3_client",
+        "opening entity bindings assembled: bound={}",
+        bound,
+    );
 
     let driver = MeleeDriver::from_real_match(
         FixedStepClient::from_match(real.sim),
@@ -161,6 +196,12 @@ fn main() {
         .with_hud_skin_images(real_map.hud_skin_images)
         .with_command_catalog(catalog)
         .with_entity_defs(layout.entity_defs)
+        .with_start_locations(start_locations)
+        .with_opening_binding_source(
+            opening.commands.clone(),
+            parsed.units.clone(),
+            derived.clone(),
+        )
         .with_opening_camera()
         .run()
         .expect("melee example: reason=window_run_failed");

@@ -15,6 +15,7 @@
 
 use std::path::Path;
 
+use w3_app::inject::Injection;
 use w3_core::RtsMatch;
 
 /// 真实导出对局的装配结果与只读统计（不含任何导出真值）。
@@ -27,6 +28,9 @@ pub struct RealMatch {
     pub definition_count: usize,
     /// 由真实地图摆放派生的出生命令数。
     pub spawn_count: usize,
+    /// 冻结注入产物（静态摆放登记段生效时摆放命令为空），供调用方按
+    /// 同一份冻结输入装配帧 0 开局批；纯只读装配层数据。
+    pub injection: Injection,
 }
 
 /// 从本机导出地图目录与 16 张 SLK 表目录装配一局真实对局。
@@ -53,6 +57,7 @@ pub fn create_real_match(map_dir: &Path, defs_dir: &Path, seed: u64) -> Result<R
         content_hash,
         definition_count,
         spawn_count,
+        injection,
     })
 }
 

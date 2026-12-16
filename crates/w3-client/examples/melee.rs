@@ -35,6 +35,7 @@ use std::path::Path;
 
 use w3_client::melee::closure_layout::ClosureLayout;
 use w3_client::melee::command_card::CommandCatalog;
+use w3_client::melee::lan_setup::LanOpening;
 use w3_client::melee::{AiScript, MeleeDriver, create_real_match};
 use w3_client::real_map::assemble_for_playable;
 use w3_client::{ClientApp, FixedStepClient};
@@ -77,15 +78,33 @@ fn main() {
         log::error!(target: "w3_client", "real match assembly failed: error={}", error);
         panic!("melee example: reason=create_real_match_failed error={error}");
     });
-    // 执行第 0 帧已提交的真实摆放 Spawn 命令，再按提交后只读视图派生布局；
+    // 帧 0 开局批：与联机入口同源的开局主城 / 农民命令，本地夹具直接
+    // 提交到权威对局，不经 relay、不进联机 CommandBatch。
+    let opening = LanOpening::from_melee(&real.injection, &parsed, real.sim.definitions(), None, 0)
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "opening assembly failed: error={}", error);
+            panic!("melee example: reason=opening_assembly_failed error={error}");
+        });
+    for command in &opening.commands {
+        real.sim.submit_command(*command).unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "opening command rejected: error={error:?}");
+            panic!("melee example: reason=opening_command_failed error={error:?}");
+        });
+    }
+    // 执行第 0 帧已提交的开局命令，再按提交后只读视图派生布局；
     // MUST NOT 预测 EntityId / 硬编码合成开局 ID（C7 / design D2）。
     real.sim.step();
     let view = real.sim.read_view();
-    let layout = ClosureLayout::derive(&parsed, &view.entities, real.sim.definitions())
-        .unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "closure layout assembly failed: error={}", error);
-            panic!("melee example: reason=closure_layout_failed error={error}");
-        });
+    let layout = ClosureLayout::derive_with_opening(
+        &parsed,
+        &view.entities,
+        real.sim.definitions(),
+        &opening.commands,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "closure layout assembly failed: error={}", error);
+        panic!("melee example: reason=closure_layout_failed error={error}");
+    });
     // 只输出聚合计数与身份，绝不打印任何导出真值 / 具体条目。
     log::info!(
         target: "w3_client",

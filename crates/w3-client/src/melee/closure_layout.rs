@@ -17,9 +17,11 @@
 use std::collections::BTreeMap;
 
 use w3_content::{ParsedMap, UnitPlacement};
-use w3_core::{DefId, EntityId, EntityView, FrozenDefinitions};
+use w3_core::{
+    Command, CommandKind, DefId, EntityId, EntityView, FrozenDefinitions, SimFixed, StaticWorld,
+};
 
-use super::lan_start::COORDINATE_DIVISOR;
+use super::lan_start::{COORDINATE_DIVISOR, START_LOCATION_ID};
 use super::setup::{AI_PLAYER, AiLayout, LOCAL_PLAYER};
 
 /// 各族主城 / 升级形态的 FourCC（melee 开局摆放的城镇大厅类）。
@@ -75,9 +77,9 @@ struct PlacementRef<'a> {
     kind: PlacementKind,
 }
 
-/// 一条「摆放 ↔ 读回实体」的精确关联。
-struct Association<'a> {
-    placement: &'a UnitPlacement,
+/// 一条「摆放 / 开局命令 ↔ 读回实体」的精确关联。
+struct Association {
+    def_id: DefId,
     id: EntityId,
     x: i64,
     y: i64,
@@ -90,22 +92,45 @@ struct Association<'a> {
 /// 同坐标 / 同席位的多摆放按 `(creation_number, 原始索引)` 稳定序，与读回
 /// 实体按 `EntityId` 稳定序一一配对；数量不等 MUST 显式报错。不复现内核
 /// 命令排序规则预测 ID（design D2 备选 2），只依赖提交后读回的真实视图。
-fn associate<'a>(map: &'a ParsedMap, view: &[EntityView]) -> Result<Vec<Association<'a>>, String> {
+/// 静态摆放登记段生效时内核实体坐标是 `cell_center` 的格中心而非摆放原始
+/// 坐标，故传入同一份冻结静态世界把摆放投影到格中心口径；起始点元数据
+/// `sloc` 与 `build_static_placements` 同口径跳过、不参与读回关联。
+fn associate<'a>(
+    map: &'a ParsedMap,
+    view: &[EntityView],
+    world: Option<&StaticWorld>,
+) -> Result<Vec<Association>, String> {
     let mut refs = Vec::with_capacity(map.units.len());
     for (index, placement) in map.units.iter().enumerate() {
+        // 起始点元数据不进静态摆放登记段，读回视图里也没有对应实体。
+        if placement.type_id == START_LOCATION_ID {
+            continue;
+        }
         // 与注入冻结边界同源的整数投影：摆放导出坐标 → 玩法世界尺度。
-        let x = w3_app::freeze_f64(placement.position.x)
+        let projected_x = w3_app::freeze_f64(placement.position.x)
             .map_err(|error| {
                 format!("closure layout: reason=invalid_x index={index} error={error}")
             })?
             .raw()
             / COORDINATE_DIVISOR;
-        let y = w3_app::freeze_f64(placement.position.y)
+        let projected_y = w3_app::freeze_f64(placement.position.y)
             .map_err(|error| {
                 format!("closure layout: reason=invalid_y index={index} error={error}")
             })?
             .raw()
             / COORDINATE_DIVISOR;
+        // 登记段生效时投影到同一格中心口径，避免与内核派生实体失配。
+        let (x, y) = match world {
+            Some(world) => {
+                let cell = world.world_to_cell(
+                    SimFixed::from_raw(projected_x),
+                    SimFixed::from_raw(projected_y),
+                );
+                let (cx, cy) = world.cell_center(cell);
+                (cx.raw(), cy.raw())
+            }
+            None => (projected_x, projected_y),
+        };
         refs.push(PlacementRef {
             placement,
             index,
@@ -157,7 +182,7 @@ fn associate<'a>(map: &'a ParsedMap, view: &[EntityView]) -> Result<Vec<Associat
         for (offset, id) in ids.into_iter().enumerate() {
             let item = refs[start + offset];
             associations.push(Association {
-                placement: item.placement,
+                def_id: w3_app::definition_id(&item.placement.type_id),
                 id,
                 x: item.x,
                 y: item.y,
@@ -166,6 +191,70 @@ fn associate<'a>(map: &'a ParsedMap, view: &[EntityView]) -> Result<Vec<Associat
             });
         }
         start = end;
+    }
+    Ok(associations)
+}
+
+/// 帧 0 命令的 `unit_def` 分类（与 `classify` 同一组 FourCC 的 FNV 键）。
+fn opening_kind(def_id: DefId) -> PlacementKind {
+    if TOWN_HALL_IDS
+        .iter()
+        .any(|key| w3_app::definition_id(key) == def_id)
+    {
+        return PlacementKind::TownHall;
+    }
+    if WORKER_IDS
+        .iter()
+        .any(|key| w3_app::definition_id(key) == def_id)
+    {
+        return PlacementKind::Worker;
+    }
+    if w3_app::definition_id(GOLD_MINE_ID) == def_id {
+        return PlacementKind::GoldMine;
+    }
+    PlacementKind::Other
+}
+
+/// 把帧 0 开局批的 `Spawn` 命令与读回实体按冻结坐标 + 席位精确关联。
+///
+/// 开局命令坐标未经格中心量化，与执行后的权威实体坐标同源；静态摆放
+/// 登记段生效时注入器的摆放命令已清空，故本批只含开局主城 / 农民。
+/// 缺实体 / 读回不唯一 MUST 显式报错，不预测 EntityId。
+fn associate_opening(opening: &[Command], view: &[EntityView]) -> Result<Vec<Association>, String> {
+    let mut associations = Vec::new();
+    for command in opening {
+        let CommandKind::Spawn { x, y, unit_def, .. } = command.kind else {
+            continue;
+        };
+        let key = (x.raw(), y.raw(), command.player_id);
+        let mut ids = view
+            .iter()
+            .filter(|entity| entity.x == key.0 && entity.y == key.1 && entity.owner == key.2)
+            .map(|entity| {
+                EntityId::new(entity.id).ok_or_else(|| {
+                    format!("closure layout: reason=zero_entity_id index={}", entity.id)
+                })
+            })
+            .collect::<Result<Vec<EntityId>, String>>()?;
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() != 1 {
+            return Err(format!(
+                "closure layout: reason=ambiguous_opening_entity entities={} x={} y={} player={}",
+                ids.len(),
+                key.0,
+                key.1,
+                key.2
+            ));
+        }
+        associations.push(Association {
+            def_id: unit_def,
+            id: ids[0],
+            x: key.0,
+            y: key.1,
+            player: key.2,
+            kind: opening_kind(unit_def),
+        });
     }
     Ok(associations)
 }
@@ -200,14 +289,38 @@ impl ClosureLayout {
         view: &[EntityView],
         defs: &FrozenDefinitions,
     ) -> Result<Self, String> {
-        let associations = associate(map, view)?;
+        Self::derive_with_opening(map, view, defs, &[])
+    }
+
+    /// 帧 0 开局命令批生效时的布局派生（`melee` 本地开发夹具）。
+    ///
+    /// `opening` 与联机入口同源，主城 / 农民由批内 `Spawn` 的 `unit_def`
+    /// 分类派生；登记段为空的合成夹具走 [`Self::derive`]，逐字节不变。
+    pub fn derive_with_opening(
+        map: &ParsedMap,
+        view: &[EntityView],
+        defs: &FrozenDefinitions,
+        opening: &[Command],
+    ) -> Result<Self, String> {
+        // 方案 B 静态摆放登记段生效时，实体坐标由内核按格中心派生；重建
+        // 同一份冻结静态世界把摆放投影到格中心，避免与注入层口径失配。
+        // 登记段为空时沿用提交 Spawn 命令的原始坐标口径。
+        let injection = if defs.static_placements().is_empty() {
+            None
+        } else {
+            Some(w3_app::inject_map(map).map_err(|error| {
+                format!("closure layout: reason=inject_map_failed error={error:?}")
+            })?)
+        };
+        let mut associations = associate(map, view, injection.as_ref().map(|item| &item.world))?;
+        associations.extend(associate_opening(opening, view)?);
         let mut local_halls = Vec::new();
         let mut ai_halls = Vec::new();
         let mut ai_peasants = Vec::new();
         let mut mines: Vec<(EntityId, (i64, i64))> = Vec::new();
         let mut entity_defs = BTreeMap::new();
         for association in associations {
-            let def_id = w3_app::definition_id(&association.placement.type_id);
+            let def_id = association.def_id;
             // 只登记命中当前对局单位定义的 FNV 键：缺关联时 HUD / 命令卡
             // 沿用 `CommandCatalog::kind_of` 既有显式回退、不造假关联、不 panic。
             if defs.units().contains_key(&def_id) {

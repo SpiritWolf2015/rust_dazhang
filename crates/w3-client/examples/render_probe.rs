@@ -82,11 +82,15 @@ fn main() {
         },
         &library,
     );
-    // 与真窗口 `resumed` 一致：Resize 更新 aspect，set_initial_view 设局部视角。
+    // 与真窗口 `resumed` 一致：Resize 更新 aspect，开局焦点经
+    // `opening_focus_pan` 单点换算后再设局部视角。
     let mut state = CameraState::new(aspect);
     state.apply(CameraAction::Resize(width, height));
-    state.set_opening_view();
-    state.set_initial_view(zoom, pan);
+    state.set_opening_view(&map.terrain);
+    state.set_initial_view(
+        zoom,
+        w3_client::camera::opening_focus_pan(pan, &map.terrain),
+    );
     state.apply(CameraAction::Rotate(yaw_degrees.to_radians()));
     let view_proj: Camera = state.camera();
     // "no-occlusion" 模式输出剔除前基线，其余模式与真窗口一样做遮挡剔除。
@@ -389,7 +393,8 @@ fn parse_probe_args(args: &[String]) -> (String, f32, [f32; 2], u32, u32, f32) {
         .unwrap_or_else(|| "target/render_probe.png".to_string());
     // 可选 zoom / pan_x / pan_y（argv[2..4]），用于离线批量挑相机参数；
     // 缺省与可玩入口 `melee` / `lan_melee` 的开局取景常量同源，保证离屏
-    // 自证用的就是真窗口开局参数。
+    // 自证用的就是真窗口开局参数。pan 是绝对世界焦点，装配时经同一
+    // 换算接缝转成相对地形中心的平移，不另立第二套夹具口径。
     let zoom = args
         .get(2)
         .and_then(|s| s.parse::<f32>().ok())

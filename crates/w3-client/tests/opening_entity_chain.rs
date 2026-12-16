@@ -470,16 +470,20 @@ fn diag_ring5(
     (scene, boxes)
 }
 
-/// 真窗口相机：`set_initial_view(OPENING_ZOOM, seat_plan.camera_pan(seat))`、yaw=0。
+/// 真窗口相机：绝对焦点经 `opening_focus_pan` 单点换算后交给
+/// `set_initial_view(OPENING_ZOOM, ...)`，yaw=0。
 fn true_window_camera(chain: &Chain) -> w3_render::Camera {
     let aspect =
         ViewportLayout::from_physical(WINDOW_WIDTH, WINDOW_HEIGHT, PIXELS_PER_POINT).aspect();
     let mut state = CameraState::new(aspect);
-    let pan = chain
+    let focus = chain
         .seat_plan
         .camera_pan(chain.seat)
         .unwrap_or(OPENING_PAN);
-    state.set_initial_view(OPENING_ZOOM, pan);
+    state.set_initial_view(
+        OPENING_ZOOM,
+        w3_client::camera::opening_focus_pan(focus, &chain.map.terrain),
+    );
     state.camera()
 }
 

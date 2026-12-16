@@ -57,7 +57,7 @@
 - **`UPSTREAM.md` 矩阵路径缺口 / 上游无「绝对焦点 vs 相对平移」直接答案** → 按 `:122`「参考项目也没有答案」如实登记为参考缺口、回到用户拍板、不臆造（C7）。
 - **真窗口人工观感验收**（主城与 5 农民入镜构图、相机镜头角度与经典 / Warsmash 对照、内容区构图）→ 待人工，清单一律「待人工 / 不标通过」，离屏 A-B / CPU 回归不冒充已达成（`tasks.md` 组 5）。
 - **CI 双平台门禁裁决** → 待人工 push 后由 CI Windows / Linux 跑同一 `python tools/scripts/verify_all.py` 入口给出，VM 全绿不冒充 CI 通过（`CODEBUDDY.md §4 / §9`）。
-- **移植知识库回写是否完成** → **尚未同步**：本轮只写 `openspec/`、`docs/porting/**` 零改动；归档前由 `port-doc-syncer` 按 token 完成（详见「## 移植文档同步」），不拿沉默当已同步、不把推导层结论写成权威事实（C9）。
+- ~~**移植知识库回写是否完成**~~ → **已同步（2026-12-15 apply 批次）如实登记**：成文期本轮只写 `openspec/`、`docs/porting/**` 零改动；apply 批次已由 `port-doc-syncer` 按 token `warsmash` / `comparison` 完成回写（新增 2 篇 details / 对照 + 5 处索引登记），`check_porting_docs.py` 退出码 0、`check_encoding.py` 通过、四件套指纹未漂移，详见「## 移植文档同步」回填结论；不把推导层结论写成权威事实、不冒充 `W/` 上游锚已复核或参考缺口已解决（C9）。
 - **后续批次 `apply` 的实施与结论** → 规格门 `status: approved` + 指纹回填后由 `client-owner` 单一 owner 落地，本轮不勾 `tasks.md` 3.4、不冒充已实施。
 
 ## 停止条件（追加阶段 / 归档前）
@@ -77,10 +77,12 @@
 
 ## 移植文档同步
 
-- **本次 change 是否触及 `docs/porting/**`：触及（语义结论层面），但本轮尚未同步。** 本轮只写 `openspec/changes/align-opening-camera-focus-frame/`（用户任务书边界 + `CODEBUDDY.md §9` 可写范围），`design.md`「## 参考项目对照」与 `decision-memo.md` C7 / C9 已逐锚引用 Warsmash / godot 的相机目标与开局焦点语义结论，并复用 L3 推导层 `docs/porting/warsmash/details/05-经典相机真值链与朝向链.md` 与 `docs/porting/comparison/02-经典相机与朝向对照.md`（非权威、`[待核]`）；`docs/porting/**` 本轮零改动，**不拿沉默当已同步、不把推导层结论写成权威事实**（C9）。
-- **依据与落点**：按 `CODEBUDDY.md §9` 串联「一次考古对照 → 移植文档同步」与 `openspec/config.yaml:50-63` 的 token→目录映射，上游 token **`warsmash`** → `docs/porting/warsmash/`、横向对照 **`comparison`** → `docs/porting/comparison/`，不跨 token 堆放；`vera20k` 本主题无新命中（`UPSTREAM.md:106` / `:112`），不虚构条目。本轮属 `status: pending` 成文期、`rules.tasks` 的移植文档契约由 `tasks.md` 2.2 核对、归档前由 `tasks.md` 4.3 承接，故本小节如实写「尚未同步」。
+- **本次 change 是否触及 `docs/porting/**`：触及（语义结论层面），成文期尚未同步、apply 批次已完成同步（2026-12-15）。** 本轮只写 `openspec/changes/align-opening-camera-focus-frame/`（用户任务书边界 + `CODEBUDDY.md §9` 可写范围），`design.md`「## 参考项目对照」与 `decision-memo.md` C7 / C9 已逐锚引用 Warsmash / godot 的相机目标与开局焦点语义结论，并复用 L3 推导层 `docs/porting/warsmash/details/05-经典相机真值链与朝向链.md` 与 `docs/porting/comparison/02-经典相机与朝向对照.md`（非权威、`[待核]`）；`docs/porting/**` 成文期零改动、apply 批次已由 `port-doc-syncer` 按 token 完成同步（详见本节回填结论），**不拿沉默当已同步、不把推导层结论写成权威事实**（C9）。
+- **依据与落点**：按 `CODEBUDDY.md §9` 串联「一次考古对照 → 移植文档同步」与 `openspec/config.yaml:50-63` 的 token→目录映射，上游 token **`warsmash`** → `docs/porting/warsmash/`、横向对照 **`comparison`** → `docs/porting/comparison/`，不跨 token 堆放；`vera20k` 本主题无新命中（`UPSTREAM.md:106` / `:112`），不虚构条目。本轮属 `status: pending` 成文期、`rules.tasks` 的移植文档契约由 `tasks.md` 2.2 核对、归档前由 `tasks.md` 4.3 承接，成文期如实写「尚未同步」、apply 批次已回填「已同步」结论。
 - **归档前由 `port-doc-syncer` 按 token 回写取证结论**（tasks 全部勾选后、归档之前）：按 `docs/porting/00-索引.md` 九段结构与 front matter 四字段（`status` / `owner: port-doc-syncer` / `token` / `updated`）新建 / 编辑 details 条目与横向对照，逐条给 `路径:行号` 锚，**只增不覆盖、不重编号、全锚 `[待核]`（本地 HEAD 口径差：critic 实测 `6dac6537` ≠ 纪要 `19b59bd6`，固定提交行号未复核，不写死任一为已核）、不贴上游代码片段**；回写 details 条目到最近 `docs/porting/warsmash/00-索引.md` 篇目表 / 最近索引条目、`docs/porting/comparison/00-索引.md` 对照表、`docs/porting/reports/00-索引.md` 报告归档、`docs/porting/00-索引.md` 目录清单与 `docs/INDEX.md` 分层索引。验证：复跑 `python tools/scripts/check_porting_docs.py` 退出码 0，并把「已同步」结论回填本小节；该结论不冒充 `W/` 上游锚已复核或参考缺口已解决。
 - **推导层边界与缺口口径**：`docs/porting/**` 属 L3 推导层、非权威，不覆盖 CODEBUDDY.md / 规则文档 / ADR / `openspec/specs`，与权威层冲突时回到人拍板、不静默改写（C9 / `docs/porting/00-索引.md`）；参考缺口与所有 `W/` 锚仍 `[待核]`、不冒充已核，`tasks.md` 组 5 真窗口人工清单仍「待人工 / 不标通过」。复用豁免口径（`pending` / `waived` / `legacy-exempt` / 省略说明 / 非玩法 change 不误伤），但本 change 走规格门、不属豁免。
+
+- **回填结论（2026-12-15 apply 批次，已同步 + 依据）**：按 `docs/porting/00-索引.md` 九段结构与 front matter 四字段（`status` / `owner: port-doc-syncer` / `token` / `updated`），以 `warsmash` / `comparison` 两 token 新增 `docs/porting/warsmash/details/06-开局焦点与相对平移口径.md` 与 `docs/porting/comparison/03-开局焦点与相机平移口径对照.md`（取下一个空号、只增不覆盖、不重编号、全锚 `[待核]`、不贴上游代码片段），并登记到 `warsmash/00-索引.md` 篇目表 / 最近索引条目、`comparison/00-索引.md` 对照表、`reports/00-索引.md` 第 08 条、`docs/porting/00-索引.md` 目录清单与 `docs/INDEX.md` 分层索引逐文件登记。依据：`CODEBUDDY.md §9` 串联「一次考古对照 → 移植文档同步」、`openspec/config.yaml:50-63` token→目录映射与 `tasks.md` 4.3；验证：`python3 tools/scripts/check_porting_docs.py` 退出码 0（`files=16 violations=0 selftest=ok`）、`python3 tools/scripts/check_encoding.py` 通过、四件套正文零改且指纹 `ff6aaab0…` 未漂移（`openspec/` 仅 `tasks.md` 复选框与本纪要回填）。并行 `apply` 批次导致的 `crates/` 取证期锚行号漂移已按 2026-12-16 拍板的就地更新约定刷新到当前代码（`62a6358`）、`### 9.1` 订正段同步改为锚刷新记录，变更历史由 git 提供，不影响本轮同步完成结论；固定提交与本地 HEAD 口径差（`6dac6537` ≠ 纪要 `19b59bd6`）及 `UPSTREAM.md:122` 参考缺口仍 `[待核]`、不冒充已核或规则已实现；真窗口人工清单仍「待人工 / 不标通过」；C1–C9 的 `crates/` 锚已从取证期行号就地刷新到当前代码行号（`62a6358`），不再保留旧锚或「订正」段。
 
 ## 规格门
 

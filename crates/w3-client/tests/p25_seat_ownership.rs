@@ -365,6 +365,12 @@ impl Harness {
     }
 }
 
+/// 夹具不再补 `-center`：实际取景 target MUST 等于本席绝对世界焦点。
+fn target_equals_focus(app: &App, focus: [f32; 2], terrain: &TerrainMesh) -> bool {
+    let (_, target) = app.camera().eye_and_target(terrain);
+    (target[0] - focus[0]).abs() < 1.0e-3 && (target[2] - focus[1]).abs() < 1.0e-3
+}
+
 /// 本席派生判据：输入身份 / 迷雾 / HUD / 镜头与席位同源，权威哈希不变。
 fn seat_criterion(app: &App, seat: u8, pan: [f32; 2], terrain: &TerrainMesh) -> bool {
     let hud = app.hud_model();
@@ -381,6 +387,7 @@ fn seat_criterion(app: &App, seat: u8, pan: [f32; 2], terrain: &TerrainMesh) -> 
                 .matrix(terrain)
                 .to_cols_array()
         && pan.iter().all(|value| value.is_finite())
+        && target_equals_focus(app, pan, terrain)
 }
 
 /// 帧 0 后按稳定顺序核对实际生成实体与绑定（不猜 `EntityId` 起始值）。
@@ -437,23 +444,6 @@ fn world_of(entity: &EntityView) -> [f64; 2] {
         entity.x as f64 / w3_core::SCALE as f64,
         entity.y as f64 / w3_core::SCALE as f64,
     ]
-}
-
-/// 经典 -90° 方位下把取景焦点按同源口径对准本席实体群。
-///
-/// `SeatPlan::camera_pan(seat)` 给的是绝对世界焦点，而
-/// `Camera::eye_and_target` 把 `pan` 定义为相对地形中心的平移；旧 +90°
-/// 方位下叠加后实体仍在相机前方，方位翻转到 -90° 后眼位改到世界 -Z 侧，
-/// 实体全部落到相机背后（`world_to_screen` 返回确定的 -1e6）。这里只做
-/// 一次表现层 `CameraAction::Pan` 换算（不改任何相机常量、不反写权威状态），
-/// 屏幕点随后仍由同一 `ScreenMapper` 反推，不写死数值。
-fn focus_seat_camera(app: &mut App) {
-    let ground = terrain();
-    let center = [
-        ground.origin[0] + ground.columns as f32 * ground.cell_size * 0.5,
-        ground.origin[1] + ground.rows as f32 * ground.cell_size * 0.5,
-    ];
-    app.apply_camera(w3_client::CameraAction::Pan([-center[0], -center[1]]));
 }
 
 /// 由同源投影反推一个「相机前方、远离所有非己方实体屏幕盒」的空地屏幕点，
@@ -681,7 +671,7 @@ fn production_input_moves_both_seats_workers_in_both_views() {
             .apps
             .get_mut(&seat)
             .expect("p25 seat tests: reason=app_exists");
-        focus_seat_camera(app);
+        // 开局焦点已由生产接线单点换算，夹具不再重复补地形中心。
         let mapper = app.screen_mapper();
         let view = app.driver().view();
         let (_, workers) = seat_kind_ids(&commands, &view, seat);
@@ -798,7 +788,7 @@ fn mixed_selection_keeps_buildings_put_and_enemy_neutral_are_not_commanders() {
         .apps
         .get_mut(&SEAT_ONE)
         .expect("p25 seat tests: reason=app_exists");
-    focus_seat_camera(app);
+    // 开局焦点已由生产接线单点换算，夹具不再重复补地形中心。
     let mapper = app.screen_mapper();
     let view = app.driver().view();
     let (halls, workers) = seat_kind_ids(&commands, &view, SEAT_ONE);

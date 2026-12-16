@@ -95,11 +95,15 @@ fn snapshot_bytes(app: &ClientApp<BoundSeatDriver>) -> Vec<u8> {
     format!("{:?}", app.driver().sim().capture_snapshot()).into_bytes()
 }
 
-/// 源码级单套 yaw 判据：两路分支归一、每帧入口仍在，且 `set_opening_view`
-/// 只剩夹具 builder 一处（不再出现在 `apply_local_seat` 的 else 分支）。
+/// 源码级单套 yaw 判据：两路分支归一、每帧入口仍在、开局焦点只经
+/// `opening_focus_pan` 单点换算，且 `set_opening_view` 只剩夹具 builder
+/// 一处（不再出现在 `apply_local_seat` 的 else 分支）。
 fn single_yaw_source_criterion(src: &str) -> bool {
-    src.matches("self.camera.set_opening_view();").count() == 1
-        && src.contains("let pan = self.seat_camera_pan.unwrap_or(OPENING_PAN);")
+    src.matches("self.camera.set_opening_view(&self.terrain);")
+        .count()
+        == 1
+        && src.contains("let focus = self.seat_camera_pan.unwrap_or(OPENING_PAN);")
+        && src.contains("crate::camera::opening_focus_pan(focus, &self.terrain)")
         && src.contains("self.sync_local_seat();")
 }
 
@@ -112,12 +116,13 @@ fn both_branches_and_per_frame_entry_share_one_yaw() {
     let some_branch = bound_app().with_local_seat(1, Some(fixture_pan));
     // `with_local_seat` 的 `None` 分支（旧实现经 `set_opening_view` 带 -52°）。
     let none_branch = bound_app().with_local_seat(1, None);
+    let expected_pan = w3_client::camera::opening_focus_pan(fixture_pan, &synthetic_terrain());
     // `apply_local_seat` 直接入口。
     let mut direct = bound_app();
     direct.apply_local_seat(1);
     // 单机 / 离屏夹具入口。
     let mut fixture = CameraState::new(2.5);
-    fixture.set_opening_view();
+    fixture.set_opening_view(&synthetic_terrain());
 
     assert_eq!(some_branch.camera().yaw, expected);
     assert_eq!(none_branch.camera().yaw, expected);
@@ -125,8 +130,12 @@ fn both_branches_and_per_frame_entry_share_one_yaw() {
     assert_eq!(fixture.camera().yaw, expected);
     assert_eq!(some_branch.camera().zoom, OPENING_ZOOM);
     assert_eq!(none_branch.camera().zoom, OPENING_ZOOM);
-    assert_eq!(none_branch.camera().pan, OPENING_PAN);
-    assert_eq!(some_branch.camera().pan, OPENING_PAN);
+    assert_eq!(none_branch.camera().pan, expected_pan);
+    assert_eq!(some_branch.camera().pan, expected_pan);
+    assert_ne!(
+        expected_pan, OPENING_PAN,
+        "reason=focus_pan_is_not_absolute_focus"
+    );
     // 元断言：夹具专用 -52° 与单套口径确有差别，判据非恒真。
     let legacy_fixture_yaw = -52.0_f32.to_radians();
     assert!((legacy_fixture_yaw - expected).abs() > 0.1);
@@ -151,8 +160,8 @@ fn defect_states_fail_single_yaw_criterion() {
     assert!(single_yaw_source_criterion(APP_SRC));
     // 缺陷态①：源码退回两路分支 + else 的 `set_opening_view`。
     let defective_src = APP_SRC.replace(
-        "let pan = self.seat_camera_pan.unwrap_or(OPENING_PAN);\n        self.camera.set_initial_view(OPENING_ZOOM, pan);",
-        "if let Some(pan) = self.seat_camera_pan {\n            self.camera.set_initial_view(OPENING_ZOOM, pan);\n        } else {\n            self.camera.set_opening_view();\n        }",
+        "let focus = self.seat_camera_pan.unwrap_or(OPENING_PAN);\n        let pan = crate::camera::opening_focus_pan(focus, &self.terrain);\n        self.camera.set_initial_view(OPENING_ZOOM, pan);",
+        "if let Some(pan) = self.seat_camera_pan {\n            self.camera.set_initial_view(OPENING_ZOOM, pan);\n        } else {\n            self.camera.set_opening_view(&self.terrain);\n        }",
     );
     assert_ne!(defective_src, APP_SRC, "reason=source_defect_must_apply");
     assert!(!single_yaw_source_criterion(&defective_src));

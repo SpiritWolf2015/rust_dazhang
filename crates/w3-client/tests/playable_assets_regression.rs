@@ -503,7 +503,13 @@ fn assert_six_opening_boxes_fit_content_viewports(
     for (w, h) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
         let [x, y, width, height] = ViewportLayout::new(w, h).content_physical(1.0);
         let mut state = CameraState::new(width as f32 / height as f32);
-        state.set_opening_view();
+        state.set_opening_view(terrain);
+        let (_, fixture_target) = state.camera().eye_and_target(terrain);
+        assert!(
+            (fixture_target[0] - true_window_pan[0]).abs() < 1.0e-3
+                && (fixture_target[2] - true_window_pan[1]).abs() < 1.0e-3,
+            "reason=opening_view_target_equals_absolute_focus target={fixture_target:?} focus={true_window_pan:?}"
+        );
         let projection = ScreenProjection::with_viewport(
             &state.camera(),
             terrain,
@@ -576,8 +582,18 @@ fn assert_six_opening_boxes_fit_content_viewports(
 
         // 同一严格判据再跑一次联机真窗口相机（yaw=0 + `camera_pan` pad）：
         // 真窗口看不到 5 个农民的根因正在这条路径，夹具相机不能替它背书。
+        // 绝对焦点经 `opening_focus_pan` 同一接缝换算，实际 target 与夹具一致。
         let mut window_state = CameraState::new(width as f32 / height as f32);
-        window_state.set_initial_view(w3_client::OPENING_ZOOM, true_window_pan);
+        window_state.set_initial_view(
+            w3_client::OPENING_ZOOM,
+            w3_client::camera::opening_focus_pan(true_window_pan, terrain),
+        );
+        let (_, window_target) = window_state.camera().eye_and_target(terrain);
+        assert!(
+            (window_target[0] - fixture_target[0]).abs() < 1.0e-3
+                && (window_target[2] - fixture_target[2]).abs() < 1.0e-3,
+            "reason=true_window_and_fixture_share_target window={window_target:?} fixture={fixture_target:?}"
+        );
         assert_eq!(
             window_state.camera().yaw,
             0.0,

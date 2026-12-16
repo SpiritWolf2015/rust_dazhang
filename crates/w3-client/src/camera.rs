@@ -5,7 +5,7 @@
 //! 这些 `f32` 位姿 MUST NOT 反写 `RtsMatch`、进入状态哈希或快照；
 //! `WindowEvent::Resized` 只更新宽高比与交换链，MUST NOT 触发 `step()`。
 
-use w3_render::Camera;
+use w3_render::{Camera, TerrainMesh};
 
 use crate::viewport::ContentViewport;
 
@@ -41,6 +41,34 @@ pub const OPENING_ZOOM: f32 = 14.0;
 /// MUST NOT 进权威状态 / 哈希 / 快照；开局取景距离 / 近远裁剪面口径仍
 /// `[待核]`、不冻结新常量。
 pub const OPENING_PAN: [f32; 2] = crate::melee::start_locations::opening_pan();
+
+/// 地形中心的世界坐标（与 `Camera::eye_and_target` 同一公式）。
+///
+/// `eye_and_target` 把 `pan` 定义为相对地形中心的平移：
+/// `cx = origin[0] + columns * cell_size * 0.5 + pan[0]`，
+/// `cz = origin[1] + rows * cell_size * 0.5 + pan[1]`。此函数只复算
+/// 前两项，供焦点换算与判据共用同一组参数，MUST NOT 另立第二套中心口径。
+/// 纯表现层 `f32` 派生，不进权威状态 / FNV-1a 状态哈希 / 快照。
+pub fn terrain_center(terrain: &TerrainMesh) -> [f32; 2] {
+    [
+        terrain.origin[0] + terrain.columns as f32 * terrain.cell_size * 0.5,
+        terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5,
+    ]
+}
+
+/// 开局绝对世界焦点换算成 `Camera` 相对地形中心平移的**唯一接缝**。
+///
+/// `OPENING_PAN` / `SeatPlan::camera_pan(seat)` 给的是本席 `sloc` 落点
+/// 加取景 pad 的绝对焦点；`Camera::eye_and_target` 的 `pan` 是相对地形
+/// 中心的平移，故真窗口、单机 / 离屏夹具与每帧入口 MUST 都经本函数
+/// 换算后再交给 `set_initial_view`，MUST NOT 由各夹具各自补偿一次中心，
+/// 也 MUST NOT 以眼距 / FOV / 模型显示尺度 / 纹理平铺尺度掩盖焦点偏差。
+/// 换算全是 `f32` 表现层只读派生，零新增权威状态、不进状态哈希与快照
+/// （ADR 0002 §5 / ADR 0005）；`sloc` 单源派生与相机相对语义均不变。
+pub fn opening_focus_pan(focus: [f32; 2], terrain: &TerrainMesh) -> [f32; 2] {
+    let center = terrain_center(terrain);
+    [focus[0] - center[0], focus[1] - center[1]]
+}
 
 /// 开局眼位相对焦点的水平方位（弧度，从世界 +X 轴起算，Z 为正方向）。
 ///
@@ -103,6 +131,8 @@ impl CameraState {
     /// 显式设置初始缩放与平移（纯表现层，用于可玩入口一开局呈现局部战场
     /// 视角）。直接赋值而非经增量 `Zoom(delta)`，不隐含依赖 `default().zoom`。
     /// `zoom` 经 MIN/MAX clamp；`pan` 取有限值，非有限则忽略该轴。
+    /// `pan` 是相对地形中心的平移（见 [`opening_focus_pan`]），不是绝对
+    /// 世界焦点；调用方 MUST 经唯一换算接缝传入。
     pub fn set_initial_view(&mut self, zoom: f32, pan: [f32; 2]) {
         if zoom.is_finite() {
             self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -119,9 +149,10 @@ impl CameraState {
     ///
     /// 只覆盖缩放与焦点，`yaw` 保持 `CameraState::default()` 的单套口径；
     /// 夹具专用的 -52° MUST NOT 经此入口或 `apply_local_seat` 的两路分支
-    /// 进入真窗口呈现路径。
-    pub fn set_opening_view(&mut self) {
-        self.set_initial_view(OPENING_ZOOM, OPENING_PAN);
+    /// 进入真窗口呈现路径。绝对焦点经 [`opening_focus_pan`] 单点换算成
+    /// 相对平移，与生产接线共用同一组地形参数，夹具不再各自补地形中心。
+    pub fn set_opening_view(&mut self, terrain: &TerrainMesh) {
+        self.set_initial_view(OPENING_ZOOM, opening_focus_pan(OPENING_PAN, terrain));
     }
 
     /// 由内容区单一参数组更新宽高比（视口 / 投影 / 裁剪同源）。
@@ -250,7 +281,7 @@ mod tests {
         };
         // 真窗口口径：只覆盖 pan / zoom，yaw 保持默认 0。
         let mut state = CameraState::new(2.5);
-        state.set_initial_view(OPENING_ZOOM, OPENING_PAN);
+        state.set_opening_view(&terrain);
         assert_eq!(state.camera().yaw, 0.0, "reason=true_window_yaw_is_zero");
         let (eye, target) = state.camera().eye_and_target(&terrain);
         let dx = eye[0] - target[0];

@@ -23,7 +23,7 @@ use w3_client::runtime_models::{
     DerivedPlacementSources, bind_opening_entities, verify_opening_bindings,
 };
 use w3_client::viewport::ViewportLayout;
-use w3_client::{CameraAction, CameraState, ClientApp, FixedStepClient};
+use w3_client::{CameraState, ClientApp, FixedStepClient};
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
     Command, CommandKind, EntityId, Frame, FrozenDefinitions, MatchConfig, RtsMatch, SCALE,
@@ -639,8 +639,8 @@ fn immovable_derived(fx: &Fixture, derived: &DerivedPlacementSources) -> Vec<u64
 ///
 /// 单套 yaw=0 下 `Camera::eye_and_target` 的眼位在焦点 -Z 侧，旧夹具用
 /// `-OPENING_PAN` 把焦点推回地形中心会让实体落到相机背后；这里只给出世界
-/// 焦点，平移增量仍由 [`focus_pan`] 按生产公式反推，不新增第二套相机 / yaw
-/// 口径，不进权威状态、FNV-1a 状态哈希或快照。
+/// 焦点，平移量仍由 `camera::opening_focus_pan` 按生产同一换算接缝派生，
+/// 不新增第二套相机 / yaw 口径，不进权威状态、FNV-1a 状态哈希或快照。
 fn entity_focus(view: &WorldView) -> [f32; 2] {
     assert!(!view.entities.is_empty(), "reason=focus_entities_non_empty");
     let mut min = [f64::MAX, f64::MAX];
@@ -659,13 +659,6 @@ fn entity_focus(view: &WorldView) -> [f32; 2] {
         ((min[0] + max[0]) * 0.5) as f32,
         ((min[1] + max[1]) * 0.5) as f32,
     ]
-}
-
-/// 把世界焦点转成表现层 `Pan` 增量：`Camera::eye_and_target` 的 `target`
-/// 就是「地形中心 + pan」，两者之差即唯一同源的平移量。
-fn focus_pan(camera: &w3_render::Camera, terrain: &TerrainMesh, focus: [f32; 2]) -> CameraAction {
-    let (_, target) = camera.eye_and_target(terrain);
-    CameraAction::Pan([focus[0] - target[0], focus[1] - target[2]])
 }
 
 /// 同源内容区判据：选中 / 定点用的屏幕点 MUST 落在 3D 内容区，不能是
@@ -743,19 +736,21 @@ fn wired_app(fx: &Fixture, offset: usize) -> (ClientApp<FixedStepClient>, Derive
     )
     .expect("p26 tests: reason=bindings");
     let terrain = terrain();
-    let mut app = ClientApp::new(FixedStepClient::from_match(sim), terrain.clone(), lib, 0)
+    let app = ClientApp::new(FixedStepClient::from_match(sim), terrain.clone(), lib, 0)
         .with_movability(plan.opening_movability(&fx.opening.commands, &fx.defs, SEAT_ONE, offset))
         .with_start_locations(starts)
         .with_local_seat(SEAT_ONE, None);
-    // `with_local_seat` 的 `None` 分支经 `set_initial_view(OPENING_ZOOM,
-    // OPENING_PAN)` 落在单套 yaw=0；`OPENING_PAN` 是本席 `sloc` 派生的绝对
-    // 世界焦点，而 `Camera::eye_and_target` 的 `pan` 是相对合成地形中心的
-    // 平移。按同一生产公式把夹具焦点对齐到 `SeatPlan::camera_pan` 派生值，
-    // 只改表现层平移，yaw / zoom 与真窗口一致、不新增第二套夹具 yaw。
+    // `with_local_seat` 的 `None` 分支经 `apply_local_seat` 的唯一换算接缝
+    // 把 `OPENING_PAN` 绝对焦点转成相对合成地形中心的平移，与真窗口的
+    // `SeatPlan::camera_pan` 派生值同源；夹具 MUST NOT 再补一次 `-center`。
     let focus = plan
         .camera_pan(SEAT_ONE)
         .expect("p26 tests: reason=seat_camera_pan");
-    app.apply_camera(focus_pan(&app.camera(), &terrain, focus));
+    let (_, target) = app.camera().eye_and_target(&terrain);
+    assert!(
+        (target[0] - focus[0]).abs() < 1.0e-3 && (target[2] - focus[1]).abs() < 1.0e-3,
+        "reason=fixture_target_equals_seat_focus target={target:?} focus={focus:?}"
+    );
     (app, derived)
 }
 
@@ -789,13 +784,16 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
         let viewport = ViewportLayout::new(w, h).content_viewport(1.0);
         let [_, _, width, height] = viewport.rect();
         let mut state = CameraState::new(viewport.aspect());
-        state.set_opening_view();
-        // 单套 yaw=0 下眼位在焦点 -Z 侧；夹具焦点按同一生产公式重算：
-        // `Camera::eye_and_target` 的 `target = 地形中心 + pan`，故把 pan
-        // 平移到 `view.entities` 的包围盒中心，再由 `ContentViewport::projection`
-        // 给出与呈现 / 拾取同源的投影。zoom / yaw 仍是 `set_opening_view`
-        // 既有值，不改相机常量、不引入第二套夹具 yaw 口径。
-        state.apply(focus_pan(&state.camera(), &ground, entity_focus(&view)));
+        state.set_opening_view(&ground);
+        // 单套 yaw=0 下眼位在焦点 -Z 侧；夹具把取景平移到
+        // `view.entities` 的包围盒中心，仍经 `opening_focus_pan` 单一
+        // 换算接缝（绝对焦点 − 地形中心），再由 `ContentViewport::projection`
+        // 给出与呈现 / 拾取同源的投影。zoom / yaw 仍是开局既有值，
+        // 不改相机常量、不引入第二套夹具 yaw 口径。
+        state.set_initial_view(
+            w3_client::OPENING_ZOOM,
+            w3_client::camera::opening_focus_pan(entity_focus(&view), &ground),
+        );
         let camera = state.camera();
         assert_eq!(camera.yaw, 0.0, "reason=fixture_uses_single_yaw");
         let (eye, target) = camera.eye_and_target(&ground);

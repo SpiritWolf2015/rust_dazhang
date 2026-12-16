@@ -487,7 +487,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         // 两路分支共用同一套开局 yaw 口径：`Some(pan)` 与 `None` 都只覆盖
         // 缩放 / 焦点，`yaw` 停在 `CameraState::default()`，夹具专用 -52°
         // MUST NOT 经 else 分支进入真窗口呈现路径。
-        let pan = self.seat_camera_pan.unwrap_or(OPENING_PAN);
+        // 唯一换算接缝：`seat_camera_pan` / `OPENING_PAN` 是绝对世界焦点，
+        // `Camera::eye_and_target` 的 pan 是相对地形中心的平移；`Some(pan)`
+        // 与 `None` 两路、`with_local_seat` 与 `sync_local_seat` 每帧入口
+        // 都经此处，夹具 MUST NOT 各自再补一次地形中心。
+        let focus = self.seat_camera_pan.unwrap_or(OPENING_PAN);
+        let pan = crate::camera::opening_focus_pan(focus, &self.terrain);
         self.camera.set_initial_view(OPENING_ZOOM, pan);
         log::info!(
             target: "w3_client",
@@ -762,7 +767,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// 几个像素。此 builder 让可玩入口一打开就呈现可辨的局部战场（RTS 常规
     /// 视角），玩家仍可用滚轮 / WASD 自由缩放平移查看全图。不改 `CameraState`
     /// 全局默认，既有入口与验收测试不受影响；`set_initial_view` 显式赋值并
-    /// clamp，不隐含依赖默认 zoom、重复调用幂等。
+    /// clamp，不隐含依赖默认 zoom、重复调用幂等。`pan` 沿用相机相对地形
+    /// 中心的平移语义，绝对焦点换算统一走 `camera::opening_focus_pan`。
     pub fn with_initial_camera(mut self, zoom: f32, pan: [f32; 2]) -> Self {
         self.camera.set_initial_view(zoom, pan);
         self
@@ -770,7 +776,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
     /// 设置与可玩入口共用的开局镜头，不改变驱动或逻辑帧。
     pub fn with_opening_camera(mut self) -> Self {
-        self.camera.set_opening_view();
+        self.camera.set_opening_view(&self.terrain);
         self
     }
 

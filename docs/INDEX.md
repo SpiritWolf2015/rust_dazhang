@@ -24,7 +24,7 @@
 |---|---|---|
 | 全体贡献者 | [`CODEBUDDY.md`](../CODEBUDDY.md) → [`CONTRIBUTING.md`](../CONTRIBUTING.md) → [`README.md`](../README.md) | 约定级（变更先改权威文件并说明影响面） |
 | 玩法 / 实现 owner | [`WC3-MELEE-RULES.md`](references/WC3-MELEE-RULES.md) §0 / §14 → [`openspec/specs/`](../openspec/specs/) | 规则级（规则编号不重排） |
-| 参考调研 / 考古 | [`UPSTREAM.md`](references/UPSTREAM.md) 矩阵 T1–T7 → [`docs/porting/00-索引.md`](porting/00-索引.md) | 证据级（固定提交锚）/ 推导级（只增不覆盖） |
+| 参考调研 / 考古 | [`UPSTREAM.md`](references/UPSTREAM.md) 矩阵 T1–T7 → [`docs/porting/00-索引.md`](porting/00-索引.md) | 证据级（固定提交锚）/ 推导级（与源码现状同步更新） |
 | 合规 / 法律 | [`NOTICE.md`](../NOTICE.md) → [`ADR 0001`](decisions/0001-license.md) | 决策级（ADR 正文不删改，复核记录追加） |
 | 运维 / 排障 | [`README.md`](../README.md)「快速开始」→ `docs/development/windows.md`（待补，由 `docs-owner` 维护） | 辅助级 |
 
@@ -51,7 +51,7 @@
 - **自下而上**：推导层 / 证据层可引用权威层；权威层不引用推导层作为依据。文档与代码同步是硬条款（借鉴 Linux 内核 `process/4.Coding.rst:338-342`），实现变更后 MUST 回查本文分层索引、`UPSTREAM.md` 矩阵与受影响锚；文档贴代码防漂移（`doc-guide/kernel-doc.rst:9-10,47-49`）。
 - **职责分离**：`UPSTREAM.md` 管「上游参考项目」，`WC3-MELEE-RULES.md` 管「WC3 业务规则」，`docs/porting/` 管「推导过程」，`openspec/specs/` 管「系统该做什么」的规格化表达，ADR 管「为什么决定」；互不替代。
 - **owner 绑定**：文档归属由 `CODEBUDDY.md §9` 的 subagent 表与 `.codebuddy/agents/` 定义绑定（类比内核 `MAINTAINERS:7793-7805` 用 `F:` / `X:` 把文档绑到维护者）；新增文档或目录 MUST 同时更新本文分层索引、对应目录索引与 owner 定义，不允许只在某次会话里口头引用。
-- **不引入全局编号**：除 `docs/porting/**` 按知识库写作约定使用 `NN-主题-子主题.md` 与 `00-索引.md` 文件名序号外，其余文档不引入 `00-` 之类的编号前缀（Linux 内核唯一编号是 `process/1.Intro`～`8.Conclusion`）；`docs/porting/**` 的编号只增不覆盖、不重排。
+- **不引入全局编号**：除 `docs/porting/**` 按知识库写作约定使用 `NN-主题-子主题.md` 与 `00-索引.md` 文件名序号外，其余文档不引入 `00-` 之类的编号前缀（Linux 内核唯一编号是 `process/1.Intro`～`8.Conclusion`）；`docs/porting/**` 的编号按现状维护，可随内容同步更新。
 
 ## 逐文件登记
 

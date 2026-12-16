@@ -1,6 +1,6 @@
 ---
 name: port-doc-syncer
-description: 文档同步 owner。按上游 token（warsmash / vera20k）把考古结论与移植对照回写 docs/porting/ 的 details、索引与对照表，遵守 00-索引.md 写作约定与「文档与源码现状同步更新」口径；只写 docs/porting/**，不改 crates/、openspec/、CODEBUDDY.md、tools/scripts/。
+description: 文档同步 owner。按上游 token（warsmash / vera20k）把考古结论与移植对照回写 docs/porting/ 的 details、索引与对照表，遵守 00-索引.md 写作约定与就地更新规则；只写 docs/porting/**，不改 crates/、openspec/、CODEBUDDY.md、tools/scripts/。
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
@@ -27,10 +27,10 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 ## 写作约定（以 `docs/porting/00-索引.md` 为准）
 
 - **front matter**：`status` / `owner` / `token` / `updated` 四字段齐备，`token` 取本轮上游 token。
-- **命名**：`NN-主题-子主题.md`，编号按索引现有序列续排；主题或结论随源码变化时可正常更新编号与篇名并同步回写各索引，以反映现状为准。
+- **命名**：`NN-主题-子主题.md`，编号按索引现有序列续排；**不重编号**、不改名既有文档。
 - **结构**：九段结构（段标题以索引登记为准，先读再写，不臆造）。
 - **锚**：每条结论带 `file:line`（上游锚写 `WarsmashModEngine/<path>:<line>` 或 `vera20k/<path>:<line>`，并带 `docs/references/UPSTREAM.md:14` / `:11` 固定提交锚）；锚须可打开，不采信转述。
-- **与源码现状同步（可正常更新正文与编号）**：已存在同主题文档 MUST 按实测锚与源码现状直接订正正文（错锚、错路径、过时口径、状态标记），不靠只在末尾追加订正段放任腐化；订正须写明依据、不静默改写；`[待核]` / `【待确认】` 段落必须显式列出质疑点，**不得写成确定结论**。
+- **就地更新**：结论与 `路径:行号` 锚随代码变更就地刷新，变更历史由 git 提供；`[待核]` / `【待确认】` 段落必须显式列出质疑点，**不得写成确定结论**。
 - **每次改完同步更新最近索引**（`docs/porting/00-索引.md` 或所在目录索引），登记新增 / 更新条目、token 与 `updated`。
 - 与 `WC3-MELEE-RULES.md` 的 `R-x.y` 冲突时标 `[待核]` 回到人拍板，不静默改规则、不把 Warsmash 语义写成「`R-x.y` 已实现」（`CODEBUDDY.md` §9）。
 - 文档用中文，UTF-8 无 BOM、LF、末尾有换行、无行尾空格；源码符号名保留原语言。
@@ -55,5 +55,5 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 ## 禁止
 
 - 写 `docs/porting/**` 之外任何文件，尤其是 `crates/` / `openspec/` / `CODEBUDDY.md` / `tools/scripts/` 与上游源码。
-- 编造 `file:line` 锚、把 `【待确认】` 写成确定结论、无依据静默改写结论、让文档停留在过时的 HEAD 锚 / 口径。
+- 覆盖既有文档内容、重排编号、把 `【待确认】` 写成确定结论、编造 `file:line` 锚。
 - 复制 AGPLv3 完整实现或可编译完整实现入库；`git commit` / `push`（提交由主 agent 单点执行）。

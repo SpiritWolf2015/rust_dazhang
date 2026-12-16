@@ -24,7 +24,7 @@
 |---|---|---|
 | 全体贡献者 | [`CODEBUDDY.md`](../CODEBUDDY.md) → [`CONTRIBUTING.md`](../CONTRIBUTING.md) → [`README.md`](../README.md) | 约定级（变更先改权威文件并说明影响面） |
 | 玩法 / 实现 owner | [`WC3-MELEE-RULES.md`](references/WC3-MELEE-RULES.md) §0 / §14 → [`openspec/specs/`](../openspec/specs/) | 规则级（规则编号不重排） |
-| 参考调研 / 考古 | [`UPSTREAM.md`](references/UPSTREAM.md) 矩阵 T1–T7 → [`docs/porting/00-索引.md`](porting/00-索引.md) | 证据级（固定提交锚）/ 推导级（与源码现状同步更新） |
+| 参考调研 / 考古 | [`UPSTREAM.md`](references/UPSTREAM.md) 矩阵 T1–T7 → [`docs/porting/00-索引.md`](porting/00-索引.md) | 证据级（固定提交锚）/ 推导级（就地更新） |
 | 合规 / 法律 | [`NOTICE.md`](../NOTICE.md) → [`ADR 0001`](decisions/0001-license.md) | 决策级（ADR 正文不删改，复核记录追加） |
 | 运维 / 排障 | [`README.md`](../README.md)「快速开始」→ `docs/development/windows.md`（待补，由 `docs-owner` 维护） | 辅助级 |
 
@@ -51,7 +51,7 @@
 - **自下而上**：推导层 / 证据层可引用权威层；权威层不引用推导层作为依据。文档与代码同步是硬条款（借鉴 Linux 内核 `process/4.Coding.rst:338-342`），实现变更后 MUST 回查本文分层索引、`UPSTREAM.md` 矩阵与受影响锚；文档贴代码防漂移（`doc-guide/kernel-doc.rst:9-10,47-49`）。
 - **职责分离**：`UPSTREAM.md` 管「上游参考项目」，`WC3-MELEE-RULES.md` 管「WC3 业务规则」，`docs/porting/` 管「推导过程」，`openspec/specs/` 管「系统该做什么」的规格化表达，ADR 管「为什么决定」；互不替代。
 - **owner 绑定**：文档归属由 `CODEBUDDY.md §9` 的 subagent 表与 `.codebuddy/agents/` 定义绑定（类比内核 `MAINTAINERS:7793-7805` 用 `F:` / `X:` 把文档绑到维护者）；新增文档或目录 MUST 同时更新本文分层索引、对应目录索引与 owner 定义，不允许只在某次会话里口头引用。
-- **不引入全局编号**：除 `docs/porting/**` 按知识库写作约定使用 `NN-主题-子主题.md` 与 `00-索引.md` 文件名序号外，其余文档不引入 `00-` 之类的编号前缀（Linux 内核唯一编号是 `process/1.Intro`～`8.Conclusion`）；`docs/porting/**` 的编号按现状维护，可随内容同步更新。
+- **不引入全局编号**：除 `docs/porting/**` 按知识库写作约定使用 `NN-主题-子主题.md` 与 `00-索引.md` 文件名序号外，其余文档不引入 `00-` 之类的编号前缀（Linux 内核唯一编号是 `process/1.Intro`～`8.Conclusion`）；`docs/porting/**` 的编号只增、不重排、不回收。
 
 ## 逐文件登记
 
@@ -62,7 +62,7 @@
 | L1 决策理由 | [0001-license.md](decisions/0001-license.md) · [0002-determinism.md](decisions/0002-determinism.md) · [0003-scope.md](decisions/0003-scope.md) · [0004-frozen-coordinates.md](decisions/0004-frozen-coordinates.md) · [0005-protobuf-payload.md](decisions/0005-protobuf-payload.md) |
 | L2 事实 / 证据层 | [UPSTREAM.md](references/UPSTREAM.md) · [WC3-MELEE-RULES.md](references/WC3-MELEE-RULES.md) · [EXPORT-YAML-SCHEMA.md](references/EXPORT-YAML-SCHEMA.md) · [REVERSE-ENGINEERING-WORKFLOW.md](references/REVERSE-ENGINEERING-WORKFLOW.md) |
 | L3 推导层（知识库入口） | [00-索引.md](porting/00-索引.md) |
-| L3 推导层（warsmash） | [warsmash/00-索引.md](porting/warsmash/00-索引.md) · [01-相机与场景组织.md](porting/warsmash/details/01-相机与场景组织.md) · [02-常驻实例与节点层.md](porting/warsmash/details/02-常驻实例与节点层.md) · [03-玩法层组织与算法.md](porting/warsmash/details/03-玩法层组织与算法.md) · [04-联机与帧同步组织.md](porting/warsmash/details/04-联机与帧同步组织.md) · [05-经典相机真值链与朝向链.md](porting/warsmash/details/05-经典相机真值链与朝向链.md) |
+| L3 推导层（warsmash） | [warsmash/00-索引.md](porting/warsmash/00-索引.md) · [01-相机与场景组织.md](porting/warsmash/details/01-相机与场景组织.md) · [02-常驻实例与节点层.md](porting/warsmash/details/02-常驻实例与节点层.md) · [03-玩法层组织与算法.md](porting/warsmash/details/03-玩法层组织与算法.md) · [04-联机与帧同步组织.md](porting/warsmash/details/04-联机与帧同步组织.md) · [05-经典相机真值链与朝向链.md](porting/warsmash/details/05-经典相机真值链与朝向链.md) · [06-开局焦点与相对平移口径.md](porting/warsmash/details/06-开局焦点与相对平移口径.md) |
 | L3 推导层（vera20k） | [vera20k/00-索引.md](porting/vera20k/00-索引.md) |
-| L3 推导层（对照 / 阶段 / 报告） | [comparison/00-索引.md](porting/comparison/00-索引.md) · [phases/00-索引.md](porting/phases/00-索引.md) · [reports/00-索引.md](porting/reports/00-索引.md) · [01-联机实现对照.md](porting/comparison/01-联机实现对照.md) · [02-经典相机与朝向对照.md](porting/comparison/02-经典相机与朝向对照.md) |
+| L3 推导层（对照 / 阶段 / 报告） | [comparison/00-索引.md](porting/comparison/00-索引.md) · [phases/00-索引.md](porting/phases/00-索引.md) · [reports/00-索引.md](porting/reports/00-索引.md) · [01-联机实现对照.md](porting/comparison/01-联机实现对照.md) · [02-经典相机与朝向对照.md](porting/comparison/02-经典相机与朝向对照.md) · [03-开局焦点与相机平移口径对照.md](porting/comparison/03-开局焦点与相机平移口径对照.md) |
 | L4 过程 / 辅助 | [P8-human-orc-melee.md](roadmap/P8-human-orc-melee.md) |

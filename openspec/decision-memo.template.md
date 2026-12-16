@@ -56,7 +56,7 @@
 
 - <占位：先写明本次 change 是否触及 `docs/porting/**`；不触及直接跳到「未同步依据」一条>
 - 触及必填：本次涉及的上游 token（`warsmash` / `vera20k` 等）与 `docs/porting/<token>/` 目录，按 `openspec/config.yaml` context 的 token -> 目录映射落点，不跨 token 堆放。
-- 触及必填：回写的 details 条目 / 最近 `00-索引.md` 登记 / 对照表路径（逐条给仓库内相对路径）；只增不覆盖、不重编号。
+- 触及必填：回写的 details 条目 / 最近 `00-索引.md` 登记 / 对照表路径（逐条给仓库内相对路径）；就地更新、编号不重排。
 - 触及必填：`python tools/scripts/check_porting_docs.py` 的结论（命令 / 退出码 / 输出要点），以及归档前由 `port-doc-syncer` 按 token 完成同步的登记（tasks 全勾之后、归档之前）。
 - 未触及 / 未同步：写明依据（非移植 change、无上游考古结论、纯文档或规则改动等），不拿沉默当已同步、不把推导层结论写成权威事实。
 - 小改动 / 省略说明 / `waived` 的 change 可写「不适用 + 依据」，与现有豁免口径一致，不误伤既有成文。

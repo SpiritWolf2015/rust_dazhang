@@ -19,9 +19,9 @@ use std::path::{Path, PathBuf};
 
 use w3_content::{
     ENTITY_MODEL_FILES, ModelCatalog, ModelClass, ParsedMap, TextureArray, TextureArrayBuilder,
-    load_gltf, load_gltf_seasonal,
+    Wc3ModelSource, load_wc3_gltf,
 };
-use w3_render::model_geometry::ROCK_DISPLAY_SCALE;
+use w3_render::model_geometry::{ROCK_DISPLAY_SCALE, bake_dynamic_model_with_layers};
 use w3_render::{
     BakedModel, BillboardNodeGroup, Facing, MODEL_DISPLAY_SCALE, ModelTransform, SceneVertex,
     TerrainMesh, bake_model_with_layers, expand_model,
@@ -144,11 +144,7 @@ fn to_model_class(shape: w3_render::StaticShape) -> ModelClass {
     }
 }
 
-/// 静态摆放的朝向来源：导出 `angle`（弧度）经唯一 [`Facing`] 接缝规整。
-///
-/// 与动态实体的 `scene::facing_to_radians` 出自同一套朝向来源与同一手性
-/// 约定，MUST NOT 在此另取 yaw 符号；Z-up→Y-up 两支候选仍 `[待核]`、
-/// 须本项目两套来源实测裁决，裁决前不选定任一支冻结。
+/// 把静态摆放的导出角解释为绕 +Z 的弧度，沿用动态实体的朝向约定。
 fn to_facing(angle: f64) -> Facing {
     Facing::from_export_radians(angle)
 }
@@ -156,29 +152,30 @@ fn to_facing(angle: f64) -> Facing {
 /// 摆放的世界坐标（缩放到玩法世界 + 贴地）。
 fn placement_origin(position: &w3_content::Position3, terrain: &TerrainMesh) -> [f32; 3] {
     let x = (position.x * WORLD_SCALE) as f32;
-    let z = (position.y * WORLD_SCALE) as f32;
-    let y = terrain.height_at_world(x, z);
-    [x, y, z]
+    let y = (position.y * WORLD_SCALE) as f32;
+    [x, y, terrain.height_at_world(x, y)]
 }
 
 struct ModelCache {
     catalog: ModelCatalog,
-    baked: BTreeMap<PathBuf, BakedModel>,
+    baked: BTreeMap<(PathBuf, bool), BakedModel>,
     /// 统一贴图数组构建器：加载模型时按 URI 去重登记贴图并分配层。
     textures: TextureArrayBuilder,
     /// 地图 `mainTilesetName`（如 "Lordaeron Summer"），用于可替换树贴图季节
     /// 重定向。`None` 时走中立 `load_gltf`。纯表现层，不进权威状态 / 哈希。
     tileset_name: Option<String>,
+    source: Wc3ModelSource,
     hits: usize,
 }
 
 impl ModelCache {
-    fn new(catalog: ModelCatalog, tileset_name: Option<String>) -> Self {
+    fn new(catalog: ModelCatalog, tileset_name: Option<String>, source: Wc3ModelSource) -> Self {
         Self {
             catalog,
             baked: BTreeMap::new(),
             textures: TextureArrayBuilder::default(),
             tileset_name,
+            source,
             hits: 0,
         }
     }
@@ -192,17 +189,15 @@ impl ModelCache {
     }
 
     /// 按 glTF 路径取烘焙模型（带缓存）；失败返回 `None` 并记录英文警告。
-    fn get(&mut self, path: &Path) -> Option<&BakedModel> {
-        if self.baked.contains_key(path) {
+    fn get(&mut self, path: &Path, dynamic: bool) -> Option<&BakedModel> {
+        let key = (path.to_path_buf(), dynamic);
+        if self.baked.contains_key(&key) {
             self.hits += 1;
-            return self.baked.get(path);
+            return self.baked.get(&key);
         }
-        let loaded = match &self.tileset_name {
-            Some(tileset) => load_gltf_seasonal(path, tileset),
-            None => load_gltf(path),
-        };
+        let loaded = load_wc3_gltf(path, self.tileset_name.as_deref(), self.source);
         let mesh = match loaded {
-            Ok(mesh) => mesh,
+            Ok(model) => model.mesh,
             Err(error) => {
                 log::warn!(
                     target: "w3_client",
@@ -222,7 +217,11 @@ impl ModelCache {
                 _ => -1.0,
             })
             .collect();
-        let baked = bake_model_with_layers(&mesh, &layers);
+        let baked = if dynamic {
+            bake_dynamic_model_with_layers(&mesh, &layers)
+        } else {
+            bake_model_with_layers(&mesh, &layers)
+        };
         if baked.is_empty() {
             log::warn!(
                 target: "w3_client",
@@ -240,8 +239,7 @@ impl ModelCache {
             );
             return None;
         }
-        self.baked.insert(path.to_path_buf(), baked);
-        self.baked.get(path)
+        Some(self.baked.entry(key).or_insert(baked))
     }
 }
 
@@ -281,7 +279,9 @@ fn place_one(
     let yaw = transform.yaw;
     for path in &paths {
         // 借出缓存模型 → 展开后立即释放借用，避免与后续可变借用冲突。
-        let expanded = cache.get(path).map(|model| expand_model(model, &transform));
+        let expanded = cache
+            .get(path, false)
+            .map(|model| expand_model(model, &transform));
         if let Some(vertices) = expanded {
             append_placement(
                 static_vertices,
@@ -336,11 +336,12 @@ pub fn assemble_models(
     terrain: &TerrainMesh,
     catalog: ModelCatalog,
     dynamic_units: bool,
+    source: Wc3ModelSource,
 ) -> AssembledModels {
     // 用地图 `mainTilesetName` 让可替换树贴图按季节重定向（Summer 地图呈
     // 绿树而非上游写死的雪树）。无该字段时走中立加载，行为零改动。
     let tileset_name = parsed.heightfield.main_tileset_name.clone();
-    let mut cache = ModelCache::new(catalog, tileset_name);
+    let mut cache = ModelCache::new(catalog, tileset_name, source);
     let mut stats = ModelStats::default();
     let mut static_vertices: Vec<SceneVertex> = Vec::new();
     let mut billboard_node_groups: Vec<BillboardNodeGroup> = Vec::new();
@@ -354,7 +355,7 @@ pub fn assemble_models(
             let key = map_unit_model_key(&unit.type_id);
             if !entity_models.contains_key(&key)
                 && let Some(path) = cache.catalog.resolve_unit(&unit.type_id)
-                && let Some(model) = cache.get(&path)
+                && let Some(model) = cache.get(&path, true)
             {
                 entity_models.insert(key, model.clone());
             }
@@ -409,10 +410,26 @@ pub fn assemble_models(
     stats.static_vertices = static_vertices.len();
     stats.cache_hits = cache.hits;
 
+    if dynamic_units {
+        for fourcc in w3_app::real_melee::OPENING_IDS
+            .into_iter()
+            .flatten()
+            .filter(|id| !id.is_empty())
+        {
+            let key = map_unit_model_key(fourcc);
+            if !entity_models.contains_key(&key)
+                && let Some(path) = cache.catalog.resolve_unit(fourcc)
+                && let Some(model) = cache.get(&path, true)
+            {
+                entity_models.insert(key, model.clone());
+            }
+        }
+    }
+
     // 动态实体类型键 → 烘焙模型。
     for (key, _) in ENTITY_MODEL_FILES {
         if let Some(path) = cache.catalog.resolve_entity_key(key) {
-            if let Some(model) = cache.get(&path) {
+            if let Some(model) = cache.get(&path, true) {
                 entity_models.insert((*key).to_string(), model.clone());
             }
         }
@@ -519,7 +536,13 @@ mod tests {
     #[test]
     fn empty_catalog_degrades_to_no_model_vertices() {
         let parsed = empty_parsed();
-        let result = assemble_models(&parsed, &terrain(), ModelCatalog::default(), false);
+        let result = assemble_models(
+            &parsed,
+            &terrain(),
+            ModelCatalog::default(),
+            false,
+            Wc3ModelSource::Project,
+        );
         assert!(result.static_vertices.is_empty());
         assert!(result.entity_models.is_empty());
         assert_eq!(result.stats.placements, 0);
@@ -602,8 +625,8 @@ mod tests {
             &terrain,
         );
         assert!((origin[0] - (128.0 * WORLD_SCALE) as f32).abs() < 1e-5);
-        assert!((origin[2] - (256.0 * WORLD_SCALE) as f32).abs() < 1e-5);
-        assert!(origin[1].is_finite(), "高度来自地形插值，必须有限");
+        assert!((origin[1] - (256.0 * WORLD_SCALE) as f32).abs() < 1e-5);
+        assert_eq!(origin[2], terrain.height_at_world(origin[0], origin[1]));
     }
 
     /// 本模块源码（源码级判据：装配期整树后仰退场）。
@@ -612,7 +635,7 @@ mod tests {
     const GROUP_SURFACE: f32 = -77.0;
     /// 节点组父级 yaw（装配期 `expand_model` 已烘焙进顶点）。
     const PARENT_YAW: f32 = 0.35;
-    /// 局部 +Z 偏移长度（父级 yaw 烘焙后的世界方向即 `base_world`）。
+    /// 局部 +Y 偏移长度（父级 yaw 烘焙后的世界方向即 `base_world`）。
     const LOCAL_OFFSET: f32 = 8.0;
 
     fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -638,10 +661,10 @@ mod tests {
         }
     }
 
-    /// `expand_model` 的 yaw 矩阵作用于局部 +Z 偏移后的世界方向。
+    /// `expand_model` 的 绕 +Z 的旋转作用于局部 +Y 偏移后的世界方向。
     fn base_world() -> [f32; 3] {
         let (sin, cos) = PARENT_YAW.sin_cos();
-        [-LOCAL_OFFSET * sin, 0.0, LOCAL_OFFSET * cos]
+        [-LOCAL_OFFSET * sin, LOCAL_OFFSET * cos, 0.0]
     }
 
     /// 经生产注入路径（`set_static_model_vertices` + `set_billboard_node_groups`
@@ -869,9 +892,9 @@ mod tests {
         assert!(dot3(ray_a, ray_b) < 0.999, "reason=ray_must_follow_camera");
         let world = w3_render::billboard_world_rotation(ray_b).unwrap();
         let local = w3_render::billboard_local_rotation(world, PARENT_YAW);
-        // 复合父级逆旋转后作用于已烘焙方向，等于世界旋转作用于局部 +Z。
+        // 复合父级逆旋转后作用于已烘焙方向，等于世界旋转作用于局部 +Y。
         let composed = w3_render::apply_rotation(local, base_world());
-        let direct = w3_render::apply_rotation(world, [0.0, 0.0, LOCAL_OFFSET]);
+        let direct = w3_render::apply_rotation(world, [0.0, LOCAL_OFFSET, 0.0]);
         assert!(
             (dot3(normalized(composed), normalized(direct)) - 1.0).abs() < 1.0e-5,
             "reason=parent_inverse_rotation_must_compose_to_local_rotation"

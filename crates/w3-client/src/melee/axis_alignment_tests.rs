@@ -356,20 +356,20 @@ fn sample(camera_y_flip: bool, minimap_y_flip: bool, center_offset_shift: bool) 
         let iy = ((world[1] - f64::from(terrain.origin[1])) / f64::from(terrain.cell_size)).round()
             as usize;
         let vertex = terrain.vertices[iy * terrain.columns as usize + ix];
-        terrain_vertex[i] = [f64::from(vertex.position[0]), f64::from(vertex.position[2])];
+        terrain_vertex[i] = [f64::from(vertex.position[0]), f64::from(vertex.position[1])];
         // 相机层：`Camera::eye_and_target` 目标（地形中心 + 同一落点派生的 pan）。
         let camera_pan = [world[0] as f32, world[1] as f32];
         let (_, target) = Camera::new(1.0)
             .with_pan(camera_pan)
             .eye_and_target(terrain);
-        camera_target[i] = [f64::from(target[0]), f64::from(target[2])];
+        camera_target[i] = [f64::from(target[0]), f64::from(target[1])];
         let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
         minimap[i] = [
             normalized_axis(world[0], extent),
             normalized_axis(world[1], extent),
         ];
     }
-    // 行主序方向由顶点高度数据本身推出（不翻 y 时与 z 同号）。
+    // 行主序方向由顶点高度数据本身推出（独立比较地图 Y 与坡度高度 Z 的符号）。
     let row_major_sign = sign(
         f64::from(terrain.vertices[terrain.columns as usize].position[1])
             - f64::from(terrain.vertices[0].position[1]),

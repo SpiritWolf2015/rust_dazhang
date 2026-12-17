@@ -638,7 +638,7 @@ fn immovable_derived(fx: &Fixture, derived: &DerivedPlacementSources) -> Vec<u64
 
 /// 夹具取景焦点：只读视图里全部实体世界坐标的包围盒中心（表现层 `f32`）。
 ///
-/// 单套 yaw=0 下 `Camera::eye_and_target` 的眼位在焦点 -Z 侧，旧夹具用
+/// 单套 yaw=0 下 `Camera::eye_and_target` 的眼位在焦点 -Y 侧，旧夹具用
 /// `-OPENING_PAN` 把焦点推回地形中心会让实体落到相机背后；这里只给出世界
 /// 焦点，平移量仍由 `camera::opening_focus_pan` 按生产同一换算接缝派生，
 /// 不新增第二套相机 / yaw 口径，不进权威状态、FNV-1a 状态哈希或快照。
@@ -749,7 +749,7 @@ fn wired_app(fx: &Fixture, offset: usize) -> (ClientApp<FixedStepClient>, Derive
         .expect("p26 tests: reason=seat_camera_pan");
     let (_, target) = app.camera().eye_and_target(&terrain);
     assert!(
-        (target[0] - focus[0]).abs() < 1.0e-3 && (target[2] - focus[1]).abs() < 1.0e-3,
+        (target[0] - focus[0]).abs() < 1.0e-3 && (target[1] - focus[1]).abs() < 1.0e-3,
         "reason=fixture_target_equals_seat_focus target={target:?} focus={focus:?}"
     );
     (app, derived)
@@ -786,7 +786,7 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
         let [_, _, width, height] = viewport.rect();
         let mut state = CameraState::new(viewport.aspect());
         state.set_opening_view(&ground);
-        // 单套 yaw=0 下眼位在焦点 -Z 侧；夹具把取景平移到
+        // 单套 yaw=0 下眼位在焦点 -Y 侧；夹具把取景平移到
         // `view.entities` 的包围盒中心，仍经 `opening_focus_pan` 单一
         // 换算接缝（绝对焦点 − 地形中心），再由 `ContentViewport::projection`
         // 给出与呈现 / 拾取同源的投影。zoom / yaw 仍是开局既有值，
@@ -799,7 +799,7 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
         assert_eq!(camera.yaw, 0.0, "reason=fixture_uses_single_yaw");
         let (eye, target) = camera.eye_and_target(&ground);
         assert!(
-            eye[2] < target[2],
+            eye[1] < target[1],
             "reason=eye_is_on_minus_z_side viewport={w}:{h}"
         );
         let projection = viewport.projection(&camera, &ground);

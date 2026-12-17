@@ -79,6 +79,7 @@ fn rooted_paths(paths: RealMapPaths, root: &Path) -> RealMapPaths {
         minimap_image: paths.minimap_image.map(|p| rooted(&p, root)),
         tileset_dir: paths.tileset_dir.map(|p| rooted(&p, root)),
         models_dir: paths.models_dir.map(|p| rooted(&p, root)),
+        models_source: paths.models_source,
         slk_dir: paths.slk_dir.map(|p| rooted(&p, root)),
         water_texture: paths.water_texture.map(|p| rooted(&p, root)),
         ui_texture_dir: paths.ui_texture_dir.map(|p| rooted(&p, root)),
@@ -141,6 +142,11 @@ fn absolute_config(root: &Path, paths: &RealMapPaths) -> PathBuf {
     push("slk_dir", paths.slk_dir.as_deref());
     push("water_texture", paths.water_texture.as_deref());
     push("ui_texture_dir", paths.ui_texture_dir.as_deref());
+    let models_source = match paths.models_source {
+        w3_content::Wc3ModelSource::Project => "project",
+        w3_content::Wc3ModelSource::GodotStatic => "godot-static",
+    };
+    text.push_str(&format!("models_source = \"{models_source}\"\n"));
     let path = root.join("target/opening_chain_config.toml");
     std::fs::write(&path, text).expect("reason=temp_config_write_failed");
     path
@@ -537,10 +543,10 @@ fn diag_ring6(chain: &Chain, view: &WorldView, boxes: &BTreeMap<u64, ([f64; 2], 
             .map
             .terrain
             .height_at_world(world_x as f32, world_y as f32);
-        let point = projection.project_world_point(world_x, f64::from(ground), world_y);
+        let point = projection.project_world_point(world_x, world_y, f64::from(ground));
         let box_info = boxes.get(id);
         eprintln!(
-            "ring=6 gold entity={} world_x={} world_y={} ground_y={} projected_point={:?} screen_box={:?} box_inside_content={}",
+            "ring=6 gold entity={} world_x={} world_y={} ground_z={} projected_point={:?} screen_box={:?} box_inside_content={}",
             id,
             world_x,
             world_y,

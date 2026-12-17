@@ -110,7 +110,7 @@ impl LanOpening {
     }
 
     /// 两类开局命令的唯一装配体；`commands` 由调用方按同一冻结口径给出。
-    fn from_start_commands(
+    pub(super) fn from_start_commands(
         injection: &Injection,
         parsed: &ParsedMap,
         defs: &FrozenDefinitions,

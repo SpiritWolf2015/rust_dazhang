@@ -61,23 +61,23 @@ fn synthetic_terrain() -> TerrainMesh {
                 ..TerrainVertex::default()
             },
             TerrainVertex {
-                position: [128.0, 12.0, 0.0],
+                position: [128.0, 0.0, 12.0],
                 surface: 2.0,
                 ..TerrainVertex::default()
             },
             TerrainVertex {
-                position: [0.0, 4.0, 128.0],
+                position: [0.0, 128.0, 4.0],
                 surface: 3.0,
                 water: 1.0,
                 ..TerrainVertex::default()
             },
             TerrainVertex {
-                position: [128.0, 24.0, 128.0],
+                position: [128.0, 128.0, 24.0],
                 surface: 5.0,
                 ..TerrainVertex::default()
             },
         ],
-        indices: vec![0, 2, 1, 1, 2, 3],
+        indices: vec![0, 1, 2, 1, 3, 2],
         columns: 2,
         rows: 2,
         cell_size: 128.0,

@@ -138,6 +138,10 @@ impl StepDriver for MeleeDriver {
         StepDriver::enqueue(&mut self.inner, command)
     }
 
+    fn authority_movability(&self, view: &WorldView) -> Option<crate::input::MovabilityMap> {
+        crate::app::authority_movability(self.inner.sim(), view)
+    }
+
     fn view(&self) -> WorldView {
         self.inner.sim().read_view()
     }

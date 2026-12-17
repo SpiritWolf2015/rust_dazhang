@@ -91,3 +91,74 @@ fn empty_vertex_stream_yields_clear_color_only() {
     );
     assert_eq!(bright_pixels(&rgba), 0, "空场景不应出现模型颜色");
 }
+
+#[test]
+fn additive_blends_source_alpha_after_opaque_without_writing_depth() {
+    use w3_content::{GeosetFilter, ModelMesh, RgbaImage, SubMesh, TextureArrayBuilder};
+    use w3_render::model_geometry::{
+        MODEL_WORLD_SCALE, ModelTransform, bake_dynamic_model_with_layers, expand_model,
+    };
+
+    let sampled = RgbaImage {
+        width: 1,
+        height: 1,
+        pixels: vec![0, 255, 0, 64],
+    };
+    let mut textures = TextureArrayBuilder::default();
+    let layer = textures.push("synthetic/green", &sampled) as f32;
+    let glow = |depth, color, texture, layer| {
+        let mesh = ModelMesh {
+            submeshes: vec![SubMesh {
+                positions: screen_triangle(color)
+                    .iter()
+                    .map(|v| {
+                        [v.position[0], v.position[1], depth].map(|axis| axis / MODEL_WORLD_SCALE)
+                    })
+                    .collect(),
+                normals: vec![[0.0, 0.0, 1.0]; 3],
+                uvs: vec![[0.5, 0.5]; 3],
+                indices: vec![0, 1, 2],
+                base_color: color,
+                team_color_underlay: false,
+                alpha_cutoff: 0.0,
+                double_sided: true,
+                filter_mode: GeosetFilter::Additive,
+                texture,
+                texture_uri: None,
+            }],
+            node_scale: [1.0; 3],
+        };
+        expand_model(
+            &bake_dynamic_model_with_layers(&mesh, &[layer]),
+            &ModelTransform::default(),
+        )
+    };
+    // 近层先进入流，误开深度写入会挡住后到的蓝色。地形输入最后，仍须先绘制。
+    let mut vertices = glow(0.1, [1.0, 1.0, 1.0, 0.8], Some(sampled), layer);
+    vertices.extend(glow(0.3, [0.0, 0.0, 0.5, 0.4], None, -1.0));
+    vertices.extend(glow(0.7, [1.0, 0.0, 0.0, 1.0], None, -1.0));
+    vertices.extend(glow(0.2, [1.0, 0.0, 0.0, 0.0], None, -1.0));
+    vertices.extend(screen_triangle([0.22, 0.0, 0.0, 1.0]));
+    let rgba = match w3_render::render_headless_rgba_with_textures(
+        &vertices,
+        &glam::Mat4::IDENTITY,
+        64,
+        64,
+        Some(&textures.build()),
+    ) {
+        Ok(pixels) => pixels,
+        Err(RenderError::GpuUnavailable(reason)) => {
+            eprintln!("skip=gpu_additive reason=no_adapter detail={reason}");
+            return;
+        }
+        Err(error) => panic!("additive render failed: {error}"),
+    };
+    let center = &rgba[(32 * 64 + 32) * 4..][..4];
+    // 线性色期望约 (0.207, 0.201, 0.200)，独立换算到 sRGB 字节。
+    for (actual, expected) in center.iter().zip([126u8, 124, 124, 255]) {
+        assert!(
+            actual.abs_diff(expected) <= 2,
+            "unexpected blend center: {center:?}"
+        );
+    }
+}

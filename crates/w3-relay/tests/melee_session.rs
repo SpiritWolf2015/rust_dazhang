@@ -573,6 +573,11 @@ fn out_of_order_ready_and_batch_retransmissions_seal_once() {
     assert_eq!(harness.relay.phase(), &MeleePhase::Running);
     assert_eq!(harness.relay.log().len(), 1);
     assert_eq!(harness.relay.log().from_frame(0)[0].frame, 0);
+    assert_eq!(
+        harness.relay.server_turn_tick(),
+        1,
+        "reason=frame_zero_broadcast_once"
+    );
     harness.apply_one_frame(0);
     harness.runtime_frame(1);
     assert_eq!(harness.relay.log().len(), 2);
@@ -646,6 +651,203 @@ fn source_role_and_summary_mismatches_fail_explicitly() {
     let error = harness.relay.poll().unwrap_err().to_string();
     assert!(error.contains("opening summary mismatch"), "error={error}");
     assert_eq!(harness.relay.log().len(), 0);
+}
+
+/// 同冻结身份下只移动一个现有开局实体；两批均用当前编码和本地合法性检查。
+fn opening_with_one_shifted_spawn(harness: &Harness) -> (MeleeOpening, Vec<Command>) {
+    let mut commands = harness.commands.clone();
+    let CommandKind::Spawn { y, .. } = &mut commands[0].kind else {
+        panic!("reason=opening_fixture_missing_spawn");
+    };
+    // 仍在合成地图内，保持命令键、实体属性、其他命令和冻结身份不变。
+    *y = SimFixed::from_raw(2 * 65536);
+    let mut other = harness.opening.clone();
+    other.batch = canonical_opening_batch(&commands, &harness.gameplay)
+        .expect("reason=shifted_opening_canonical");
+    assert_ne!(
+        other.batch, harness.opening.batch,
+        "reason=layout_bytes_differ"
+    );
+    assert_ne!(
+        other.digest(),
+        harness.opening.digest(),
+        "reason=digest_binds_layout"
+    );
+    for session in harness.sessions.values() {
+        for opening in [&harness.opening, &other] {
+            session
+                .verify_opening(opening)
+                .expect("reason=opening_locally_valid");
+        }
+    }
+    (other, commands)
+}
+
+/// 经会话发送 Ready 并让 relay 收包，不直接写测试夹具的 relay 状态。
+fn send_opening_ready(harness: &mut Harness, seat: u8, opening: &MeleeOpening) {
+    let claim = ReadyClaim::new(seat, opening.clone()).expect("reason=ready_claim_valid");
+    harness
+        .sessions
+        .get_mut(&seat)
+        .unwrap()
+        .send_ready(&claim)
+        .expect("reason=ready_sent");
+    harness.relay.poll().expect("reason=ready_received");
+}
+
+fn assert_opening_failed_without_frame(harness: &mut Harness, reason: &str) {
+    assert_eq!(
+        harness.relay.phase(),
+        &MeleePhase::Failed {
+            reason: reason.to_owned()
+        },
+        "reason=relay_failed_at_expected_gate"
+    );
+    assert_eq!(
+        harness.relay.current_frame(),
+        0,
+        "reason=frame_not_advanced"
+    );
+    assert!(harness.relay.log().is_empty(), "reason=command_log_empty");
+    assert_eq!(
+        harness.relay.server_turn_tick(),
+        0,
+        "reason=no_frozen_batch_broadcast"
+    );
+    let error = harness
+        .relay
+        .poll()
+        .expect_err("reason=failed_phase_is_terminal");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("melee session terminated: reason={reason}")),
+        "error={error}"
+    );
+
+    // 客户端尚未轮询 Ready / Input 之后的包，直接检查端点队列中的实际广播；
+    // 不用客户端调度去重掩盖 relay 误发。
+    for (&seat, session) in &mut harness.sessions {
+        let receiver = session.transport_mut();
+        let mut rejects = Vec::new();
+        while let Some((from, bytes)) = receiver.recv().expect("reason=receive_downlink") {
+            let packet = Packet::decode(&bytes).expect("reason=decode_current_downlink");
+            assert_eq!(
+                from,
+                Endpoint::Loopback(0),
+                "reason=relay_origin seat={seat}"
+            );
+            match packet.kind {
+                PacketKind::Frame | PacketKind::ResyncReplay => {
+                    panic!(
+                        "reason=unexpected_frame_broadcast seat={seat} frame={}",
+                        packet.frame
+                    );
+                }
+                PacketKind::Reject => {
+                    rejects.push(parse_reject(&packet.payload).expect("reason=decode_reject"))
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(rejects, [reason], "reason=single_reject seat={seat}");
+        let sim = &harness.sims[&seat];
+        assert_eq!(
+            sim.read_view().tick,
+            0,
+            "reason=client_sim_not_advanced seat={seat}"
+        );
+    }
+}
+
+/// 对齐经典开局 D4 / R12.2 / R12.7：跨席合法落点差异与 Ready 到达顺序无关。
+#[test]
+fn same_identity_different_opening_readies_fail_in_both_orders() {
+    for order in [[1u8, 2u8], [2, 1]] {
+        let mut harness = Harness::new(2);
+        harness.register();
+        let original = harness.opening.clone();
+        let (shifted, _) = opening_with_one_shifted_spawn(&harness);
+
+        // 先送一份合法候选，使一致的 Ready 本会满足封存条件。
+        harness
+            .sessions
+            .get_mut(&1)
+            .unwrap()
+            .submit_input(0, &harness.commands, &harness.gameplay)
+            .expect("reason=original_candidate_sent");
+        harness
+            .relay
+            .poll()
+            .expect("reason=original_candidate_received");
+        assert!(
+            harness.relay.has_opening_candidate(),
+            "reason=original_candidate_admitted"
+        );
+        assert!(
+            harness.relay.start_permitted(),
+            "reason=both_seats_registered"
+        );
+        for (index, seat) in order.into_iter().enumerate() {
+            send_opening_ready(
+                &mut harness,
+                seat,
+                if seat == 1 { &original } else { &shifted },
+            );
+            if index == 0 {
+                assert_eq!(
+                    harness.relay.phase(),
+                    &MeleePhase::Starting,
+                    "reason=first_ready_alone_valid seat={seat}"
+                );
+            }
+        }
+        assert_opening_failed_without_frame(
+            &mut harness,
+            &format!("opening summary mismatch: seat={}", order[1]),
+        );
+    }
+}
+
+/// 对齐经典开局 D4 / R12.2 / R12.7：单双真人各自确认同批，席 1 不得另送一批。
+#[test]
+fn same_identity_different_seat_one_uplink_fails_after_agreed_readies() {
+    for human_count in [1, 2] {
+        let mut harness = Harness::new(human_count);
+        harness.register();
+        let original = harness.opening.clone();
+        let (_, shifted_commands) = opening_with_one_shifted_spawn(&harness);
+        for seat in 1..=human_count {
+            send_opening_ready(&mut harness, seat, &original);
+            assert_eq!(
+                harness.relay.phase(),
+                &MeleePhase::Starting,
+                "reason=waiting_for_candidate seat={seat}"
+            );
+        }
+        assert!(
+            harness.relay.start_permitted(),
+            "reason=required_seats_registered human_count={human_count}"
+        );
+        harness
+            .sessions
+            .get_mut(&1)
+            .unwrap()
+            .submit_input(0, &shifted_commands, &harness.gameplay)
+            .expect("reason=shifted_candidate_sent");
+        harness
+            .relay
+            .poll()
+            .expect("reason=shifted_candidate_received");
+        assert!(
+            harness.relay.has_opening_candidate(),
+            "reason=shifted_candidate_passed_ingress_validation"
+        );
+        assert_opening_failed_without_frame(
+            &mut harness,
+            "opening batch does not match ready summary",
+        );
+    }
 }
 
 /// P26 / 2.2：有效 Welcome 前到达的 Frame 不应用、不跳帧 0；之后仍按

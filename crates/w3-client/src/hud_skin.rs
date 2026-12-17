@@ -217,13 +217,15 @@ pub fn procedural_minimap_backdrop(
 ) -> MinimapBackdrop {
     let grid = MINIMAP_PROCEDURAL_GRID;
     let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
-    let mut colors = Vec::with_capacity(grid * grid);
+    let flip = crate::minimap_raster::north_up_axis_flip(extent).unwrap_or(false);
+    let row = |gy| crate::minimap_axis::write_row(gy, grid, flip);
+    let mut colors = vec![WATER_COLOR; grid * grid];
     for gy in 0..grid {
         for gx in 0..grid {
-            let [x, z] = [gx, gy].map(|i| ((i as f32 + 0.5) / grid as f32 - 0.5) * extent);
+            let [x, y] = [gx, gy].map(|i| ((i as f32 + 0.5) / grid as f32 - 0.5) * extent);
             let ix = ((x - terrain.origin[0]) / terrain.cell_size).round() as usize;
-            let iz = ((z - terrain.origin[1]) / terrain.cell_size).round() as usize;
-            let in_map = [x, z]
+            let iy = ((y - terrain.origin[1]) / terrain.cell_size).round() as usize;
+            let in_map = [x, y]
                 .into_iter()
                 .zip(terrain.origin)
                 .zip([terrain.columns, terrain.rows])
@@ -236,16 +238,16 @@ pub fn procedural_minimap_backdrop(
             } else {
                 terrain
                     .vertices
-                    .get(iz * terrain.columns as usize + ix)
+                    .get(iy * terrain.columns as usize + ix)
                     .map_or(TERRAIN_COLORS[4], |v| {
-                        if v.water > v.position[1] + 1.6 {
+                        if v.water > v.position[2] + 1.6 {
                             WATER_COLOR
                         } else {
                             TERRAIN_COLORS[(v.surface as usize).min(TERRAIN_COLORS.len() - 1)]
                         }
                     })
             };
-            colors.push(color);
+            colors[row(gy) * grid + gx] = color;
         }
     }
     for marker in markers
@@ -255,7 +257,7 @@ pub fn procedural_minimap_backdrop(
         let [gx, gy] =
             [marker.x, marker.y].map(|axis| ((axis / extent + 0.5) * grid as f32).floor() as isize);
         if (0..grid as isize).contains(&gx) && (0..grid as isize).contains(&gy) {
-            colors[gy as usize * grid + gx as usize] = TREE_BELT_COLOR;
+            colors[row(gy as usize) * grid + gx as usize] = TREE_BELT_COLOR;
         }
     }
     MinimapBackdrop { grid, colors }

@@ -319,8 +319,8 @@ impl ResidentScene {
         for instance in drawable {
             let center = [
                 instance.x,
-                terrain.height_at_world(instance.x, instance.y),
                 instance.y,
+                terrain.height_at_world(instance.x, instance.y),
             ];
             let radius = UNIT_MARKER_SIZE;
             let depth = (center[0] - eye[0])

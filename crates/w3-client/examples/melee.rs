@@ -13,7 +13,7 @@
 //!   高度场地形 / 静态摆放标记，并从本机 `config.toml` 注入地表 / 水面贴图、
 //!   小地图底图与真实 glTF 模型，走真 GPU 纹理管线；纯只读呈现，
 //!   MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
-//! - 命令卡 / HUD：`CommandCatalog::from_definitions(real.sim.definitions())`
+//! - 命令卡 / HUD：`CommandCatalog::from_definitions(sim.definitions())`
 //!   经 `ClientApp::with_command_catalog` 注入，12 格目标全部命中当前对局
 //!   FNV 定义（批次 D 4.1 / R13.1）；输入翻译层同源刷新（B1 接线）。
 //! - AI / 胜负：`ClosureLayout` 按真实摆放 + 提交后 `read_view()` 派生双方
@@ -34,14 +34,14 @@
 use std::path::Path;
 
 use w3_client::faction::FactionSelection;
+use w3_client::melee::classic_opening;
 use w3_client::melee::closure_layout::ClosureLayout;
 use w3_client::melee::command_card::CommandCatalog;
-use w3_client::melee::lan_setup::LanOpening;
-use w3_client::melee::setup::{AI_PLAYER, LOCAL_PLAYER};
-use w3_client::melee::{AiScript, MeleeDriver, Race, create_real_match};
-use w3_client::real_map::assemble_for_playable;
+use w3_client::melee::setup::LOCAL_PLAYER;
+use w3_client::melee::{AiScript, MeleeDriver, Race};
+use w3_client::real_map::assemble_for_lan;
 use w3_client::runtime_models::{
-    DerivedPlacementSources, RuntimeModelPlan, bind_opening_entities, faction_model_keys,
+    DerivedPlacementSources, RuntimeModelPlan, bind_classic_opening_entities,
 };
 use w3_client::{ClientApp, FixedStepClient};
 use w3_content::load_map;
@@ -60,7 +60,7 @@ fn main() {
     w3_net::init_logging();
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("usage: melee <map-dir> <defs-dir>");
+        eprintln!("usage: melee <map-dir> <defs-dir> [human|orc|undead|nightelf]");
         std::process::exit(2);
     }
     let map_dir = Path::new(&args[1]);
@@ -72,38 +72,48 @@ fn main() {
         panic!("melee example: reason=load_map_failed error={error}");
     });
     // 贴图 / 模型 / 小地图从本机 config.toml 注入，地图几何与权威层同源。
-    let real_map =
-        assemble_for_playable(&parsed, Path::new("config.toml")).unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "real map assets assemble failed: error={}", error);
-            panic!("melee example: reason=assemble_for_playable_failed error={error}");
-        });
-
-    // 权威对局：真实摆放 + FNV 冻结定义 + 组合内容身份。
-    let mut real = create_real_match(map_dir, defs_dir, SEED).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "real match assembly failed: error={}", error);
-        panic!("melee example: reason=create_real_match_failed error={error}");
+    let real_map = assemble_for_lan(&parsed, Path::new("config.toml")).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "real map assets assemble failed: error={}", error);
+        panic!("melee example: reason=assemble_for_playable_failed error={error}");
     });
-    // 帧 0 开局批：与联机入口同源的开局主城 / 农民命令，本地夹具直接
-    // 提交到权威对局，不经 relay、不进联机 CommandBatch。
-    let opening = LanOpening::from_melee(&real.injection, &parsed, real.sim.definitions(), None, 0)
+
+    let race = match args.get(3).map(String::as_str) {
+        None | Some("human") => Race::Human,
+        Some("orc") => Race::Orc,
+        Some("undead") => Race::Undead,
+        Some("nightelf") => Race::NightElf,
+        Some(_) => panic!("melee example: reason=unknown_race"),
+    };
+    let races = [race, Race::Human];
+    let injection = w3_app::real_melee::inject_real_melee(&parsed, defs_dir, [0; 2])
         .unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "opening assembly failed: error={}", error);
-            panic!("melee example: reason=opening_assembly_failed error={error}");
+            panic!("melee example: reason=real_melee_injection_failed error={error}")
         });
-    for command in &opening.commands {
-        real.sim.submit_command(*command).unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "opening command rejected: error={error:?}");
-            panic!("melee example: reason=opening_command_failed error={error:?}");
+    let params = w3_content::melee_opening::load(defs_dir).unwrap_or_else(|error| {
+        panic!("melee example: reason=opening_parameters_failed error={error}")
+    });
+    let classic = classic_opening::assemble(&parsed, &injection, &params, races, [100; 2], None)
+        .unwrap_or_else(|error| {
+            panic!("melee example: reason=opening_assembly_failed error={error}")
         });
-    }
-    // 执行第 0 帧已提交的开局命令，再按提交后只读视图派生布局；
-    // MUST NOT 预测 EntityId / 硬编码合成开局 ID（C7 / design D2）。
-    real.sim.step();
-    let view = real.sim.read_view();
+    let opening = &classic.batch;
+    let mut sim = w3_core::RtsMatch::create_with_definitions(
+        w3_core::MatchConfig {
+            seed: SEED,
+            logic_fps: 30,
+            content_hash: injection.content_hash,
+        },
+        injection.world.clone(),
+        injection.definitions.clone(),
+    );
+    w3_net::apply_frame(&mut sim, &opening.commands, &opening.gameplay).unwrap_or_else(|error| {
+        panic!("melee example: reason=opening_command_failed error={error}")
+    });
+    let view = sim.read_view();
     let layout = ClosureLayout::derive_with_opening(
         &parsed,
         &view.entities,
-        real.sim.definitions(),
+        sim.definitions(),
         &opening.commands,
     )
     .unwrap_or_else(|error| {
@@ -114,24 +124,23 @@ fn main() {
     log::info!(
         target: "w3_client",
         "real match loaded: definitions={} spawns={} content_hash={:#x}",
-        real.definition_count,
-        real.spawn_count,
-        real.content_hash,
+        sim.definitions().units().len(),
+        opening.commands.len(),
+        injection.content_hash,
     );
 
     // 4.1 FNV 单路径：命令卡目录由当前对局 FrozenDefinitions 派生，类别不足
     // 显式失败、不静默回退合成默认（R12.7 / R13.1 / ADR 0004）。
-    let catalog =
-        CommandCatalog::from_definitions(real.sim.definitions()).unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
-            panic!("melee example: reason=command_catalog_failed error={error}");
-        });
+    let catalog = CommandCatalog::from_definitions(sim.definitions()).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
+        panic!("melee example: reason=command_catalog_failed error={error}");
+    });
 
     // D3：帧冻结 AI 外部命令脚本，目标 DefId 全部落在当前对局
     // FrozenDefinitions 键集合内；开局一次性入队、带固定
     // ExecuteFrame / PlayerId / Sequence，SetAi{false} 关内核 run_ai。
     let ai_commands = AiScript::from_definitions(
-        real.sim.definitions(),
+        sim.definitions(),
         layout.clone().into_ai_layout(),
         AI_HORIZON_FRAMES,
     )
@@ -147,23 +156,16 @@ fn main() {
     // 输入翻译动态实体分类查表（D2 / R10.5），纯表现层。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
-    let plan =
-        RuntimeModelPlan::from_faction(FactionSelection::with_races(Race::Human, Race::Human));
-    plan.bind_seats(&mut library);
-    let seat_keys = faction_model_keys(Race::Human);
-    library.bind_seat(LOCAL_PLAYER, seat_keys.unit, seat_keys.building);
-    library.bind_seat(AI_PLAYER, seat_keys.unit, seat_keys.building);
-    let derived = DerivedPlacementSources::new(
-        real.sim.definitions(),
-        &real.sim.static_placement_state(),
-    )
-    .unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
-        panic!("melee example: reason=derived_placement_sources_failed error={error}");
-    });
-    let (bound, start_locations) = bind_opening_entities(
+    RuntimeModelPlan::from_faction(FactionSelection::with_races(races[0], races[1]))
+        .bind_seats(&mut library);
+    let derived = DerivedPlacementSources::new(sim.definitions(), &sim.static_placement_state())
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
+            panic!("melee example: reason=derived_placement_sources_failed error={error}");
+        });
+    let (bound, start_locations) = bind_classic_opening_entities(
         &mut library,
-        &opening.commands,
+        &classic,
         &parsed.units,
         &real_map.entity_models,
         &derived,
@@ -178,8 +180,9 @@ fn main() {
         bound,
     );
 
+    let focus = classic.focus(LOCAL_PLAYER);
     let driver = MeleeDriver::from_real_match(
-        FixedStepClient::from_match(real.sim),
+        FixedStepClient::from_match(sim),
         layout.enemy_hall,
         ai_commands,
     );
@@ -197,12 +200,8 @@ fn main() {
         .with_command_catalog(catalog)
         .with_entity_defs(layout.entity_defs)
         .with_start_locations(start_locations)
-        .with_opening_binding_source(
-            opening.commands.clone(),
-            parsed.units.clone(),
-            derived.clone(),
-        )
-        .with_opening_camera()
+        .with_classic_binding_source(classic, parsed.units, derived)
+        .with_local_seat(LOCAL_PLAYER, Some(focus))
         .run()
         .expect("melee example: reason=window_run_failed");
 }

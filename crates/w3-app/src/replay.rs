@@ -2,7 +2,7 @@
 //!
 //! 一局的命令流按帧冻结成录像文件，之后加载并经既有 `w3_net::apply_frame`
 //! 逐帧重放；R12.4 要求录像 MUST 含冻结定义哈希 / 内容哈希 / 命令序列 /
-//! 帧号，且逐帧重放哈希与原局一致。本模块只做「字节格式 + 本机文件 IO」，
+//! 帧号，且逐帧重放哈希与原局一致。本模块负责字节格式、文件 IO 和当前构建的身份核对，
 //! 命令编解码复用 `w3-net` 既有 `payload_resync_replay` /
 //! `parse_resync_replay`（与断线重连补发同一套 protobuf 帧批、同一稳定
 //! 排序），`w3-core` 零改动、不新增命令面 / 权威状态 / 三版本号。
@@ -37,6 +37,7 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
+use w3_core::RtsMatch;
 use w3_net::FrameCommands;
 use w3_net::payload::{parse_resync_replay, payload_resync_replay};
 
@@ -60,7 +61,7 @@ pub struct Replay {
     pub frames: Vec<FrameCommands>,
 }
 
-/// 录像编解码 / 文件 IO 错误；文本一律英文（日志 / 错误基线）。
+/// 录像编解码、文件 IO 或应用错误；文本一律英文（日志 / 错误基线）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayError {
     BadMagic,
@@ -69,6 +70,11 @@ pub enum ReplayError {
     LengthMismatch { expected: usize, actual: usize },
     FrameCountMismatch { declared: u32, actual: usize },
     NonMonotonicFrames,
+    DefinitionsMismatch { expected: u64, actual: u64 },
+    ContentMismatch { expected: u64, actual: u64 },
+    SeedMismatch { expected: u64, actual: u64 },
+    FrameMismatch { expected: u64, actual: u64 },
+    Apply { frame: u64, reason: String },
     Encode(String),
     Io(String),
 }
@@ -90,6 +96,25 @@ impl fmt::Display for ReplayError {
                 "replay frame count mismatch declared={declared} actual={actual}"
             ),
             Self::NonMonotonicFrames => write!(f, "replay frames are not strictly increasing"),
+            Self::DefinitionsMismatch { expected, actual } => write!(
+                f,
+                "replay definitions mismatch expected={expected:#x} actual={actual:#x}"
+            ),
+            Self::ContentMismatch { expected, actual } => write!(
+                f,
+                "replay content mismatch expected={expected:#x} actual={actual:#x}"
+            ),
+            Self::SeedMismatch { expected, actual } => write!(
+                f,
+                "replay seed mismatch expected={expected:#x} actual={actual:#x}"
+            ),
+            Self::FrameMismatch { expected, actual } => write!(
+                f,
+                "replay frame mismatch expected={expected} actual={actual}"
+            ),
+            Self::Apply { frame, reason } => {
+                write!(f, "replay frame rejected frame={frame} reason={reason}")
+            }
             Self::Encode(message) => write!(f, "replay encode/decode failed: {message}"),
             Self::Io(message) => write!(f, "replay io failed: {message}"),
         }
@@ -203,4 +228,54 @@ pub fn save_replay<P: AsRef<Path>>(path: P, replay: &Replay) -> Result<(), Repla
 pub fn load_replay<P: AsRef<Path>>(path: P) -> Result<Replay, ReplayError> {
     let bytes = fs::read(path).map_err(|error| ReplayError::Io(error.to_string()))?;
     Replay::decode(&bytes)
+}
+
+/// 核对独立装配的对局身份，从目标当前帧开始应用录像原样帧流（R12.4 / ADR 0002）。
+/// 在调用首帧前检查身份及整段帧号；逐帧检查点只读，不重造帧 0 或 AI 决策。
+pub fn apply_replay(
+    target: &mut RtsMatch,
+    replay: &Replay,
+    mut checkpoint: impl FnMut(&FrameCommands, &RtsMatch, u64),
+) -> Result<(), ReplayError> {
+    let config = target.config();
+    let expected = target.definitions().content_hash();
+    if replay.defs_hash != expected {
+        return Err(ReplayError::DefinitionsMismatch {
+            expected,
+            actual: replay.defs_hash,
+        });
+    }
+    if replay.content_hash != config.content_hash {
+        return Err(ReplayError::ContentMismatch {
+            expected: config.content_hash,
+            actual: replay.content_hash,
+        });
+    }
+    if replay.seed != config.seed {
+        return Err(ReplayError::SeedMismatch {
+            expected: config.seed,
+            actual: replay.seed,
+        });
+    }
+    let start = target.read_view().tick;
+    for (offset, frame) in replay.frames.iter().enumerate() {
+        let expected = start.saturating_add(offset as u64);
+        if frame.frame != expected || expected == u64::MAX {
+            return Err(ReplayError::FrameMismatch {
+                expected,
+                actual: frame.frame,
+            });
+        }
+    }
+    for frame in &replay.frames {
+        let hash =
+            w3_net::apply_frame(target, &frame.commands, &frame.gameplay).map_err(|error| {
+                ReplayError::Apply {
+                    frame: frame.frame,
+                    reason: error.to_string(),
+                }
+            })?;
+        checkpoint(frame, target, hash);
+    }
+    Ok(())
 }

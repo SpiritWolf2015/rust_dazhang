@@ -1568,8 +1568,24 @@ impl RtsMatch {
         &mut self,
         ancient: EntityId,
         rooted: bool,
+        player: u8,
         frame: Frame,
     ) {
+        if self.uses_rooted_building_rules() {
+            if !self.is_actionable(ancient, player)
+                || !self
+                    .units
+                    .get(&ancient)
+                    .is_some_and(|unit| self.building_uprootable(unit.def_id) == Some(true))
+            {
+                return;
+            }
+            if rooted {
+                // 本帧移动积分已完成，只撤销后续活动、追加订单和延迟群移。
+                self.stop_unit(ancient);
+                self.cancel_group_member(ancient);
+            }
+        }
         self.faction_mechanics
             .rooted_ancients
             .insert(ancient, rooted);

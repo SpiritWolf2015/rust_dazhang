@@ -18,7 +18,7 @@ use crate::model::{ModelLibrary, REASON_ASSET_MISSING, TeamPalette, team_color};
 use crate::model_geometry::{
     BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model_with_team,
 };
-use crate::orientation::{Facing, FacingDefectMode, presentation_yaw};
+use crate::orientation::Facing;
 use crate::terrain::{TerrainMesh, TerrainVertex};
 
 /// 定点世界坐标（Q47.16）→ 表现层 `f32` 世界单位。
@@ -26,14 +26,9 @@ pub const fn world_to_f32(raw: i64) -> f32 {
     raw as f32 / SCALE as f32
 }
 
-/// 动态实体朝向的唯一派生入口：离散角经同一 [`Facing`] 与同一
-/// [`presentation_yaw`] 接缝展开，与静态摆放不各自取符号。
-///
-/// 生产链按 Warsmash Z-up 单链在 Y-up 的同构映射只走单一恒等接缝，
-/// 无 yaw 符号两支与补偿量换算。表现层 `f32` 派生，
-/// MUST NOT 进权威状态 / 哈希 / 快照。
+/// 把只读视图的离散角解释为绕 +Z 的弧度，沿用静态摆放的朝向约定。
 pub fn facing_to_radians(raw: i64) -> f32 {
-    presentation_yaw(Facing::from_discrete(raw), FacingDefectMode::None)
+    Facing::from_discrete(raw).radians()
 }
 
 /// 一帧只读输入：调用方从 `RtsMatch::read_view()` / `drain_events()` 取得。
@@ -70,6 +65,8 @@ pub const TEX_MODE_ALPHA_TEST: f32 = 2.0;
 pub(crate) const TEX_MODE_TEAM_COLOR: f32 = 3.0;
 /// 地表图集的底层与四角过渡层。
 const TEX_MODE_TERRAIN_ATLAS: f32 = 4.0;
+/// 动态实体加法材质：保留源 alpha，绘制时使用独立混合状态。
+pub(crate) const TEX_MODE_ADDITIVE: f32 = 5.0;
 
 /// 镜头遮挡剔除的视线通道半径（世界单位）。
 ///
@@ -241,35 +238,26 @@ pub fn billboard_camera_ray(camera: &Camera, terrain: &TerrainMesh) -> Option<[f
 /// `w3-client::camera::opening_camera_azimuth()` 同源；不含相机运行时位姿、
 /// 不含任何 MDX 标志位臆造映射。纯表现层常量派生。
 pub fn billboard_assembly_ray() -> Option<[f32; 3]> {
-    let [hx, hz] = CAMERA_HORIZONTAL;
-    let horizontal = hx.hypot(hz);
+    let [hx, hy] = CAMERA_HORIZONTAL;
+    let horizontal = hx.hypot(hy);
     let pitch = camera_preset_pitch_degrees(CAMERA_OPENING_PRESET).to_radians();
     let (sin, cos) = pitch.sin_cos();
-    normalize3([-hx / horizontal * cos, -sin, -hz / horizontal * cos])
+    normalize3([-hx / horizontal * cos, -hy / horizontal * cos, -sin])
 }
 
-/// 由相机射线构造节点期望的世界旋转：局部 +Y → 相机 up、局部 +Z → 射线自身。
-///
-/// 三列为 `[-right, up, ray]`，与 godot `facing=Basis(cb.z, cb.y, -cb.x)`
-/// 的「相机朝向替换源骨骼旋转」方向一致；具体轴约定与 Warsmash 三分支
-/// `atan2` 角公式属可自证近似 / `[待核]` 语义推导，不冒充已核实经典事实，
-/// 不冻结进权威定义。垂直射线（right 退化）显式返回 `None`。
+/// 在右手 Z-up 空间构造节点旋转：局部 +X、+Y、+Z 分别对齐相机右方、视线、上方。
+/// 垂直射线令 right 退化时返回 None；不把此几何近似当成经典 MDX 标志语义。
 pub fn billboard_world_rotation(ray: [f32; 3]) -> Option<BillboardRotation> {
     let backward = [-ray[0], -ray[1], -ray[2]];
-    let right = normalize3(cross3([0.0, 1.0, 0.0], backward))?;
+    let right = normalize3(cross3([0.0, 0.0, 1.0], backward))?;
     let up = cross3(backward, right);
-    Some([[-right[0], -right[1], -right[2]], up, ray])
+    Some([right, ray, up])
 }
 
-/// 与节点父级逆旋转复合求局部旋转：`R_world · R_y(-parent_yaw)`。
-///
-/// 装配期 `expand_model` 已把 `R_y(yaw)` 烘焙进顶点与法线；把期望世界旋转
-/// 与父级逆旋转复合，得到直接作用于「顶点位置 - pivot」的增量旋转，语义对应
-/// Warsmash `SkeletalNode` 的 `parent.inverseWorldRotation` 复合，落在节点
-/// 局部旋转而非整棵树变换或投影矩阵 / 视口。
+/// 顶点已随父级绕 +Z 旋转，先消去父级角，再作用节点期望的世界旋转。
 pub fn billboard_local_rotation(world: BillboardRotation, parent_yaw: f32) -> BillboardRotation {
     let (sin, cos) = parent_yaw.sin_cos();
-    let parent_inverse = [[cos, 0.0, -sin], [0.0, 1.0, 0.0], [sin, 0.0, cos]];
+    let parent_inverse = [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]];
     mat_mul3(world, parent_inverse)
 }
 
@@ -435,7 +423,7 @@ pub struct Scene {
     /// `consume` 不触碰。
     static_markers: Vec<StaticMarker>,
     /// 真实地表 tileset 贴图的 CPU 副本（6 层 RGBA8）。纯表现层数据，
-    /// 顶点色由它按 `surface` 层索引 + 世界 XZ 平铺采样得到；
+    /// 顶点色由它按 `surface` 层索引 + 世界 XY 平铺采样得到；
     /// `None` 时回退到 6 色调色板（既有路径 / CI 无本机资产）。
     terrain_tiles: Option<Vec<RgbaImage>>,
     /// 地形 GPU 平铺贴图（6 张地表 tileset + 水面）在统一 `texture_2d_array`
@@ -536,8 +524,8 @@ pub(crate) fn instance_vertices(
             let transform = ModelTransform::from_facing(
                 [
                     instance.x,
-                    terrain.height_at_world(instance.x, instance.y),
                     instance.y,
+                    terrain.height_at_world(instance.x, instance.y),
                 ],
                 MODEL_DISPLAY_SCALE * ENTITY_DISPLAY_SCALE,
                 Facing::from_radians(instance.facing),
@@ -692,7 +680,7 @@ pub const LORDAERON_SUMMER_TILES: [[f32; 4]; 6] = [
 /// `cliffTextures` 中 15 表示「无悬崖」，0..14 才是真实悬崖层。
 const NO_CLIFF: f32 = 15.0;
 
-/// 真实 tileset 贴图在世界 XZ 上的平铺周期（缩放后玩法世界单位）。
+/// 真实 tileset 贴图在世界 XY 上的平铺周期（缩放后玩法世界单位）。
 ///
 /// `cell_size=2`，故 4.0 = 2×2 个地形格；旧值 8.0 = 4×4 格是 FOV 50°
 /// 试验口径。FOV 收窄到 35° 并联动眼距后
@@ -714,7 +702,7 @@ pub const TILE_REPEAT_WORLD: f32 = 4.0;
 /// 仅影响地形 / 水面着色。
 const WATER_VISIBLE_MARGIN: f32 = 1.6;
 
-/// 从一张 RGBA8 tileset 贴图按世界 XZ 平铺采样一个像素，转为线性 RGBA。
+/// 从一张 RGBA8 tileset 贴图按世界 XY 平铺采样一个像素，转为线性 RGBA。
 /// 固定算法、同机可复现，供 CPU 侧把真实贴图颜色烘进地形顶点色（无需 GPU
 /// 纹理采样 / shader 改动，避免真窗口画面在 CLI 侧无法验证的风险）；仅表现层
 /// 派生数据，不进入权威状态 / 状态哈希 / 快照，不声称跨平台确定性。
@@ -744,13 +732,13 @@ fn sample_tile(image: &RgbaImage, world_x: f32, world_z: f32) -> [f32; 4] {
 
 /// 可见水判定：水位明显高于地面顶点才呈现水体（含 [`WATER_VISIBLE_MARGIN`]）。
 ///
-/// `waterHeights` 是水面基准（真实导出为恒定水位，未含层高修正），`position[1]`
+/// `waterHeights` 是水面基准（真实导出为恒定水位，未含层高修正），`position[2]`
 /// 是含层高修正的最终地面高度；二者都是缩放后的表现层 `f32`。加裕量滤掉
 /// 水位线附近的浅滩 / 沟壑，避免绿地里出现锯齿水面。EI 为岛屿地图，浅海
 /// 占比高，水被渲染成有贴图的水面（见 [`build_terrain_vertex`]），而非旧路径
 /// 的纯蓝平板。
 fn is_water_vertex(vertex: &TerrainVertex) -> bool {
-    vertex.water > vertex.position[1] + WATER_VISIBLE_MARGIN
+    vertex.water > vertex.position[2] + WATER_VISIBLE_MARGIN
 }
 
 /// 每个地块由四角共同选定底层与过渡块；两个三角形复用同一组选择。
@@ -761,7 +749,7 @@ pub(crate) fn append_terrain_atlas_quad(
     tiles: &[RgbaImage],
     layers: &TerrainTextureLayers,
 ) -> bool {
-    let [a, c, b, _, _, d] = *indices else {
+    let [a, b, c, _, d, _] = *indices else {
         return false;
     };
     let corners = [a, b, c, d].map(|index| &terrain.vertices[index as usize]);
@@ -807,7 +795,7 @@ pub(crate) fn append_terrain_atlas_quad(
         slot += 1;
     }
     let uv = [[0.0, 1.0], [1.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
-    for index in [0, 2, 1, 1, 2, 3] {
+    for index in [0, 1, 2, 1, 3, 2] {
         let v = corners[index];
         out.push(SceneVertex::textured(
             v.position,
@@ -823,7 +811,7 @@ pub(crate) fn append_terrain_atlas_quad(
 }
 
 /// 地形顶点：真 GPU 纹理管线路径下按水/陆分流到 `textured` 顶点，交由片元
-/// 着色器按世界 XZ 逐像素平铺采样 `texture_2d_array`（清晰地表 / 水面贴图）；
+/// 着色器按世界 XY 逐像素平铺采样 `texture_2d_array`（清晰地表 / 水面贴图）；
 /// 无贴图数组时回退 CPU 逐顶点颜色 [`terrain_color`]（CI / 既有入口零改动）。
 ///
 /// `uv` 用世界坐标除以平铺周期，配合 `Repeat` sampler 自动平铺。水顶点采样
@@ -867,7 +855,7 @@ pub(crate) fn build_terrain_vertex(
     };
     let uv = [
         vertex.position[0] / TILE_REPEAT_WORLD,
-        vertex.position[2] / TILE_REPEAT_WORLD,
+        vertex.position[1] / TILE_REPEAT_WORLD,
     ];
     SceneVertex::textured(
         vertex.position,
@@ -892,7 +880,7 @@ fn terrain_color(vertex: &TerrainVertex, tiles: Option<&[RgbaImage]>) -> [f32; 4
     }
     let index = vertex.surface as i64;
     if let Some(image) = tiles.and_then(|t| t.get(index as usize)) {
-        return sample_tile(image, vertex.position[0], vertex.position[2]);
+        return sample_tile(image, vertex.position[0], vertex.position[1]);
     }
     // 回退：groundTextures 索引取调色板，越界回退到主地表。
     let tile = if (0..6).contains(&index) {
@@ -964,7 +952,7 @@ fn push_triangle(
     }
 }
 
-/// 几何锚点：世界 XZ 坐标与朝向。动态单位与导出地图的静态摆放共用同一套
+/// 几何锚点：世界 XY 坐标与朝向。动态单位与导出地图的静态摆放共用同一套
 /// 几何函数，避免重复；全部为表现层 `f32`，不写回权威状态。
 #[derive(Clone, Copy, Debug)]
 struct MarkerPose {
@@ -991,24 +979,24 @@ fn append_tetra(
     size: f32,
     color: [f32; 4],
 ) {
-    let base_y = terrain.height_at_world(pose.x, pose.y);
+    let base_z = terrain.height_at_world(pose.x, pose.y);
     let (sin, cos) = pose.facing.sin_cos();
     let forward = [cos, sin];
-    let apex = [pose.x, base_y + size * 1.6, pose.y];
+    let apex = [pose.x, pose.y, base_z + size * 1.6];
     let front = [
         pose.x + forward[0] * size,
-        base_y,
         pose.y + forward[1] * size,
+        base_z,
     ];
     let left = [
         pose.x - forward[0] * size * 0.5 - forward[1] * size * 0.6,
-        base_y,
         pose.y - forward[1] * size * 0.5 + forward[0] * size * 0.6,
+        base_z,
     ];
     let right = [
         pose.x - forward[0] * size * 0.5 + forward[1] * size * 0.6,
-        base_y,
         pose.y - forward[1] * size * 0.5 - forward[0] * size * 0.6,
+        base_z,
     ];
     for &(p0, p1, p2) in &[
         (apex, front, left),
@@ -1041,16 +1029,16 @@ fn append_box(
     height: f32,
     color: [f32; 4],
 ) {
-    let base_y = terrain.height_at_world(pose.x, pose.y);
-    let (x, z) = (pose.x, pose.y);
-    let b0 = [x - half, base_y, z - half];
-    let b1 = [x + half, base_y, z - half];
-    let b2 = [x + half, base_y, z + half];
-    let b3 = [x - half, base_y, z + half];
-    let t0 = [x - half, base_y + height, z - half];
-    let t1 = [x + half, base_y + height, z - half];
-    let t2 = [x + half, base_y + height, z + half];
-    let t3 = [x - half, base_y + height, z + half];
+    let base_z = terrain.height_at_world(pose.x, pose.y);
+    let (x, y) = (pose.x, pose.y);
+    let b0 = [x - half, y - half, base_z];
+    let b1 = [x + half, y - half, base_z];
+    let b2 = [x + half, y + half, base_z];
+    let b3 = [x - half, y + half, base_z];
+    let t0 = [x - half, y - half, base_z + height];
+    let t1 = [x + half, y - half, base_z + height];
+    let t2 = [x + half, y + half, base_z + height];
+    let t3 = [x - half, y + half, base_z + height];
     push_triangle(vertices, b0, b1, t1, color);
     push_triangle(vertices, b0, t1, t0, color);
     push_triangle(vertices, b1, b2, t2, color);
@@ -1071,15 +1059,15 @@ fn append_octahedron(
     size: f32,
     color: [f32; 4],
 ) {
-    let base_y = terrain.height_at_world(pose.x, pose.y);
-    let (x, z) = (pose.x, pose.y);
-    let top = [x, base_y + size * 1.6, z];
-    let bottom = [x, base_y, z];
-    let east = [x + size, base_y + size * 0.8, z];
-    let south = [x, base_y + size * 0.8, z + size];
-    let west = [x - size, base_y + size * 0.8, z];
-    let north = [x, base_y + size * 0.8, z - size];
-    for &(a, b) in &[(east, south), (south, west), (west, north), (north, east)] {
+    let base_z = terrain.height_at_world(pose.x, pose.y);
+    let (x, y) = (pose.x, pose.y);
+    let top = [x, y, base_z + size * 1.6];
+    let bottom = [x, y, base_z];
+    let east = [x + size, y, base_z + size * 0.8];
+    let north = [x, y + size, base_z + size * 0.8];
+    let west = [x - size, y, base_z + size * 0.8];
+    let south = [x, y - size, base_z + size * 0.8];
+    for &(a, b) in &[(east, north), (north, west), (west, south), (south, east)] {
         push_triangle(vertices, top, a, b, color);
         push_triangle(vertices, bottom, b, a, color);
     }
@@ -1093,14 +1081,14 @@ fn append_cone(
     size: f32,
     color: [f32; 4],
 ) {
-    let base_y = terrain.height_at_world(pose.x, pose.y);
-    let (x, z) = (pose.x, pose.y);
-    let apex = [x, base_y + size * 2.2, z];
+    let base_z = terrain.height_at_world(pose.x, pose.y);
+    let (x, y) = (pose.x, pose.y);
+    let apex = [x, y, base_z + size * 2.2];
     let segments = 6usize;
     let ring: Vec<[f32; 3]> = (0..segments)
         .map(|index| {
             let angle = (index as f32) * std::f32::consts::TAU / segments as f32;
-            [x + angle.cos() * size, base_y, z + angle.sin() * size]
+            [x + angle.cos() * size, y + angle.sin() * size, base_z]
         })
         .collect();
     for index in 0..segments {
@@ -1631,7 +1619,7 @@ impl Scene {
     ///
     /// 背景：旧 `ScreenProjection::world_to_screen` / `unit_screen_bounds`
     /// 按程序化四面体的固定高度平面估算，
-    /// 与阶段 3 起放大 4× 且贴地（y≈地形高）的真实 glTF 模型严重错位；
+    /// 与阶段 3 起放大 4× 且贴地的真实 glTF 模型严重错位；
     /// zoom 拉近后偏差放大到上百像素、包围盒近全屏，导致「选框不贴合、
     /// 选不上」。本方法直接投影 `instance_vertices` 的真实顶点，天然贴合
     /// 用户所见，且对任意模型尺度 / 地形高度 / 相机 zoom 都成立。

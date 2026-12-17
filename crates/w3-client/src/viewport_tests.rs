@@ -180,7 +180,7 @@ fn single_source_criterion(viewport: &ContentViewport, state: &CameraState) -> b
     }
     // 矩阵 + 内容区矩形闭合：投影出的地面点能反投影回同一世界点。
     let world = [8.0, -4.0];
-    let screen = projection.project_world_point(world[0], 0.0, world[1]);
+    let screen = projection.project_world_point(world[0], world[1], 0.0);
     match projection.screen_to_world(screen) {
         Some(back) => (back[0] - world[0]).abs() < 0.2 && (back[1] - world[1]).abs() < 0.2,
         None => false,

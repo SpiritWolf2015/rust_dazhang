@@ -325,9 +325,8 @@ pub struct CombatConstants {
     /// 不变）；恢复落在既有 `UnitState.hp`，封顶 `max_hp`。使用命令面 /
     /// 存量消耗未承接，属绑定触发一次的结构接线。
     pub moon_well_auto_restore: bool,
-    /// R1.2：开启后扎根古树（`rooted_ancients[id] == true`）MUST NOT
-    /// 响应 `Move`（默认关闭、既有行为逐字节不变）；复用既有权威集合，
-    /// 拔根（`false`）后恢复可移动，判据落在既有 R1.4 过滤之后。
+    /// R1.2 / R1.4：开启后按冻结建筑角色判定移动资格；普通建筑不可移，
+    /// 可拔根建筑初生扎根并保留移速，拔根后才能移动。关闭时保留原规则。
     pub rooted_ancients_block_move: bool,
     /// R5.6 / R10.5：视线阻挡半径（Q47.16 raw，默认 0 表示不启用）；
     /// 开启后按整数椭圆判定（阻挡实体到攻守双方距离之和 <= 双方距离

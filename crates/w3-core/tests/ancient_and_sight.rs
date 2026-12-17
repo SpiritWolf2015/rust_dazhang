@@ -8,11 +8,15 @@
 //! 含 `CODEBUDDY.md §5` 形态①反向验证：正式注入态通过、中性退化态必失败，
 //! 元断言防「缺陷态必失败」退化成恒真。
 
+use std::collections::BTreeMap;
+
 use w3_core::{
-    CombatConstants, Command, CommandKind, EntityId, Frame, FrozenDefinitions, GameplayCommand,
-    GameplayCommandKind, MatchConfig, MeleeMechanismsConstants, RtsMatch, SCALE, SimFixed,
-    StaticWorld,
+    CombatConstants, Command, CommandKind, EntityId, FactionSlot, FactionUnitRole, Frame,
+    FrozenDefinitions, GameplayCommand, GameplayCommandKind, MatchConfig, MeleeMechanismsConstants,
+    RtsMatch, SCALE, SimFixed, StaticWorld,
 };
+
+const ANCIENT_DEF: u32 = 7;
 
 fn fixed(value: i64) -> SimFixed {
     SimFixed::from_int(value).expect("reason=bounded_fixed_value")
@@ -25,7 +29,18 @@ fn world() -> StaticWorld {
 fn defs_with(combat: CombatConstants) -> FrozenDefinitions {
     let mut constants = MeleeMechanismsConstants::default();
     constants.combat = combat;
-    FrozenDefinitions::empty().with_melee_mechanisms(constants)
+    FrozenDefinitions::empty()
+        .with_faction_unit_roles(BTreeMap::from([(
+            ANCIENT_DEF,
+            FactionUnitRole {
+                slot: FactionSlot::Fourth,
+                is_building: true,
+                requires_blight: false,
+                uprootable: true,
+                is_worker: false,
+            },
+        )]))
+        .with_melee_mechanisms(constants)
 }
 
 fn match_with(combat: CombatConstants) -> RtsMatch {
@@ -47,6 +62,7 @@ fn spawn(
     hp: i64,
     damage: i64,
     range: i64,
+    unit_def: u32,
 ) {
     sim.submit_command(Command::new(
         Frame::new(0),
@@ -59,7 +75,7 @@ fn spawn(
             speed: fixed(3),
             attack_damage: damage,
             attack_range: fixed(range),
-            unit_def: 0,
+            unit_def,
             facing: 0,
         },
     ))
@@ -106,7 +122,7 @@ fn sight_combat() -> CombatConstants {
 /// 推进若干帧观察权威横坐标是否改变。
 fn ancient_match(combat: CombatConstants, rooted: bool) -> RtsMatch {
     let mut sim = match_with(combat);
-    spawn(&mut sim, 1, 1, 0, 0, 100, 0, 1);
+    spawn(&mut sim, 1, 1, 0, 0, 100, 0, 1, ANCIENT_DEF);
     sim.submit_gameplay_command(GameplayCommand::new(
         Frame::new(0),
         1,
@@ -199,9 +215,9 @@ fn reverse_validation_rooted_neutral_degenerate_fails_the_same_assertion() {
 /// 视线阻挡后 frame 1 提交一次 `Attack`，观察目标生命值是否下降。
 fn sight_match(combat: CombatConstants, with_blocker: bool) -> RtsMatch {
     let mut sim = match_with(combat);
-    spawn(&mut sim, 1, 1, 0, 0, 200, 40, 100);
-    spawn(&mut sim, 2, 1, 10 * SCALE, 0, 200, 0, 1);
-    spawn(&mut sim, 2, 2, 5 * SCALE, 0, 100, 0, 1);
+    spawn(&mut sim, 1, 1, 0, 0, 200, 40, 100, 0);
+    spawn(&mut sim, 2, 1, 10 * SCALE, 0, 200, 0, 1, 0);
+    spawn(&mut sim, 2, 2, 5 * SCALE, 0, 100, 0, 1, 0);
     if with_blocker {
         sim.submit_gameplay_command(GameplayCommand::new(
             Frame::new(0),

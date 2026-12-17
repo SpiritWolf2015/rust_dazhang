@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use w3_content::{
     CenterOffset, DoodadPlacement, ModelCatalog, ParsedMap, RgbaImage, TerrainHeightfield,
-    TextureArray, UnitPlacement, load_rgba, load_tileset,
+    TextureArray, UnitPlacement, Wc3ModelSource, load_rgba, load_tileset,
 };
 use w3_render::{
     BakedModel, BillboardNodeGroup, SceneVertex, StaticMarker, StaticShape, TerrainMesh,
@@ -67,6 +67,8 @@ pub struct RealMapPaths {
     pub tileset_dir: Option<PathBuf>,
     /// 可选：`asset-converted/` 目录（阶段 3 真实 glTF 模型用）。
     pub models_dir: Option<PathBuf>,
+    /// 每个模型目录使用一个显式来源声明。
+    pub models_source: Wc3ModelSource,
     /// 可选：`slk-exported/` 目录（阶段 3 模型映射表用）。
     pub slk_dir: Option<PathBuf>,
     /// 可选：真实水面贴图 PNG（阶段 4 真 GPU 纹理管线的水贴图层）。
@@ -361,6 +363,8 @@ pub enum RealMapError {
     MissingConfig { path: PathBuf, key: &'static str },
     /// `config.toml` 无法读取。
     ConfigIo { path: PathBuf, message: String },
+    /// 无法识别的模型来源配置。
+    InvalidModelSource { path: PathBuf },
     /// 导出目录读取失败（缺失 / 维度或数组长度不符）。
     MapLoad { message: String },
     /// 缩放后的高度场无法生成地形网格。
@@ -380,6 +384,11 @@ impl std::fmt::Display for RealMapError {
             Self::ConfigIo { path, message } => {
                 write!(f, "cannot read {}: {message}", path.display())
             }
+            Self::InvalidModelSource { path } => write!(
+                f,
+                "unsupported models_source in {}: expected project or godot-static",
+                path.display()
+            ),
             Self::MapLoad { message } => write!(f, "cannot load exported map: {message}"),
             Self::Terrain { message } => write!(f, "cannot build terrain: {message}"),
             Self::Texture { path, message } => {
@@ -396,7 +405,7 @@ impl std::error::Error for RealMapError {}
 
 /// 极简解析 gitignored `config.toml` 的 `key = "value"` 行，忽略注释与未知键。
 /// 不引入 toml 依赖；只识别 map_dir / tileset_table / minimap_image /
-/// tileset_dir / models_dir / slk_dir / water_texture / ui_texture_dir 八个键。
+/// tileset_dir / models_dir / models_source / slk_dir / water_texture / ui_texture_dir。
 pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
     let text = std::fs::read_to_string(config_path).map_err(|error| RealMapError::ConfigIo {
         path: config_path.to_path_buf(),
@@ -407,6 +416,7 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
     let mut minimap_image = None;
     let mut tileset_dir = None;
     let mut models_dir = None;
+    let mut models_source = Wc3ModelSource::Project;
     let mut slk_dir = None;
     let mut water_texture = None;
     let mut ui_texture_dir = None;
@@ -428,6 +438,17 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
             "minimap_image" => minimap_image = Some(PathBuf::from(value)),
             "tileset_dir" => tileset_dir = Some(PathBuf::from(value)),
             "models_dir" => models_dir = Some(PathBuf::from(value)),
+            "models_source" => {
+                models_source = match value {
+                    "project" => Wc3ModelSource::Project,
+                    "godot-static" => Wc3ModelSource::GodotStatic,
+                    _ => {
+                        return Err(RealMapError::InvalidModelSource {
+                            path: config_path.to_path_buf(),
+                        });
+                    }
+                }
+            }
             "slk_dir" => slk_dir = Some(PathBuf::from(value)),
             "water_texture" => water_texture = Some(PathBuf::from(value)),
             "ui_texture_dir" => ui_texture_dir = Some(PathBuf::from(value)),
@@ -444,6 +465,7 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
         minimap_image,
         tileset_dir,
         models_dir,
+        models_source,
         slk_dir,
         water_texture,
         ui_texture_dir,
@@ -655,8 +677,13 @@ fn assemble_map_assets(
                 path: models_dir.clone(),
                 message: error.to_string(),
             })?;
-        let assembled: AssembledModels =
-            assemble_models(parsed, &map.terrain, catalog, dynamic_units);
+        let assembled: AssembledModels = assemble_models(
+            parsed,
+            &map.terrain,
+            catalog,
+            dynamic_units,
+            paths.models_source,
+        );
         map.static_model_vertices = assembled.static_vertices;
         map.billboard_node_groups = assembled.billboard_node_groups;
         map.entity_models = assembled.entity_models;
@@ -872,7 +899,7 @@ mod tests {
         assert!((map.terrain.cell_size - WORLD_TILE_SIZE as f32).abs() < 1.0e-6);
         // 高度按缩放比变换，索引数组保持原值。
         let expected = (226.0 * WORLD_SCALE) as f32;
-        assert!((map.terrain.vertices[0].position[1] - expected).abs() < 1.0e-3);
+        assert!((map.terrain.vertices[0].position[2] - expected).abs() < 1.0e-3);
         assert_eq!(map.terrain.vertices[0].surface, 0.0);
         // 静态摆放坐标同步缩放，且分类正确。
         assert!(map.markers.iter().any(|m| m.shape == StaticShape::GoldMine));
@@ -977,6 +1004,7 @@ mod tests {
             minimap_image: None,
             tileset_dir: None,
             models_dir: None,
+            models_source: Wc3ModelSource::Project,
             slk_dir: None,
             water_texture: None,
             ui_texture_dir: None,
@@ -1046,6 +1074,7 @@ mod tests {
             minimap_image: None,
             tileset_dir: None,
             models_dir: None,
+            models_source: Wc3ModelSource::Project,
             slk_dir: None,
             water_texture: None,
             ui_texture_dir: Some(dir),

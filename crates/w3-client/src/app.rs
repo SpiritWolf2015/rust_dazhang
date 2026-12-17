@@ -172,12 +172,34 @@ pub trait StepDriver: FrameProducer {
     fn view(&self) -> WorldView;
     /// 只读快照拷贝（用于 HUD 资源 / 生产队列，不推进模拟）。
     fn snapshot(&self) -> Snapshot;
+    /// 真实规则下的当前移动资格；合成夹具返回空，沿用其装配与速度判据。
+    fn authority_movability(&self, _view: &WorldView) -> Option<MovabilityMap> {
+        None
+    }
+
     /// 已绑定的本席（Melee Welcome）；默认 `None` 为本地 / 普通联机夹具。
     ///
     /// 只作表现层只读身份提示，MUST NOT 推进模拟、改命令排序或进状态哈希。
     fn bound_seat(&self) -> Option<u8> {
         None
     }
+}
+
+pub(crate) fn authority_movability(
+    sim: &w3_core::RtsMatch,
+    view: &WorldView,
+) -> Option<MovabilityMap> {
+    let rules = sim.definitions().melee_mechanisms();
+    rules.combat.rooted_ancients_block_move.then(|| {
+        view.entities
+            .iter()
+            .map(|entity| {
+                let can_move =
+                    w3_core::EntityId::new(entity.id).is_some_and(|id| sim.is_movable_entity(id));
+                (entity.id, can_move)
+            })
+            .collect()
+    })
 }
 
 impl StepDriver for FixedStepClient {
@@ -196,6 +218,10 @@ impl StepDriver for FixedStepClient {
                 .map(|_| ())
                 .map_err(ClientError::Gameplay),
         }
+    }
+
+    fn authority_movability(&self, view: &WorldView) -> Option<MovabilityMap> {
+        authority_movability(self.sim(), view)
     }
 
     fn view(&self) -> WorldView {
@@ -294,6 +320,7 @@ pub struct ClientApp<P: StepDriver> {
         Vec<w3_core::Command>,
         Vec<w3_content::UnitPlacement>,
         crate::runtime_models::DerivedPlacementSources,
+        Option<crate::runtime_models::OpeningModelKeys>,
     )>,
     /// 帧 0 视图绑定是否已核对（一次性，重复 Welcome / 重绘不重复执行）。
     opening_binding_checked: bool,
@@ -518,7 +545,23 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         placements: Vec<w3_content::UnitPlacement>,
         derived: crate::runtime_models::DerivedPlacementSources,
     ) -> Self {
-        self.opening_binding_source = Some((commands, placements, derived));
+        self.opening_binding_source = Some((commands, placements, derived, None));
+        self
+    }
+
+    /// 按同一经典帧 0 来源核对模型绑定，不从席位代表键猜模型。
+    pub fn with_classic_binding_source(
+        mut self,
+        opening: crate::melee::classic_opening::ClassicOpening,
+        placements: Vec<w3_content::UnitPlacement>,
+        derived: crate::runtime_models::DerivedPlacementSources,
+    ) -> Self {
+        self.opening_binding_source = Some((
+            opening.batch.commands,
+            placements,
+            derived,
+            Some(opening.keys),
+        ));
         self
     }
 
@@ -535,15 +578,17 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             return;
         }
         self.opening_binding_checked = true;
-        let Some((commands, placements, derived)) = self.opening_binding_source.as_ref() else {
+        let Some((commands, placements, derived, keys)) = self.opening_binding_source.as_ref()
+        else {
             return;
         };
-        match crate::runtime_models::verify_opening_bindings(
+        match crate::runtime_models::verify_opening_models(
             &self.library,
             commands,
             &view,
             placements,
             derived,
+            keys.as_ref(),
         ) {
             Ok(verified) => log::info!(
                 target: "w3_client",
@@ -961,9 +1006,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             let defs = self.presentation_entity_defs(&self.driver.snapshot());
             self.input.set_entity_defs(defs);
         }
+        let authoritative = self.driver.authority_movability(&view);
+        let movability = authoritative.as_ref().unwrap_or(&self.movability);
         let commands = self
             .input
-            .apply(action, &view, &mapper, &events, &self.movability)
+            .apply(action, &view, &mapper, &events, movability)
             .map_err(ClientError::Input)?;
         for command in &commands {
             self.driver.enqueue(command.clone())?;
@@ -1358,10 +1405,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
                         self.report_input(InputAction::Stop);
                     }
                     PhysicalKey::Code(KeyCode::KeyW) => {
-                        self.camera.apply(CameraAction::Pan([0.0, -PAN_STEP]));
+                        self.camera.apply(CameraAction::Pan([0.0, PAN_STEP]));
                     }
                     PhysicalKey::Code(KeyCode::KeyS) => {
-                        self.camera.apply(CameraAction::Pan([0.0, PAN_STEP]));
+                        self.camera.apply(CameraAction::Pan([0.0, -PAN_STEP]));
                     }
                     PhysicalKey::Code(KeyCode::KeyA) => {
                         self.camera.apply(CameraAction::Pan([-PAN_STEP, 0.0]));

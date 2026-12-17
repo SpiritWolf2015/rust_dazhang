@@ -254,8 +254,8 @@ fn entity_binding_takes_priority_in_resolve() {
 
 fn terrain_vertex(height: f32, surface: f32, cliff: f32, water: f32) -> TerrainVertex {
     TerrainVertex {
-        position: [0.0, height, 0.0],
-        normal: [0.0, 1.0, 0.0],
+        position: [0.0, 0.0, height],
+        normal: [0.0, 0.0, 1.0],
         surface,
         ground_variation: 0,
         cliff,
@@ -563,10 +563,10 @@ fn water_visible_margin_keeps_seabed_filters_shallows() {
 #[test]
 fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
     let layers = test_layers();
-    // 陆地顶点：地表层 3，白色调制，UV 按世界 XZ 平铺。
+    // 陆地顶点：地表层 3，白色调制，UV 按世界 XY 平铺。
     let land_vertex = TerrainVertex {
-        position: [32.0, 9.0, 16.0],
-        normal: [0.0, 1.0, 0.0],
+        position: [32.0, 16.0, 9.0],
+        normal: [0.0, 0.0, 1.0],
         surface: 3.0,
         ground_variation: 0,
         cliff: 15.0,
@@ -585,8 +585,8 @@ fn gpu_terrain_split_routes_land_and_water_to_different_layers() {
 
     // 水顶点：水层，浅蓝调制。
     let water_vertex = TerrainVertex {
-        position: [0.0, 3.0, 0.0],
-        normal: [0.0, 1.0, 0.0],
+        position: [0.0, 0.0, 3.0],
+        normal: [0.0, 0.0, 1.0],
         surface: 0.0,
         ground_variation: 0,
         cliff: 15.0,
@@ -841,11 +841,11 @@ fn terrain_quad_uses_one_atlas_selection_for_both_triangles() {
         vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
         [
             [0.0, 1.0],
-            [0.0, 0.0],
-            [1.0, 1.0],
             [1.0, 1.0],
             [0.0, 0.0],
-            [1.0, 0.0]
+            [1.0, 1.0],
+            [1.0, 0.0],
+            [0.0, 0.0]
         ]
     );
 }

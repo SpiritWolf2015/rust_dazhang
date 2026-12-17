@@ -60,7 +60,7 @@ fn real_export_assembles_true_echo_isles_topology() {
     let mut has_cliff = false;
     for vertex in &map.terrain.vertices {
         surfaces.insert(vertex.surface as i64);
-        if vertex.water > vertex.position[1] {
+        if vertex.water > vertex.position[2] {
             has_water = true;
         }
         if vertex.cliff < 15.0 {

@@ -471,6 +471,10 @@ impl<T: Transport> StepDriver for NetSessionDriver<T> {
         }
     }
 
+    fn authority_movability(&self, view: &WorldView) -> Option<crate::input::MovabilityMap> {
+        crate::app::authority_movability(&self.sim, view)
+    }
+
     fn view(&self) -> WorldView {
         self.sim.read_view()
     }

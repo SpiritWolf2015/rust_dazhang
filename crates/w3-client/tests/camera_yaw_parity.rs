@@ -197,10 +197,6 @@ fn camera_and_facing_operations_keep_per_frame_hash_and_snapshot() {
         // 朝向派生只读，不经任何权威状态写入口。
         let derived = w3_render::facing_to_radians(49_152);
         assert!(derived.is_finite());
-        let _ = w3_render::presentation_yaw(
-            w3_render::Facing::from_discrete(49_152),
-            w3_render::FacingDefectMode::None,
-        );
         yaw_trace.push(moved.camera().yaw);
         moved.advance_with_ticks(TICKS_PER_LOGIC_FRAME);
         plain.advance_with_ticks(TICKS_PER_LOGIC_FRAME);

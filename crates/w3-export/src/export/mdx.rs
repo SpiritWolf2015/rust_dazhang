@@ -98,6 +98,8 @@ pub struct MdxAttachment {
 pub struct MdxMaterial {
     /// 混合模式（`extras.wc3FilterMode`）。
     pub filter_mode: u32,
+    /// 加法层的固定源透明度。
+    pub alpha: f32,
     /// 着色标志（bit 16 表示双面）。
     pub shading_flags: u32,
     /// 贴图槽 ID（-1 表示无贴图）。
@@ -112,6 +114,7 @@ impl Default for MdxMaterial {
     fn default() -> Self {
         Self {
             filter_mode: 0,
+            alpha: 1.0,
             shading_flags: 0,
             texture_id: -1,
             texture_path: String::new(),
@@ -400,9 +403,10 @@ fn parse_seqs(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
 /// 证据：只读参考项目 `tools/asset-convert/src/mdx-materials.js:9-23` 的
 /// `REPLACEABLE_DEFAULTS`；只取格式语义事实，自研 Rust 实现、不复制代码。
 /// `1`（TeamColor）保留语义供渲染器按 owner 配色，不生成占位贴图；
-/// `2`（TeamGlow）与未知 id 不生成默认贴图。
+/// TeamGlow 使用源数据的首个光晕贴图；未知编号不生成默认贴图。
 fn replaceable_texture(id: u32) -> Option<&'static str> {
     match id {
+        2 => Some("ReplaceableTextures/TeamGlow/TeamGlow00.blp"),
         11 => Some("ReplaceableTextures/Cliff/Cliff0.blp"),
         31 => Some("ReplaceableTextures/LordaeronTree/LordaeronSnowTree.blp"),
         32 => Some("ReplaceableTextures/AshenvaleTree/Ice_Tree.blp"),
@@ -513,10 +517,24 @@ fn parse_layers(record: &[u8]) -> Result<Vec<MdxMaterial>, ExportError> {
             .checked_sub(4)
             .ok_or_else(|| bad("invalid material layer size"))?;
         let mut layer = Reader::new(r.take(bytes)?);
+        let filter_mode = layer.u32()?;
+        let shading_flags = layer.u32()?;
+        let texture_id = layer.i32()?;
+        let alpha = if filter_mode == 3 {
+            layer.take(8)?; // 纹理动画 ID 与坐标集 ID
+            let alpha = layer.f32()?;
+            if !(0.0..=1.0).contains(&alpha) {
+                return Err(bad("invalid additive material alpha"));
+            }
+            alpha
+        } else {
+            1.0
+        };
         layers.push(MdxMaterial {
-            filter_mode: layer.u32()?,
-            shading_flags: layer.u32()?,
-            texture_id: layer.i32()?,
+            filter_mode,
+            shading_flags,
+            texture_id,
+            alpha,
             ..MdxMaterial::default()
         });
     }
@@ -830,69 +848,25 @@ fn finalize_geoset(b: GeosetBuilder) -> Result<MdxGeoset, ExportError> {
     })
 }
 
-/// 按每个节点开头的 `inclusiveSize` 走节点序列；验证失败返回 `None`。
-fn node_heads_by_size<'a>(
-    payload: &'a [u8],
-    head_len: usize,
-    min_size: usize,
-) -> Option<Vec<&'a [u8]>> {
-    let mut pos = 0usize;
-    let mut heads = Vec::new();
-    while pos + 4 <= payload.len() {
-        let size = u32::from_le_bytes([
-            payload[pos],
-            payload[pos + 1],
-            payload[pos + 2],
-            payload[pos + 3],
-        ]) as usize;
-        if size < min_size || pos + size > payload.len() {
-            return None;
-        }
-        if pos + 4 + head_len > payload.len() {
-            return None;
-        }
-        heads.push(&payload[pos + 4..pos + 4 + head_len]);
-        pos += size;
+/// 通用节点的大小包含 4 字节大小字段、92 字节头和内部变长轨道。
+fn node_header<'a>(r: &mut Reader<'a>) -> Result<Reader<'a>, ExportError> {
+    let size = r.u32()? as usize;
+    if size < 96 {
+        return Err(bad(format!("invalid generic node size: {size}")));
     }
-    if pos == payload.len() {
-        Some(heads)
-    } else {
-        None
-    }
+    Ok(Reader::new(r.take(size - 4)?))
 }
 
-/// 节点头提取：`head_lens` 是若干候选头长度（兼容 100/104、96/100 字节版本）。
-/// 对每个候选先按 `inclusiveSize` 走，再试跳过可选前置 `numNodes`，最后仅当
-/// 整段是若干等长记录时按固定步长回退；任何一步都不越界、不臆造。
-fn node_heads<'a>(payload: &'a [u8], head_lens: &[usize]) -> Vec<&'a [u8]> {
-    for &head_len in head_lens {
-        let min_size = 4usize.saturating_add(head_len);
-        if let Some(heads) = node_heads_by_size(payload, head_len, min_size) {
-            return heads;
-        }
-        if payload.len() >= 4 {
-            if let Some(heads) = node_heads_by_size(&payload[4..], head_len, min_size) {
-                return heads;
-            }
-        }
-        if !payload.is_empty() && payload.len() % head_len == 0 {
-            return payload.chunks_exact(head_len).collect();
-        }
-    }
-    Vec::new()
-}
-
-/// `BONE`：Node 头 = name[80] + 5 个 i32/u32（100 字节），104 字节版本
-/// 末尾多出的 4 字节按保留区忽略。
+/// 骨骼的两个关联 ID 在通用节点（包括变长轨道）之后。
 fn parse_bone(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
-    for head in node_heads(payload, &[100, 104]) {
-        let mut r = Reader::new(head);
-        let name = cstring(r.take(80)?);
+    let mut r = Reader::new(payload);
+    while r.remaining() != 0 {
+        let mut node = node_header(&mut r)?;
         model.bones.push(MdxBone {
-            name,
-            object_id: r.i32()?,
-            parent_id: r.i32()?,
-            flags: r.u32()?,
+            name: cstring(node.take(80)?),
+            object_id: node.i32()?,
+            parent_id: node.i32()?,
+            flags: node.u32()?,
             geoset_id: r.i32()?,
             geoset_anim_id: r.i32()?,
         });
@@ -900,21 +874,25 @@ fn parse_bone(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
     Ok(())
 }
 
-/// `ATCH`：Node 头 = name[80] + objectId/parentId/flags/attachmentId（96 字节），
-/// 100 字节版本末尾多出的 4 字节按保留区忽略。
+/// 挂载点有独立的外层大小；路径和 attachment ID 不在通用节点头内。
 fn parse_atch(payload: &[u8], model: &mut MdxModel) -> Result<(), ExportError> {
-    for head in node_heads(payload, &[96, 100]) {
-        let mut r = Reader::new(head);
-        let name = cstring(r.take(80)?);
-        let object_id = r.i32()?;
-        let parent_id = r.i32()?;
-        let _flags = r.u32()?;
-        let attachment_id = r.i32()?;
+    let mut r = Reader::new(payload);
+    while r.remaining() != 0 {
+        let size = r.u32()? as usize;
+        if size < 364 {
+            return Err(bad(format!("invalid attachment size: {size}")));
+        }
+        let mut attachment = Reader::new(r.take(size - 4)?);
+        let mut node = node_header(&mut attachment)?;
+        let name = cstring(node.take(80)?);
+        let object_id = node.i32()?;
+        let parent_id = node.i32()?;
+        attachment.take(260)?;
         model.attachments.push(MdxAttachment {
             name,
             object_id,
             parent_id,
-            attachment_id,
+            attachment_id: attachment.i32()?,
         });
     }
     Ok(())

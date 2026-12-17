@@ -15,6 +15,7 @@ mod jpeg;
 pub mod map;
 pub mod mdx;
 mod misc;
+pub mod opening;
 mod png;
 mod slk;
 mod txt;

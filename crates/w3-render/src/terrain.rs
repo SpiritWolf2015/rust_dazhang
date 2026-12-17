@@ -13,7 +13,7 @@ use crate::error::RenderError;
 /// WC3 标准瓦片边长（上游 `tileSize` 缺失时的回退值）。
 const DEFAULT_TILE_SIZE: f32 = 128.0;
 
-/// 地形顶点，Y-up 右手系：`position = [x, height, z]`。
+/// 地形顶点，Z-up 右手系：`position = [x, y, height]`。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainVertex {
     pub position: [f32; 3],
@@ -34,7 +34,7 @@ impl Default for TerrainVertex {
     fn default() -> Self {
         Self {
             position: [0.0; 3],
-            normal: [0.0, 1.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
             surface: 0.0,
             ground_variation: 0,
             cliff: 0.0,
@@ -74,7 +74,7 @@ fn neighbour(hf: &TerrainHeightfield, ix: u32, iy: u32, columns: u32, rows: u32)
     hf.height_at(cx as usize, cy as usize).unwrap_or(0.0) as f32
 }
 
-/// 中心差分法线；`+Y` 为向上分量。
+/// 中心差分法线；`+Z` 为向上分量。
 fn compute_normal(
     hf: &TerrainHeightfield,
     ix: u32,
@@ -88,13 +88,13 @@ fn compute_normal(
     let down = neighbour(hf, ix, iy.saturating_sub(1), columns, rows);
     let up = neighbour(hf, ix, (iy + 1).min(rows - 1), columns, rows);
     let nx = left - right;
-    let ny = 2.0 * cell;
-    let nz = down - up;
+    let ny = down - up;
+    let nz = 2.0 * cell;
     let len = (nx * nx + ny * ny + nz * nz).sqrt();
     if len > 0.0 {
         [nx / len, ny / len, nz / len]
     } else {
-        [0.0, 1.0, 0.0]
+        [0.0, 0.0, 1.0]
     }
 }
 
@@ -131,8 +131,8 @@ impl TerrainMesh {
                 vertices.push(TerrainVertex {
                     position: [
                         origin[0] + ix as f32 * cell,
-                        hf.heights[index] as f32,
                         origin[1] + iy as f32 * cell,
+                        hf.heights[index] as f32,
                     ],
                     normal: compute_normal(hf, ix, iy, columns, rows, cell),
                     surface: read_i64(&hf.ground_textures, index),
@@ -153,8 +153,8 @@ impl TerrainMesh {
                     let b = a + 1;
                     let c = a + columns;
                     let d = c + 1;
-                    // 绕序保证朝上（+Y）法线，从 +Y 俯视为逆时针。
-                    indices.extend_from_slice(&[a, c, b, b, c, d]);
+                    // 绕序保证朝上（+Z）法线，从 +Z 俯视为逆时针。
+                    indices.extend_from_slice(&[a, b, c, b, d, c]);
                 }
             }
         }
@@ -179,24 +179,24 @@ impl TerrainMesh {
         })
     }
 
-    /// 世界坐标 `(x, z)` 处的双线性插值高度，用于把单位贴到地形上。
-    pub fn height_at_world(&self, x: f32, z: f32) -> f32 {
+    /// 世界坐标 `(x, y)` 处的双线性插值高度，用于把单位贴到地形上。
+    pub fn height_at_world(&self, x: f32, y: f32) -> f32 {
         let cols = self.columns as usize;
         if self.vertices.is_empty() {
             return 0.0;
         }
         if self.columns < 2 || self.rows < 2 {
-            return self.vertices[0].position[1];
+            return self.vertices[0].position[2];
         }
         let fx = ((x - self.origin[0]) / self.cell_size).clamp(0.0, (self.columns - 1) as f32);
-        let fz = ((z - self.origin[1]) / self.cell_size).clamp(0.0, (self.rows - 1) as f32);
+        let fz = ((y - self.origin[1]) / self.cell_size).clamp(0.0, (self.rows - 1) as f32);
         let ix0 = fx.floor() as usize;
         let iz0 = fz.floor() as usize;
         let ix1 = (ix0 + 1).min(cols - 1);
         let iz1 = (iz0 + 1).min(self.rows as usize - 1);
         let tx = fx - ix0 as f32;
         let tz = fz - iz0 as f32;
-        let height = |ix: usize, iz: usize| self.vertices[iz * cols + ix].position[1];
+        let height = |ix: usize, iz: usize| self.vertices[iz * cols + ix].position[2];
         let h0 = height(ix0, iz0) * (1.0 - tx) + height(ix1, iz0) * tx;
         let h1 = height(ix0, iz1) * (1.0 - tx) + height(ix1, iz1) * tx;
         h0 * (1.0 - tz) + h1 * tz
@@ -230,13 +230,13 @@ mod tests {
         assert_eq!(mesh.columns, 3);
         assert_eq!(mesh.rows, 3);
         assert_eq!(mesh.vertices[0].position, [0.0, 0.0, 0.0]);
-        assert_eq!(mesh.vertices[1].position, [128.0, 1.0, 0.0]);
-        assert_eq!(mesh.vertices[3].position, [0.0, 3.0, 128.0]);
-        assert_eq!(mesh.indices[..6], [0, 3, 1, 1, 3, 4]);
+        assert_eq!(mesh.vertices[1].position, [128.0, 0.0, 1.0]);
+        assert_eq!(mesh.vertices[3].position, [0.0, 128.0, 3.0]);
+        assert_eq!(mesh.indices[..6], [0, 1, 3, 1, 4, 3]);
         assert_eq!(mesh.cliff_layers, 3);
         assert_eq!(mesh.water_level, 1.0);
         for v in &mesh.vertices {
-            assert!(v.normal[1] > 0.0, "法线必须朝上");
+            assert!(v.normal[2] > 0.0, "normal must point up");
         }
     }
 

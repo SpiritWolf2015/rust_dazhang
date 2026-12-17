@@ -3,7 +3,7 @@
 # 本仓库不含任何游戏资产；下面每个路径都指向本机 `local_data/` 目录。
 #
 # 解析方：crates/w3-client/src/real_map.rs::load_paths
-# 只识别下面 7 个 `key = "value"` 键（极简解析，无 toml 依赖；注释 /
+# 只识别列出的 `key = "value"` 键（极简解析，无 toml 依赖；注释 /
 # 分段标题 / 未知键会被忽略）。相对路径按进程 CWD 解析，建议从仓库根运行。
 #
 # `local_data/` 是 git 排除的本机私有数据目录，由自研导出器 `w3-export` 生成；
@@ -32,8 +32,10 @@ tileset_dir = "local_data/textures/LordaeronSummer"
 # 未配置时水顶点回退半透明纯色；已配置但文件读取 / 解码失败会显式报错。
 water_texture = "local_data/textures/Water/A_Water00.png"
 
-# 可选：真实 glTF 模型根目录（asset-convert 产物，含 .gltf/.bin/PNG）。
+# 可选：真实 glTF 模型根目录（含 .gltf/.bin 和关联贴图）。
 models_dir = "local_data/models"
+# 默认为 project；若整个目录是已核对的旧 Godot 静态子集，显式配置：
+# models_source = "godot-static"
 
 # 可选：SLK 表根目录（模型映射，需含 Units/unitUI.yaml 与
 # Doodads/Doodads.yaml）。models_dir 与 slk_dir 必须同时提供才装配真实模型；

@@ -1,7 +1,7 @@
 //! 真实 glTF 模型网格的表现层烘焙与展开（真实模型视觉阶段）。
 //!
-//! 上游 [`w3_content::ModelMesh`] 是中立读取结果（WC3 模型局部坐标、Y-up、
-//! 带 UV 与 RGBA8 贴图）。本模块把它烘焙成**表现层三角形**：逐顶点按 UV
+//! 上游 [`w3_content::ModelMesh`] 是模型网格；生产装配传入原生 Z-up 坐标、
+//! UV 与 RGBA8 贴图。本模块把它烘焙成**表现层三角形**：逐顶点按 UV
 //! 采样真实贴图像素写入顶点色、按三角形重心 alpha 剔除树叶镂空，再按摆放
 //! 位姿展开成 [`SceneVertex`]。全部是纯 CPU `f32` 派生数据，MUST NOT 进入
 //! 权威状态、状态哈希或快照（ADR 0002）。
@@ -16,7 +16,8 @@ use w3_content::{GeosetFilter, ModelMesh, RgbaImage, SubMesh};
 
 use crate::model::team_color;
 use crate::scene::{
-    SceneVertex, TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEAM_COLOR, TEX_MODE_TEXTURE,
+    SceneVertex, TEX_MODE_ADDITIVE, TEX_MODE_ALPHA_TEST, TEX_MODE_COLOR, TEX_MODE_TEAM_COLOR,
+    TEX_MODE_TEXTURE,
 };
 
 /// glTF → 玩法世界坐标缩放：与 `real_map` 的 `WORLD_SCALE = 2/128` 一致。
@@ -121,7 +122,7 @@ impl BakedTriangle {
     }
 }
 
-/// 真实模型的表现层三角形集合（局部 WC3 模型坐标，Y-up）。
+/// 真实模型的表现层三角形集合（局部 WC3 模型坐标，Z-up）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BakedModel {
     pub triangles: Vec<BakedTriangle>,
@@ -139,22 +140,24 @@ impl BakedModel {
 
 /// 把一个子网格烘焙成三角形。
 ///
-/// **过滤特效层 geoset**：WC3 的 Blend / Additive / UberSplat / 辉光 / 烟雾等
-/// 材质是加色或 alpha 混合的特效，不是实体表面；若当不透明几何画出来会变成
-/// 白色纸片 / 黑块（离线特写已复现）。只烘焙 `Opaque` / `Mask` 实体几何。
+/// 静态烘焙只保留不透明和遮罩；动态烘焙可另外保留加法网格。
+/// 其他混合层和地面贴片仍被过滤，不能当作不透明表面。
 ///
 /// `tex_layer`：该子网格贴图在 `texture_2d_array` 中的层索引（装配层算好），
 /// `< 0` 时走 **CPU 顶点色路径**（无贴图资产 / 层缺失时的确定性回退）。
 /// `>= 0` 时走 **GPU 纹理路径**：顶点携带 UV + 层 + 采样模式，颜色仅作调制，
 /// 由片元着色器逐像素采样贴图并对 `Mask` 做 alpha test —— 这是让树冠 /
 /// 建筑贴图清晰、且不再退化成细杆 / 色块的关键。
-fn bake_submesh(sub: &SubMesh, tex_layer: f32, out: &mut Vec<BakedTriangle>) {
-    if !sub.filter_mode.is_entity() {
+fn bake_submesh(sub: &SubMesh, tex_layer: f32, dynamic: bool, out: &mut Vec<BakedTriangle>) {
+    let additive = dynamic && sub.filter_mode == GeosetFilter::Additive;
+    if !additive && !sub.filter_mode.is_entity() {
         return;
     }
     // GPU 纹理模式需贴图存在；否则回退 CPU 顶点色。
     let textured = tex_layer >= 0.0 && sub.texture.is_some();
-    let tex_mode = if !textured {
+    let tex_mode = if additive {
+        TEX_MODE_ADDITIVE
+    } else if !textured {
         TEX_MODE_COLOR
     } else if sub.team_color_underlay {
         TEX_MODE_TEAM_COLOR
@@ -189,7 +192,7 @@ fn bake_submesh(sub: &SubMesh, tex_layer: f32, out: &mut Vec<BakedTriangle>) {
                     Some(image) => sample_uv(image, uv[k][0], uv[k][1]),
                     None => [1.0, 1.0, 1.0, 1.0],
                 };
-                let base = if sub.texture.is_some() {
+                let base = if additive || sub.texture.is_some() {
                     sampled
                 } else {
                     neutral_color(sub.base_color)
@@ -203,7 +206,7 @@ fn bake_submesh(sub: &SubMesh, tex_layer: f32, out: &mut Vec<BakedTriangle>) {
             }
             // alpha 镂空（仅 CPU 路径需要；GPU 路径交给片元 alpha test）。
             // 仅当三个顶点全部透明才整片丢弃，避免误删树冠 billboard。
-            if sub.alpha_cutoff > 0.0 {
+            if !additive && sub.alpha_cutoff > 0.0 {
                 if let Some(image) = sub.texture.as_ref() {
                     let all_transparent = idx.iter().all(|&vi| {
                         let tuv = sub.uvs.get(vi).copied().unwrap_or([0.0, 0.0]);
@@ -223,7 +226,7 @@ fn bake_submesh(sub: &SubMesh, tex_layer: f32, out: &mut Vec<BakedTriangle>) {
             uv,
             tex_layer: if textured { tex_layer } else { -1.0 },
             tex_mode,
-            team_color_underlay: sub.team_color_underlay,
+            team_color_underlay: !additive && sub.team_color_underlay,
         });
     }
 }
@@ -238,10 +241,19 @@ pub fn bake_model(mesh: &ModelMesh) -> BakedModel {
 /// 顶点色）。层索引由装配层用 [`w3_content::TextureArrayBuilder`] 计算并传入，
 /// 使 `w3-render` 不依赖 URI 归一化细节（DIP）。纯函数、确定性。
 pub fn bake_model_with_layers(mesh: &ModelMesh, layers: &[f32]) -> BakedModel {
+    bake_layers(mesh, layers, false)
+}
+
+/// 动态模型沿用实体几何，并保留可通过同一实例与拾取路径展开的加法网格。
+pub fn bake_dynamic_model_with_layers(mesh: &ModelMesh, layers: &[f32]) -> BakedModel {
+    bake_layers(mesh, layers, true)
+}
+
+fn bake_layers(mesh: &ModelMesh, layers: &[f32], dynamic: bool) -> BakedModel {
     let mut triangles = Vec::new();
     for (i, sub) in mesh.submeshes.iter().enumerate() {
         let layer = layers.get(i).copied().unwrap_or(-1.0);
-        bake_submesh(sub, layer, &mut triangles);
+        bake_submesh(sub, layer, dynamic, &mut triangles);
     }
     BakedModel { triangles }
 }
@@ -265,12 +277,12 @@ pub fn bake_model_textured(mesh: &ModelMesh, uri_layer: &BTreeMap<String, f32>) 
     bake_model_with_layers(mesh, &layers)
 }
 
-/// 摆放位姿：世界原点（已含地形高度）、绕 Y 朝向、额外缩放。
+/// 摆放位姿：世界原点（已含地形高度）、绕 +Z 朝向、额外缩放。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelTransform {
-    /// 世界坐标 `[x, terrain_height, z]`。
+    /// 世界坐标 `[x, y, terrain_height]`。
     pub origin: [f32; 3],
-    /// 绕 Y 轴朝向（弧度）。
+    /// 绕 +Z 轴朝向（弧度）。
     pub yaw: f32,
     /// 尺寸系数（1.0 = 按导出比例）。
     pub scale: f32,
@@ -289,41 +301,30 @@ impl Default for ModelTransform {
 impl ModelTransform {
     /// 由唯一朝向来源构造位姿：静态摆放与动态实体 MUST 共用此接缝。
     ///
-    /// `yaw` 只由 [`presentation_yaw`] 从同一 [`Facing`] 的单一恒等接缝
-    /// 派生，不在此处另取符号 / 另设补偿量；按 Warsmash Z-up 单链在
-    /// Y-up 世界的同构映射，无两支候选与反射补偿量。
+    /// 角度直接来自经典朝向，不换符号、不加偏角。
     pub fn from_facing(origin: [f32; 3], scale: f32, facing: crate::orientation::Facing) -> Self {
         Self {
             origin,
-            yaw: crate::orientation::presentation_yaw(
-                facing,
-                crate::orientation::FacingDefectMode::None,
-            ),
+            yaw: facing.radians(),
             scale,
         }
     }
 }
 
-/// glTF 局部顶点 → 玩法世界坐标。
-///
-/// 按 Warsmash Z-up 单链在 Y-up 世界的同构映射：glTF 顶点不做轴还原
-/// （对应「MDX 顶点不转换」），朝向只由 [`crate::orientation::presentation_yaw`]
-/// 的单一恒等接缝给出，再绕世界竖直轴（+Y）旋转水平分量；没有 yaw 符号
-/// 两支、反射补偿量或第二套坐标手性约定。
+/// 已归一为原生 Z-up 的模型坐标转到世界坐标，只作缩放、绕 +Z 及平移。
 pub fn gltf_to_world(local: [f32; 3], transform: &ModelTransform) -> [f32; 3] {
     let s = MODEL_WORLD_SCALE * transform.scale;
     let (sin, cos) = transform.yaw.sin_cos();
-    // 顶点不转换、只绕竖直轴旋转水平分量（Warsmash 绕 +Z 的同构形式）。
-    let lx = local[0] * s;
-    let ly = local[1] * s;
-    let lz = local[2] * s;
-    let rx = lx * cos - lz * sin;
-    let rz = lx * sin + lz * cos;
+    let [x, y, z] = rotate_z(local, sin, cos);
     [
-        transform.origin[0] + rx,
-        transform.origin[1] + ly,
-        transform.origin[2] + rz,
+        transform.origin[0] + s * x,
+        transform.origin[1] + s * y,
+        transform.origin[2] + s * z,
     ]
+}
+
+fn rotate_z([x, y, z]: [f32; 3], sin: f32, cos: f32) -> [f32; 3] {
+    [x * cos - y * sin, x * sin + y * cos, z]
 }
 
 /// 把烘焙模型按位姿展开成 [`SceneVertex`]（`surface = -1` 单位标记）。
@@ -345,13 +346,13 @@ pub(crate) fn expand_model_with_team(
         for k in 0..3 {
             let n = tri.normal[k];
             let position = gltf_to_world(tri.position[k], transform);
-            let normal = [n[0] * cos - n[2] * sin, n[1], n[0] * sin + n[2] * cos];
+            let normal = rotate_z(n, sin, cos);
             let color = if tri.team_color_underlay {
                 team_color(owner)
             } else {
                 tri.color[k]
             };
-            let vertex = if tri.tex_mode == TEX_MODE_COLOR || tri.tex_layer < 0.0 {
+            let vertex = if tri.tex_mode == TEX_MODE_COLOR {
                 SceneVertex::colored(position, normal, color, -1.0)
             } else {
                 SceneVertex::textured(
@@ -397,6 +398,33 @@ mod tests {
             texture: None,
             texture_uri: None,
         }
+    }
+
+    #[test]
+    fn additive_geometry_is_retained_only_in_the_dynamic_material_path() {
+        let mut glow = simple_submesh();
+        glow.filter_mode = GeosetFilter::Additive;
+        glow.texture = Some(solid_image(1, 1, [20, 100, 200, 64]));
+        glow.alpha_cutoff = 0.9;
+        let mut other = glow.clone();
+        other.filter_mode = GeosetFilter::Blend;
+        let mut untextured = glow.clone();
+        untextured.texture = None;
+        untextured.base_color = [0.3, 0.4, 0.7, 0.25];
+        let mesh = ModelMesh {
+            submeshes: vec![glow, other, untextured],
+            node_scale: [1.0; 3],
+        };
+        assert!(bake_model_with_layers(&mesh, &[6.0, 5.0, -1.0]).is_empty());
+        let dynamic = bake_dynamic_model_with_layers(&mesh, &[6.0, 5.0, -1.0]);
+        let vertices = expand_model(&dynamic, &ModelTransform::default());
+        assert_eq!(vertices.len(), 6);
+        assert!(vertices.iter().all(|v| v.tex_mode == TEX_MODE_ADDITIVE));
+        assert_eq!(vertices[1].position, [MODEL_WORLD_SCALE, 0.0, 0.0]);
+        assert_eq!(vertices[1].uv, [1.0, 0.0]);
+        assert_eq!(vertices[1].tex_layer, 6.0);
+        assert_eq!(vertices[4].tex_layer, -1.0);
+        assert_eq!(vertices[4].color, [0.3, 0.4, 0.7, 0.25]);
     }
 
     #[test]
@@ -542,7 +570,9 @@ mod tests {
             ..ModelTransform::default()
         };
         let r = gltf_to_world([128.0, 256.0, 0.0], &rotated);
-        assert!((r[1] - 4.0).abs() < 1e-5);
+        assert!((r[0] + 4.0).abs() < 1e-5);
+        assert!((r[1] - 2.0).abs() < 1e-5);
+        assert!(r[2].abs() < 1e-5);
     }
 
     #[test]

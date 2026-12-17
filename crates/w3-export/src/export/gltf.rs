@@ -11,10 +11,8 @@
 //!
 //! ## 坐标系与单位
 //!
-//! `wc3ToGltfVec3(x, y, z) = [x, z, -y]` 把 WC3 的 Z-up 转成 glTF 的 Y-up，
-//! 位置 / 法线 / 枢轴点都按此旋转；顶点**不乘 0.01**，由根节点
-//! `scale=[0.01,0.01,0.01]` 承担展示单位换算（与 `w3-content/src/gltf.rs`
-//! 头部注释一致）。UV 保持原值，不做 V 翻转（见报告里的已知限制）。
+//! POSITION / NORMAL 和 PIVT 保持原生 MDX 的右手 Z-up 坐标和单位。
+//! 只有标准 glTF 展示根绕 X 轴旋转 -90° 并缩放 0.01；游戏装配不烘焙该根。
 //!
 //! ## 贴图相对路径
 //!
@@ -23,7 +21,7 @@
 //! MDX 内部 TEXS 路径大小写不保证与 `(listfile)` 落盘一致，故 URI 必须由
 //! 编排层传入的「小写键 → 真值大小写落盘路径」索引解析后生成（见 D1）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::export::ExportError;
@@ -97,13 +95,13 @@ fn vec3(logical: &str, v: [f32; 3]) -> Result<J, ExportError> {
     ]))
 }
 
-/// 缺省白色 `baseColorFactor`。
-fn white_factor(logical: &str) -> Result<J, ExportError> {
+/// 白色调制与源透明度 `baseColorFactor`。
+fn base_color_factor(logical: &str, alpha: f32) -> Result<J, ExportError> {
     Ok(J::Arr(vec![
         num_f32(logical, 1.0)?,
         num_f32(logical, 1.0)?,
         num_f32(logical, 1.0)?,
-        num_f32(logical, 1.0)?,
+        num_f32(logical, alpha)?,
     ]))
 }
 
@@ -296,7 +294,7 @@ impl Geom {
         Ok(accessor_index)
     }
 
-    /// POSITION：坐标旋转 + min/max；不乘 0.01。
+    /// POSITION：原生坐标与 min/max；不乘 0.01。
     fn push_positions(
         &mut self,
         positions: &[[f32; 3]],
@@ -309,7 +307,7 @@ impl Geom {
             if !x.is_finite() || !y.is_finite() || !z.is_finite() {
                 return Err(bad(logical, "non-finite vertex position"));
             }
-            let p = [x, z, -y];
+            let p = [x, y, z];
             for k in 0..3 {
                 data.extend_from_slice(&p[k].to_le_bytes());
                 min[k] = min[k].min(p[k]);
@@ -331,14 +329,14 @@ impl Geom {
         )
     }
 
-    /// NORMAL：与位置同样的坐标旋转（该旋转是行列式为 +1 的正交变换）。
+    /// NORMAL：保留原生法线方向。
     fn push_normals(&mut self, normals: &[[f32; 3]], logical: &str) -> Result<usize, ExportError> {
         let mut data = Vec::with_capacity(normals.len() * 12);
         for &[x, y, z] in normals {
             if !x.is_finite() || !y.is_finite() || !z.is_finite() {
                 return Err(bad(logical, "non-finite vertex normal"));
             }
-            for v in [x, z, -y] {
+            for v in [x, y, z] {
                 data.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -428,7 +426,7 @@ fn build_materials(
     let mut materials = Vec::new();
     let mut warnings = Vec::new();
     for (i, mat) in model.materials.iter().enumerate() {
-        let mut pbr_fields = vec![("baseColorFactor", white_factor(logical)?)];
+        let mut pbr_fields = vec![("baseColorFactor", base_color_factor(logical, mat.alpha)?)];
         if !mat.texture_path.is_empty() {
             // 三类口径：命中用真值大小写；无源贴图保留原 URI 并登记 warn；
             // 实现缺陷由 `?` 显式失败，不写出容错 URI、不静默降级。
@@ -504,19 +502,36 @@ fn build_meshes(model: &MdxModel, geom: &Geom, materials_len: usize) -> Vec<J> {
     meshes
 }
 
-/// 取第 `index` 个枢轴点并做坐标旋转；越界或非有限值按显式规则处理。
-fn pivot_for(model: &MdxModel, index: usize, logical: &str) -> Result<[f32; 3], ExportError> {
-    let Some(&[x, y, z]) = model.pivots.get(index) else {
-        return Ok([0.0, 0.0, 0.0]);
-    };
-    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-        return Err(bad(logical, "non-finite pivot"));
+/// 由 MDX ObjectId 关联枢轴；不存在时不写 translation，真实零向量则保留。
+fn pivot_node(
+    model: &MdxModel,
+    name: &str,
+    object_id: i32,
+    used_ids: &mut BTreeSet<usize>,
+    logical: &str,
+) -> Result<J, ExportError> {
+    let index = usize::try_from(object_id)
+        .map_err(|_| bad(logical, format!("invalid node object id: {object_id}")))?;
+    if !used_ids.insert(index) {
+        return Err(bad(
+            logical,
+            format!("duplicate node object id: {object_id}"),
+        ));
     }
-    Ok([x, z, -y])
+    let mut fields = vec![
+        ("name", J::Str(name.to_string())),
+        (
+            "extras",
+            J::Obj(vec![("w3ObjectId", J::Int(object_id.into()))]),
+        ),
+    ];
+    if let Some(&pivot) = model.pivots.get(index) {
+        fields.push(("translation", vec3(logical, pivot)?));
+    }
+    Ok(J::Obj(fields))
 }
 
-/// nodes[0] 是带 `scale` 的根节点；mesh / bone / attachment 节点扁平挂在
-/// 根 `children` 下；`scenes[0]` 引用根节点。`load_gltf` 读 nodes[0].scale。
+/// 展示根下的网格、骨骼和挂点保持原生局部坐标。
 fn build_nodes(
     model: &MdxModel,
     stem: &str,
@@ -533,49 +548,39 @@ fn build_nodes(
             ("mesh", J::Int(g as i64)),
         ]));
     }
-    // bone / attachment 节点：translation 取 pivots（越界 [0,0,0]）。
-    let mut joint_index = 0usize;
-    for bone in &model.bones {
-        let t = pivot_for(model, joint_index, logical)?;
+    let mut used_ids = BTreeSet::new();
+    let pivot_nodes = model
+        .bones
+        .iter()
+        .map(|node| (node.name.as_str(), node.object_id))
+        .chain(
+            model
+                .attachments
+                .iter()
+                .map(|node| (node.name.as_str(), node.object_id)),
+        );
+    for (name, object_id) in pivot_nodes {
         children.push(J::Int(nodes.len() as i64 + 1));
-        nodes.push(J::Obj(vec![
-            ("name", J::Str(bone.name.clone())),
-            ("translation", vec3(logical, t)?),
-        ]));
-        joint_index += 1;
+        nodes.push(pivot_node(model, name, object_id, &mut used_ids, logical)?);
     }
-    for att in &model.attachments {
-        let t = pivot_for(model, joint_index, logical)?;
-        children.push(J::Int(nodes.len() as i64 + 1));
-        nodes.push(J::Obj(vec![
-            ("name", J::Str(att.name.clone())),
-            ("translation", vec3(logical, t)?),
-        ]));
-        joint_index += 1;
-    }
+    let half = std::f32::consts::FRAC_1_SQRT_2;
     let root = vec![
         ("name", J::Str(stem.to_string())),
         ("scale", vec3(logical, [0.01, 0.01, 0.01])?),
+        (
+            "rotation",
+            J::Arr(vec![
+                num_f32(logical, -half)?,
+                J::Int(0),
+                J::Int(0),
+                num_f32(logical, half)?,
+            ]),
+        ),
         ("children", J::Arr(children)),
     ];
     let mut all = vec![J::Obj(root)];
     all.extend(nodes);
     Ok(all)
-}
-
-/// 每个 SEQS 一条同名 animation（空 samplers / channels，结构合法）。
-fn build_animations(model: &MdxModel) -> Vec<J> {
-    model
-        .sequences
-        .iter()
-        .map(|seq| {
-            J::Obj(vec![
-                ("name", J::Str(seq.name.clone())),
-                ("samplers", J::Arr(vec![])),
-                ("channels", J::Arr(vec![])),
-            ])
-        })
-        .collect()
 }
 
 /// 把 MDX 模型渲染成一份 glTF 2.0 文档。`name` 是归档内逻辑路径（可含
@@ -592,7 +597,6 @@ pub fn render_gltf(
     let (images, textures, materials, warnings) = build_materials(model, &up, &logical, index)?;
     let meshes = build_meshes(model, &geom, materials.len());
     let nodes = build_nodes(model, &stem, meshes.len(), &logical)?;
-    let animations = build_animations(model);
     let bin_len = geom.bin.len();
     let doc = J::Obj(vec![
         (
@@ -600,6 +604,10 @@ pub fn render_gltf(
             J::Obj(vec![
                 ("version", J::Str("2.0".to_string())),
                 ("generator", J::Str("w3-export".to_string())),
+                (
+                    "extras",
+                    J::Obj(vec![("w3ModelBasis", J::Str("mdx-z-up-v1".to_string()))]),
+                ),
             ]),
         ),
         (
@@ -616,7 +624,6 @@ pub fn render_gltf(
         ("materials", J::Arr(materials)),
         ("meshes", J::Arr(meshes)),
         ("nodes", J::Arr(nodes)),
-        ("animations", J::Arr(animations)),
         (
             "scenes",
             J::Arr(vec![J::Obj(vec![("nodes", J::Arr(vec![J::Int(0)]))])]),

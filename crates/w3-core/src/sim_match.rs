@@ -835,3 +835,7 @@ mod state;
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sim_match_opening_root_tests.rs"]
+mod opening_root_tests;

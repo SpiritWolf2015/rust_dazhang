@@ -224,7 +224,7 @@ impl NeutralService {
 pub struct FactionUnitRole {
     /// 四族席位（`FactionSlot::ALL` 四席位 + `Neutral` 归并非四族）。
     pub slot: FactionSlot,
-    /// 是否建筑（由注入 `speed == 0` 判定，非名字白名单）。
+    /// 冻结的建筑分类，不使用建筑名称白名单。
     pub is_building: bool,
     /// 建造是否 MUST 落在腐地格（R4.6，数据驱动）。
     pub requires_blight: bool,

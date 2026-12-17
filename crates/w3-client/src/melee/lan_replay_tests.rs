@@ -10,15 +10,16 @@
 use w3_app::{Injection, Replay, ReplayError, inject_map, load_replay, save_replay};
 use w3_content::{ParsedMap, Position3, TerrainHeightfield, UnitPlacement};
 use w3_core::{
-    Command, CommandKind, EntityId, Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind,
-    MatchConfig, RtsMatch,
+    Command, CommandKind, EntityId, FactionSlot, FactionUnitRole, Frame, FrozenDefinitions,
+    GameplayCommand, GameplayCommandKind, MatchConfig, MeleeMechanismsConstants, RtsMatch,
+    SimFixed, Snapshot, UnitDef,
 };
 use w3_net::packet::{Packet, PacketKind, encode_commands};
 use w3_net::payload::payload_resync_replay;
 use w3_net::transport::{Endpoint, LoopbackBus, LoopbackTransport};
-use w3_net::{ClientSession, FrameCommands, Transport, apply_frame};
+use w3_net::{ClientSession, FrameCommands, Transport};
 
-use super::replay_from_driver;
+use super::{apply_lan_replay, replay_from_driver};
 use crate::accumulator::TICKS_PER_LOGIC_FRAME;
 use crate::app::StepDriver;
 use crate::melee::lan_setup::LanOpening;
@@ -93,10 +94,15 @@ struct Harness {
     relay: LoopbackTransport,
     injection: Injection,
     opening: LanOpening,
+    snapshots: Vec<Snapshot>,
 }
 
 fn fixture() -> Harness {
     let injection = inject_map(&fixture_map()).expect("lan replay tests: reason=inject_valid");
+    harness(injection, FrozenDefinitions::empty())
+}
+
+fn harness(injection: Injection, defs: FrozenDefinitions) -> Harness {
     let bus = LoopbackBus::shared();
     let first_transport = LoopbackTransport::new(FIRST_ID, &bus);
     let second_transport = LoopbackTransport::new(SECOND_ID, &bus);
@@ -119,14 +125,14 @@ fn fixture() -> Harness {
         SEED,
         injection.content_hash,
         injection.world.clone(),
-        FrozenDefinitions::empty(),
+        defs.clone(),
         first_session,
     );
     let second = NetSessionDriver::with_definitions(
         SEED,
         injection.content_hash,
         injection.world.clone(),
-        FrozenDefinitions::empty(),
+        defs,
         second_session,
     );
     let opening = LanOpening::from_injection(&injection, AI_PLAYER, 0);
@@ -136,6 +142,7 @@ fn fixture() -> Harness {
         relay,
         injection,
         opening,
+        snapshots: Vec::new(),
     }
 }
 
@@ -166,8 +173,14 @@ fn apply_both(
 ) {
     send_frame(&mut h.relay, FIRST_ID, sequence, frame, commands, gameplay);
     send_frame(&mut h.relay, SECOND_ID, sequence, frame, commands, gameplay);
+    let applied_before = h.first.applied_frames().len();
     h.first.advance_ticks(TICKS_PER_LOGIC_FRAME);
     h.second.advance_ticks(TICKS_PER_LOGIC_FRAME);
+    if h.first.applied_frames().len() > applied_before {
+        let snapshot = h.first.sim().capture_snapshot();
+        assert_eq!(snapshot, h.second.sim().capture_snapshot());
+        h.snapshots.push(snapshot);
+    }
 }
 
 /// 按冻结坐标 + owner 从只读视图中定位唯一实体。
@@ -224,30 +237,9 @@ fn replay_roundtrip_matches_applied_frames_and_hashes() {
     let _ = std::fs::remove_file(&path);
 
     // 回放逐帧哈希与原局一致（R12.4）：用同一份权威帧流重放。
-    let mut replay_sim = RtsMatch::create_with_definitions(
-        MatchConfig {
-            seed: SEED,
-            logic_fps: 30,
-            content_hash: h.injection.content_hash,
-        },
-        h.injection.world.clone(),
-        FrozenDefinitions::empty(),
-    );
-    let mut hashes = Vec::new();
-    for frame in h.first.applied_frames() {
-        hashes.push(
-            apply_frame(&mut replay_sim, &frame.commands, &frame.gameplay)
-                .expect("lan replay tests: reason=replay_frame_valid"),
-        );
-    }
-    let trace: Vec<u64> = h
-        .first
-        .applied_trace()
-        .iter()
-        .map(|(_, hash)| *hash)
-        .collect();
-    assert_eq!(hashes, trace);
-    assert_eq!(replay_sim.first_difference(h.first.sim()), None);
+    let mut target = replay_sim(&h.injection);
+    assert_application(&mut target, &loaded, &h, 0);
+    assert_eq!(target.first_difference(h.first.sim()), None);
 }
 
 #[test]
@@ -306,82 +298,114 @@ fn defect_state_fails_replay_criterion() {
 }
 
 #[test]
-fn frozen_real_command_flow_resolves_single_victory() {
-    let mut h = fixture();
-    let opening_commands = h.opening.commands.clone();
-    let opening_gameplay = h.opening.gameplay.clone();
-    apply_both(&mut h, 1, 0, &opening_commands, &opening_gameplay);
-
+fn frozen_command_flow_replays_victory_by_destroying_the_last_building() {
+    let mut map = fixture_map();
+    // 合成矿只作经济登记目标，不留一个另算建筑的敌方预放。
+    map.units.retain(|unit| unit.type_id != "ngol");
+    let mut injection = inject_map(&map).expect("valid victory map");
+    const HALL: w3_core::DefId = 71;
+    for spawn in &mut injection.spawn_commands {
+        let CommandKind::Spawn {
+            unit_def,
+            hp,
+            attack_damage,
+            ..
+        } = &mut spawn.kind
+        else {
+            panic!("expected synthetic placement spawn");
+        };
+        if spawn.sequence <= 2 {
+            *unit_def = HALL;
+            *hp = 100;
+            *attack_damage = 0;
+        } else {
+            *attack_damage = 100;
+        }
+    }
+    let mut mechanisms = MeleeMechanismsConstants::default();
+    mechanisms.combat.victory_requires_buildings = true;
+    mechanisms.combat.rooted_ancients_block_move = true;
+    let hall = UnitDef {
+        hp: 100,
+        mana: 0,
+        speed_raw: SimFixed::ONE.raw(),
+        damage: 0,
+        range_raw: 0,
+        supply: 0,
+        train_frames: 1,
+    };
+    let role = FactionUnitRole {
+        slot: FactionSlot::First,
+        is_building: true,
+        uprootable: false,
+        requires_blight: false,
+        is_worker: false,
+    };
+    let defs = FrozenDefinitions::new(vec![(HALL, hall)], vec![], vec![], vec![])
+        .unwrap()
+        .with_faction_unit_roles([(HALL, role)].into())
+        .with_melee_mechanisms(mechanisms);
+    let mut h = harness(injection, defs.clone());
+    let opening = h.opening.clone();
+    apply_both(&mut h, 1, 0, &opening.commands, &opening.gameplay);
     let view = h.first.sim().read_view();
     let attacker = entity_at(&view, ATTACKER_X, ATTACKER_Y, FIRST_ID);
     let ai_hall = entity_at(&view, AI_HALL_X, AI_HALL_Y, AI_PLAYER);
-    let mine = entity_at(&view, 930.0, 900.0, AI_PLAYER);
-
-    // 冻结真人命令流：首帧采集（登记真人席位经济）/ 随后逐帧 Attack
-    // 摧毁 AI 席位主城（既有命令面，采集 → 进攻剧本）。
-    let gather = GameplayCommand::new(
-        Frame::new(1),
+    let gather = [(FIRST_ID, attacker), (AI_PLAYER, ai_hall)].map(|(player, unit)| {
+        GameplayCommand::new(
+            Frame::new(1),
+            player,
+            10,
+            GameplayCommandKind::Gather {
+                unit,
+                mine: EntityId::NONE,
+            },
+        )
+    });
+    apply_both(&mut h, 2, 1, &[], &gather);
+    assert!(!h.snapshots[1].gameplay.victory.resolved);
+    assert_eq!(h.snapshots[1].gameplay.players.len(), 2);
+    let attack = Command::new(
+        Frame::new(2),
         FIRST_ID,
-        300,
-        GameplayCommandKind::Gather {
-            unit: attacker,
-            mine,
+        11,
+        CommandKind::Attack {
+            attacker,
+            target: ai_hall,
         },
     );
-    for frame in 1..=60 {
-        let commands = vec![Command::new(
-            Frame::new(frame),
-            FIRST_ID,
-            frame as u32 + 100,
-            CommandKind::Attack {
-                attacker,
-                target: ai_hall,
-            },
-        )];
-        let gameplay: Vec<GameplayCommand> = if frame == 1 {
-            vec![gather.clone()]
-        } else {
-            Vec::new()
-        };
-        apply_both(&mut h, frame as u32 + 10, frame, &commands, &gameplay);
-    }
+    apply_both(&mut h, 3, 2, &[attack], &[]);
     assert!(
         !h.first
             .sim()
             .read_view()
             .entities
             .iter()
-            .any(|entity| entity.id == ai_hall.value() && entity.alive)
+            .any(|e| e.id == ai_hall.value() && e.alive)
     );
-
-    // 沿用 p10 先例：建筑全毁后在既定点提交既有 `Leave` 结算命令面，
-    // 由 `leave()` 把 AI 席位 active=false，再由 `resolve_victory` 结算；
-    // 不冒充「建筑全毁自动结算」、不采用 `AiScript` 提前认输。
-    let leave = GameplayCommand::new(
-        Frame::new(61),
-        FIRST_ID,
-        500,
-        GameplayCommandKind::Leave { player: AI_PLAYER },
-    );
-    apply_both(&mut h, 71, 61, &[], std::slice::from_ref(&leave));
     let victory = h.first.sim().capture_snapshot().gameplay.victory;
-    assert!(victory.resolved, "reason=match_victory_resolved");
+    assert!(victory.resolved);
     assert_eq!(victory.winner, Some(FIRST_ID));
-    assert!(victory.resolved_frame > 0);
-    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
-
-    // 只结算一次且按稳定顺序：再推进 10 帧状态逐字不变。
-    for frame in 62..=71 {
-        let commands = vec![Command::new(
-            Frame::new(frame),
-            FIRST_ID,
-            frame as u32 + 100,
-            CommandKind::Noop,
-        )];
-        apply_both(&mut h, frame as u32 + 10, frame, &commands, &[]);
+    assert_eq!(victory.resolved_frame, 2);
+    for frame in 3..=8 {
+        apply_both(&mut h, frame as u32 + 1, frame, &[], &[]);
+        assert_eq!(h.first.sim().capture_snapshot().gameplay.victory, victory);
     }
-    assert_eq!(h.first.sim().capture_snapshot().gameplay.victory, victory);
-    assert_eq!(h.first.sim().first_difference(h.second.sim()), None);
+
+    let recording = replay_from_driver(&h.first);
+    let replay = Replay::decode(&recording.encode().unwrap()).unwrap();
+    let mut target = RtsMatch::create_with_definitions(
+        MatchConfig {
+            seed: SEED,
+            logic_fps: 30,
+            content_hash: h.injection.content_hash,
+        },
+        h.injection.world.clone(),
+        defs,
+    );
+    assert_application(&mut target, &replay, &h, 0);
+    assert_eq!(target.first_difference(h.first.sim()), None);
+    assert_eq!(target.capture_snapshot().gameplay.victory, victory);
 }
 
 /// 生产入口链源码：CLI 薄包装 + 唯一装配模块（`war3_lan` 菜单入口共用
@@ -491,11 +515,11 @@ fn fixture_with_opening_retransmit(mut h: Harness, count: u64) -> Harness {
     h
 }
 
-/// 用录像头部 seed 与同源冻结世界构造重放对局。
-fn replay_sim(seed: u64, injection: &Injection) -> RtsMatch {
+/// 按原局冻结输入独立创建重放目标，不从被校验录像读取身份。
+fn replay_sim(injection: &Injection) -> RtsMatch {
     RtsMatch::create_with_definitions(
         MatchConfig {
-            seed,
+            seed: SEED,
             logic_fps: 30,
             content_hash: injection.content_hash,
         },
@@ -504,23 +528,24 @@ fn replay_sim(seed: u64, injection: &Injection) -> RtsMatch {
     )
 }
 
-/// 判据：给定帧批 + seed 经统一 `apply_frame` 接缝逐帧重放，
-/// 全部状态哈希是否等于原局（形态① / 改坏验红共用）。
-fn replay_hashes_match(
-    seed: u64,
-    injection: &Injection,
-    frames: &[FrameCommands],
-    expected: &[u64],
-) -> bool {
-    let mut sim = replay_sim(seed, injection);
+fn replay_hashes_match(injection: &Injection, replay: &Replay, expected: &[u64]) -> bool {
+    let mut target = replay_sim(injection);
     let mut actual = Vec::new();
-    for frame in frames {
-        match apply_frame(&mut sim, &frame.commands, &frame.gameplay) {
-            Ok(hash) => actual.push(hash),
-            Err(_) => return false,
-        }
-    }
-    actual == expected
+    apply_lan_replay(&mut target, replay, |_, _, hash| actual.push(hash)).is_ok()
+        && actual == expected
+}
+
+/// 同原局在驱动实际应用批后的观测逐帧比较，含命令原样和完整快照。
+fn assert_application(target: &mut RtsMatch, replay: &Replay, h: &Harness, start: usize) {
+    let mut index = start;
+    apply_lan_replay(target, replay, |frame, state, hash| {
+        assert_eq!(frame, &h.first.applied_frames()[index]);
+        assert_eq!((frame.frame, hash), h.first.applied_trace()[index]);
+        assert_eq!(state.capture_snapshot(), h.snapshots[index]);
+        index += 1;
+    })
+    .expect("lan replay tests: reason=replay_frame_valid");
+    assert_eq!(index, start + replay.frames.len());
 }
 
 /// 双模式共用验收：记录 → 保存/加载 → 逐帧重放 → 非零帧快照恢复，
@@ -596,53 +621,24 @@ fn assert_v3_mode_replay(ai_target: Option<u8>, tag: &str) {
     let _ = std::fs::remove_file(&path);
     assert_eq!(loaded, replay, "reason=file_roundtrip_lossless");
 
-    let trace: Vec<u64> = h
-        .first
-        .applied_trace()
-        .iter()
-        .map(|(_, hash)| *hash)
-        .collect();
-
-    // (d) 以 loaded.seed 逐帧经统一 `apply_frame` 接缝重放，比较全部状态哈希。
-    assert!(
-        replay_hashes_match(loaded.seed, &h.injection, &loaded.frames, &trace),
-        "reason=all_frame_hashes_match"
-    );
-    let mut full = replay_sim(loaded.seed, &h.injection);
-    for frame in &loaded.frames {
-        apply_frame(&mut full, &frame.commands, &frame.gameplay)
-            .expect("lan replay tests: reason=replay_frame_valid");
-    }
+    let mut full = replay_sim(&h.injection);
+    assert_application(&mut full, &loaded, &h, 0);
     assert_eq!(full.first_difference(h.first.sim()), None);
 
-    // (e) 非零帧快照恢复后继续应用剩余帧，哈希与首差异仍一致。
+    // 从原局非零帧快照恢复，仅续播原始录像的剩余帧。
     let split = loaded.frames.len() / 2;
-    let mut partial = replay_sim(loaded.seed, &h.injection);
-    for frame in &loaded.frames[..split] {
-        apply_frame(&mut partial, &frame.commands, &frame.gameplay)
-            .expect("lan replay tests: reason=partial_frame_valid");
-    }
-    let snapshot = partial.capture_snapshot();
+    let snapshot = h.snapshots[split - 1].clone();
     assert!(snapshot.tick > 0, "reason=nonzero_frame_restore");
     let mut restored = RtsMatch::restore_snapshot(
-        snapshot,
+        snapshot.clone(),
         h.injection.world.clone(),
         h.injection.content_hash,
     )
     .expect("lan replay tests: reason=restore_valid");
-    assert_eq!(restored.first_difference(&partial), None);
-    let mut restored_hashes = Vec::new();
-    for frame in &loaded.frames[split..] {
-        restored_hashes.push(
-            apply_frame(&mut restored, &frame.commands, &frame.gameplay)
-                .expect("lan replay tests: reason=restored_frame_valid"),
-        );
-    }
-    assert_eq!(
-        &restored_hashes[..],
-        &trace[split..],
-        "reason=restored_hashes_match"
-    );
+    assert_eq!(restored.capture_snapshot(), snapshot);
+    let mut tail = loaded;
+    tail.frames.drain(..split);
+    assert_application(&mut restored, &tail, &h, split);
     assert_eq!(restored.first_difference(h.first.sim()), None);
 }
 
@@ -669,7 +665,7 @@ fn defect_double_recorded_ai_decision_fails_replay_criterion() {
         .map(|(_, hash)| *hash)
         .collect();
     assert!(
-        replay_hashes_match(replay.seed, &h.injection, &replay.frames, &trace),
+        replay_hashes_match(&h.injection, &replay, &trace),
         "reason=formal_passes"
     );
     // 缺陷态：最后一帧额外注入一条命令，模拟把 `run_ai` 内部决策录成
@@ -682,11 +678,15 @@ fn defect_double_recorded_ai_decision_fails_replay_criterion() {
         999_999,
         CommandKind::Noop,
     ));
+    assert_ne!(defect, replay.frames, "reason=defect_must_differ");
+    let defect = Replay {
+        frames: defect,
+        ..replay
+    };
     assert!(
-        !replay_hashes_match(replay.seed, &h.injection, &defect, &trace),
+        !replay_hashes_match(&h.injection, &defect, &trace),
         "reason=second_command_source_must_fail"
     );
-    assert_ne!(defect, replay.frames, "reason=defect_must_differ");
 }
 
 /// 开局重复帧 0 的缺陷态：录像帧流出现两个帧 0 时 `encode` 按既有
@@ -710,4 +710,83 @@ fn defect_duplicate_frame_zero_fails_replay_v3_encode() {
         "reason=duplicate_frame_0_must_fail"
     );
     assert!(replay.encode().is_ok(), "reason=formal_still_passes");
+}
+
+#[test]
+fn legal_replays_from_a_different_identity_apply_zero_frames() {
+    let h = fixture_with_frames(4);
+    let replay = replay_from_driver(&h.first);
+    let wrong_definitions = replay.defs_hash ^ 1;
+    let wrong_content = replay.content_hash ^ 1;
+    let wrong_seed = replay.seed ^ 1;
+    for (defect, error) in [
+        (
+            Replay {
+                defs_hash: wrong_definitions,
+                ..replay.clone()
+            },
+            ReplayError::DefinitionsMismatch {
+                expected: replay.defs_hash,
+                actual: wrong_definitions,
+            },
+        ),
+        (
+            Replay {
+                content_hash: wrong_content,
+                ..replay.clone()
+            },
+            ReplayError::ContentMismatch {
+                expected: replay.content_hash,
+                actual: wrong_content,
+            },
+        ),
+        (
+            Replay {
+                seed: wrong_seed,
+                ..replay.clone()
+            },
+            ReplayError::SeedMismatch {
+                expected: SEED,
+                actual: wrong_seed,
+            },
+        ),
+    ] {
+        assert_rejected_before_first_frame(&h.injection, &defect, error);
+    }
+    let mut target = replay_sim(&h.injection);
+    assert_application(&mut target, &replay, &h, 0);
+    assert_eq!(target.first_difference(h.first.sim()), None);
+}
+
+#[test]
+fn gapped_replay_is_rejected_before_even_valid_frame_zero() {
+    let h = fixture_with_frames(4);
+    let mut replay = replay_from_driver(&h.first);
+    replay.frames.remove(1);
+    assert_rejected_before_first_frame(
+        &h.injection,
+        &replay,
+        ReplayError::FrameMismatch {
+            expected: 1,
+            actual: 2,
+        },
+    );
+}
+
+fn assert_rejected_before_first_frame(injection: &Injection, replay: &Replay, error: ReplayError) {
+    let bytes = replay.encode().expect("valid replay file format");
+    let decoded = Replay::decode(&bytes).expect("valid file decodes before applying");
+    assert_eq!(&decoded, replay);
+    let mut target = replay_sim(injection);
+    let before = target.capture_snapshot();
+    let hash = target.compute_state_hash();
+    assert_eq!(
+        apply_lan_replay(&mut target, &decoded, |_, _, _| panic!(
+            "unexpected frame application"
+        )),
+        Err(error),
+    );
+    assert_eq!(target.read_view().tick, 0);
+    assert_eq!(target.compute_state_hash(), hash);
+    assert_eq!(target.capture_snapshot(), before);
 }

@@ -34,6 +34,7 @@ fn rooted_paths(paths: RealMapPaths, root: &Path) -> RealMapPaths {
         minimap_image: paths.minimap_image.map(|p| rooted(&p, root)),
         tileset_dir: paths.tileset_dir.map(|p| rooted(&p, root)),
         models_dir: paths.models_dir.map(|p| rooted(&p, root)),
+        models_source: paths.models_source,
         slk_dir: paths.slk_dir.map(|p| rooted(&p, root)),
         water_texture: paths.water_texture.map(|p| rooted(&p, root)),
         ui_texture_dir: paths.ui_texture_dir.map(|p| rooted(&p, root)),
@@ -72,14 +73,23 @@ fn playable_entries_use_asset_aware_assembly() {
     );
 }
 
-/// 配置中的非注释键值行。
-fn config_values(src: &str) -> Vec<&str> {
-    src.lines()
-        .filter(|line| {
-            let trimmed = line.trim();
-            !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains('=')
+/// 配置中的资产路径行，不把来源声明当作路径。
+fn config_paths(src: &str) -> impl Iterator<Item = &str> {
+    src.lines().filter(|line| {
+        line.split_once('=').is_some_and(|(key, _)| {
+            matches!(
+                key.trim(),
+                "map_dir"
+                    | "tileset_table"
+                    | "minimap_image"
+                    | "tileset_dir"
+                    | "models_dir"
+                    | "slk_dir"
+                    | "water_texture"
+                    | "ui_texture_dir"
+            )
         })
-        .collect()
+    })
 }
 
 /// 所有资产路径必须来自自研导出产物 `local_data/`，不指向只读参考项目
@@ -91,13 +101,24 @@ fn self_exported_only(src: &str) -> bool {
         "slk-exported",
         "map-parsed",
     ];
-    config_values(src)
-        .iter()
-        .all(|line| line.contains("local_data/"))
-        && config_values(src)
-            .iter()
-            .all(|line| upstream.iter().all(|token| !line.contains(token)))
-        && !config_values(src).is_empty()
+    config_paths(src).next().is_some()
+        && config_paths(src).all(|line| {
+            line.contains("local_data/") && upstream.iter().all(|token| !line.contains(token))
+        })
+}
+
+#[test]
+fn models_source_is_not_an_asset_path() {
+    assert!(self_exported_only(
+        "map_dir = local_data/maps
+models_source = godot-static
+"
+    ));
+    assert!(!self_exported_only(
+        "map_dir = map-parsed/EchoIsles
+models_source = godot-static
+"
+    ));
 }
 
 #[test]
@@ -507,7 +528,7 @@ fn assert_six_opening_boxes_fit_content_viewports(
         let (_, fixture_target) = state.camera().eye_and_target(terrain);
         assert!(
             (fixture_target[0] - true_window_pan[0]).abs() < 1.0e-3
-                && (fixture_target[2] - true_window_pan[1]).abs() < 1.0e-3,
+                && (fixture_target[1] - true_window_pan[1]).abs() < 1.0e-3,
             "reason=opening_view_target_equals_absolute_focus target={fixture_target:?} focus={true_window_pan:?}"
         );
         let projection = ScreenProjection::with_viewport(
@@ -518,7 +539,7 @@ fn assert_six_opening_boxes_fit_content_viewports(
             [x as f32, y as f32],
         );
         let (eye, _) = state.camera().eye_and_target(terrain);
-        assert!(eye[1] > 20.0 + w3_render::CAMERA_NEAR_PLANE);
+        assert!(eye[2] > 20.0 + w3_render::CAMERA_NEAR_PLANE);
         // 平面边界是快速几何判据，地形遮挡仍由真窗口核对。
         for corner in [
             [x, y],
@@ -591,7 +612,7 @@ fn assert_six_opening_boxes_fit_content_viewports(
         let (_, window_target) = window_state.camera().eye_and_target(terrain);
         assert!(
             (window_target[0] - fixture_target[0]).abs() < 1.0e-3
-                && (window_target[2] - fixture_target[2]).abs() < 1.0e-3,
+                && (window_target[1] - fixture_target[1]).abs() < 1.0e-3,
             "reason=true_window_and_fixture_share_target window={window_target:?} fixture={fixture_target:?}"
         );
         assert_eq!(

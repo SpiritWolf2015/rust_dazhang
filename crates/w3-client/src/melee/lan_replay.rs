@@ -1,4 +1,4 @@
-//! 联机回放装配夹具（`p23-lan-playable-window` 组 3 / design D5）。
+//! 联机回放装配（`p23-lan-playable-window` 组 3 / design D5）。
 //!
 //! 从 `NetSessionDriver::applied_frames()`（与 `w3_net::apply_frame` 同源的
 //! 权威帧命令流，只含驱动真正成功应用的外部批、含唯一实际帧 0）构造
@@ -7,8 +7,9 @@
 //! `Replay` 只含整数命令与 `defs_hash` / `content_hash` / `seed`，MUST NOT
 //! 含导出数据 / 资产（S2 / R12.4 / ADR 0001）。
 
-use w3_app::Replay;
-use w3_net::Transport;
+use w3_app::{Replay, ReplayError, apply_replay};
+use w3_core::RtsMatch;
+use w3_net::{FrameCommands, Transport};
 
 use crate::net_driver::NetSessionDriver;
 
@@ -26,6 +27,18 @@ pub fn replay_from_driver<T: Transport>(driver: &NetSessionDriver<T>) -> Replay 
         driver.sim().config().seed,
         driver.applied_frames().to_vec(),
     )
+}
+
+/// 向独立装配的联机对局应用已解码录像；不读取新局参数，也不重造开局。
+///
+/// 调用方负责按冻结定义、地图和对局种子装配目标，而不是用录像头创建目标。
+/// 检查点在成功应用每个原始帧批后收到只读状态。
+pub fn apply_lan_replay(
+    target: &mut RtsMatch,
+    replay: &Replay,
+    checkpoint: impl FnMut(&FrameCommands, &RtsMatch, u64),
+) -> Result<(), ReplayError> {
+    apply_replay(target, replay, checkpoint)
 }
 
 #[cfg(test)]

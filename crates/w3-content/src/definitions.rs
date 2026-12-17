@@ -1336,8 +1336,8 @@ fn sanitize_real_table(table: &SlkTable, primary_key: &str) -> SlkTable {
     }
 }
 
-/// 四张真实单位表按主键 join：把同一 rawcode 的所有列合并成一行，再交给
-/// serde 反序列化。四个主键列名都归一化成单个 `unitID` 键，避免别名冲突。
+/// 以 UnitData 登记的 rawcode 为单位身份，其余三张表只补充同键字段。
+/// 未提供 UnitData 的部分表输入仍按可用表连接；主键归一化为 unitID。
 fn join_units(tables: &DefinitionTables<'_>) -> Result<Vec<UnitDef>, DefinitionError> {
     const PRIMARY_KEYS: [&str; 4] = ["unitID", "unitBalanceID", "unitWeapID", "unitAbilID"];
     let sources: [(&str, Option<&SlkTable>); 4] = [
@@ -1358,12 +1358,17 @@ fn join_units(tables: &DefinitionTables<'_>) -> Result<Vec<UnitDef>, DefinitionE
             let Some(id) = row
                 .get(primary_key)
                 .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
+                .filter(|text| !text.is_empty() && *text != "_")
             else {
                 continue;
             };
-            let id = id.to_owned();
-            let entry = merged.entry(id.clone()).or_default();
+            let entry = if primary_key == "unitID" || tables.unit_data.is_none() {
+                merged.entry(id.to_owned()).or_default()
+            } else if let Some(entry) = merged.get_mut(id) {
+                entry
+            } else {
+                continue;
+            };
             for (key, value) in row {
                 // 四个主键列都跳过，稍后统一写回单个规范化主键。
                 if PRIMARY_KEYS.contains(&key.as_str()) {
@@ -1371,7 +1376,7 @@ fn join_units(tables: &DefinitionTables<'_>) -> Result<Vec<UnitDef>, DefinitionE
                 }
                 entry.insert(key.clone(), value.clone());
             }
-            entry.insert("unitID".to_owned(), Value::String(id));
+            entry.insert("unitID".to_owned(), Value::String(id.to_owned()));
         }
     }
 

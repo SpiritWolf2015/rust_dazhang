@@ -23,7 +23,9 @@ use w3_core::{Event, WorldView};
 
 use crate::error::RenderError;
 use crate::model::ModelLibrary;
-use crate::scene::{BillboardRotation, FrameInput, Scene, SceneVertex, apply_rotation};
+use crate::scene::{
+    BillboardRotation, FrameInput, Scene, SceneVertex, TEX_MODE_ADDITIVE, apply_rotation,
+};
 use crate::terrain::TerrainMesh;
 
 use block_on::block_on;
@@ -64,15 +66,14 @@ pub const CAMERA_CLOSEST_PITCH_DEGREES: f32 = 21.0;
 /// [`CAMERA_EYE_SPAN_RATIO`]、模型显示尺度、纹理平铺尺度联动校准，
 /// 只改本常量会过度放大模型并使纹理显粗（见 `scene_tests` 联动判据）。
 pub const CAMERA_VERTICAL_FOV_DEGREES: f32 = 35.0;
-/// 眼位水平方向系数（XZ 平面）：经典水平角 0 对应方位 -90°（眼位沿 -Z）。
+/// 眼位水平方向系数（XY 平面）：经典水平角 0 对应方位 -90°（眼位沿 -Y）。
 ///
 /// `[0.0, -1.1401754]` 的模长与旧字面量 `[0.7, 0.9]` 的 `hypot` 逐位相同
 /// （`f32` 位模式 `0x3f91f144`），故 [`camera_preset_height_factor`] /
 /// [`camera_preset_distance_scale`] / 俯角 / 眼距 / 六档联动全部不变，
 /// 只把水平朝向从约 52.1° 校正到经典 -90°。Warsmash
 /// `GameCameraManager.java:103,109` 的 `horizontalAngle=0` 给出眼位方向
-/// `(0,-sin34,cos34)`（Z-up，导出 -Y 侧），项目 `world_z = export_y`，
-/// 故经典眼位在世界 -Z 侧；上一轮误映射成 +90° 使构图南北颠倒。
+/// 眼位在地图 -Y 侧；地图 X/Y 不换轴。
 /// 旧 `[0.7, 0.9]` 是离屏夹具继承的非经典方位。
 pub const CAMERA_HORIZONTAL: [f32; 2] = [0.0, -1.1401754];
 /// 眼到目标直线距离与 `extent / zoom` 的比值（表现层 `[待核]` 视觉 oracle）。
@@ -236,11 +237,11 @@ const BILLBOARDED_BASE: [[f32; 3]; CAMERA_VECTOR_COUNT] = [
 pub struct Camera {
     /// 视口宽高比。
     pub aspect: f32,
-    /// 观察目标相对地形中心的 XZ 平移（世界单位）。
+    /// 观察目标相对地形中心的 XY 平移（世界单位）。
     pub pan: [f32; 2],
     /// 缩放倍率（> 0，1.0 为默认距离）。
     pub zoom: f32,
-    /// 绕 Y 轴旋转（弧度）。
+    /// 绕 +Z 轴旋转（弧度）。
     pub yaw: f32,
     /// 相机世界位置（`eye`），仅在 dirty 帧重算。
     location: [f32; 3],
@@ -335,7 +336,7 @@ impl Camera {
         self
     }
 
-    /// 设置绕 Y 轴旋转（弧度）。
+    /// 设置绕 +Z 轴旋转（弧度）。
     pub fn with_yaw(mut self, yaw: f32) -> Self {
         self.yaw = if yaw.is_finite() { yaw } else { 0.0 };
         self.dirty = true;
@@ -411,21 +412,11 @@ impl Camera {
             return;
         }
         // ① 投影矩阵：与 `matrix()` 的 `perspective_rh` 参数同源。
-        let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
-        self.projection_matrix = glam::Mat4::perspective_rh(
-            camera_preset_fov_radians(CAMERA_OPENING_PRESET),
-            self.aspect.max(0.001),
-            CAMERA_NEAR_PLANE,
-            extent * CAMERA_FAR_PLANE_EXTENT_RATIO,
-        );
+        self.projection_matrix = self.projection(terrain);
         // ② viewMatrix + translate；`location` 与 `eye_and_target` 同源。
         let (eye, target) = self.eye_and_target(terrain);
         self.location = eye;
-        self.view_matrix = glam::Mat4::look_at_rh(
-            glam::Vec3::from(eye),
-            glam::Vec3::from(target),
-            glam::Vec3::Y,
-        );
+        self.view_matrix = Self::view(eye, target);
         // ③ inverseRotation 共轭：viewMatrix 3×3 是相机世界旋转的转置。
         self.rotation = std::array::from_fn(|i| {
             [
@@ -487,38 +478,40 @@ impl Camera {
     /// `f32` 世界坐标，MUST NOT 进入权威状态、FNV-1a 状态哈希或快照。
     pub fn eye_and_target(&self, terrain: &TerrainMesh) -> ([f32; 3], [f32; 3]) {
         let cx = terrain.origin[0] + terrain.columns as f32 * terrain.cell_size * 0.5 + self.pan[0];
-        let cz = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5 + self.pan[1];
+        let cy = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5 + self.pan[1];
         let preset = CAMERA_OPENING_PRESET;
         let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
         let distance = extent * camera_preset_distance_scale(preset) / self.zoom.max(0.05);
         let (sin, cos) = self.yaw.sin_cos();
-        let [hx, hz] = CAMERA_HORIZONTAL;
-        let ground = terrain.height_at_world(cx, cz);
+        let [hx, hy] = CAMERA_HORIZONTAL;
+        let ground = terrain.height_at_world(cx, cy);
         let eye = [
-            cx + distance * (hx * cos + hz * sin),
+            cx + distance * (hx * cos - hy * sin),
+            cy + distance * (hx * sin + hy * cos),
             ground + distance * camera_preset_height_factor(preset),
-            cz + distance * (-hx * sin + hz * cos),
         ];
-        (eye, [cx, ground, cz])
+        (eye, [cx, cy, ground])
     }
 
     /// 生成 MVP；几何常量表达经典六档 AOA / FOV / Distance / NearZ / FarZ
     /// 联动结构，`pan` / `zoom` / `yaw` 只影响观察矩阵，不触碰任何权威状态。
     pub fn matrix(self, terrain: &TerrainMesh) -> glam::Mat4 {
         let (eye, target) = self.eye_and_target(terrain);
-        let view = glam::Mat4::look_at_rh(
-            glam::Vec3::from(eye),
-            glam::Vec3::from(target),
-            glam::Vec3::Y,
-        );
+        self.projection(terrain) * Self::view(eye, target)
+    }
+
+    fn view(eye: [f32; 3], target: [f32; 3]) -> glam::Mat4 {
+        glam::Mat4::look_at_rh(eye.into(), target.into(), glam::Vec3::Z)
+    }
+
+    fn projection(&self, terrain: &TerrainMesh) -> glam::Mat4 {
         let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
-        let proj = glam::Mat4::perspective_rh(
+        glam::Mat4::perspective_rh(
             camera_preset_fov_radians(CAMERA_OPENING_PRESET),
             self.aspect.max(0.001),
             CAMERA_NEAR_PLANE,
             extent * CAMERA_FAR_PLANE_EXTENT_RATIO,
-        );
-        proj * view
+        )
     }
 }
 
@@ -564,12 +557,12 @@ fn unpack_planes(matrix: glam::Mat4) -> [[f32; 4]; CAMERA_PLANE_COUNT] {
     })
 }
 
-/// 屏幕 ↔ 世界（XZ 平面）的拾取投影，与 [`Camera::matrix`] 由同一组参数构造。
+/// 屏幕 ↔ 世界（XY 平面）的拾取投影，与 [`Camera::matrix`] 由同一组参数构造。
 ///
 /// 输入拾取（框选 / 命中 / HUD 位置）复用它，消除「渲染用透视斜视投影、
 /// 拾取用线性正交映射」两套口径造成的错位。`world_to_screen` 以单位占位
 /// 标记的中心平面为基准（与用户看到的四面体对齐），`screen_to_world` 以
-/// y=0 地面为基准（命令目标落在地面）；二者各司其职，均为表现层 `f32` /
+/// z=0 地面为基准（命令目标落在地面）；二者各司其职，均为表现层 `f32` /
 /// `f64` 运算，MUST NOT 进入权威状态、状态哈希或快照。
 #[derive(Clone, Copy, Debug)]
 pub struct ScreenProjection {
@@ -632,7 +625,7 @@ impl ScreenProjection {
         ]
     }
 
-    /// 把任意世界点 `(x,y,z)` 投影到屏幕像素坐标（含显式高度 `y`）。
+    /// 把任意世界点 `(x,y,z)` 投影到屏幕像素坐标（含显式高度 `z`）。
     ///
     /// 供 HUD / 拾取在已知模型贴地高度或模型顶点高度时精确投影，避免
     /// [`Self::world_to_screen`] 固定用占位标记中心平面的低空假设，在真实
@@ -641,12 +634,12 @@ impl ScreenProjection {
         self.project_point(x, y, z)
     }
 
-    /// 单位世界坐标 `(x, z)` → 屏幕像素坐标，投影到单位占位标记中心平面。
+    /// 单位世界坐标 `(x, y)` → 屏幕像素坐标，投影到单位占位标记中心平面。
     pub fn world_to_screen(&self, world: [f64; 2]) -> [f64; 2] {
         self.project_point(
             world[0],
-            f64::from(crate::scene::UNIT_MARKER_SIZE * 0.8),
             world[1],
+            f64::from(crate::scene::UNIT_MARKER_SIZE * 0.8),
         )
     }
 
@@ -656,14 +649,14 @@ impl ScreenProjection {
         let size = f64::from(crate::scene::UNIT_MARKER_SIZE);
         let mut min = [f64::MAX, f64::MAX];
         let mut max = [f64::MIN, f64::MIN];
-        for (dx, y, dz) in [
+        for (dx, z, dy) in [
             (0.0, size * 1.6, 0.0),
             (-size, 0.0, -size),
             (size, 0.0, -size),
             (-size, 0.0, size),
             (size, 0.0, size),
         ] {
-            let point = self.project_point(world[0] + dx, y, world[1] + dz);
+            let point = self.project_point(world[0] + dx, world[1] + dy, z);
             for axis in 0..2 {
                 min[axis] = min[axis].min(point[axis]);
                 max[axis] = max[axis].max(point[axis]);
@@ -672,7 +665,7 @@ impl ScreenProjection {
         (min, max)
     }
 
-    /// 屏幕像素坐标 → 与 y=0 地面平面的交点世界坐标 `(x, z)`；
+    /// 屏幕像素坐标 → 与 z=0 地面平面的交点世界坐标 `(x, y)`；
     /// 射线与地面平行时返回 `None`，由调用方显式报错。
     pub fn screen_to_world(&self, screen: [f64; 2]) -> Option<[f64; 2]> {
         let local_x = screen[0] - f64::from(self.offset[0]);
@@ -687,15 +680,15 @@ impl ScreenProjection {
                 Some(point.truncate() / point.w)
             }
         };
-        let near = unproject(-1.0)?;
+        let near = unproject(0.0)?;
         let far = unproject(1.0)?;
         let direction = far - near;
-        if direction.y.abs() < 1.0e-9 {
+        if direction.z.abs() < 1.0e-9 {
             return None;
         }
-        let t = -near.y / direction.y;
+        let t = -near.z / direction.z;
         let hit = near + direction * t;
-        Some([f64::from(hit.x), f64::from(hit.z)])
+        Some([f64::from(hit.x), f64::from(hit.y)])
     }
 }
 
@@ -719,8 +712,8 @@ mod projection_tests {
         let view_proj = camera.matrix(&terrain);
         let projection = ScreenProjection::new(&camera, &terrain, 1280.0, 720.0);
         for world in [[0.0, 0.0], [32.0, -16.0], [-32.0, 24.0], [8.0, 8.0]] {
-            // 地面点（y=0）经 `Camera::matrix` 投影到屏幕。
-            let clip = view_proj * glam::Vec4::new(world[0] as f32, 0.0, world[1] as f32, 1.0);
+            // 地面点（z=0）经 `Camera::matrix` 投影到屏幕。
+            let clip = view_proj * glam::Vec4::new(world[0] as f32, world[1] as f32, 0.0, 1.0);
             let ndc = clip.truncate() / clip.w;
             let screen = [
                 (f64::from(ndc.x) + 1.0) * 0.5 * 1280.0,
@@ -735,11 +728,83 @@ mod projection_tests {
         }
     }
 
+    #[test]
+    fn z_up_cardinals_and_rotated_view_roundtrip_share_one_projection() {
+        let terrain = terrain();
+        for [width, height] in [[1280.0, 640.0], [768.0, 704.0]] {
+            for yaw in [0.0, 0.71] {
+                let mut camera = Camera::new(width / height).with_yaw(yaw);
+                camera.update(&terrain);
+                let view =
+                    ScreenProjection::with_viewport(&camera, &terrain, width, height, [12.0, 40.0]);
+                assert_eq!(camera.matrices()[2], view.view_proj);
+                let (_, target) = camera.eye_and_target(&terrain);
+                let [cx, cy, _] = target.map(f64::from);
+                let points = [
+                    [cx - 19.0, cy],
+                    [cx + 19.0, cy],
+                    [cx, cy + 23.0],
+                    [cx, cy - 23.0],
+                ];
+                let pixels = points.map(|[x, y]| view.project_world_point(x, y, 0.0));
+                assert!(pixels[0][0] < pixels[1][0], "west must be left of east");
+                assert!(pixels[2][1] < pixels[3][1], "north must be above south");
+                for (point, pixel) in points.into_iter().zip(pixels) {
+                    let hit = view.screen_to_world(pixel).expect("ground hit");
+                    assert!(
+                        (hit[0] - point[0]).hypot(hit[1] - point[1]) < 0.08,
+                        "{point:?} {hit:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gpu_projection_rejects_stale_picking_projection() {
+        let terrain = terrain();
+        let [width, height] = [1216.0_f32, 656.0];
+        let offset = [24.0_f32, 76.0];
+        let mut camera = Camera::new(width / height).with_yaw(0.71);
+        camera.update(&terrain);
+        let view = ScreenProjection::with_viewport(&camera, &terrain, width, height, offset);
+        let world = [31.0, -17.0];
+        // 从 GPU 使用的相机矩阵独立得到可见地标像素，不让拾取矩阵自证闭合。
+        let clip = camera.matrix(&terrain) * glam::Vec4::new(31.0, -17.0, 0.0, 1.0);
+        let ndc = clip.truncate() / clip.w;
+        let pixel = [
+            f64::from(offset[0] + (ndc.x + 1.0) * 0.5 * width),
+            f64::from(offset[1] + (1.0 - ndc.y) * 0.5 * height),
+        ];
+        let matches_gpu = |view: ScreenProjection| {
+            let forward = view.project_world_point(world[0], world[1], 0.0);
+            (forward[0] - pixel[0]).hypot(forward[1] - pixel[1]) < 0.01
+                && view
+                    .screen_to_world(pixel)
+                    .is_some_and(|hit| (hit[0] - world[0]).hypot(hit[1] - world[1]) < 0.08)
+        };
+        assert!(
+            matches_gpu(view),
+            "picking must use the GPU view and inverse"
+        );
+
+        // 相机已转动：拾取整套矩阵停在旧姿态，或者仅逆矩阵停在旧姿态。
+        let stale_camera = Camera::new(width / height);
+        let stale = ScreenProjection::with_viewport(&stale_camera, &terrain, width, height, offset);
+        assert!(!matches_gpu(stale), "a second picking projection must fail");
+        assert!(
+            !matches_gpu(ScreenProjection {
+                inverse: stale.inverse,
+                ..view
+            }),
+            "a stale inverse alone must fail"
+        );
+    }
+
     /// 经典眼位水平方位 -90° 与模长守恒的 CPU 判据。
     ///
     /// Warsmash `GameCameraManager.java:103,109` 的 `horizontalAngle=0`
-    /// 给出眼位方向 `(0,-sin34,cos34)`（Z-up），即导出 -Y 侧；项目
-    /// `world_z = export_y`，故经典眼位在世界 -Z 侧、方位 -90°。
+    /// 给出眼位在地图 -Y 侧、水平角为 -90°。
     /// 形态①：旧字面量 `[0.7, 0.9]` 的约 52.1° 方位必被同一判据拒绝；
     /// 模长逐位相同则俯角 / 眼距 / 六档联动 / 拾取同源性都不退化。
     #[test]
@@ -768,10 +833,10 @@ mod projection_tests {
         let camera = Camera::new(16.0 / 9.0).with_zoom(7.0);
         let (eye, target) = camera.eye_and_target(&terrain());
         let dx = eye[0] - target[0];
-        let dz = eye[2] - target[2];
+        let dy = eye[1] - target[1];
         assert!(
-            dx.abs() < 1.0e-4 && dz < 0.0,
-            "reason=eye_direction_is_minus_z dx={dx} dz={dz}"
+            dx.abs() < 1.0e-4 && dy < 0.0,
+            "reason=eye_direction_is_minus_y dx={dx} dy={dy}"
         );
         // `ScreenProjection` 仍与 `Camera::matrix` 同源，框选 / 拾取不退化。
         let projection = ScreenProjection::new(&camera, &terrain(), 1280.0, 720.0);
@@ -902,7 +967,7 @@ mod projection_tests {
         assert!((shifted[1] - local[1] * (500.0 / 720.0) - 40.0).abs() < 1.0e-4);
         let back = offset.screen_to_world(shifted).expect("content ground hit");
         let ground = ScreenProjection::with_viewport(&camera, &terrain, 1280.0, 500.0, [0.0, 40.0])
-            .screen_to_world(offset.project_world_point(world[0], 0.0, world[1]))
+            .screen_to_world(offset.project_world_point(world[0], world[1], 0.0))
             .expect("ground point hit");
         assert!((ground[0] - world[0]).abs() < 0.1 && (ground[1] - world[1]).abs() < 0.1);
         assert!(back.iter().all(|v| v.is_finite()));
@@ -919,7 +984,7 @@ mod projection_tests {
         let projection = ScreenProjection::new(&camera, &terrain, 800.0, 600.0);
         let world = [16.0, 24.0];
         let pick_height = crate::scene::UNIT_MARKER_SIZE * 0.8;
-        let clip = view_proj * glam::Vec4::new(world[0] as f32, pick_height, world[1] as f32, 1.0);
+        let clip = view_proj * glam::Vec4::new(world[0] as f32, world[1] as f32, pick_height, 1.0);
         let ndc = clip.truncate() / clip.w;
         let expected = [
             (f64::from(ndc.x) + 1.0) * 0.5 * 800.0,
@@ -953,6 +1018,7 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
 /// 纹理数组 / sampler / 布局也在此持有，保证 bind group 引用的资源存活。
 struct PipelineResources {
     pipeline: wgpu::RenderPipeline,
+    additive_pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     // 以下资源由 bind group 引用，需在此持有以保活（wgpu 资源为引用计数句柄）。
@@ -1125,87 +1191,111 @@ fn build_pipeline(
             },
         ],
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("w3-render scene pipeline"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<SceneVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &[
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32x3,
-                        offset: 0,
-                        shader_location: 0,
-                    },
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32x3,
-                        offset: 12,
-                        shader_location: 1,
-                    },
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32x4,
-                        offset: 24,
-                        shader_location: 2,
-                    },
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32x2,
-                        offset: 40,
-                        shader_location: 3,
-                    },
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32,
-                        offset: 48,
-                        shader_location: 4,
-                    },
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32,
-                        offset: 52,
-                        shader_location: 5,
-                    },
-                    wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32,
-                        offset: 56,
-                        shader_location: 6,
-                    },
-                ],
-            })],
+    let make_pipeline = |label, blend, depth_write| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<SceneVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 12,
+                            shader_location: 1,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x4,
+                            offset: 24,
+                            shader_location: 2,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 40,
+                            shader_location: 3,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32,
+                            offset: 48,
+                            shader_location: 4,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32,
+                            offset: 52,
+                            shader_location: 5,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32,
+                            offset: 56,
+                            shader_location: 6,
+                        },
+                    ],
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                // WC3 树叶 / 树冠是 `doubleSided` 的竖直 billboard 面片，正面剔除
+                // 会把背对相机的一半面片剔掉、只剩细杆。单管线 / 单 draw call 无法
+                // 按几何区分剔除模式，故全局关闭背面剔除，让双面 billboard 完整显示。
+                cull_mode: None,
+                front_face: wgpu::FrontFace::Ccw,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let pipeline = make_pipeline(
+        "w3-render scene pipeline",
+        wgpu::BlendState::ALPHA_BLENDING,
+        true,
+    );
+    let additive_pipeline = make_pipeline(
+        "w3-render additive scene pipeline",
+        wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
         },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            // WC3 树叶 / 树冠是 `doubleSided` 的竖直 billboard 面片，正面剔除
-            // 会把背对相机的一半面片剔掉、只剩细杆。单管线 / 单 draw call 无法
-            // 按几何区分剔除模式，故全局关闭背面剔除，让双面 billboard 完整显示。
-            cull_mode: None,
-            front_face: wgpu::FrontFace::Ccw,
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
+        false,
+    );
     PipelineResources {
         pipeline,
+        additive_pipeline,
         bind_group,
         uniform_buffer,
         _texture: texture,
@@ -1227,13 +1317,38 @@ pub struct SceneViewport {
     pub height: u32,
 }
 
+/// 对同一三角流稳定分批；没有加法材质时直接上传原始切片。
+fn upload_scene_vertices(device: &wgpu::Device, vertices: &[SceneVertex]) -> (wgpu::Buffer, u32) {
+    use std::borrow::Cow;
+    let additive = |v: &SceneVertex| v.tex_mode == TEX_MODE_ADDITIVE;
+    let regular = vertices.iter().filter(|v| !additive(v)).count();
+    let ordered = if regular == vertices.len() || regular == 0 {
+        Cow::Borrowed(vertices)
+    } else {
+        Cow::Owned(
+            vertices
+                .iter()
+                .filter(|v| !additive(v))
+                .chain(vertices.iter().filter(|v| additive(v)))
+                .copied()
+                .collect(),
+        )
+    };
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("w3-render scene vertices"),
+        contents: bytemuck::cast_slice(ordered.as_ref()),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    (buffer, regular as u32)
+}
+
 /// 记录一次场景 pass；`color_view` / `depth_view` 决定渲染到交换链还是离屏纹理。
 fn record_scene(
     encoder: &mut wgpu::CommandEncoder,
     color_view: &wgpu::TextureView,
     depth_view: &wgpu::TextureView,
     resources: &PipelineResources,
-    vertex_buffer: &wgpu::Buffer,
+    (vertex_buffer, regular_count): (&wgpu::Buffer, u32),
     vertex_count: u32,
     scene_viewport: Option<SceneViewport>,
 ) {
@@ -1273,10 +1388,16 @@ fn record_scene(
         );
         pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
     }
-    pass.set_pipeline(&resources.pipeline);
-    pass.set_bind_group(0, &resources.bind_group, &[]);
     pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-    pass.draw(0..vertex_count, 0..1);
+    pass.set_bind_group(0, &resources.bind_group, &[]);
+    if regular_count != 0 {
+        pass.set_pipeline(&resources.pipeline);
+        pass.draw(0..regular_count, 0..1);
+    }
+    if regular_count < vertex_count {
+        pass.set_pipeline(&resources.additive_pipeline);
+        pass.draw(regular_count..vertex_count, 0..1);
+    }
 }
 
 /// GPU 上下文：持有窗口表面、设备、队列、交换链配置与场景管线。
@@ -1439,13 +1560,7 @@ impl GpuContext {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let vertex_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("w3-render frame vertices"),
-                contents: bytemuck::cast_slice(vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        let (vertex_buffer, regular_count) = upload_scene_vertices(&self.device, vertices);
         self.queue.write_buffer(
             &self.resources.uniform_buffer,
             0,
@@ -1457,7 +1572,7 @@ impl GpuContext {
             &view,
             &self.depth_view,
             &self.resources,
-            &vertex_buffer,
+            (&vertex_buffer, regular_count),
             vertices.len() as u32,
             self.scene_viewport,
         );
@@ -1525,13 +1640,7 @@ impl GpuContext {
         });
         let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = create_depth_view(&self.device, width, height);
-        let vertex_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("w3-render readback vertices"),
-                contents: bytemuck::cast_slice(vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        let (vertex_buffer, regular_count) = upload_scene_vertices(&self.device, vertices);
         self.queue.write_buffer(
             &self.resources.uniform_buffer,
             0,
@@ -1550,7 +1659,7 @@ impl GpuContext {
             &color_view,
             &depth_view,
             &self.resources,
-            &vertex_buffer,
+            (&vertex_buffer, regular_count),
             vertices.len() as u32,
             None,
         );
@@ -1685,11 +1794,7 @@ pub fn render_headless_rgba_with_textures(
         view_formats: &[],
     });
     let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("w3-render headless vertices"),
-        contents: bytemuck::cast_slice(vertices),
-        usage: wgpu::BufferUsages::VERTEX,
-    });
+    let (vertex_buffer, regular_count) = upload_scene_vertices(&device, vertices);
     queue.write_buffer(
         &resources.uniform_buffer,
         0,
@@ -1710,7 +1815,7 @@ pub fn render_headless_rgba_with_textures(
         &color_view,
         &depth_view,
         &resources,
-        &vertex_buffer,
+        (&vertex_buffer, regular_count),
         vertices.len() as u32,
         None,
     );
@@ -1914,8 +2019,8 @@ mod tests {
             let m = Camera::new(1.5).with_zoom(zoom).matrix(&terrain);
             let eye = m.inverse() * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
             let cx = terrain.origin[0] + terrain.columns as f32 * terrain.cell_size * 0.5;
-            let cz = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5;
-            eye.y.atan2((eye.x - cx).hypot(eye.z - cz)).to_degrees()
+            let cy = terrain.origin[1] + terrain.rows as f32 * terrain.cell_size * 0.5;
+            eye.z.atan2((eye.x - cx).hypot(eye.y - cy)).to_degrees()
         };
         for zoom in [1.5, 1.75] {
             assert!(

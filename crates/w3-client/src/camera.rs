@@ -46,7 +46,7 @@ pub const OPENING_PAN: [f32; 2] = crate::melee::start_locations::opening_pan();
 ///
 /// `eye_and_target` 把 `pan` 定义为相对地形中心的平移：
 /// `cx = origin[0] + columns * cell_size * 0.5 + pan[0]`，
-/// `cz = origin[1] + rows * cell_size * 0.5 + pan[1]`。此函数只复算
+/// `cy = origin[1] + rows * cell_size * 0.5 + pan[1]`。此函数只复算
 /// 前两项，供焦点换算与判据共用同一组参数，MUST NOT 另立第二套中心口径。
 /// 纯表现层 `f32` 派生，不进权威状态 / FNV-1a 状态哈希 / 快照。
 pub fn terrain_center(terrain: &TerrainMesh) -> [f32; 2] {
@@ -70,7 +70,7 @@ pub fn opening_focus_pan(focus: [f32; 2], terrain: &TerrainMesh) -> [f32; 2] {
     [focus[0] - center[0], focus[1] - center[1]]
 }
 
-/// 开局眼位相对焦点的水平方位（弧度，从世界 +X 轴起算，Z 为正方向）。
+/// 开局眼位相对焦点的水平方位（弧度，从世界 +X 轴起算，Y 为正方向）。
 ///
 /// 真窗口与单机 / 离屏夹具共用 `CameraState::default()` 的 0 偏航（也对应
 /// 经典 `Rotation=90 → horizontalAngle=0`），不再有夹具专用的 -52° 开局
@@ -79,7 +79,7 @@ pub fn opening_focus_pan(focus: [f32; 2], terrain: &TerrainMesh) -> [f32; 2] {
 /// 静态 billboard 由 0 偏航与 `CAMERA_HORIZONTAL` 复算，不与夹具口径混用
 /// （2026-12-12 真窗口截图发现两路差 52° 会让树干斜插）。
 /// `CAMERA_HORIZONTAL` 校正到经典方位 -90° 后本函数即 `-π/2`（眼位沿
-/// -Z），billboard 后仰轴随同源常量一起变化、模长与俯角不变。纯 `f32`
+/// -Y），billboard 后仰轴随同源常量一起变化、模长与俯角不变。纯 `f32`
 /// 只读派生，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002）。
 pub fn opening_camera_azimuth() -> f32 {
     let [hx, hz] = w3_render::CAMERA_HORIZONTAL;
@@ -89,11 +89,11 @@ pub fn opening_camera_azimuth() -> f32 {
 /// 归一化的相机输入动作；宿主把 winit 事件映射为此枚举。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CameraAction {
-    /// 按 XZ 世界单位平移。
+    /// 按 XY 世界单位平移。
     Pan([f32; 2]),
     /// 缩放增量（正为拉近）。
     Zoom(f32),
-    /// 绕 Y 轴旋转增量（弧度）。
+    /// 绕 +Z 轴旋转增量（弧度）。
     Rotate(f32),
     /// 视口尺寸变化：只更新宽高比，不推进逻辑帧。
     Resize(u32, u32),
@@ -256,7 +256,7 @@ mod tests {
 
     /// billboard 用的方位与**真窗口**开局相机（单套 yaw=0）的眼位水平分量
     /// 同源，不与夹具口径混用（形态①改坏验红：方位按旧夹具偏航复算即失败）。
-    /// 经典水平角 0 对应眼位 -Y（Z-up）→ 世界 -Z，
+    /// 经典水平角 0 对应眼位在地图 -Y 侧，
     /// 故 `CAMERA_HORIZONTAL` 校正为经典 -90°：退回旧 `[0.7, 0.9]`
     /// 方位这条真实判据路径必红。
     #[test]
@@ -285,14 +285,14 @@ mod tests {
         assert_eq!(state.camera().yaw, 0.0, "reason=true_window_yaw_is_zero");
         let (eye, target) = state.camera().eye_and_target(&terrain);
         let dx = eye[0] - target[0];
-        let dz = eye[2] - target[2];
+        let dy = eye[1] - target[1];
         assert!(
-            (dz.atan2(dx) - azimuth).abs() < 1.0e-5,
-            "reason=azimuth_must_match_camera_eye azimuth={azimuth} eye_dx={dx} eye_dz={dz}"
+            (dy.atan2(dx) - azimuth).abs() < 1.0e-5,
+            "reason=azimuth_must_match_camera_eye azimuth={azimuth} eye_dx={dx} eye_dy={dy}"
         );
         assert!(
-            dx.abs() < 1.0e-4 && dz < 0.0,
-            "reason=true_window_eye_is_minus_z eye_dx={dx} eye_dz={dz}"
+            dx.abs() < 1.0e-4 && dy < 0.0,
+            "reason=true_window_eye_is_minus_y eye_dx={dx} eye_dy={dy}"
         );
     }
 }

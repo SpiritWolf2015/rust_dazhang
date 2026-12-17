@@ -148,10 +148,10 @@ fn scene_viewport_and_screen_projection_share_one_rect() {
         projection.viewport_offset(),
         [viewport.x as f32, viewport.y as f32]
     );
-    // 投影屏幕点（y=0 地面基准）与 ScreenMapper 的整窗坐标拾取闭合
+    // 投影屏幕点（z=0 地面基准）与 ScreenMapper 的整窗坐标拾取闭合
     // （无第二套口径；`world_to_screen` 另有低空标记平面语义，不在此用）。
     let world = [8.0, -4.0];
-    let screen = projection.project_world_point(world[0], 0.0, world[1]);
+    let screen = projection.project_world_point(world[0], world[1], 0.0);
     let back = app.screen_mapper().screen_to_world(screen).unwrap();
     assert!((back[0] - world[0]).abs() < 0.2 && (back[1] - world[1]).abs() < 0.2);
 }

@@ -1,4 +1,4 @@
-//! `gltf.rs` 单元测试：JSON 结构、小端 `.bin`、坐标旋转与缺陷态验红。
+//! `gltf.rs` 单元测试：JSON 结构、小端 `.bin`、原生坐标与缺陷态验红。
 //!
 //! 「改坏验红」既断言畸形输入返回 `BadAsset`，也断言正确态与缺陷态的输出
 //! （JSON / bin）确实不同，避免只写自洽的全绿断言。
@@ -31,7 +31,7 @@ fn sample_model() -> MdxModel {
             move_speed: 270.0,
         }],
         geosets: vec![MdxGeoset {
-            // 第二个顶点刻意带 y/z，便于验证 [x, z, -y] 旋转。
+            // 第二个顶点刻意带 y/z，便于识别误换轴。
             positions: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 3.0], [0.0, 0.0, 1.0]],
             normals: vec![[0.0, 1.0, 0.0]; 3],
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
@@ -56,6 +56,7 @@ fn sample_model() -> MdxModel {
         textures: vec!["Textures/Footman.png".into()],
         materials: vec![MdxMaterial {
             filter_mode: 1,
+            alpha: 1.0,
             shading_flags: 16,
             texture_id: 0,
             texture_path: "Textures/Footman.png".into(),
@@ -168,9 +169,11 @@ fn renders_expected_gltf_structure() {
         json.contains("\"../../../../textures/Textures/Footman.png\""),
         "reason=image_relative_uri"
     );
-    assert!(json.contains("\"name\":\"Stand\""), "reason=animation_name");
-    assert!(json.contains("\"samplers\":[]"), "reason=empty_samplers");
-    assert!(json.contains("\"channels\":[]"), "reason=empty_channels");
+    assert!(
+        !json.contains("\"animations\""),
+        "reason=no_empty_animations"
+    );
+    assert!(json.contains("\"w3ModelBasis\":\"mdx-z-up-v1\""));
     assert!(
         json.contains("\"scale\":[0.01,0.01,0.01]"),
         "reason=root_scale"
@@ -224,18 +227,18 @@ fn buffer_views_are_four_byte_aligned_and_bounded() {
 }
 
 #[test]
-fn bin_is_little_endian_and_coordinates_are_rotated() {
+fn bin_is_little_endian_and_coordinates_stay_native() {
     let doc = render_gltf(&sample_model(), NAME, &sample_index()).expect("reason=render_ok");
     // 3 顶点 * (12 POS + 12 NORMAL + 8 UV) + 3 * 4 indices = 108 字节。
     assert_eq!(doc.bin.len(), 108, "reason=bin_length");
-    // 第二个顶点 [1,2,3] → [x, z, -y] = [1, 3, -2]，偏移 12。
+    // 第二个顶点保持原始 [1,2,3]，偏移 12。
     assert!((f32_at(&doc.bin, 12) - 1.0).abs() < 1e-6);
-    assert!((f32_at(&doc.bin, 16) - 3.0).abs() < 1e-6);
-    assert!((f32_at(&doc.bin, 20) + 2.0).abs() < 1e-6);
-    // NORMAL 段起点 36：首个法线 [0,1,0] → [0, 0, -1]。
+    assert!((f32_at(&doc.bin, 16) - 2.0).abs() < 1e-6);
+    assert!((f32_at(&doc.bin, 20) - 3.0).abs() < 1e-6);
+    // NORMAL 段起点 36：首个法线保持 [0,1,0]。
     assert!((f32_at(&doc.bin, 36) - 0.0).abs() < 1e-6);
-    assert!((f32_at(&doc.bin, 40) - 0.0).abs() < 1e-6);
-    assert!((f32_at(&doc.bin, 44) + 1.0).abs() < 1e-6);
+    assert!((f32_at(&doc.bin, 40) - 1.0).abs() < 1e-6);
+    assert!((f32_at(&doc.bin, 44) - 0.0).abs() < 1e-6);
     // indices 段起点 96：3 个 u32。
     assert_eq!(u32_at(&doc.bin, 96), 0);
     assert_eq!(u32_at(&doc.bin, 100), 1);
@@ -254,7 +257,7 @@ fn special_characters_in_names_are_escaped() {
     let mut model = sample_model();
     model.name = "a\"b".into();
     model.sequences[0].name = "seq\\name\n".into();
-    model.bones[0].name = "bone\tname".into();
+    model.bones[0].name = "bone\n\tname".into();
     let doc = render_gltf(&model, NAME, &sample_index()).expect("reason=render_ok");
     let json = json_string(&doc);
     assert_balanced(&json);
@@ -419,4 +422,28 @@ fn model_without_material_or_texture_still_valid() {
     assert!(json.contains("\"images\":[]"), "reason=no_images");
     assert!(json.contains("\"materials\":[]"), "reason=no_materials");
     assert!(json.contains("\"meshes\":[{"), "reason=mesh_present");
+}
+
+#[test]
+fn sparse_object_ids_keep_missing_and_zero_pivots_distinct() {
+    let mut model = sample_model();
+    model.bones[0].object_id = 5;
+    model.attachments[0].object_id = 1;
+    model.pivots.resize(6, [0.0; 3]);
+    model.pivots[1] = [0.0; 3];
+    model.pivots[5] = [5.0, 7.0, 11.0];
+    model.attachments.push(MdxAttachment {
+        name: "missing".into(),
+        object_id: 8,
+        ..Default::default()
+    });
+    let json = json_string(&render_gltf(&model, NAME, &sample_index()).unwrap());
+    assert!(json.contains(r#""w3ObjectId":5},"translation":[5,7,11]"#));
+    assert!(json.contains(r#""w3ObjectId":1},"translation":[0,0,0]"#));
+    assert!(json.contains(r#""name":"missing","extras":{"w3ObjectId":8}}"#));
+    model.bones[0].object_id = -1;
+    assert!(matches!(
+        render_gltf(&model, NAME, &sample_index()),
+        Err(ExportError::BadAsset { .. })
+    ));
 }

@@ -45,7 +45,7 @@ pub(crate) const WORKER_ID: &str = "hpea";
 /// 避开 `injection.spawn_commands` 的 `index+1` 段与 `SET_AI_SEQUENCE`
 /// （100_000），使 `ExecuteFrame → PlayerId → Sequence → Arrival`
 /// 稳定排序的两端同源且不撞既有段（ADR 0002 §3）。
-const MELEE_START_SEQUENCE_BASE: u32 = 10_000;
+pub(super) const MELEE_START_SEQUENCE_BASE: u32 = 10_000;
 
 /// 每席位农民相对起始点的确定性固定偏移（导出世界单位，稳定顺序）。
 ///

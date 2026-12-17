@@ -156,7 +156,7 @@ impl RtsMatch {
             );
             unit.gameplay.mana = def.mana;
             unit.gameplay.max_mana = def.mana;
-            self.units.insert(id, unit);
+            self.insert_created_unit(id, unit);
         }
     }
 
@@ -411,7 +411,7 @@ impl RtsMatch {
                 );
                 unit.gameplay.mana = DEFAULT_UNIT_MANA;
                 unit.gameplay.max_mana = DEFAULT_UNIT_MANA;
-                self.units.insert(id, unit);
+                self.insert_created_unit(id, unit);
                 self.push_event(frame, id, EventKind::Spawned);
             }
             CommandKind::Move {
@@ -433,29 +433,7 @@ impl RtsMatch {
                     return;
                 }
                 let _order_target = self.order_skeleton_target(&command.kind);
-                // P18 / R1.4：命令分发处命中定义层可移动性过滤（只读派生，
-                // 不进权威状态 / 哈希 / 快照）。金矿 / 树木 / 建筑 / 资源点
-                // 等不可移动实体 MUST NOT 响应 `Move`、MUST NOT 改变位置；
-                // 判据用运行时权威 `UnitState.speed`（由定义层
-                // `UnitDef.speed_raw` 投影，`speed == 0` 即不可移动），
-                // MUST NOT 用建筑名字符串 / DefId 白名单（R1.2 / R13.3）。
-                // frame-0 `Spawn` 校验 speed > 0，故本判据只作用于运行时
-                // 动态实体，框选含建筑时只给可移动单位生成 `Move`（D7）。
-                // 机制全量 / leash / 回购落地 MUST NOT 借新命令旁路此过滤。
                 if !self.is_movable_entity(entity) {
-                    return;
-                }
-                // R1.2：扎根古树 MUST NOT 响应 `Move`（默认中性关闭、既有
-                // 行为逐字节不变）。复用既有 `rooted_ancients` 权威集合，
-                // 拔根（`false`）后恢复可移动；判据落在既有 R1.4 可移动性
-                // 过滤之后，MUST NOT 绕过分层判据。
-                if self
-                    .defs
-                    .melee_mechanisms()
-                    .combat
-                    .rooted_ancients_block_move
-                    && self.faction_mechanics.rooted_ancients.get(&entity).copied() == Some(true)
-                {
                     return;
                 }
                 if append {
@@ -485,7 +463,7 @@ impl RtsMatch {
             }
             // P19 三命令：`HoldPosition` 与 `Stop` 语义分离（R13.2:280），
             // 三者都复用 `is_actionable` + `is_movable_entity` 的 R1.4
-            // 分层可移动性过滤（数据驱动 `speed == 0`，非名字白名单）。
+            // 分层可移动性过滤（冻结角色、速度与根态，非名字白名单）。
             CommandKind::HoldPosition { entity } => {
                 if !self.is_actionable(entity, command.player_id) {
                     return;
@@ -645,22 +623,55 @@ impl RtsMatch {
             })
     }
 
-    /// P18 / R1.4 定义层可移动性只读判据：`speed == 0` 的实体（建筑 /
-    /// 资源点 / 金矿 / 树木）MUST NOT 响应 `Move`。
-    ///
-    /// 判据只读权威 `UnitState.speed`（由定义层 `UnitDef.speed_raw` 在
-    /// `complete_production` 投影写入），由定义层数据驱动、MUST NOT 用
-    /// 建筑名字符串或 DefId 白名单（R1.2 / R13.3 / D7）。此判据是表现层
-    /// 输入翻译层只读派生的内核等价物，**不新增 / 不改写**任何权威状态
-    /// 字段、不进状态哈希 / 快照 / `first_difference()`（ADR 0002 / D7
-    /// 「零影响」）。frame-0 `Spawn` 已校验 `speed > 0`，故 frame-0 装配
-    /// 实体恒可移动、不受本判据影响；运行时动态实体按 `speed == 0` 判定。
-    /// 群体规划提交（`advance_group_plans`）与野怪 leash（`run_creep_ai`）
-    /// 复用同一 `assign_move` 面时，野怪 speed > 0、归巢路径不受影响。
-    pub(super) fn is_movable_entity(&self, entity: EntityId) -> bool {
-        self.units
-            .get(&entity)
-            .is_some_and(|unit| unit.speed.raw() != 0)
+    pub(super) fn uses_rooted_building_rules(&self) -> bool {
+        self.defs
+            .melee_mechanisms()
+            .combat
+            .rooted_ancients_block_move
+    }
+
+    /// 只在冻结角色确认为建筑时返回其拔根标记（R1.2）。
+    pub(super) fn building_uprootable(&self, def_id: DefId) -> Option<bool> {
+        self.defs
+            .faction_role(def_id)
+            .filter(|role| role.is_building)
+            .map(|role| role.uprootable)
+    }
+
+    /// 生成实体时从冻结角色初始化建筑速度和根态（R1.2 / R1.4）。
+    pub(super) fn insert_created_unit(&mut self, entity: EntityId, mut unit: UnitState) {
+        if self.uses_rooted_building_rules() {
+            match self.building_uprootable(unit.def_id) {
+                Some(true) => {
+                    self.faction_mechanics.rooted_ancients.insert(entity, true);
+                }
+                Some(false) => unit.speed = SimFixed::ZERO,
+                None => {}
+            }
+        }
+        self.units.insert(entity, unit);
+    }
+
+    /// 只读查询实体当前的移动能力（R1.2 / R1.4），不替代命令归属校验。
+    /// 实体须存活且有运行时移速；启用建筑规则时，普通建筑和扎根古树不可移动。
+    /// 关闭规则时仍按既有速度判据，不改变合成对局的权威状态。
+    pub fn is_movable_entity(&self, entity: EntityId) -> bool {
+        self.entities.contains(entity)
+            && self.units.get(&entity).is_some_and(|unit| {
+                if !unit.alive || unit.speed.raw() == 0 {
+                    return false;
+                }
+                if !self.uses_rooted_building_rules() {
+                    return true;
+                }
+                match self.building_uprootable(unit.def_id) {
+                    Some(true) => {
+                        self.faction_mechanics.rooted_ancients.get(&entity) == Some(&false)
+                    }
+                    Some(false) => false,
+                    None => true,
+                }
+            })
     }
 
     pub(super) fn obstacle_in_bounds(&self, area: GridArea) -> bool {
@@ -779,6 +790,24 @@ impl RtsMatch {
         );
     }
 
+    /// 取消指定实体尚未提交的群移，不重排余员的目标槽位（R1.2 / R1.4）。
+    pub(super) fn cancel_group_member(&mut self, entity: EntityId) {
+        self.group_plans.retain(|_, plan| {
+            let mut index = 0;
+            let mut removed_prepared = 0;
+            plan.slots.retain(|_| {
+                let keep = plan.members[index] != entity;
+                removed_prepared += usize::from(!keep && index < plan.progress);
+                index += 1;
+                keep
+            });
+            plan.members.retain(|&member| member != entity);
+            // 已完成的工作只扣掉被移除的前缀槽，其余进度与目标不变。
+            plan.progress -= removed_prepared;
+            !plan.members.is_empty()
+        });
+    }
+
     pub(super) fn advance_group_plans(&mut self) {
         let mut committed = None;
         let group_ids: Vec<u32> = self.group_plans.keys().copied().collect();
@@ -793,6 +822,10 @@ impl RtsMatch {
         if let Some(group) = committed {
             let plan = self.group_plans.remove(&group).expect("committed key");
             for (index, &id) in plan.members.iter().enumerate() {
+                // 延迟期间可能已扎根或死亡；提交前重查，不影响其余成员。
+                if !self.is_movable_entity(id) {
+                    continue;
+                }
                 let (x, y) = plan.slots[index];
                 self.assign_move(id, x, y, group);
             }

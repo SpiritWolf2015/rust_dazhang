@@ -25,6 +25,7 @@ pub mod definitions;
 pub mod gltf;
 pub mod heightfield;
 pub mod load;
+pub mod melee_opening;
 pub mod model_index;
 pub mod placements;
 pub mod table;
@@ -38,8 +39,8 @@ pub use definitions::{
     UpgradeDef, from_slk_tables,
 };
 pub use gltf::{
-    GeosetFilter, GltfError, ModelMesh, SubMesh, load_gltf, load_gltf_seasonal, parse_gltf,
-    resolve_seasonal_texture,
+    GeosetFilter, GltfError, ModelMesh, SubMesh, Wc3Model, Wc3ModelPivot, Wc3ModelSource,
+    load_gltf, load_gltf_seasonal, load_wc3_gltf, parse_gltf, resolve_seasonal_texture,
 };
 pub use heightfield::{CenterOffset, HeightfieldError, TerrainHeightfield};
 pub use load::{ContentError, ParsedMap, load_map, load_table};

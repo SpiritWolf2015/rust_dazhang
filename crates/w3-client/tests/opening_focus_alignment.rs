@@ -112,7 +112,7 @@ fn focus_criterion(
     close(pan[0], focus[0] - center[0])
         && close(pan[1], focus[1] - center[1])
         && close(target[0], focus[0])
-        && close(target[2], focus[1])
+        && close(target[1], focus[1])
 }
 
 /// 源码级判据：两路分支归一、每帧入口仍在，换算只经一处接缝。
@@ -184,7 +184,7 @@ fn both_branches_and_frame_entries_share_absolute_focus() {
     fixture.set_opening_view(&terrain);
     let (_, fixture_target) = fixture.camera().eye_and_target(&terrain);
     assert!(
-        close(fixture_target[0], focus[0]) && close(fixture_target[2], focus[1]),
+        close(fixture_target[0], focus[0]) && close(fixture_target[1], focus[1]),
         "reason=fixture_target_equals_focus target={fixture_target:?} focus={focus:?}"
     );
     let expected_pan = [focus[0] - center[0], focus[1] - center[1]];
@@ -195,7 +195,7 @@ fn both_branches_and_frame_entries_share_absolute_focus() {
     );
     let (_, window_target) = some_branch.camera().eye_and_target(&terrain);
     assert!(
-        close(window_target[0], fixture_target[0]) && close(window_target[2], fixture_target[2]),
+        close(window_target[0], fixture_target[0]) && close(window_target[1], fixture_target[1]),
         "reason=true_window_and_fixture_share_target window={window_target:?} fixture={fixture_target:?}"
     );
 
@@ -245,7 +245,7 @@ fn defect_states_fail_opening_focus_criterion() {
     // 缺陷态③：把地形中心乘眼距比率当连续补偿量注入。
     let (eye, formal_target) = formal.camera().eye_and_target(&terrain);
     let extent = (terrain.columns.max(terrain.rows) as f32 * terrain.cell_size).max(1.0);
-    let ratio = (eye[1] - formal_target[1]) / extent;
+    let ratio = (eye[2] - formal_target[2]) / extent;
     assert!(
         ratio > 0.0 && (ratio - 1.0).abs() > 0.01,
         "reason=eye_distance_ratio_is_not_unity ratio={ratio}"

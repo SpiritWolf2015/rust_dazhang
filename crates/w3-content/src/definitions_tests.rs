@@ -306,6 +306,37 @@ fn real_unit_tables_join_by_primary_key() {
 }
 
 #[test]
+fn real_unit_auxiliary_rows_do_not_create_units() {
+    let data = slk(r#"{"records":[{"unitID":"U001","race":"synthetic"}]}"#);
+    let balance = slk(r#"{"records":[
+        {"unitBalanceID":"U001","HP":100}, {"unitBalanceID":"U002","HP":200}
+    ]}"#);
+    let weapons = slk(r#"{"records":[
+        {"unitWeapID":"U003","avgdmg1":99}, {"unitWeapID":"U001","avgdmg1":8}
+    ]}"#);
+    let abilities = slk(r#"{"records":[
+        {"unitAbilID":"U004","abilList":"S002"}, {"unitAbilID":"U001","abilList":"S001"}
+    ]}"#);
+    let definitions = from_slk_tables(&DefinitionTables {
+        unit_data: Some(&data),
+        unit_balance: Some(&balance),
+        unit_weapons: Some(&weapons),
+        unit_abilities: Some(&abilities),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let [unit] = definitions.units.as_slice() else {
+        panic!("unexpected unit count: {}", definitions.units.len());
+    };
+    assert_eq!(unit.id, "U001");
+    assert_eq!(unit.race, "synthetic");
+    assert_eq!(unit.max_hp, 100);
+    assert_eq!(unit.avg_damage, 8 * FIXED_SCALE as i64);
+    assert_eq!(unit.abil_list, "S001");
+}
+
+#[test]
 fn missing_columns_take_explicit_defaults() {
     let balance = slk(r#"{"records":[{"unitBalanceID":"U001","HP":100}]}"#);
     let defs = from_slk_tables(&DefinitionTables {

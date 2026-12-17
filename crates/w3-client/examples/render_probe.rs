@@ -156,10 +156,10 @@ fn main() {
     if mode == "picks" {
         use w3_render::ScreenProjection;
         let proj = ScreenProjection::new(&view_proj, &map.terrain, width as f32, height as f32);
-        let dynamic_world: Vec<[f64; 2]> = vertices
+        let dynamic_world: Vec<[f64; 3]> = vertices
             .iter()
             .filter(|v| v.surface < 0.0)
-            .map(|v| [f64::from(v.position[0]), f64::from(v.position[2])])
+            .map(|v| v.position.map(f64::from))
             .collect();
         for entity in &view.entities {
             let world = [
@@ -168,22 +168,18 @@ fn main() {
             ];
             let hud = proj.world_to_screen(world);
             let (bmin, bmax) = proj.unit_screen_bounds(world);
-            let terrain_y = f64::from(
+            let terrain_z = f64::from(
                 map.terrain
                     .height_at_world(world[0] as f32, world[1] as f32),
             );
-            let ground = proj.project_world_point(world[0], terrain_y, world[1]);
+            let ground = proj.project_world_point(world[0], world[1], terrain_z);
             // 该单位附近动态模型顶点的屏幕包围盒（最贴近用户看到的位置）。
             let mut dmin = [f64::MAX, f64::MAX];
             let mut dmax = [f64::MIN, f64::MIN];
             let mut count = 0usize;
-            for &[wx, wz] in &dynamic_world {
-                if (wx - world[0]).abs() < 16.0 && (wz - world[1]).abs() < 16.0 {
-                    let p = proj.project_world_point(
-                        wx,
-                        f64::from(map.terrain.height_at_world(wx as f32, wz as f32)),
-                        wz,
-                    );
+            for &[wx, wy, wz] in &dynamic_world {
+                if (wx - world[0]).abs() < 16.0 && (wy - world[1]).abs() < 16.0 {
+                    let p = proj.project_world_point(wx, wy, wz);
                     for a in 0..2 {
                         dmin[a] = dmin[a].min(p[a]);
                         dmax[a] = dmax[a].max(p[a]);

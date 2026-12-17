@@ -314,7 +314,7 @@ impl RtsMatch {
         );
         new_unit.gameplay.mana = DEFAULT_UNIT_MANA;
         new_unit.gameplay.max_mana = DEFAULT_UNIT_MANA;
-        self.units.insert(id, new_unit);
+        self.insert_created_unit(id, new_unit);
         self.gameplay.neutral_buildings.spawned.insert(
             id,
             NeutralSpawnRecord {
@@ -524,7 +524,7 @@ impl RtsMatch {
                 self.faction_entangle_mine(mine, frame)
             }
             GameplayCommandKind::SetAncientRoot { ancient, rooted } => {
-                self.faction_set_ancient_root(ancient, rooted, frame)
+                self.faction_set_ancient_root(ancient, rooted, player, frame)
             }
             GameplayCommandKind::BindMoonWell { well, restore } => {
                 self.faction_bind_moon_well(well, restore, frame)
@@ -1293,7 +1293,7 @@ impl RtsMatch {
                 .hero_skill_points
                 .insert(id, HERO_SPAWN_LEVEL.max(1));
         }
-        self.units.insert(id, unit);
+        self.insert_created_unit(id, unit);
         // P8.5d：友方主城分类登记由定义层数据驱动（结论 7 / R1.2），
         // 只按冻结 DefId 类别判定，MUST NOT 用建筑名白名单或 rawcode。
         if self.defs.item_shop().is_town_hall_def(unit_def) {

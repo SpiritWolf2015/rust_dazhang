@@ -5,15 +5,8 @@
 //! **中立子集**，输出纯 `f32` 几何与 RGBA8 贴图，不含任何游戏资产、不复制
 //! 上游源码；路径来自 gitignored 的本机 `config.toml`（ADR 0001）。
 //!
-//! ## 坐标系与单位
-//!
-//! 上游 `wc3ToGltfVec3(x, y, z) = [x, z, -y]` 把 WC3 的 Z-up 转成 glTF 的
-//! Y-up，因此 glTF `POSITION` 的 `y` 是**高度**、`z` 是取反后的水平轴。
-//! 顶点坐标保持为 glTF 里的**原始值**（WC3 模型单位，未乘节点 `scale`）——
-//! 节点 `scale=0.01` 是上游给 Godot 的展示单位换算，与本仓库的玩法世界缩放
-//! 无关：装配层直接用 `w3-render::model_geometry::MODEL_WORLD_SCALE`（=2/128）
-//! 处理 glTF→玩法世界转换。解析出的 `node_scale` 当前未被消费，保留为规范
-//! 字段供后续精确单位换算，MUST NOT 误当成已生效的缩放。
+//! 通用读取保留文件坐标；游戏入口按来源输出原生 MDX Z-up。
+//! 旧导出只在该入口逆转一次，新导出的展示根不烘焙到游戏几何。
 //!
 //! ## 骨骼
 //!
@@ -27,6 +20,10 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::textures::{RgbaImage, TextureError, load_rgba};
+
+#[path = "gltf_wc3.rs"]
+mod wc3;
+pub use wc3::{Wc3Model, Wc3ModelPivot, Wc3ModelSource};
 
 /// glTF `componentType` 常量。
 const BYTE: u32 = 5120;
@@ -84,6 +81,9 @@ impl std::error::Error for GltfError {}
 struct GltfAsset {
     #[serde(default)]
     version: String,
+    generator: Option<String>,
+    #[serde(default)]
+    extras: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -219,6 +219,11 @@ struct GltfDoc {
     textures: Vec<GltfTexture>,
     #[serde(default)]
     images: Vec<GltfImage>,
+    #[serde(default)]
+    nodes: Vec<wc3::GltfNode>,
+    #[serde(default)]
+    scenes: Vec<wc3::GltfScene>,
+    scene: Option<usize>,
 }
 
 // ---- 输出：中立模型网格 ----
@@ -228,7 +233,7 @@ struct GltfDoc {
 /// `Opaque` / `Mask` 是**实体几何**（建筑、单位、树叶面片）；`Blend` /
 /// `Additive` / `AddAlpha` / `Modulate` / `Modulate2x` 是**特效层**（法术光环、
 /// 队伍辉光、地面 UberSplat、死亡烟雾等），在 WC3 里按加色 / alpha 混合叠加，
-/// 不是实体表面。表现层烘焙 MUST 过滤掉特效层，否则会画成白色纸片 / 黑块。
+/// 不是不透明表面。静态烘焙过滤这些层；动态 Additive 网格由专用混合路径绘制。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum GeosetFilter {
     /// 0：不透明实体。
@@ -453,6 +458,7 @@ fn parse_submesh(
     doc: &GltfDoc,
     buffers: &[Vec<u8>],
     primitive: &GltfPrimitive,
+    default_normal: [f32; 3],
 ) -> Result<SubMesh, GltfError> {
     if primitive.mode != MODE_TRIANGLES {
         return Err(GltfError::Unsupported {
@@ -483,10 +489,10 @@ fn parse_submesh(
             if nc == 3 {
                 f32_chunk(&values, 3).map(|c| [c[0], c[1], c[2]]).collect()
             } else {
-                vec![[0.0, 1.0, 0.0]; positions.len()]
+                vec![default_normal; positions.len()]
             }
         }
-        None => vec![[0.0, 1.0, 0.0]; positions.len()],
+        None => vec![default_normal; positions.len()],
     };
 
     // TEXCOORD_0 缺省时用零 UV（贴图采样落到左上角，不 panic）。
@@ -595,6 +601,15 @@ pub fn parse_gltf(json: &str, buffers: &[Vec<u8>]) -> Result<ModelMesh, GltfErro
     let doc: GltfDoc = serde_json::from_str(json).map_err(|error| GltfError::Json {
         message: error.to_string(),
     })?;
+    parse_mesh(&doc, buffers, |_| true, [0.0, 1.0, 0.0])
+}
+
+fn parse_mesh(
+    doc: &GltfDoc,
+    buffers: &[Vec<u8>],
+    include: impl Fn(usize) -> bool,
+    default_normal: [f32; 3],
+) -> Result<ModelMesh, GltfError> {
     if !doc.asset.version.is_empty() && !doc.asset.version.starts_with("2.") {
         return Err(GltfError::UnsupportedVersion {
             found: doc.asset.version.clone(),
@@ -617,12 +632,12 @@ pub fn parse_gltf(json: &str, buffers: &[Vec<u8>]) -> Result<ModelMesh, GltfErro
     }
 
     let mut submeshes = Vec::new();
-    for mesh in &doc.meshes {
-        if mesh.extras.wc3_hidden_in_stand {
+    for (index, mesh) in doc.meshes.iter().enumerate() {
+        if mesh.extras.wc3_hidden_in_stand || !include(index) {
             continue;
         }
         for primitive in &mesh.primitives {
-            submeshes.push(parse_submesh(&doc, buffers, primitive)?);
+            submeshes.push(parse_submesh(doc, buffers, primitive, default_normal)?);
         }
     }
     if submeshes.is_empty() {
@@ -683,16 +698,29 @@ pub fn resolve_seasonal_texture(uri: &str, tileset_name: &str) -> String {
 /// 相对路径相对 `.gltf` 所在目录解析；失败显式返回错误，不静默降级。
 /// 保持无季节重定向的既有语义（供测试 / 中立读取用）。
 pub fn load_gltf(path: &Path) -> Result<ModelMesh, GltfError> {
-    load_gltf_impl(path, None)
+    load_model(path, None, None).map(|model| model.mesh)
 }
 
 /// [`load_gltf`] 的季节感知变体：按 `mainTilesetName` 把可替换树贴图重定向到
 /// 对应季节版本后再解码。地图装配用此入口，让 Summer 地图呈现绿树而非雪树。
 pub fn load_gltf_seasonal(path: &Path, tileset_name: &str) -> Result<ModelMesh, GltfError> {
-    load_gltf_impl(path, Some(tileset_name))
+    load_model(path, Some(tileset_name), None).map(|model| model.mesh)
 }
 
-fn load_gltf_impl(path: &Path, tileset_name: Option<&str>) -> Result<ModelMesh, GltfError> {
+/// 从明确来源加载游戏网格；季节只影响贴图，不改变几何口径。
+pub fn load_wc3_gltf(
+    path: &Path,
+    tileset_name: Option<&str>,
+    source: Wc3ModelSource,
+) -> Result<Wc3Model, GltfError> {
+    load_model(path, tileset_name, Some(source))
+}
+
+fn load_model(
+    path: &Path,
+    tileset_name: Option<&str>,
+    source: Option<Wc3ModelSource>,
+) -> Result<Wc3Model, GltfError> {
     let json = std::fs::read_to_string(path).map_err(|error| GltfError::Io {
         path: path.to_path_buf(),
         message: error.to_string(),
@@ -720,24 +748,17 @@ fn load_gltf_impl(path: &Path, tileset_name: Option<&str>) -> Result<ModelMesh, 
         }
     }
 
-    let mut mesh = parse_gltf(&json, &buffers)?;
-
-    // 节点 scale（根节点通常为 [0.01,0.01,0.01]）作为规范字段保留，当前
-    // 装配层未消费（glTF→玩法世界转换直接用 MODEL_WORLD_SCALE）。
-    // 这里读 nodes[0].scale（glTF 子集的根节点），缺省 [1,1,1]。
-    #[derive(Deserialize)]
-    struct NodeScale {
-        #[serde(default)]
-        scale: Option<[f32; 3]>,
-    }
-    #[derive(Deserialize)]
-    struct NodesDoc {
-        #[serde(default)]
-        nodes: Vec<NodeScale>,
-    }
-    let nodes: NodesDoc = serde_json::from_str(&json).unwrap_or(NodesDoc { nodes: Vec::new() });
-    if let Some(scale) = nodes.nodes.first().and_then(|n| n.scale) {
-        mesh.node_scale = scale;
+    let mut model = match source {
+        Some(source) => wc3::parse(&doc, &buffers, source)?,
+        None => Wc3Model {
+            mesh: parse_mesh(&doc, &buffers, |_| true, [0.0, 1.0, 0.0])?,
+            pivots: Vec::new(),
+        },
+    };
+    if source.is_none() {
+        if let Some(scale) = doc.nodes.first().and_then(|node| node.scale) {
+            model.mesh.node_scale = scale;
+        }
     }
 
     // 解码贴图：同名 URI 复用一份 RGBA，避免重复读盘。
@@ -745,7 +766,7 @@ fn load_gltf_impl(path: &Path, tileset_name: Option<&str>) -> Result<ModelMesh, 
     // 对应季节版本（雪树→夏树），使 `image_path` / 去重键 / `texture_uri`
     // 三者一致；`None` 时零重定向，保持既有中立读取语义。
     let mut cache: BTreeMap<String, RgbaImage> = BTreeMap::new();
-    for submesh in &mut mesh.submeshes {
+    for submesh in &mut model.mesh.submeshes {
         let Some(raw_uri) = submesh.texture_uri.clone() else {
             continue;
         };
@@ -766,7 +787,7 @@ fn load_gltf_impl(path: &Path, tileset_name: Option<&str>) -> Result<ModelMesh, 
         cache.insert(uri, image.clone());
         submesh.texture = Some(image);
     }
-    Ok(mesh)
+    Ok(model)
 }
 
 #[cfg(test)]
@@ -813,6 +834,144 @@ mod tests {
             "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1,1,1,1]}}]
         }"#;
         (json.to_string(), bin)
+    }
+
+    #[test]
+    fn wc3_model_basis_normalizes_only_at_the_game_entry() {
+        let (json, mut bin) = minimal_gltf();
+        let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let q = std::f32::consts::FRAC_1_SQRT_2;
+        let set_vec = |bin: &mut [u8], offset, values: [f32; 3]| {
+            for (dst, value) in bin[offset..offset + 12].chunks_exact_mut(4).zip(values) {
+                dst.copy_from_slice(&value.to_le_bytes());
+            }
+        };
+        let dir = std::env::temp_dir().join(format!("w3_model_basis_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gltf = dir.join("m.gltf");
+        let raw = [4.0, 9.0, 13.0];
+        let raw_normal = [0.0, 0.6, 0.8];
+        let write = |doc: &serde_json::Value, bin: &[u8]| {
+            std::fs::write(&gltf, doc.to_string()).unwrap();
+            std::fs::write(dir.join("m.bin"), bin).unwrap();
+        };
+        doc["asset"]["generator"] = "w3-export".into();
+        doc["asset"]["extras"] = serde_json::json!({"w3ModelBasis":"mdx-z-up-v1"});
+        doc["scenes"] = serde_json::json!([{"nodes":[0]}]);
+        doc["scene"] = 0.into();
+        doc["nodes"] = serde_json::json!([
+            {"scale":[0.01,0.01,0.01],"rotation":[-q,0,0,q],"children":[1,2,3,4]},
+            {"mesh":0},
+            {"name":"sparse","translation":[8,3,-5],"extras":{"w3ObjectId":7}},
+            {"translation":[0,0,0],"extras":{"w3ObjectId":2}},
+            {"extras":{"w3ObjectId":9}}
+        ]);
+        set_vec(&mut bin, 32, raw);
+        set_vec(&mut bin, 44, raw_normal);
+        write(&doc, &bin);
+        let native = load_wc3_gltf(&gltf, None, Wc3ModelSource::Project).unwrap();
+        assert_eq!(
+            native,
+            load_wc3_gltf(&gltf, Some("Summer"), Wc3ModelSource::Project).unwrap()
+        );
+        let sub = &native.mesh.submeshes[0];
+        assert_eq!(sub.positions[1], raw);
+        assert_eq!(sub.normals[1], raw_normal);
+        assert_eq!(sub.uvs[1], [1.0, 0.0]);
+        assert_eq!(sub.indices, [0, 1, 2]);
+        assert_eq!(sub.base_color, [1.0; 4]);
+        assert_eq!(
+            native
+                .pivots
+                .iter()
+                .map(|pivot| (pivot.object_id, pivot.position))
+                .collect::<Vec<_>>(),
+            [(Some(7), [8.0, 3.0, -5.0]), (Some(2), [0.0; 3])]
+        );
+
+        let valid_root = doc["nodes"][0].clone();
+        doc["nodes"][0]["rotation"] = serde_json::json!([q, 0, 0, q]);
+        write(&doc, &bin);
+        assert!(matches!(
+            load_wc3_gltf(&gltf, None, Wc3ModelSource::Project),
+            Err(GltfError::Unsupported { .. })
+        ));
+        doc["nodes"][0] = valid_root;
+        doc["asset"]["extras"]["w3ModelBasis"] = "future".into();
+        write(&doc, &bin);
+        assert!(load_wc3_gltf(&gltf, None, Wc3ModelSource::Project).is_err());
+
+        doc["asset"].as_object_mut().unwrap().remove("extras");
+        write(&doc, &bin);
+        assert!(
+            matches!(
+                load_wc3_gltf(&gltf, None, Wc3ModelSource::Project),
+                Err(GltfError::Unsupported { .. })
+            ),
+            "a native display root without its marker must not be treated as legacy"
+        );
+        doc["nodes"][0].as_object_mut().unwrap().remove("rotation");
+        doc["nodes"][2]["translation"] = serde_json::json!([8, -5, -3]);
+        set_vec(&mut bin, 32, [4.0, 13.0, -9.0]);
+        set_vec(&mut bin, 44, [0.0, 0.8, -0.6]);
+        write(&doc, &bin);
+        assert_eq!(
+            load_gltf(&gltf).unwrap().submeshes[0].positions[1],
+            [4.0, 13.0, -9.0]
+        );
+        let legacy = load_wc3_gltf(&gltf, None, Wc3ModelSource::Project).unwrap();
+        let observed = legacy.mesh.submeshes[0].positions[1];
+        let matches_raw_mdx = |position| position == raw;
+        assert!(matches_raw_mdx(observed));
+        assert!(
+            !matches_raw_mdx([4.0, 13.0, -9.0]),
+            "skipping the restore must fail"
+        );
+        assert!(
+            !matches_raw_mdx([4.0, -13.0, 9.0]),
+            "restoring native geometry again must fail"
+        );
+        assert_eq!(legacy.mesh.submeshes[0].normals[1], raw_normal);
+        assert_eq!(
+            (legacy.pivots[0].object_id, legacy.pivots[0].position),
+            (None, [8.0, 3.0, -5.0])
+        );
+        assert!(load_wc3_gltf(&gltf, None, Wc3ModelSource::GodotStatic).is_err());
+
+        doc["asset"]["generator"] = "glTF-Transform".into();
+        let visible = doc["meshes"][0].clone();
+        doc["meshes"]
+            .as_array_mut()
+            .unwrap()
+            .extend([visible.clone(), visible]);
+        doc["nodes"] = serde_json::json!([
+            {"scale":[0.01,0.01,0.01],"children":[1,2]},
+            {"mesh":0,"skin":0},
+            {"mesh":1,"scale":[0,0,0]},
+            {"mesh":2}
+        ]);
+        write(&doc, &bin);
+        assert!(load_wc3_gltf(&gltf, None, Wc3ModelSource::Project).is_err());
+        let godot = load_wc3_gltf(&gltf, Some("Summer"), Wc3ModelSource::GodotStatic).unwrap();
+        assert_eq!(godot.mesh.submeshes.len(), 1);
+        assert_eq!(godot.mesh.submeshes[0].positions[1], raw);
+        assert!(godot.pivots.is_empty());
+        doc["nodes"][0]["children"] = serde_json::json!([2, 4]);
+        doc["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "children": [1], "translation": [0, 1, 0]
+            }));
+        write(&doc, &bin);
+        assert!(
+            matches!(
+                load_wc3_gltf(&gltf, None, Wc3ModelSource::GodotStatic),
+                Err(GltfError::Unsupported { .. })
+            ),
+            "the static subset must not ignore a mesh ancestor transform"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

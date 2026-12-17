@@ -431,3 +431,36 @@ fn opening_human_count_and_frozen_coordinates_do_not_regress() {
     assert!(plan.camera_pan(SEAT_ONE).is_some());
     let _ = SimFixed::ZERO;
 }
+
+#[test]
+fn classic_mines_use_only_original_neutral_gold_placements() {
+    let parsed = map(vec![
+        place("sloc", 4, 640.0, -640.0, 1),
+        place("sloc", 2, -640.0, 640.0, 2),
+        place("ngol", 15, -639.5, 700.0, 3),
+        place("ngol", 12, 671.0, -703.0, 4),
+        place("ntav", 15, -640.0, 641.0, 5),
+        place("ngol", 2, -640.0, 639.0, 6),
+    ]);
+    let definitions = defs();
+    let plan = SeatPlan::from_map(&parsed, &definitions).unwrap();
+    let raw = w3_core::SCALE;
+    assert_eq!(
+        plan.seats(),
+        &std::collections::BTreeMap::from([(2, 1), (4, 2)])
+    );
+    assert_eq!(plan.focus(1).unwrap().0.raw(), -10 * raw);
+    assert_eq!(plan.focus(2).unwrap().0.raw(), 10 * raw);
+    let expected = vec![[-654_848, 716_800], [687_104, -719_872]];
+    assert_eq!(
+        super::super::classic_opening::neutral_mines(&parsed, &plan).unwrap(),
+        expected
+    );
+
+    // 重开后，同一份输入仍保留原点的非格中心小数，不把酒馆或可玩预放当矿。
+    let restarted = SeatPlan::from_map(&parsed, &definitions).unwrap();
+    assert_eq!(
+        super::super::classic_opening::neutral_mines(&parsed, &restarted).unwrap(),
+        expected
+    );
+}

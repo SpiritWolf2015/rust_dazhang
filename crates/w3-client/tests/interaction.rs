@@ -601,6 +601,112 @@ fn selection_uses_the_render_projection() {
     );
 }
 
+#[test]
+fn rotated_content_viewports_pick_the_rendered_instance() {
+    use w3_client::viewport::ViewportLayout;
+    use w3_render::{BakedModel, BakedTriangle, FrameInput, Model, Scene};
+
+    let terrain = synthetic_terrain();
+    let view = WorldView {
+        tick: 0,
+        rng: 0,
+        entities: vec![w3_core::EntityView {
+            id: 1,
+            x: 30 * SCALE,
+            y: -20 * SCALE,
+            facing: 0,
+            speed: SCALE,
+            hp: 100,
+            owner: 1,
+            alive: true,
+            has_target: false,
+        }],
+    };
+    let mut library = ModelLibrary::default();
+    library.insert("probe", Model::default());
+    library.bind_entity(1, "probe");
+    let mut scene = Scene::default();
+    scene.set_entity_models(std::collections::BTreeMap::from([(
+        "probe".into(),
+        BakedModel {
+            triangles: vec![BakedTriangle::colored(
+                // 网格偏离逻辑原点，防止占位回退盒碰巧命中渲染点。
+                [
+                    [4586.0, -5.0, 0.0],
+                    [4618.0, -7.0, 1.0],
+                    [4602.0, 10.0, 19.0],
+                ],
+                [[0.0, 0.0, 1.0]; 3],
+                [[1.0; 4]; 3],
+            )],
+        },
+    )]));
+    scene.consume(
+        FrameInput {
+            view: &view,
+            events: &[],
+        },
+        &library,
+    );
+    for (width, height) in [(1280, 720), (960, 720)] {
+        let viewport = ViewportLayout::from_physical(width, height, 1.0).content_viewport(1.0);
+        let [x, y, w, h] = viewport.rect().map(f64::from);
+        for yaw in [0.0, 0.71] {
+            let camera = Camera::new(viewport.aspect())
+                .with_pan([-64.0, -64.0])
+                .with_yaw(yaw);
+            let projection = viewport.projection(&camera, &terrain);
+            let boxes = scene.entity_screen_boxes(&terrain, &projection);
+            let base_mapper =
+                ScreenMapper::new(f64::from(width), f64::from(height), 256.0, [0.0; 2], 1.0)
+                    .with_projection(projection);
+            let mapper = base_mapper.clone().with_entity_boxes(boxes);
+            let missing_box = base_mapper.clone().with_entity_boxes(Default::default());
+            let gpu = camera.matrix(&terrain);
+            let projected: Vec<_> = scene
+                .build_vertices_with_occlusion(&terrain, Some(&camera))
+                .iter()
+                .filter(|v| v.surface < 0.0)
+                .map(|v| {
+                    let ndc = gpu.project_point3(v.position.into());
+                    [
+                        x + (1.0 + f64::from(ndc.x)) * w / 2.0,
+                        y + (1.0 - f64::from(ndc.y)) * h / 2.0,
+                    ]
+                })
+                .collect();
+            assert_eq!(projected.len(), 3);
+            let [cx, cy] = [0, 1].map(|axis| projected.iter().map(|p| p[axis]).sum::<f64>() / 3.0);
+            assert!(cx > x && cx < x + w && cy > y && cy < y + h);
+            for (start, end) in [
+                ([cx, cy], [cx, cy]),
+                ([cx - 12.0, cy - 12.0], [cx + 12.0, cy + 12.0]),
+            ] {
+                for (mapper, expected) in [
+                    (&mapper, &[1_u64][..]),
+                    (&missing_box, &[][..]),
+                    (&base_mapper, &[][..]),
+                ] {
+                    let mut input = InputState::new(1);
+                    for action in [InputAction::SelectStart(start), InputAction::SelectEnd(end)] {
+                        assert!(
+                            input
+                                .apply(action, &view, mapper, &[], &legacy_movability())
+                                .unwrap()
+                                .is_empty()
+                        );
+                    }
+                    assert_eq!(
+                        input.selection().iter().copied().collect::<Vec<_>>(),
+                        expected,
+                        "{width}x{height}, yaw {yaw}, from {start:?} to {end:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 高 DPI 坐标空间一致性 / 玩法定义生效（第四轮真窗口反馈的 CPU 回归）
 // ---------------------------------------------------------------------------

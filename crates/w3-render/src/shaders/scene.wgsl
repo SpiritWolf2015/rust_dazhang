@@ -1,6 +1,6 @@
 // 场景着色器：地形（CPU 顶点色）与模型（GPU 纹理数组采样）共用一条管线，
 // CPU 端已展开为非索引三角形。顶点 tex_mode 决定片元走顶点色还是纹理采样：
-//   0 = 顶点色；1 = 纹理不透明；2 = alpha test；3 = 队伍底色；4 = 地表图集。
+//   0 = 顶点色；1 = 纹理不透明；2 = alpha test；3 = 队伍底色；4 = 地表图集；5 = 加法混合。
 // 纹理为 texture_2d_array，每层一张 256×256 RGBA8（地表 tileset / 模型贴图）。
 // 用 textureSampleLevel（显式 LOD）而非 textureSample：前者不依赖导数，可安全
 // 用于含 discard 的分支，避免 WGSL 非均匀控制流约束。
@@ -59,7 +59,7 @@ fn sample_ground_atlas(packed : f32, uv : vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
-    let light_dir = normalize(vec3<f32>(0.4, 1.0, 0.3));
+    let light_dir = normalize(vec3<f32>(0.4, 0.3, 1.0));
     let diffuse = 0.45 + 0.55 * max(dot(normalize(input.normal), light_dir), 0.0);
 
     if (input.tex_mode == 4) {
@@ -70,6 +70,13 @@ fn fs_main(input : VertexOutput) -> @location(0) vec4<f32> {
             ground = mix(ground, overlay.rgb, overlay.a);
         }
         return vec4<f32>(ground * diffuse, 1.0);
+    }
+    if (input.tex_mode == 5) {
+        var additive = input.color;
+        if (input.tex_layer >= 0) {
+            additive *= textureSampleLevel(textures, tex_sampler, input.uv, input.tex_layer, 0.0);
+        }
+        return additive;
     }
     var albedo = input.color;
     // 纹理采样模式（1 或 2）：按层取贴图颜色，乘以顶点调制色。

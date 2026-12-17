@@ -33,6 +33,7 @@ fn run() -> Result<(), String> {
     let mut mpqs: Vec<PathBuf> = Vec::new();
     let mut list = false;
     let mut verify_pkware = false;
+    let mut melee_opening = false;
     let mut extract: Option<String> = None;
     let mut out: Option<PathBuf> = None;
     let mut defs_dir: Option<PathBuf> = None;
@@ -47,6 +48,10 @@ fn run() -> Result<(), String> {
                 let value = args.get(index + 1).ok_or("missing --mpq value")?;
                 mpqs.push(PathBuf::from(value.as_str()));
                 index += 2;
+            }
+            "--melee-opening" => {
+                melee_opening = true;
+                index += 1;
             }
             "--list" => {
                 list = true;
@@ -98,6 +103,22 @@ fn run() -> Result<(), String> {
         }
     }
     let mut stdout = std::io::stdout().lock();
+
+    if melee_opening {
+        if list
+            || verify_pkware
+            || extract.is_some()
+            || out.is_some()
+            || map.is_some()
+            || map_dir.is_some()
+            || assets_dir.is_some()
+            || !includes.is_empty()
+        {
+            return Err("conflicting arguments for --melee-opening".into());
+        }
+        let directory = defs_dir.ok_or("missing --defs-dir")?;
+        return export_opening(&mpqs, &directory, &mut stdout);
+    }
 
     // 地图导出模式：内嵌 MPQ，产出地形 / 单位 / 装饰物等 YAML 到 map-dir。
     if let Some(map_path) = map {
@@ -210,5 +231,23 @@ fn run() -> Result<(), String> {
         writeln!(stdout, "extracted {} bytes", data.len()).expect("reason=stdout_write_failed");
         return Ok(());
     }
-    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir> | --assets-dir <dir> [--include <substring> ...]] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
+    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir> [--melee-opening] | --assets-dir <dir> [--include <substring> ...]] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
+}
+
+fn export_opening(
+    mpqs: &[PathBuf],
+    directory: &std::path::Path,
+    stdout: &mut impl Write,
+) -> Result<(), String> {
+    if mpqs.is_empty() {
+        return Err("missing --mpq".into());
+    }
+    let archives = mpqs
+        .iter()
+        .map(|path| MpqArchive::open(path))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    w3_export::export::opening::export(&archives, directory)?;
+    writeln!(stdout, "exported MeleeOpening.json").expect("reason=stdout_write_failed");
+    Ok(())
 }

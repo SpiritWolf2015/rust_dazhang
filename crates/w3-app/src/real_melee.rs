@@ -1,0 +1,172 @@
+//! 真实 Melee 分类的表连接（R1.2 / R1.4 / R13.6）。合成夹具仍走原注入器。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use w3_content::{ParsedMap, SlkTable, load_table};
+use w3_core::{FactionSlot, FrozenDefinitions};
+
+use crate::inject::{
+    Injection, combine_content_hash, definition_id, inject_map_with_definitions,
+    load_export_definitions,
+};
+
+/// 经典开局的逻辑键；不构成通用的建筑或移动资格白名单。
+pub const OPENING_IDS: [[&str; 3]; 4] = [
+    ["htow", "hpea", ""],
+    ["ogre", "opeo", ""],
+    ["unpl", "uaco", "ugho"],
+    ["etol", "ewsp", ""],
+];
+const RACES: [(&str, FactionSlot); 4] = [
+    ("human", FactionSlot::First),
+    ("orc", FactionSlot::Second),
+    ("undead", FactionSlot::Third),
+    ("nightelf", FactionSlot::Fourth),
+];
+
+/// 读取真实分类、构造冻结对局身份；不读取开局几何档，因回放也消费此输入。
+pub fn inject_real_melee(
+    map: &ParsedMap,
+    directory: &Path,
+    teams: [u8; 2],
+) -> Result<Injection, String> {
+    let defs = load_export_definitions(directory)?;
+    let mut injection =
+        inject_map_with_definitions(map, &defs).map_err(|error| error.to_string())?;
+    let table = |file| {
+        load_table(&directory.join(file))
+            .map_err(|_| format!("melee definitions: reason=table_read_failed table={file}"))
+    };
+    let data = table("Units/UnitData.yaml")?;
+    let balance = table("Units/UnitBalance.yaml")?;
+    let units = table("Units/UnitAbilities.yaml")?;
+    let abilities = table("Units/AbilityData.yaml")?;
+    injection.definitions = freeze_classes(
+        injection.definitions,
+        [&data, &balance, &units, &abilities],
+        teams,
+    )?;
+    injection.content_hash = combine_content_hash(
+        injection.world.identity(),
+        injection.definitions.content_hash(),
+    );
+    Ok(injection)
+}
+
+fn index<'a>(
+    table: &'a SlkTable,
+    key: &str,
+    field: &str,
+) -> Result<BTreeMap<&'a str, &'a str>, String> {
+    let mut values = BTreeMap::new();
+    for row in &table.records {
+        let Some(id) = row
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty() && *id != "_")
+        else {
+            continue;
+        };
+        let value = row.get(field).and_then(|v| v.as_str()).ok_or_else(|| {
+            format!("melee definitions: reason=missing_field field={field} key={id}")
+        })?;
+        if values.insert(id, value).is_some() {
+            return Err(format!(
+                "melee definitions: reason=duplicate_key column={key} key={id}"
+            ));
+        }
+    }
+    Ok(values)
+}
+
+fn freeze_classes(
+    defs: FrozenDefinitions,
+    [data, balance, units, abilities]: [&SlkTable; 4],
+    teams: [u8; 2],
+) -> Result<FrozenDefinitions, String> {
+    let races = index(data, "unitID", "race")?;
+    let buildings = index(balance, "unitBalanceID", "isbldg")?;
+    let unit_abilities = index(units, "unitAbilID", "abilList")?;
+    let ability_codes = index(abilities, "alias", "code")?;
+    let start_keys: BTreeSet<_> = OPENING_IDS
+        .into_iter()
+        .flatten()
+        .filter(|key| !key.is_empty())
+        .collect();
+    let workers: BTreeSet<_> = OPENING_IDS.into_iter().map(|ids| ids[1]).collect();
+    let mut roles = defs.faction_unit_roles().clone();
+    let class_error = |id, reason| format!("melee definitions: reason={reason} key={id}");
+    let mut classified = BTreeSet::new();
+    for (&key, &race) in &races {
+        let id = definition_id(key);
+        if !classified.insert(id) {
+            return Err(class_error(key, "definition_identity_conflict"));
+        }
+        let role = roles
+            .get_mut(&id)
+            .ok_or_else(|| class_error(key, "missing_frozen_definition"))?;
+        role.slot = RACES
+            .iter()
+            .find_map(|&(name, slot)| (name == race).then_some(slot))
+            .unwrap_or(FactionSlot::Neutral);
+        role.is_building = match buildings.get(key) {
+            Some(&"0") => false,
+            Some(&"1") => true,
+            _ => return Err(class_error(key, "invalid_building_class")),
+        };
+        let mut uprootable = false;
+        for ability in unit_abilities
+            .get(key)
+            .ok_or_else(|| class_error(key, "missing_unit_abilities"))?
+            .split(',')
+            .map(str::trim)
+            .filter(|ability| !ability.is_empty() && *ability != "_")
+        {
+            match ability_codes.get(ability) {
+                Some(&"Aroo") => uprootable = true,
+                Some(_) => {}
+                None => return Err(class_error(key, "missing_ability_code")),
+            }
+        }
+        if uprootable && !role.is_building {
+            return Err(class_error(key, "nonbuilding_uproot_class"));
+        }
+        role.uprootable = uprootable;
+        if start_keys.contains(key) {
+            role.is_worker = workers.contains(key);
+        }
+    }
+    if defs.units().len() != classified.len() {
+        return Err("melee definitions: reason=unclassified_frozen_units".into());
+    }
+    for ((race, _), [base, worker, fighter]) in RACES.into_iter().zip(OPENING_IDS) {
+        for (key, building) in [(base, true), (worker, false), (fighter, false)] {
+            if key.is_empty() {
+                continue;
+            }
+            let id = definition_id(key);
+            let class = roles
+                .get(&id)
+                .ok_or_else(|| class_error(key, "missing_opening_definition"))?;
+            let speed = defs
+                .units()
+                .get(&id)
+                .ok_or_else(|| class_error(key, "missing_opening_definition"))?
+                .speed_raw;
+            if races.get(key) != Some(&race)
+                || class.is_building != building
+                || class.uprootable != (key == "etol")
+                || ((!building || class.uprootable) && speed <= 0)
+            {
+                return Err(class_error(key, "invalid_opening_class"));
+            }
+        }
+    }
+    let mut rules = defs.melee_mechanisms().clone();
+    rules.player_teams = teams;
+    rules.combat.rooted_ancients_block_move = true;
+    Ok(defs
+        .with_faction_unit_roles(roles)
+        .with_melee_mechanisms(rules))
+}

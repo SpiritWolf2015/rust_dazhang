@@ -37,25 +37,25 @@ fn synthetic_terrain() -> TerrainMesh {
                 ..TerrainVertex::default()
             },
             TerrainVertex {
-                position: [128.0, 12.0, 0.0],
+                position: [128.0, 0.0, 12.0],
                 surface: 2.0,
                 water: 0.0,
                 ..TerrainVertex::default()
             },
             TerrainVertex {
-                position: [0.0, 4.0, 128.0],
+                position: [0.0, 128.0, 4.0],
                 surface: 3.0,
                 water: 1.0,
                 ..TerrainVertex::default()
             },
             TerrainVertex {
-                position: [128.0, 24.0, 128.0],
+                position: [128.0, 128.0, 24.0],
                 surface: 5.0,
                 water: 0.0,
                 ..TerrainVertex::default()
             },
         ],
-        indices: vec![0, 2, 1, 1, 2, 3],
+        indices: vec![0, 1, 2, 1, 3, 2],
         columns: 2,
         rows: 2,
         cell_size: 128.0,
@@ -281,6 +281,99 @@ fn procedural_minimap_backdrop_is_colorful_not_black() {
     let injected = model.minimap.backdrop.unwrap();
     assert_eq!(injected.colors.len(), backdrop.colors.len());
     assert!(injected.colors.iter().all(|c| c[0] + c[1] + c[2] > 0.05));
+}
+
+#[test]
+fn procedural_minimap_water_uses_height_not_map_y() {
+    let mut terrain = synthetic_terrain();
+    terrain.origin = [-64.0, -64.0];
+    for (index, vertex) in terrain.vertices.iter_mut().enumerate() {
+        let y = if index < 2 { -64.0 } else { 64.0 };
+        let x = if index % 2 == 0 { -64.0 } else { 64.0 };
+        let height = if index % 2 == 0 { 2.0 } else { 12.0 };
+        vertex.position = [x, y, height];
+        vertex.surface = 2.0;
+        vertex.water = 8.0;
+    }
+    let backdrop = procedural_minimap_backdrop(&terrain, &[]);
+    let grid = backdrop.grid;
+    let at = |column, row: usize| backdrop.colors[row * grid + column];
+    let [west, east] = [grid * 3 / 8, grid * 5 / 8];
+    let [south, north] = [grid * 3 / 8, grid * 5 / 8];
+    assert_ne!(
+        at(west, south),
+        at(east, south),
+        "water must follow Z, not Y"
+    );
+    assert_eq!(at(west, south), at(west, north));
+    assert_eq!(at(east, south), at(east, north));
+    assert_eq!(at(west, north), at(0, 0), "west must match exterior water");
+}
+
+#[test]
+fn procedural_fallback_aligns_north_water_tree_and_icon() {
+    use w3_client::hud::MinimapIconKind;
+    use w3_client::minimap_raster::{MinimapIconSpec, normalize_icons};
+    use w3_render::{StaticMarker, StaticShape};
+
+    let mut terrain = synthetic_terrain();
+    terrain.origin = [-64.0, -64.0];
+    for (index, vertex) in terrain.vertices.iter_mut().enumerate() {
+        let x = if index % 2 == 0 { -64.0 } else { 64.0 };
+        let y = if index < 2 { -64.0 } else { 64.0 };
+        let z = if index < 2 { 12.0 } else { 2.0 };
+        vertex.position = [x, y, z];
+        vertex.surface = 2.0;
+        vertex.water = 8.0;
+    }
+    let plain = procedural_minimap_backdrop(&terrain, &[]);
+    let tree = StaticMarker {
+        x: -31.0,
+        y: 31.0,
+        size: 1.0,
+        color: [1.0; 4],
+        shape: StaticShape::Tree,
+    };
+    let icons = normalize_icons(
+        &[
+            MinimapIconSpec {
+                x: tree.x,
+                y: tree.y,
+                kind: MinimapIconKind::GoldMine,
+            },
+            MinimapIconSpec {
+                x: tree.x,
+                y: -tree.y,
+                kind: MinimapIconKind::GoldMine,
+            },
+        ],
+        256.0,
+    );
+    let driver = FixedStepClient::new(SEED, CONTENT_HASH, StaticWorld::default());
+    let app =
+        ClientApp::new(driver, terrain, ModelLibrary::default(), 0).with_static_markers(vec![tree]);
+    let drawn = app
+        .hud_model()
+        .minimap
+        .backdrop
+        .expect("procedural fallback");
+    let cell = |index: usize| {
+        let icon = &icons[index];
+        (icon.ny * plain.grid as f32) as usize * plain.grid + (icon.nx * plain.grid as f32) as usize
+    };
+    let north = cell(0);
+    let south = cell(1);
+    assert!(north < south);
+    assert_eq!(
+        plain.colors[north], plain.colors[0],
+        "north must be flooded"
+    );
+    assert_ne!(plain.colors[south], plain.colors[north]);
+    assert_ne!(
+        drawn.colors[north], plain.colors[north],
+        "tree must share the north icon cell"
+    );
+    assert_eq!(drawn.colors[south], plain.colors[south]);
 }
 
 /// 资源组固定靠右，默认战场不显示调试帧号和诊断标题。

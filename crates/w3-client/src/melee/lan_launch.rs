@@ -34,16 +34,15 @@ use std::time::Duration;
 
 use crate::ClientApp;
 use crate::faction::FactionSelection;
+use crate::melee::classic_opening;
 use crate::melee::command_card::CommandCatalog;
-use crate::melee::lan_seats::SeatPlan;
-use crate::melee::lan_setup::LanOpening;
 use crate::menu::map_identity::{compute_identity, verify_identity};
 use crate::menu::state::{LaunchConfig, PlayerColor};
 use crate::net_driver::NetSessionDriver;
 use crate::real_map::assemble_for_lan;
 use crate::runtime_models::{
-    DerivedPlacementSources, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan, bind_opening_entities,
-    faction_model_keys,
+    DerivedPlacementSources, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan,
+    bind_classic_opening_entities, faction_model_keys,
 };
 use w3_content::load_map;
 use w3_net::ClientSession;
@@ -266,7 +265,7 @@ fn verify_export_identity(launch: &LaunchConfig, map_dir: &Path, defs_dir: &Path
 /// 跨机 LAN / 完整一局 / 真窗口人工验收未做，不冒充已通过（ADR 0002）。
 pub fn run_match(launch: &LaunchConfig) {
     // 菜单路径带房主会话票据；CLI 开发夹具（无票据）沿用默认人族开局键，
-    // 两种入口 MUST NOT 混用于同一对局（帧 0 批派生口径不同）。
+    // 两种入口共用经典布局，选族来源不同；relay 仍校验完整开局批。
     let menu_path = launch.session_id != 0;
     validate_launch_identity(launch).unwrap_or_else(|error| {
         log::error!(target: "w3_client", "launch identity rejected: error={}", error);
@@ -311,69 +310,27 @@ pub fn run_match(launch: &LaunchConfig) {
     });
 
     // 权威注入：FNV 冻结定义 + 组合内容身份 + 冻结静态摆放登记段，两端同源。
-    let defs = w3_app::load_export_definitions(defs_dir).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "export definitions load failed: error={}", error);
-        panic!("lan_melee: reason=load_export_definitions_failed error={error}");
+    let injection = w3_app::real_melee::inject_real_melee(&parsed, defs_dir, assembly.teams)
+        .unwrap_or_else(|error| {
+            panic!("lan_melee: reason=real_melee_injection_failed error={error}")
+        });
+    let frozen = &injection.definitions;
+    let params = w3_content::melee_opening::load(defs_dir).unwrap_or_else(|error| {
+        panic!("lan_melee: reason=opening_parameters_failed error={error}")
     });
-    let injection = w3_app::inject_map_with_definitions(&parsed, &defs).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "map injection failed: error={}", error);
-        panic!("lan_melee: reason=inject_map_with_definitions_failed error={error}");
-    });
-    // 只把房间队伍归属覆盖进冻结机制的常量段：定义层内容（不是每帧权威
-    // 运行态），经 `compute_defs_hash` 进 defs_hash / content_hash 快照头与
-    // Ready 摘要，联机两端不一致由既有内容身份校验显式拒绝（ADR 0004）。
-    let mut mechanisms = injection.definitions.melee_mechanisms().clone();
-    mechanisms.player_teams = assembly.teams;
-    let frozen = injection
-        .definitions
-        .clone()
-        .with_melee_mechanisms(mechanisms);
-    // 席位计划：两合法 `sloc` 槽升序映射 1/2，派生本席开局镜头焦点。
-    let seat_plan = SeatPlan::from_map(&parsed, &frozen).unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "seat plan failed: error={}", error);
-        panic!("lan_melee: reason=seat_plan_failed error={error}");
-    });
-    log::info!(
-        target: "w3_client",
-        "lan match assembled: label={} derived_placements={} static_spawn_commands={} content_hash={:#x}",
-        launch.label,
-        injection.definitions.static_placements().len(),
-        injection.spawn_commands.len(),
-        injection.content_hash,
-    );
+    let classic = classic_opening::assemble(
+        &parsed,
+        &injection,
+        &params,
+        assembly.races,
+        assembly.handicaps,
+        config.ai_target(),
+    )
+    .unwrap_or_else(|error| panic!("lan_melee: reason=melee_start_assembly_failed error={error}"));
+    let opening = &classic.batch;
+    let catalog = CommandCatalog::from_definitions(frozen)
+        .unwrap_or_else(|error| panic!("lan_melee: reason=command_catalog_failed error={error}"));
 
-    // 命令卡目录由当前对局 FrozenDefinitions 派生，类别不足显式失败；
-    // 菜单路径按本席选族补该族工人分类，CLI 夹具沿用默认人族补位。
-    let catalog_result = if menu_path {
-        CommandCatalog::for_lan_race(&frozen, launch.local_race)
-    } else {
-        CommandCatalog::for_lan_opening(&frozen)
-    };
-    let catalog = catalog_result.unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "command catalog assembly failed: error={}", error);
-        panic!("lan_melee: reason=command_catalog_failed error={error}");
-    });
-
-    // 帧 0 冻结批：装配完成后只由席 1 上行；双真人无 SetAi，真人对 AI
-    // 仅一条目标席 2。静态摆放不经帧流、无本地静默注入（p26 / D1）。
-    // 菜单路径按房间权威槽位的两席选族派生，两端同源；CLI 夹具保持默认。
-    let opening_result = if menu_path {
-        LanOpening::from_melee_with_races(
-            &injection,
-            &parsed,
-            &frozen,
-            config.ai_target(),
-            0,
-            &assembly.races,
-            &assembly.handicaps,
-        )
-    } else {
-        LanOpening::from_melee(&injection, &parsed, &frozen, config.ai_target(), 0)
-    };
-    let opening = opening_result.unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "melee start assembly failed: error={}", error);
-        panic!("lan_melee: reason=melee_start_assembly_failed error={error}");
-    });
     let batch = opening.canonical_batch().unwrap_or_else(|error| {
         log::error!(target: "w3_client", "canonical opening batch failed: error={}", error);
         panic!("lan_melee: reason=canonical_batch_failed error={error}");
@@ -424,7 +381,7 @@ pub fn run_match(launch: &LaunchConfig) {
         session,
     );
     // 派生段呈现投影：登记段索引 ↔ 内核实际生成的实体 ID（纯只读）。
-    let derived = DerivedPlacementSources::new(&frozen, &driver.sim().static_placement_state())
+    let derived = DerivedPlacementSources::new(frozen, &driver.sim().static_placement_state())
         .unwrap_or_else(|error| {
             log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
             panic!("lan_melee: reason=derived_placement_sources_failed error={error}");
@@ -434,30 +391,16 @@ pub fn run_match(launch: &LaunchConfig) {
     // 同一冻结批的稳定顺序登记；帧 0 应用后由 `ClientApp` 用实际实体复核。
     let mut library = ModelLibrary::default();
     library.insert("default", Model::default());
-    // 房间选族同时驱动表现层模型键 / 命令卡计划与帧 0 按族 `DefId`：
-    // 默认人族沿用既有 `peasant` / `town-hall` 真网格键，非人族切到该段
-    // 代表键；帧 0 命令由 `melee_start_commands_with_races` 按权威槽位
-    // 两席选族派生，坐标 / 序号 / 数量口径不变、两端同源。
-    let opponent_race = launch.local_race.opponent();
-    let plan = RuntimeModelPlan::from_faction(FactionSelection::with_races(
-        launch.local_race,
-        opponent_race,
-    ));
-    plan.bind_seats(&mut library);
-    // 席位由 Welcome 与槽映射给出，不再固定 owner=0；本席用房间选族，
-    // 对手席用确定性对合映射。纯装配层只读绑定，不进权威状态 / 哈希。
-    let local_keys = seat_model_keys(launch.local_race);
-    let opponent_keys = seat_model_keys(opponent_race);
-    let (keys_one, keys_two) = if seat == SEAT_ONE {
-        (local_keys, opponent_keys)
-    } else {
-        (opponent_keys, local_keys)
-    };
-    library.bind_seat(SEAT_ONE, keys_one.unit, keys_one.building);
-    library.bind_seat(SEAT_TWO, keys_two.unit, keys_two.building);
-    let (bound, start_locations) = bind_opening_entities(
+    let [race_one, race_two] = assembly.races;
+    RuntimeModelPlan::from_faction(FactionSelection::with_races(race_one, race_two))
+        .bind_seats(&mut library);
+    let one = seat_model_keys(race_one);
+    let two = seat_model_keys(race_two);
+    library.bind_seat(SEAT_ONE, one.unit, one.building);
+    library.bind_seat(SEAT_TWO, two.unit, two.building);
+    let (bound, start_locations) = bind_classic_opening_entities(
         &mut library,
-        &opening.commands,
+        &classic,
         &parsed.units,
         &real_map.entity_models,
         &derived,
@@ -468,6 +411,7 @@ pub fn run_match(launch: &LaunchConfig) {
     });
     log::info!(target: "w3_client", "opening entity bindings assembled: bound={}", bound);
 
+    let focus = classic.focus(seat);
     ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
         .with_static_markers(real_map.markers)
         .with_terrain_tiles(real_map.terrain_tiles)
@@ -480,21 +424,9 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_textures(Some(real_map.textures))
         .with_hud_skin_images(real_map.hud_skin_images)
         .with_command_catalog(catalog)
-        .with_movability(seat_plan.opening_movability(
-            &opening.commands,
-            &frozen,
-            seat,
-            derived.entity_ids.len(),
-        ))
         .with_start_locations(start_locations)
-        .with_opening_binding_source(
-            opening.commands.clone(),
-            parsed.units.clone(),
-            derived.clone(),
-        )
-        // 从 Welcome 本席统一配置输入身份 / 迷雾 / 小地图 / HUD 资源与
-        // 命令卡 / 一次性开局镜头；重复 Welcome 不 rebase、不改镜头。
-        .with_local_seat(seat, seat_plan.camera_pan(seat))
+        .with_classic_binding_source(classic, parsed.units.clone(), derived)
+        .with_local_seat(seat, Some(focus))
         // Map Revealed：只在表现层迷雾重算后强制全 VISIBLE，不进权威状态。
         .with_revealed_map(launch.revealed_map)
         // 房间颜色：只覆盖 Scene 实例队伍色与 HUD 只读派生，默认恒等。

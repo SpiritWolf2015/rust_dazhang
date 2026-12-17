@@ -156,6 +156,21 @@ fn sample() -> Vec<u8> {
 }
 
 #[test]
+fn additive_layer_keeps_static_alpha_and_replaceable_glow() {
+    let mut mtls = material(3, 33, 0);
+    mtls[44..48].copy_from_slice(&0.375_f32.to_le_bytes());
+    let mut data = b"MDLX".to_vec();
+    data.extend_from_slice(&chunk(b"MTLS", &mtls));
+    data.extend_from_slice(&chunk(b"TEXS", &replaceable_tex_record(2)));
+    let model = parse_mdx(&data).expect("valid additive material");
+    assert_eq!(model.materials[0].alpha, 0.375);
+    assert_eq!(
+        model.materials[0].texture_path,
+        "ReplaceableTextures/TeamGlow/TeamGlow00.png"
+    );
+}
+
+#[test]
 fn replaceable_texture_ids_resolve_to_default_paths() {
     let mut data = b"MDLX".to_vec();
     let mut texs = replaceable_tex_record(31);
@@ -451,4 +466,71 @@ fn missing_normals_and_uvs_are_padded_not_misaligned() {
     assert_eq!(model.geosets[0].normals.len(), 3);
     assert_eq!(model.geosets[0].uvs.len(), 3);
     assert_eq!(model.geosets[0].vertex_groups.len(), 3);
+}
+
+#[test]
+fn node_ids_follow_variable_records_and_use_original_pivots() {
+    let generic = |name: u8, id: i32, parent: i32, animated: bool| {
+        let extra = if animated { 32 } else { 0 };
+        let mut bytes = vec![0; 96 + extra];
+        bytes[..4].copy_from_slice(&((96 + extra) as u32).to_le_bytes());
+        bytes[4] = name;
+        bytes[84..88].copy_from_slice(&id.to_le_bytes());
+        bytes[88..92].copy_from_slice(&parent.to_le_bytes());
+        if animated {
+            bytes[96..100].copy_from_slice(b"KGTR");
+            bytes[100..104].copy_from_slice(&1u32.to_le_bytes());
+            bytes[108..112].copy_from_slice(&(-1i32).to_le_bytes());
+        }
+        bytes
+    };
+    let mut bones = Vec::new();
+    for (name, id, animated, geoset) in [(b'A', 5, true, 7i32), (b'B', 0, false, -1)] {
+        bones.extend(generic(name, id, -1, animated));
+        bones.extend(geoset.to_le_bytes());
+        bones.extend((-1i32).to_le_bytes());
+    }
+    let mut attachments = Vec::new();
+    for (id, attachment_id, animated) in [(2, 17i32, true), (7, 18, false)] {
+        let node = generic(b'C', id, 5, animated);
+        attachments.extend(((268 + node.len()) as u32).to_le_bytes());
+        attachments.extend(node);
+        attachments.extend([0; 260]);
+        attachments.extend(attachment_id.to_le_bytes());
+    }
+    let pivots = [
+        [0.0; 3],
+        [1.0; 3],
+        [2.0; 3],
+        [3.0; 3],
+        [4.0; 3],
+        [5.0, 6.0, 7.0],
+    ];
+    let mut source = sample();
+    source.truncate(source.len() - 20);
+    source.extend(chunk(b"PIVT", &f32_bytes(&pivots)));
+    source.extend(chunk(b"BONE", &bones));
+    source.extend(chunk(b"ATCH", &attachments));
+    let model = parse_mdx(&source).unwrap();
+    assert_eq!(
+        model
+            .bones
+            .iter()
+            .map(|n| (n.object_id, n.geoset_id))
+            .collect::<Vec<_>>(),
+        [(5, 7), (0, -1)]
+    );
+    assert_eq!(
+        model
+            .attachments
+            .iter()
+            .map(|n| (n.object_id, n.parent_id, n.attachment_id))
+            .collect::<Vec<_>>(),
+        [(2, 5, 17), (7, 5, 18)]
+    );
+    assert_eq!(model.pivots[5], [5.0, 6.0, 7.0]);
+    assert!(model.pivots.get(7).is_none());
+    let mut invalid = b"MDLX".to_vec();
+    invalid.extend(chunk(b"BONE", &bones[..bones.len() - 1]));
+    assert!(parse_mdx(&invalid).is_err());
 }

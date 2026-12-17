@@ -368,7 +368,7 @@ impl Harness {
 /// 夹具不再补 `-center`：实际取景 target MUST 等于本席绝对世界焦点。
 fn target_equals_focus(app: &App, focus: [f32; 2], terrain: &TerrainMesh) -> bool {
     let (_, target) = app.camera().eye_and_target(terrain);
-    (target[0] - focus[0]).abs() < 1.0e-3 && (target[2] - focus[1]).abs() < 1.0e-3
+    (target[0] - focus[0]).abs() < 1.0e-3 && (target[1] - focus[1]).abs() < 1.0e-3
 }
 
 /// 本席派生判据：输入身份 / 迷雾 / HUD / 镜头与席位同源，权威哈希不变。

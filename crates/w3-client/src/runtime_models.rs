@@ -294,6 +294,38 @@ pub fn bind_opening_entities(
     models: &BTreeMap<String, BakedModel>,
     derived: &DerivedPlacementSources,
 ) -> Result<(usize, BTreeSet<u64>), String> {
+    bind_opening_models(library, commands, placements, models, derived, None)
+}
+
+/// 经典开局必须绑定布局的精确 FourCC，不以代表模型或占位替代。
+pub fn bind_classic_opening_entities(
+    library: &mut ModelLibrary,
+    opening: &crate::melee::classic_opening::ClassicOpening,
+    placements: &[UnitPlacement],
+    models: &BTreeMap<String, BakedModel>,
+    derived: &DerivedPlacementSources,
+) -> Result<(usize, BTreeSet<u64>), String> {
+    bind_opening_models(
+        library,
+        &opening.batch.commands,
+        placements,
+        models,
+        derived,
+        Some(&opening.keys),
+    )
+}
+
+/// 按冻结命令身份登记开局模型来源。
+pub type OpeningModelKeys = BTreeMap<(u8, u32), &'static str>;
+
+fn bind_opening_models(
+    library: &mut ModelLibrary,
+    commands: &[Command],
+    placements: &[UnitPlacement],
+    models: &BTreeMap<String, BakedModel>,
+    derived: &DerivedPlacementSources,
+    keys: Option<&OpeningModelKeys>,
+) -> Result<(usize, BTreeSet<u64>), String> {
     let hall_def = w3_app::definition_id(TOWN_HALL_ID);
     let worker_def = w3_app::definition_id(WORKER_ID);
     let mut ordered: Vec<&Command> = commands.iter().collect();
@@ -337,10 +369,23 @@ pub fn bind_opening_entities(
         let entity_id = first_opening_id
             .checked_add(index as u64)
             .ok_or_else(|| "bind_opening_entities: reason=entity_id_overflow".to_string())?;
-        let key = if unit_def == hall_def {
+        if let Some(fourcc) = keys.and_then(|keys| keys.get(&(command.player_id, command.sequence)))
+        {
+            let key = map_unit_model_key(fourcc);
+            if w3_app::definition_id(fourcc) != unit_def || !models.contains_key(&key) {
+                return Err(format!(
+                    "opening binding: reason=missing_or_mismatched_model key={fourcc}"
+                ));
+            }
+            library.insert_placeholder(&key);
+            library.bind_entity(entity_id, &key);
+            bound += 1;
+            continue;
+        }
+        let key = if keys.is_none() && unit_def == hall_def {
             halls += 1;
             LAN_OPENING_SEAT_KEYS.building
-        } else if unit_def == worker_def {
+        } else if keys.is_none() && unit_def == worker_def {
             workers += 1;
             LAN_OPENING_SEAT_KEYS.unit
         } else {
@@ -366,7 +411,7 @@ pub fn bind_opening_entities(
     let expected_workers = halls
         .checked_mul(COMMANDS_PER_SEAT as usize - 1)
         .ok_or_else(|| "bind_opening_entities: reason=worker_count_overflow".to_string())?;
-    if halls == 0 || workers != expected_workers {
+    if keys.is_none() && (halls == 0 || workers != expected_workers) {
         return Err(format!(
             "bind_opening_entities: reason=incomplete_opening_bindings halls={halls} workers={workers} expected_workers={expected_workers}"
         ));
@@ -388,6 +433,18 @@ pub fn verify_opening_bindings(
     view: &WorldView,
     placements: &[UnitPlacement],
     derived: &DerivedPlacementSources,
+) -> Result<usize, String> {
+    verify_opening_models(library, commands, view, placements, derived, None)
+}
+
+/// 帧 0 应用后按实际顺序核对精确逻辑模型及权威读取结果。
+pub(crate) fn verify_opening_models(
+    library: &ModelLibrary,
+    commands: &[Command],
+    view: &WorldView,
+    placements: &[UnitPlacement],
+    derived: &DerivedPlacementSources,
+    keys: Option<&OpeningModelKeys>,
 ) -> Result<usize, String> {
     let mut ordered: Vec<&Command> = commands.iter().collect();
     ordered.sort_by_key(|command| {
@@ -459,14 +516,33 @@ pub fn verify_opening_bindings(
                 entity.id, entity.owner, command.player_id
             ));
         }
-        let CommandKind::Spawn { unit_def, .. } = command.kind else {
+        let CommandKind::Spawn {
+            unit_def,
+            x,
+            y,
+            facing,
+            ..
+        } = command.kind
+        else {
             return Err(format!(
                 "verify_opening_bindings: reason=unexpected_command_kind index={index}"
             ));
         };
-        let expected: Option<String> = if unit_def == hall_def {
+        let expected: Option<String> = if let Some(fourcc) =
+            keys.and_then(|keys| keys.get(&(command.player_id, command.sequence)))
+        {
+            if (entity.x, entity.y, entity.facing)
+                != (x.raw(), y.raw(), w3_core::Angle::from_raw(facing).raw())
+                || w3_app::definition_id(fourcc) != unit_def
+            {
+                return Err(format!(
+                    "opening binding: reason=spawn_pose_mismatch index={index} key={fourcc}"
+                ));
+            }
+            Some(map_unit_model_key(fourcc))
+        } else if keys.is_none() && unit_def == hall_def {
             Some(LAN_OPENING_SEAT_KEYS.building.to_string())
-        } else if unit_def == worker_def {
+        } else if keys.is_none() && unit_def == worker_def {
             Some(LAN_OPENING_SEAT_KEYS.unit.to_string())
         } else {
             let placement_index = command
@@ -753,6 +829,40 @@ mod tests {
             alive: true,
             has_target: false,
         }
+    }
+
+    #[test]
+    fn classic_binding_compares_authoritative_normalized_facing() {
+        let mut commands = opening_fixture_commands();
+        commands.truncate(1);
+        let command = &mut commands[0];
+        let w3_core::CommandKind::Spawn { facing, .. } = &mut command.kind else {
+            panic!("expected spawn");
+        };
+        *facing = 49_152;
+        let key = (command.player_id, command.sequence);
+        let keys = BTreeMap::from([(key, WORKER_ID)]);
+        let mut library = ModelLibrary::default();
+        library.bind_entity(1, &map_unit_model_key(WORKER_ID));
+        let mut view = WorldView {
+            tick: 1,
+            rng: 0,
+            entities: vec![bound_view(1)],
+        };
+        view.entities[0].facing = -16_384;
+        let verify = |view: &WorldView| {
+            verify_opening_models(
+                &library,
+                &commands,
+                view,
+                &[],
+                &DerivedPlacementSources::default(),
+                Some(&keys),
+            )
+        };
+        assert_eq!(verify(&view), Ok(1));
+        view.entities[0].facing = 16_384;
+        assert!(verify(&view).unwrap_err().contains("spawn_pose_mismatch"));
     }
 
     #[test]

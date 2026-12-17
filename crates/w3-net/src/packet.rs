@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=19"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=20"
         );
         assert_eq!(PROTOCOL_VERSION, 20);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());

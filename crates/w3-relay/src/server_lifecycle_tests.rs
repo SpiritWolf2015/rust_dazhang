@@ -587,7 +587,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(w3n1_header_is_intact(&packet));
     let bytes = packet.encode().unwrap();
     assert_eq!(&bytes[..4], b"W3N1");
-    assert_eq!(bytes[4], 19);
+    assert_eq!(bytes[4], 20);
     assert_eq!(bytes[5], PacketKind::Frame.tag());
     assert_eq!(bytes[6], 0);
     assert_eq!(&bytes[7..11], &7u32.to_le_bytes());

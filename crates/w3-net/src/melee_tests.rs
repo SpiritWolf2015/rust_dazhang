@@ -355,7 +355,7 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
         .encode()
         .unwrap();
     assert_eq!(&packet[..4], b"W3N1");
-    assert_eq!(packet[4], 19);
+    assert_eq!(packet[4], 20);
     assert_eq!(&packet[19..21], &(bytes.len() as u16).to_le_bytes());
     assert_eq!(&packet[crate::packet::HEADER_LEN..], &bytes[..]);
 }

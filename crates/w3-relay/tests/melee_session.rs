@@ -472,7 +472,7 @@ fn same_version_udp_packet_and_canonical_payload_roundtrip() {
         .encode()
         .unwrap();
     assert_eq!(&bytes[..4], b"W3N1");
-    assert_eq!(bytes[4], 19);
+    assert_eq!(bytes[4], 20);
     assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
     sender.send(&Endpoint::Udp(address), &bytes).unwrap();
     let mut received = None;

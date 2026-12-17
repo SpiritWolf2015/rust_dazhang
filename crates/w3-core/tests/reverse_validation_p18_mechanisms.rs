@@ -495,7 +495,7 @@ fn version_gate_rejects_v9(sim: &w3_core::RtsMatch, content: u64, gate_enabled: 
             expected: 20
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 19 && SIM_VERSION == 19
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 20 && SIM_VERSION == 20
 }
 
 #[test]

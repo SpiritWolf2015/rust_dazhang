@@ -680,7 +680,7 @@ fn version_gate_rejects(sim: &RtsMatch, content: u64, gate_enabled: bool) -> boo
             expected: 20
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 19 && SIM_VERSION == 19
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 20 && SIM_VERSION == 20
 }
 
 #[test]

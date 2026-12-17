@@ -1332,7 +1332,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         );
 
         // 重开无残留：`victory.resolved == false`、entities / positions /
-        // players 视图为空、结算帧清零，且 `SNAPSHOT_VERSION == 19`。
+        // players 视图为空、结算帧清零，且 `SNAPSHOT_VERSION == 20`。
         let fresh = build_driver(&setup, 300);
         assert!(
             !fresh.snapshot().gameplay.victory.resolved,

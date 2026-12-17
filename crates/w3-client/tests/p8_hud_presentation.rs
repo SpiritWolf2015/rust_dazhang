@@ -5,7 +5,7 @@
 //! - Q1 窗口内选族是表现层本地只读状态：确认后经既有
 //!   `MeleeSetup::with_races` 派生开局，本地 / AI 席位 `def_ids` 落所选族
 //!   段、中立恒 `9xx`，`Spawn` / `gameplay_commands` 逐字节不变，
-//!   `SNAPSHOT_VERSION == 19`、逐帧 `compute_state_hash()` /
+//!   `SNAPSHOT_VERSION == 20`、逐帧 `compute_state_hash()` /
 //!   `capture_snapshot()` 不变，AI 命令源按所选 `ai_race` 产出；
 //! - Q2 命令卡按本地族只读查表分派：兽族 Producer / Build / Train 卡
 //!   `TrainUnit { unit_def, .. }` 全落 `2xx`、无 `HUMAN_*`，人族装配
@@ -1457,7 +1457,7 @@ fn q3_missing_asset_is_explicitly_diagnosable_with_clear_fallback() {
 
 /// 模型键 / 几何只读，不进权威状态 / FNV-1a 状态哈希 / 快照：
 /// 真实 `RtsMatch` 在「跑完整 Q3 呈现管线」与「不跑」两侧逐帧一致，
-/// `SNAPSHOT_VERSION == 19`（ADR 0002 / C1 / tasks 5.4）。
+/// `SNAPSHOT_VERSION == 20`（ADR 0002 / C1 / tasks 5.4）。
 #[test]
 fn q3_model_key_resolution_never_changes_hash_or_snapshot() {
     assert_eq!(SNAPSHOT_VERSION, 20);

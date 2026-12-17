@@ -520,13 +520,13 @@ fn welcome_seat_derives_presentation_and_repeat_welcome_does_not_rebase() {
     let visible_one = fx.apps[&SEAT_ONE].fog_grid().visible_entity_ids(&view);
     let visible_two = fx.apps[&SEAT_TWO].fog_grid().visible_entity_ids(&view);
     assert_ne!(visible_one, visible_two, "reason=seat_specific_visibility");
-    // 相同权威哈希与 v19 快照；呈现派生不反写权威状态。
+    // 相同权威哈希与 v20 快照；呈现派生不反写权威状态。
     let hash_one = fx.apps[&SEAT_ONE].driver().sim().compute_state_hash();
     let hash_two = fx.apps[&SEAT_TWO].driver().sim().compute_state_hash();
     assert_eq!(hash_one, hash_two);
     assert_eq!(
         fx.apps[&SEAT_ONE].driver().sim().capture_snapshot().version,
-        19
+        20
     );
     // 重复 Welcome 不 rebase / 不改镜头 / 不改应用游标 / 不改权威哈希。
     let cursor = fx.apps[&SEAT_ONE]

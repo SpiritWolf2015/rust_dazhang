@@ -122,6 +122,7 @@ fn spawn(x: i64, y: i64, hp: i64) -> CommandKind {
         attack_damage: 0,
         attack_range: SimFixed::from_int(10).unwrap(),
         unit_def: 0,
+        facing: 0,
     }
 }
 
@@ -1075,8 +1076,8 @@ fn replay_matches_original() {
 /// `SIM_VERSION` 已 bump 到 11（P13），不提供跨版本迁移。
 #[test]
 fn old_v4_snapshot_is_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     let (sim, content) = funded_match(100_000, 100_000);
     let mut old = sim.capture_snapshot();
     old.version = 4;

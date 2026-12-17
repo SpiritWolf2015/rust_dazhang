@@ -572,6 +572,7 @@ fn local_silent_static_spawn_injection_fails_hash_and_first_difference() {
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).expect("p26 tests: reason=bounded_range"),
                     unit_def: 0,
+                    facing: 0,
                 },
             )
         })

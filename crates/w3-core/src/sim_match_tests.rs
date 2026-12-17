@@ -10,6 +10,7 @@ fn spawn(x: i64, y: i64, hp: i64, damage: i64) -> CommandKind {
         attack_damage: damage,
         attack_range: SimFixed::from_int(100).unwrap(),
         unit_def: 0,
+        facing: 0,
     }
 }
 
@@ -194,6 +195,7 @@ fn read_view_projects_authoritative_speed_without_crossover() {
                 attack_damage: 0,
                 attack_range: SimFixed::ZERO,
                 unit_def: 0,
+                facing: 0,
             },
         ))
         .unwrap();
@@ -334,8 +336,8 @@ fn runtime_production_building_and_unit_speeds_are_observable() {
 /// 快照往返均不改变权威状态。
 #[test]
 fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "snapshot version must be 19");
-    assert_eq!(SIM_VERSION, 19, "sim version must be 19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "snapshot version must be 20");
+    assert_eq!(SIM_VERSION, 20, "sim version must be 20");
 
     let (defs, _, _) = movability_defs();
     let config = MatchConfig {

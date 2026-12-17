@@ -197,6 +197,7 @@ fn to_pb_kind(kind: &CommandKind) -> pb::command::Kind {
             attack_damage,
             attack_range,
             unit_def,
+            facing,
         } => pb::command::Kind::Spawn(pb::Spawn {
             x: x.raw(),
             y: y.raw(),
@@ -206,6 +207,8 @@ fn to_pb_kind(kind: &CommandKind) -> pb::command::Kind {
             attack_range: attack_range.raw(),
             // 块三十：unit_def 双向携带（PROTOCOL_VERSION 14 / ADR 0005 §3）。
             unit_def,
+            // PROTOCOL_VERSION 20：权威开局朝向双向携带（ADR 0005 §3）。
+            facing,
         }),
         CommandKind::Move {
             entity,
@@ -277,6 +280,8 @@ fn from_pb_kind(kind: pb::command::Kind) -> CommandKind {
             attack_range: SimFixed::from_raw(m.attack_range),
             // 旧 v13 包无此字段时 prost 缺省 0，解码为「未指定」回落派生。
             unit_def: m.unit_def,
+            // 旧 v19 包无此字段时 prost 缺省 0，解码为「未指定」朝向。
+            facing: m.facing,
         },
         pb::command::Kind::MoveCmd(m) => CommandKind::Move {
             entity: entity_from_raw(m.entity),

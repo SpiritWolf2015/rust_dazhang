@@ -140,6 +140,7 @@ fn spawn_command(
             attack_damage: damage,
             attack_range: range,
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -296,8 +297,8 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(MAGIC, *b"W3N1", "reason=magic_mismatch");
     assert_eq!(HEADER_LEN, 25, "reason=header_len_unchanged");
-    assert_eq!(PROTOCOL_VERSION, 19, "reason=protocol_version_expected_19");
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_unchanged");
+    assert_eq!(PROTOCOL_VERSION, 20, "reason=protocol_version_expected_20");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_unchanged");
 
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);

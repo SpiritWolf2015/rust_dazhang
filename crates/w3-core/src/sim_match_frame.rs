@@ -152,6 +152,7 @@ impl RtsMatch {
                 SimFixed::from_raw(def.speed_raw),
                 def.damage,
                 SimFixed::from_raw(def.range_raw.max(0)),
+                0,
             );
             unit.gameplay.mana = def.mana;
             unit.gameplay.max_mana = def.mana;
@@ -394,6 +395,7 @@ impl RtsMatch {
                 attack_damage,
                 attack_range,
                 unit_def,
+                facing,
             } => {
                 let id = self.entities.spawn();
                 let mut unit = UnitState::new(
@@ -405,6 +407,7 @@ impl RtsMatch {
                     speed,
                     attack_damage,
                     attack_range,
+                    facing,
                 );
                 unit.gameplay.mana = DEFAULT_UNIT_MANA;
                 unit.gameplay.max_mana = DEFAULT_UNIT_MANA;

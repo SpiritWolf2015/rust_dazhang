@@ -89,6 +89,7 @@ fn spawn(sequence: u32) -> Command {
             attack_damage: 0,
             attack_range: SimFixed::from_int(10).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     )
 }

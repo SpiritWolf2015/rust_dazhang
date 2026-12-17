@@ -27,6 +27,7 @@ fn spawn(x: i64, y: i64) -> CommandKind {
         attack_damage: 100,
         attack_range: SimFixed::from_int(100).unwrap(),
         unit_def: 0,
+        facing: 0,
     }
 }
 
@@ -1127,8 +1128,8 @@ fn stun_buff_blocks_player_actions() {
 /// 四席位技能帧流各自双实例交错逐帧哈希一致，且技能随机消费序列非空。
 #[test]
 fn four_faction_ability_streams_are_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     for faction in FactionSlot::ALL {
         let stream = ability_common::command_stream(faction);
         let (mut a, _, _) = ability_common::setup(&stream);
@@ -1206,8 +1207,8 @@ fn ability_v11_snapshot_roundtrip_continues_identically() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 19, "reason=snapshot_version_19");
-    assert_eq!(snapshot.sim_version, 19, "reason=sim_version_19");
+    assert_eq!(snapshot.version, 20, "reason=snapshot_version_20");
+    assert_eq!(snapshot.sim_version, 20, "reason=sim_version_19");
     assert_eq!(
         snapshot.gameplay.abilities,
         original.ability_system_state(),
@@ -1260,8 +1261,8 @@ fn old_v8_snapshot_and_sim_version_are_explicitly_rejected() {
         ),
         "reason=old_v8_sim_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
 }
 
 /// 旧 v10 快照 / 回放明确拒绝；当前 v11 快照仍合法，不提供跨版本迁移。
@@ -1302,8 +1303,8 @@ fn old_v10_snapshot_and_replay_are_explicitly_rejected() {
         baseline_hash,
         "reason=rejection_does_not_mutate_state"
     );
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     let current = sim.capture_snapshot();
     assert!(
         RtsMatch::restore_snapshot(current, StaticWorld::default(), config().content_hash).is_ok(),
@@ -1403,8 +1404,8 @@ fn derived_state_nonzero_frame_snapshot_roundtrip() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 19, "reason=snapshot_version_19");
-    assert_eq!(snapshot.sim_version, 19, "reason=sim_version_19");
+    assert_eq!(snapshot.version, 20, "reason=snapshot_version_20");
+    assert_eq!(snapshot.sim_version, 20, "reason=sim_version_19");
     assert_eq!(snapshot.static_placement, original.static_placement_state());
     let mut restored =
         RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content).unwrap();

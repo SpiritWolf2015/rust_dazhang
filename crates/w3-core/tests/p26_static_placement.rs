@@ -132,6 +132,7 @@ fn opening_commands(sim: &mut RtsMatch) {
             attack_damage: 10,
             attack_range: SimFixed::from_int(10).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .unwrap();
@@ -193,6 +194,7 @@ fn two_instances_with_same_frozen_identity_match_frame_hashes() {
                 attack_damage: 10,
                 attack_range: SimFixed::from_int(10).unwrap(),
                 unit_def: 0,
+                facing: 0,
             },
         ),
     ];
@@ -373,8 +375,8 @@ fn nonzero_frame_v19_snapshot_roundtrip_continues_identically() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 19, "reason=snapshot_version_19");
-    assert_eq!(snapshot.sim_version, 19, "reason=sim_version_19");
+    assert_eq!(snapshot.version, 20, "reason=snapshot_version_20");
+    assert_eq!(snapshot.sim_version, 20, "reason=sim_version_19");
     assert_eq!(snapshot.static_placement, original.static_placement_state());
     let mut restored = restore(snapshot.clone(), content).unwrap();
     assert_eq!(original.compute_state_hash(), restored.compute_state_hash());
@@ -419,8 +421,8 @@ fn nonzero_frame_v19_snapshot_roundtrip_continues_identically() {
 /// 旧 v18 快照以英文明确拒绝，不提供跨版本迁移。
 #[test]
 fn old_v18_snapshot_is_explicitly_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     let content = defs().content_hash();
     let mut sim = make(content);
     sim.step();

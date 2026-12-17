@@ -49,6 +49,7 @@ fn spawn_unit(sim: &mut RtsMatch, sequence: u32, x: i64, hp: i64, damage: i64) {
             attack_damage: damage,
             attack_range: SimFixed::from_int(100).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_spawn");

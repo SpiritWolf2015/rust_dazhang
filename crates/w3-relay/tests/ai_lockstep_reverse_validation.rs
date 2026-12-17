@@ -101,6 +101,7 @@ fn spawn_command(
             attack_damage: damage,
             attack_range: fixed(range),
             unit_def: 0,
+            facing: 0,
         },
     )
 }

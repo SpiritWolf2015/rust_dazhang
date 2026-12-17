@@ -588,6 +588,7 @@ mod tests {
                 attack_damage: 10,
                 attack_range: SimFixed::from_raw(655360),
                 unit_def: 0,
+                facing: 0,
             },
         );
         // 乱序到达的两类命令。

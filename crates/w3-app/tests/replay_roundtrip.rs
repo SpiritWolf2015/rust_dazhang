@@ -43,6 +43,7 @@ fn spawn_kind(x: i64) -> CommandKind {
         attack_damage: 0,
         attack_range: SimFixed::from_int(1).unwrap(),
         unit_def: 0,
+        facing: 0,
     }
 }
 
@@ -421,9 +422,9 @@ fn replay_reproduces_hashes_from_seed(bytes: &[u8], expected: &[u64]) -> bool {
 #[test]
 fn replay_version_is_3_and_matches_v19_contract() {
     assert_eq!(REPLAY_VERSION, 3, "reason=replay_v3");
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_v19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_v19");
-    assert_eq!(PROTOCOL_VERSION, 19, "reason=protocol_v19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_v20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_v20");
+    assert_eq!(PROTOCOL_VERSION, 20, "reason=protocol_v20");
     let bytes = replay().encode().expect("reason=encode");
     assert_eq!(bytes[4], REPLAY_VERSION, "reason=version_byte_is_v3");
 }
@@ -628,15 +629,15 @@ fn assert_v3_mode_replay(mode: Mode, tag: &str) {
     assert_eq!(full.first_difference(&recorded.original), None);
 
     // 非零帧 v19 快照恢复后继续应用剩余帧，全部哈希与首差异仍一致。
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=v19_snapshot_contract");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=v20_snapshot_contract");
     let split = loaded.frames.len() / 2;
     let mut partial = make_match();
     for frame in &loaded.frames[..split] {
         apply_frame(&mut partial, &frame.commands, &frame.gameplay).expect("reason=partial_frame");
     }
     let snapshot = partial.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v19");
-    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_v19");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v20");
+    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_v20");
     assert!(snapshot.tick > 0, "reason=nonzero_frame_restore");
     let mut restored = RtsMatch::restore_snapshot(
         snapshot,

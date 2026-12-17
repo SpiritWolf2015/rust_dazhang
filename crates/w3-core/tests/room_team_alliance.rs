@@ -50,6 +50,7 @@ fn spawn(sim: &mut RtsMatch, player: u8, sequence: u32, x: i64, speed: i64, dama
             attack_damage: damage,
             attack_range: fixed(10),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_spawn");

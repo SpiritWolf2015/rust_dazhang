@@ -61,6 +61,7 @@ fn spawn(sim: &mut RtsMatch, sequence: u32, x: i64) {
             attack_damage: 0,
             attack_range: SimFixed::from_int(1).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_spawn");
@@ -381,8 +382,8 @@ fn snapshot_roundtrip_preserves_reclaimed_state() {
 fn snapshot_versions_still_thirteen() {
     let sim = settled(vec![(id(SUMMON), 1)], false, 1);
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 19, "reason=snapshot_version_unchanged");
-    assert_eq!(snapshot.sim_version, 19, "reason=sim_version_unchanged");
+    assert_eq!(snapshot.version, 20, "reason=snapshot_version_unchanged");
+    assert_eq!(snapshot.sim_version, 20, "reason=sim_version_unchanged");
 }
 
 // ---------------------------------------------------------------------------

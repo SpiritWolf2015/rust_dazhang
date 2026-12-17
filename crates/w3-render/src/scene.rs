@@ -29,8 +29,8 @@ pub const fn world_to_f32(raw: i64) -> f32 {
 /// 动态实体朝向的唯一派生入口：离散角经同一 [`Facing`] 与同一
 /// [`presentation_yaw`] 接缝展开，与静态摆放不各自取符号。
 ///
-/// Z-up→Y-up 的 yaw 符号两支候选仍 `[待核]`、须本项目两套来源实测裁决；
-/// 本函数只走未裁决的正式态，不选任一支冻结进常量。表现层 `f32` 派生，
+/// 生产链按 Warsmash Z-up 单链在 Y-up 的同构映射只走单一恒等接缝，
+/// 无 yaw 符号两支与补偿量换算。表现层 `f32` 派生，
 /// MUST NOT 进权威状态 / 哈希 / 快照。
 pub fn facing_to_radians(raw: i64) -> f32 {
     presentation_yaw(Facing::from_discrete(raw), FacingDefectMode::None)

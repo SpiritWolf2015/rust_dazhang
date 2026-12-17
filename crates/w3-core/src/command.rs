@@ -24,6 +24,11 @@ pub enum CommandKind {
         /// 该字段进入权威运行态 `UnitState.def_id`，MUST 进状态哈希 / 快照 /
         /// `first_difference()` / `restore_snapshot` 四处同步（ADR 0002 §6）。
         unit_def: DefId,
+        /// 权威开局朝向（离散角，一整圈 = `ANGLE_SCALE`）；由装配层按导出
+        /// 摆放角度经冻结边界换算，MUST 进命令哈希 / 快照 / `EntityView.facing`
+        /// 四处同步（ADR 0002 §5 / §6，等同 Warsmash `CUnit.facing` 的权威链）。
+        /// 0 表示未指定，保持既有合成夹具逐字节不变。
+        facing: i64,
     },
     Move {
         entity: EntityId,
@@ -308,6 +313,7 @@ mod tests {
                 attack_damage: 1,
                 attack_range: SimFixed::ONE,
                 unit_def: 0,
+                facing: 0,
             },
         );
         assert_eq!(queue.submit(bad), Err(CommandError::InvalidSpawn));

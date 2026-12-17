@@ -101,6 +101,7 @@ fn spawn(sim: &mut RtsMatch, sequence: u32, player: u8, hp: i64, damage: i64) {
             attack_damage: damage,
             attack_range: SimFixed::from_int(100).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_spawn");
@@ -464,6 +465,6 @@ fn tome_definition_changes_content_identity() {
 
 #[test]
 fn version_numbers_report_v19() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
 }

@@ -115,6 +115,8 @@ struct StartSeat {
     seat: u8,
     x_raw: i64,
     y_raw: i64,
+    /// 本席 `sloc` 导出角度（弧度）冻结成的权威离散角。
+    facing: i64,
 }
 
 /// 用 `SeatPlan` 的合法双槽升序映射取得席位 1 / 2 与其冻结投影坐标。
@@ -126,14 +128,24 @@ fn collect_seats(parsed: &ParsedMap, defs: &FrozenDefinitions) -> Result<Vec<Sta
     let plan = SeatPlan::from_map(parsed, defs)
         .map_err(|error| format!("lan_start: reason=seat_plan_failed detail={error}"))?;
     let mut seats = Vec::with_capacity(plan.seats().len());
-    for &seat in plan.seats().values() {
+    for (&slot, &seat) in plan.seats() {
         let (x, y) = plan
             .focus(seat)
             .ok_or_else(|| format!("lan_start: reason=missing_seat_focus seat={seat}"))?;
+        // 与 Warsmash `createNewUnit` 的 `unitAngle → toDegrees → CUnit.facing`
+        // 同构：开局单位朝向取自本席 `sloc` 的导出角度（弧度），经冻结边界
+        // 换算成权威离散角；f64 只在装配层出现，不进权威状态（ADR 0004）。
+        let angle = parsed
+            .units
+            .iter()
+            .find(|unit| unit.type_id == START_LOCATION_ID && unit.owner == slot)
+            .map(|unit| unit.angle)
+            .unwrap_or(0.0);
         seats.push(StartSeat {
             seat,
             x_raw: x.raw(),
             y_raw: y.raw(),
+            facing: discrete_facing(angle)?,
         });
     }
     // `BTreeMap<i64, u8>` 按原始槽升序迭代；显式按席位复排，不依赖迭代巧合。
@@ -145,6 +157,17 @@ fn collect_seats(parsed: &ParsedMap, defs: &FrozenDefinitions) -> Result<Vec<Sta
         ));
     }
     Ok(seats)
+}
+
+/// 导出摆放角度（弧度）冻结成权威离散角（一整圈 = `ANGLE_SCALE`）。
+///
+/// 非有限角度显式报错；`f64` 只在冻结边界出现，换算结果进入
+/// `CommandKind::Spawn.facing` 整数面（ADR 0004）。
+fn discrete_facing(angle: f64) -> Result<i64, String> {
+    if !angle.is_finite() {
+        return Err("lan_start: reason=invalid_sloc_angle".to_string());
+    }
+    Ok((angle / std::f64::consts::TAU * w3_core::ANGLE_SCALE as f64).round() as i64)
 }
 
 /// 把导出单位偏移冻结成 `SimFixed` 并叠加到起始点；溢出显式报错。
@@ -188,7 +211,13 @@ pub(super) fn validate_opening_placements(commands: &[Command]) -> Result<Vec<Co
 /// （`inject.rs:1268-1290`）的编译期常量，均为 `[待核]` 装配层占位值；
 /// `unit_def` 只作 FNV 定义层身份登记，不做定义层速度 / 伤害投影（定义层
 /// `spd` 为 Q47.16 raw 量级、建筑为 0，而 frame-0 `Spawn` 要求 `speed>0`）。
-fn spawn_kind(x: SimFixed, y: SimFixed, hp: i64, unit_def: w3_core::DefId) -> CommandKind {
+fn spawn_kind(
+    x: SimFixed,
+    y: SimFixed,
+    hp: i64,
+    unit_def: w3_core::DefId,
+    facing: i64,
+) -> CommandKind {
     CommandKind::Spawn {
         x,
         y,
@@ -197,6 +226,7 @@ fn spawn_kind(x: SimFixed, y: SimFixed, hp: i64, unit_def: w3_core::DefId) -> Co
         attack_damage: 10,
         attack_range: SimFixed::from_int(10).expect("lan_start: reason=bounded_spawn_range"),
         unit_def,
+        facing,
     }
 }
 
@@ -364,7 +394,7 @@ fn assemble_start_commands(
             Frame::new(0),
             seat.seat,
             base,
-            spawn_kind(hall_x, hall_y, hp, hall_id),
+            spawn_kind(hall_x, hall_y, hp, hall_id, seat.facing),
         ));
         for (slot, &(dx, dy)) in WORKER_OFFSETS.iter().enumerate() {
             let x = offset_position(hall_x, dx)?;
@@ -373,7 +403,7 @@ fn assemble_start_commands(
                 Frame::new(0),
                 seat.seat,
                 base + 1 + slot as u32,
-                spawn_kind(x, y, hp, worker_id),
+                spawn_kind(x, y, hp, worker_id, seat.facing),
             ));
         }
     }

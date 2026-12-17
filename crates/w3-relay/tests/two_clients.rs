@@ -51,6 +51,7 @@ fn commands_for(frame: u64, player: u8) -> Vec<Command> {
                 attack_damage: 10,
                 attack_range: SimFixed::from_raw(655360),
                 unit_def: 0,
+                facing: 0,
             },
         )];
     }
@@ -273,7 +274,7 @@ fn setup() -> Harness {
     assert_eq!(
         w3_net::PROTOCOL_VERSION,
         19,
-        "reason=protocol_version_expected_19"
+        "reason=protocol_version_expected_20"
     );
     assert_eq!(
         w3_core::SNAPSHOT_VERSION,

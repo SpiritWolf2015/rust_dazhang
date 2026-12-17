@@ -185,6 +185,7 @@ fn expected_commands() -> Vec<Command> {
                 attack_damage: 10,
                 attack_range,
                 unit_def: hall,
+                facing: 0,
             },
         ));
         for (slot, &(dx, dy)) in WORKER_OFFSETS.iter().enumerate() {
@@ -208,6 +209,7 @@ fn expected_commands() -> Vec<Command> {
                     attack_damage: 10,
                     attack_range,
                     unit_def: worker,
+                    facing: 0,
                 },
             ));
         }

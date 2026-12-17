@@ -113,6 +113,7 @@ impl SpawnScript {
                 attack_range: SimFixed::from_int(range)
                     .expect("melee driver tests: reason=bounded_range"),
                 unit_def: 0,
+                facing: 0,
             },
         ));
         EntityId::new(id).expect("melee driver tests: reason=valid_entity_id")

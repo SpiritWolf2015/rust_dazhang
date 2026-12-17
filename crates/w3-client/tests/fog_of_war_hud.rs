@@ -65,6 +65,7 @@ fn spawn(x: i64, y: i64, owner: u8, sequence: u32) -> Command {
             attack_damage: 10,
             attack_range: fixed(10),
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -766,7 +767,7 @@ fn two_clients_same_script_and_8_frame_batches_match_authoritative_and_fog() {
             "reason=two_clients_explored_layer_matches"
         );
     });
-    assert_eq!(PROTOCOL_VERSION, 19, "reason=protocol_version_12");
+    assert_eq!(PROTOCOL_VERSION, 20, "reason=protocol_version_12");
 }
 
 #[test]
@@ -869,9 +870,9 @@ fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
 
 #[test]
 fn version_numbers_and_snapshot_header_stay_at_v12() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_18");
-    assert_eq!(PROTOCOL_VERSION, 19, "reason=protocol_version_12");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_18");
+    assert_eq!(PROTOCOL_VERSION, 20, "reason=protocol_version_12");
     let defs = synthetic_definitions();
     let sim = build_match(0);
     let snapshot = sim.capture_snapshot();

@@ -137,6 +137,7 @@ fn setup_units(sim: &mut RtsMatch) -> (EntityId, EntityId) {
                 attack_damage: 0,
                 attack_range: SimFixed::from_int(1).unwrap(),
                 unit_def: 0,
+                facing: 0,
             },
         ))
         .unwrap();

@@ -94,7 +94,7 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// 旧 v18 及更早网络包按 `VersionMismatch` 明确拒绝、不提供迁移垫片，
 /// 玩法命令字段与 Melee 控制字段 MUST NOT 被静默当作 unknown field，
 /// 客户端与 relay 同步发布。
-pub const PROTOCOL_VERSION: u8 = 19;
+pub const PROTOCOL_VERSION: u8 = 20;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -280,6 +280,7 @@ mod tests {
                     attack_damage: 10,
                     attack_range: SimFixed::from_raw(655360),
                     unit_def: 0,
+                    facing: 0,
                 },
             ),
             Command::new(
@@ -478,7 +479,7 @@ mod tests {
             bytes[4], PROTOCOL_VERSION,
             "reason=protocol_version_bumped_for_breaking_payload_change expected=19"
         );
-        assert_eq!(PROTOCOL_VERSION, 19);
+        assert_eq!(PROTOCOL_VERSION, 20);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());

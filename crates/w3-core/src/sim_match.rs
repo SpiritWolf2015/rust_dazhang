@@ -226,12 +226,13 @@ impl UnitState {
         speed: SimFixed,
         attack_damage: i64,
         attack_range: SimFixed,
+        facing: i64,
     ) -> Self {
         Self {
             def_id,
             x,
             y,
-            facing: Angle::ZERO,
+            facing: Angle::from_raw(facing),
             speed,
             hp,
             max_hp: hp,
@@ -637,6 +638,7 @@ fn hash_command(hasher: &mut StateHasher, command: &Command) {
             attack_damage,
             attack_range,
             unit_def,
+            facing,
         } => {
             hasher.write_u8(1);
             hasher.write_i64(x.raw());
@@ -648,6 +650,9 @@ fn hash_command(hasher: &mut StateHasher, command: &Command) {
             // 块三十：unit_def 是命令面的权威字段，显式小端编码进命令哈希，
             // 与 proto / payload 双向携带一致（ADR 0002 / ADR 0005）。
             hasher.write_u32(unit_def);
+            // 权威开局朝向是命令面字段，显式小端编码进命令哈希，与
+            // proto / payload 双向携带一致（ADR 0002 / ADR 0005）。
+            hasher.write_i64(facing);
         }
         CommandKind::Move {
             entity,

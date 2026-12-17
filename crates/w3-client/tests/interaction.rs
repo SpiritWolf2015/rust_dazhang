@@ -38,6 +38,7 @@ fn spawn(x: i64, y: i64, owner: u8) -> Command {
             attack_damage: 10,
             attack_range: SimFixed::from_int(10).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -175,7 +176,7 @@ fn hud_lifecycle_keeps_state_hash_and_snapshot_bytes() {
             "HUD drawing changed the snapshot bytes"
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
-        assert_eq!(SNAPSHOT_VERSION, 19);
+        assert_eq!(SNAPSHOT_VERSION, 20);
     }
 }
 

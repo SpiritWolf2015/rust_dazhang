@@ -62,6 +62,7 @@ fn attack_target_hp(matrix: [[i64; 8]; 7]) -> i64 {
                 attack_damage: damage,
                 attack_range: SimFixed::from_int(100).unwrap(),
                 unit_def: 0,
+                facing: 0,
             },
         ))
         .unwrap();
@@ -220,6 +221,7 @@ fn injected_buyback_changes_gold_hp_and_mana() {
                     attack_damage: 0,
                     attack_range: SimFixed::from_int(1).unwrap(),
                     unit_def: 0,
+                    facing: 0,
                 },
             ))
             .unwrap();
@@ -465,6 +467,7 @@ fn injected_ability_values_change_cast_mana_and_effect_damage() {
                     attack_damage: 0,
                     attack_range: SimFixed::from_int(100).unwrap(),
                     unit_def: 0,
+                    facing: 0,
                 },
             ))
             .unwrap();

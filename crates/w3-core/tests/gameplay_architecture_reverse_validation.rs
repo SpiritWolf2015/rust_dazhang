@@ -168,6 +168,7 @@ fn spawn_worker(sim: &mut RtsMatch, player: u8, sequence: u32) {
             attack_damage: 10,
             attack_range: sf(1),
             unit_def: WORKER_DEF,
+            facing: 0,
         },
     ))
     .expect("reason=spawn_accepted");

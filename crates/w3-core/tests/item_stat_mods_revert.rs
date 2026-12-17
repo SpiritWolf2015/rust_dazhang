@@ -128,6 +128,7 @@ fn spawn(sim: &mut RtsMatch, sequence: u32, player: u8, hp: i64, damage: i64) {
             attack_damage: damage,
             attack_range: SimFixed::from_int(100).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_spawn");
@@ -573,6 +574,6 @@ fn hash_includes_applied_mods() {
 #[test]
 fn version_numbers_are_v19() {
     // 新增两个权威运行态字段联动三版本号 16→17（PROTOCOL_VERSION 由 w3-net 侧断言）。
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_v19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_v19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_v19");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_v19");
 }

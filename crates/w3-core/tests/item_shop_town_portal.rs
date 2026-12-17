@@ -46,8 +46,8 @@ fn full_bag() -> ItemBag {
 
 #[test]
 fn frozen_item_shop_defs_are_zero_asset_and_content_sensitive() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     let base = defs();
 
     // 干净环境构造成功、零文件 IO：只由编译期整数常量装配。
@@ -64,8 +64,8 @@ fn frozen_item_shop_defs_are_zero_asset_and_content_sensitive() {
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.defs_hash, base.content_hash());
     assert_eq!(snapshot.content_hash, base.content_hash());
-    assert_eq!(snapshot.version, 19);
-    assert_eq!(snapshot.sim_version, 19);
+    assert_eq!(snapshot.version, 20);
+    assert_eq!(snapshot.sim_version, 20);
 
     // Q8：改任一货架 / 价格 / 库存 / 回城施法帧 / 类别常量即改变 content_hash()。
     let rebuild = |item_shop: w3_core::ItemShopDefinitions| {

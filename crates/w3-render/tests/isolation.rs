@@ -42,6 +42,7 @@ fn build_match() -> RtsMatch {
                 attack_damage: 10,
                 attack_range: SimFixed::from_int(10).unwrap(),
                 unit_def: 0,
+                facing: 0,
             },
         ))
         .unwrap();
@@ -477,7 +478,7 @@ fn creep_camp_events_do_not_change_state_hash() {
 /// 快照版本仍为 v11（ADR 0002 §5 / tasks 6.2 / R10.5）。
 #[test]
 fn item_shop_events_do_not_change_state_hash() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
     let mut rendered = build_match();
     let mut plain = build_match();
     submit_move(&mut rendered);
@@ -715,6 +716,6 @@ fn fog_of_war_events_do_not_change_state_hash() {
             SNAPSHOT_VERSION,
             "reason=fog_snapshot_stays_v19"
         );
-        assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
+        assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
     }
 }

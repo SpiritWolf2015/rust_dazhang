@@ -90,6 +90,8 @@
 // 改由各端从冻结定义 / 内容身份 / seed 本地派生，不上行状态或摘要签名；
 // 禁 map / 禁 float / 禁 double、unknown fields 丢弃不回显、只追加不复用
 // 不改名继续适用；明确拒绝 v18，不提供跨版本迁移垫片（ADR 0005 §3）。
+// PROTOCOL_VERSION 20（开局权威朝向，只追加 Spawn.facing tag 11）：
+// 权威开局离散角进入命令面与线格式，旧 v19 包缺省 0 解码为未指定。
 
 syntax = "proto3";
 package w3net;
@@ -134,6 +136,9 @@ message Spawn {
   // uint32 定宽承载 w3-core::DefId；0 表示未指定、回落稳定派生。
   // 旧 v13 包字段缺省 0 解码为未指定；字段编号只追加、不复用、不改名。
   uint32 unit_def = 7;
+  // PROTOCOL_VERSION 20：权威开局朝向（离散角，一整圈 = 65536）。
+  // 旧 v19 包字段缺省 0 解码为未指定；字段编号只追加、不复用、不改名。
+  int64 facing = 11;
   reserved 8 to 10;
 }
 message MoveCommand {

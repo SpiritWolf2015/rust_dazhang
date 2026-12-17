@@ -48,8 +48,8 @@ fn inject_creep_state(
 #[test]
 fn frozen_creep_defs_are_zero_asset_and_content_sensitive() {
     let base = defs();
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
 
     // 干净环境构造成功、零文件 IO：只由编译期整数常量装配。
     assert!(base.is_creep(CREEP_DEF));
@@ -66,8 +66,8 @@ fn frozen_creep_defs_are_zero_asset_and_content_sensitive() {
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.defs_hash, base.content_hash());
     assert_eq!(snapshot.content_hash, base.content_hash());
-    assert_eq!(snapshot.version, 19);
-    assert_eq!(snapshot.sim_version, 19);
+    assert_eq!(snapshot.version, 20);
+    assert_eq!(snapshot.sim_version, 20);
 
     let mut changed = constants();
     changed.leash_radius_raw += 1;

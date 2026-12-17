@@ -130,6 +130,7 @@ pub fn spawn_kind(x: i64, y: i64) -> CommandKind {
         attack_range: SimFixed::from_int(100)
             .expect("ability_common: reason=fixed_conversion_failed"),
         unit_def: 0,
+        facing: 0,
     }
 }
 
@@ -286,8 +287,8 @@ pub fn point_target() -> AbilityTargetKind {
 
 /// 当前版本号硬断言的公共入口。
 pub fn assert_v11_versions() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     assert_eq!(
         ABILITY_CATALOG_BASE % 2,
         0,

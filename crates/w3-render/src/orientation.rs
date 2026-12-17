@@ -6,11 +6,11 @@
 //! 同一个 [`Facing`] 与同一个 [`presentation_yaw`] 接缝进入呈现，不允许两条
 //! 链各自取符号 / 各自烘焙。
 //!
-//! Z-up→Y-up 的 yaw 符号两支候选一律 `[待核]`：保手性旋转 `(x,z,-y)` 给
-//! `yaw=+rad(facing)`、含反射 `(x,z,y)` 给 `yaw=-rad(facing)`（det=-1 是坐标
-//! 系约定，MUST NOT 当可调补偿量掩盖）。取哪支须本项目两套来源实测裁决，
-//! 裁决前生产入口不选定任一支、不把符号冻结进常量 / 规格；本模块只把两支
-//! 候选列出供 A-B 实测与 CPU 回归枚举。
+//! 按 Warsmash Z-up 单链在 Y-up 世界的同构映射裁决（2026-12-16 用户拍板）：
+//! 生产链**不做 yaw 符号换算、不做反射补偿量、不做顶点轴还原**，只有
+//! [`presentation_yaw`] 的单一恒等接缝 `yaw=rad(facing)`；两支
+//! [`YawSignCandidate`] 候选不再作为 `[待核]` 口径，仅保留作 CPU 回归枚举，
+//! 生产入口 MUST NOT 从中选定任一支或把符号冻结进常量 / 规格。
 //!
 //! 全部是 `f32` / `f64` 表现层几何，MUST NOT 反写 `RtsMatch`、进入 FNV-1a
 //! 状态哈希、`SNAPSHOT_VERSION` 定义的快照或 `first_difference()`（ADR 0002）。
@@ -46,7 +46,9 @@ impl Facing {
     }
 }
 
-/// Z-up→Y-up 的两支 yaw 符号候选，均 `[待核]`、须本项目两套来源实测裁决。
+/// 两支 yaw 符号候选（历史 `[待核]` 口径已裁决不采用）。
+///
+/// 只供 CPU 回归枚举证明「生产链不取符号」；生产入口恒走单一恒等接缝。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum YawSignCandidate {
     /// 保手性旋转 `(x,z,-y)`：det=+1，`yaw=+rad(facing)`。
@@ -56,7 +58,7 @@ pub enum YawSignCandidate {
 }
 
 impl YawSignCandidate {
-    /// 候选的 yaw 符号（仅由手性给出，不是可调补偿量）。
+    /// 候选的 yaw 符号（仅由手性给出，不是可调补偿量；不用于生产）。
     pub fn yaw_sign(self) -> f32 {
         match self {
             Self::OrientationPreserving => 1.0,
@@ -78,7 +80,7 @@ impl YawSignCandidate {
     }
 }
 
-/// 两支候选表：仅供实测 A-B / CPU 回归枚举，生产入口不从中选定一支冻结。
+/// 两支候选表：仅供 CPU 回归枚举，生产入口不从中选定一支冻结。
 pub const YAW_SIGN_CANDIDATES: [YawSignCandidate; 2] = [
     YawSignCandidate::OrientationPreserving,
     YawSignCandidate::Reflected,
@@ -96,12 +98,13 @@ pub enum FacingDefectMode {
     ReflectionAsCompensation,
 }
 
-/// 朝向 → 表现层 yaw 的唯一接缝；两支呈现 MUST 用同一 `Facing` 与同一
-/// `mode` 调用，不得各自取符号。
+/// 朝向 → 表现层 yaw 的唯一接缝；静态摆放与动态实体 MUST 用同一 `Facing`
+/// 与同一 `mode` 调用，不得各自取符号或补偿量。
 ///
-/// 正式态保持既有恒等展开（`yaw=rad(facing)`），即**未选定**两支候选中的
-/// 任一支；两支的取舍仍是 `[待核]`、不在本函数或常量里冻结。缺陷态只供
-/// CPU 回归把旧口径注入同一生产展开路径做改坏验红，生产入口恒传 `None`。
+/// 正式态是唯一被裁决的生产口径 `yaw=rad(facing)`：没有符号两支、没有
+/// 反射补偿量、没有第二套坐标手性约定（Warsmash Z-up 单链在 Y-up 的
+/// 同构映射）。缺陷态只供 CPU 回归把旧口径注入同一生产展开路径做改坏
+/// 验红，生产入口恒传 `None`。
 pub fn presentation_yaw(facing: Facing, mode: FacingDefectMode) -> f32 {
     match mode {
         FacingDefectMode::None => facing.radians(),

@@ -28,6 +28,7 @@ fn spawn(frame: u64, player: u8, sequence: u32) -> Command {
             attack_damage: 10,
             attack_range: SimFixed::from_raw(655360),
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -332,7 +333,7 @@ fn non_melee_welcome_does_not_bind_and_ordinary_relay_path_is_unchanged() {
         None
     );
     assert_eq!(parse_welcome(&welcome.payload).unwrap().0, 1);
-    assert_eq!(PROTOCOL_VERSION, 19);
+    assert_eq!(PROTOCOL_VERSION, 20);
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
     assert_eq!(PacketKind::Ready.tag(), 10);

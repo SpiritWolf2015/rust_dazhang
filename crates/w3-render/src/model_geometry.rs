@@ -289,9 +289,9 @@ impl Default for ModelTransform {
 impl ModelTransform {
     /// 由唯一朝向来源构造位姿：静态摆放与动态实体 MUST 共用此接缝。
     ///
-    /// `yaw` 只由 [`presentation_yaw`] 从同一 [`Facing`] 与同一未裁决口径
-    /// 派生，不在此处另取符号 / 另设补偿量；Z-up→Y-up 的两支候选仍
-    /// `[待核]`、须本项目两套来源实测裁决，裁决前不选定任一支冻结。
+    /// `yaw` 只由 [`presentation_yaw`] 从同一 [`Facing`] 的单一恒等接缝
+    /// 派生，不在此处另取符号 / 另设补偿量；按 Warsmash Z-up 单链在
+    /// Y-up 世界的同构映射，无两支候选与反射补偿量。
     pub fn from_facing(origin: [f32; 3], scale: f32, facing: crate::orientation::Facing) -> Self {
         Self {
             origin,
@@ -306,15 +306,17 @@ impl ModelTransform {
 
 /// glTF 局部顶点 → 玩法世界坐标。
 ///
-/// 上游 `wc3ToGltfVec3(x, y, z) = [x, z, -y]`：glTF 的 `y` 是高度、
-/// `z` 是取反的水平轴。玩法世界同为 Y-up，故 `world_z = -gltf_z`。
+/// 按 Warsmash Z-up 单链在 Y-up 世界的同构映射：glTF 顶点不做轴还原
+/// （对应「MDX 顶点不转换」），朝向只由 [`crate::orientation::presentation_yaw`]
+/// 的单一恒等接缝给出，再绕世界竖直轴（+Y）旋转水平分量；没有 yaw 符号
+/// 两支、反射补偿量或第二套坐标手性约定。
 pub fn gltf_to_world(local: [f32; 3], transform: &ModelTransform) -> [f32; 3] {
     let s = MODEL_WORLD_SCALE * transform.scale;
     let (sin, cos) = transform.yaw.sin_cos();
-    // 先按 WC3 水平轴还原（gz 取反），再绕 Y 旋转水平分量。
+    // 顶点不转换、只绕竖直轴旋转水平分量（Warsmash 绕 +Z 的同构形式）。
     let lx = local[0] * s;
     let ly = local[1] * s;
-    let lz = -local[2] * s;
+    let lz = local[2] * s;
     let rx = lx * cos - lz * sin;
     let rz = lx * sin + lz * cos;
     [
@@ -524,13 +526,23 @@ mod tests {
     }
 
     #[test]
-    fn gltf_to_world_flips_z_and_scales() {
+    fn gltf_to_world_keeps_vertex_axes_and_scales() {
         let t = ModelTransform::default();
-        // 局部 [128, 256, -128] → 世界 [2, 4, 2]（gz 取反、×2/128）。
+        // 单一恒等链：glTF 顶点不转换，局部 [128, 256, -128] → 世界 [2, 4, -2]（×2/128）。
         let w = gltf_to_world([128.0, 256.0, -128.0], &t);
         assert!((w[0] - 2.0).abs() < 1e-5);
         assert!((w[1] - 4.0).abs() < 1e-5);
-        assert!((w[2] - 2.0).abs() < 1e-5);
+        assert!((w[2] - -2.0).abs() < 1e-5);
+        // 元断言防退化：符号不得翻转；退回旧轴还原会让 z 变正并在此失败。
+        let opposite = gltf_to_world([128.0, 256.0, 128.0], &t);
+        assert!(w[2] < 0.0 && opposite[2] > 0.0, "顶点轴 MUST NOT 被翻转");
+        // yaw 只绕竖直轴旋转水平分量，高度分量不变。
+        let rotated = ModelTransform {
+            yaw: std::f32::consts::FRAC_PI_2,
+            ..ModelTransform::default()
+        };
+        let r = gltf_to_world([128.0, 256.0, 0.0], &rotated);
+        assert!((r[1] - 4.0).abs() < 1e-5);
     }
 
     #[test]

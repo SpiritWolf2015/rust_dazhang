@@ -733,6 +733,7 @@ mod tests {
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).expect("bounded range"),
                     unit_def,
+                    facing: 0,
                 },
             ));
         }

@@ -673,7 +673,7 @@ fn submenu_fields_are_presentation_only() {
         snapshot_before,
         "reason=snapshot_unchanged"
     );
-    assert_eq!(SNAPSHOT_VERSION, 19);
+    assert_eq!(SNAPSHOT_VERSION, 20);
 }
 
 // ---------------------------------------------------------------------------
@@ -1033,7 +1033,7 @@ fn runtime_building_does_not_move_under_keyboard_m() {
     assert_eq!(sim.compute_state_hash(), hash_before);
     assert_eq!(sim.capture_snapshot(), snapshot_before);
     assert_eq!(snapshot_before.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 19);
+    assert_eq!(SNAPSHOT_VERSION, 20);
 }
 
 // ---------------------------------------------------------------------------
@@ -1230,6 +1230,7 @@ fn spawn(sequence: u32, x: i64, hp: i64) -> Command {
             attack_damage: 0,
             attack_range: SimFixed::from_int(1).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -1279,7 +1280,7 @@ fn hud_twelve_slot_card_and_labels_never_change_state_hash() {
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
     }
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
 }
 
 #[test]
@@ -1394,7 +1395,7 @@ fn presentation_state_and_classic_commands_replay_frame_by_frame() {
     }
     let snapshot = a.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
     assert_eq!(
         snapshot.defs_hash,
         defs.content_hash(),

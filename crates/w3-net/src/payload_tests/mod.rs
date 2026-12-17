@@ -15,6 +15,7 @@ fn sample() -> Vec<Command> {
                 attack_damage: 10,
                 attack_range: SimFixed::from_raw(655360),
                 unit_def: 0,
+                facing: 0,
             },
         ),
         Command::new(
@@ -939,7 +940,7 @@ fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
     // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
     // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
     // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 19);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 20);
     let schema = include_str!("../proto/w3net.proto");
     // v11 修订记录恰好一条（沿革只追加、不改写）。
     assert_eq!(

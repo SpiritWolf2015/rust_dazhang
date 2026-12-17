@@ -120,6 +120,7 @@ fn spawn(x: i64, y: i64, owner: u8, sequence: u32) -> Command {
             attack_damage: 10,
             attack_range: fixed(10),
             unit_def: 0,
+            facing: 0,
         },
     )
 }

@@ -51,6 +51,7 @@ fn idle_match() -> RtsMatch {
             attack_damage: 0,
             attack_range: sf(0),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .unwrap();
@@ -378,6 +379,7 @@ fn reverse_validation_patrol_leg_formal_passes_the_assertion() {
             attack_damage: 0,
             attack_range: sf(0),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .unwrap();
@@ -443,6 +445,7 @@ fn reverse_validation_enemy_command_filter_formal_and_degenerate_differ() {
                 attack_damage: 0,
                 attack_range: sf(0),
                 unit_def: 0,
+                facing: 0,
             },
         ))
         .unwrap();

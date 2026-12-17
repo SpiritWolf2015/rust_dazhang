@@ -589,7 +589,7 @@ fn static_placement_derivation_replaces_spawn_commands() {
     sim.step();
     assert_eq!(sim.read_view().entities.len(), 2, "reason=no_late_spawns");
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v19");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v20");
     assert_eq!(
         snapshot.defs_hash,
         injection.definitions.content_hash(),

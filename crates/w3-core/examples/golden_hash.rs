@@ -991,6 +991,7 @@ fn spawn_kind(x: i64, y: i64) -> CommandKind {
         attack_damage: 100,
         attack_range: fixed(100),
         unit_def: 0,
+        facing: 0,
     }
 }
 

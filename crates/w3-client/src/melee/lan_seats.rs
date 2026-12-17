@@ -268,6 +268,7 @@ impl SeatPlan {
                 attack_damage,
                 attack_range,
                 unit_def,
+                facing,
             } = command.kind
             else {
                 return Err(format!(
@@ -290,6 +291,7 @@ impl SeatPlan {
                     attack_damage,
                     attack_range,
                     unit_def,
+                    facing,
                 },
             ));
         }

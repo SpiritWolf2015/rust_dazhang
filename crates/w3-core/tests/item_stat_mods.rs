@@ -106,6 +106,7 @@ fn spawn(sim: &mut RtsMatch, sequence: u32, player: u8, hp: i64, damage: i64) {
             attack_damage: damage,
             attack_range: SimFixed::from_int(100).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_spawn");
@@ -433,6 +434,6 @@ fn two_instances_are_deterministic() {
 #[test]
 fn version_numbers_stay_v19() {
     // 纯结算接线、复用既有 stat_mods：不新增权威态、不升版本号。
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_stays_18");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_stays_18");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_stays_18");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_stays_18");
 }

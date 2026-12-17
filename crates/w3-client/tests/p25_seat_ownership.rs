@@ -1014,6 +1014,7 @@ fn defect_paths_fail_production_seam_criterion() {
             attack_damage: 10,
             attack_range: SimFixed::from_int(10).expect("bounded range"),
             unit_def: 0,
+            facing: 0,
         },
     );
     w3_net::apply_frame(&mut local_sim, std::slice::from_ref(&extra), &[])

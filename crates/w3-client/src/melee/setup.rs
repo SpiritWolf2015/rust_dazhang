@@ -269,6 +269,7 @@ impl Builder {
                 attack_damage: damage,
                 attack_range: fixed(range),
                 unit_def: 0,
+                facing: 0,
             },
         ));
         self.kinds.insert(id, kind);

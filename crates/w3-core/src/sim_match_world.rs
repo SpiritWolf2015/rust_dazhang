@@ -310,6 +310,7 @@ impl RtsMatch {
             SimFixed::from_raw(speed_raw),
             damage,
             SimFixed::from_raw(range_raw.max(0)),
+            0,
         );
         new_unit.gameplay.mana = DEFAULT_UNIT_MANA;
         new_unit.gameplay.max_mana = DEFAULT_UNIT_MANA;
@@ -1275,6 +1276,7 @@ impl RtsMatch {
             SimFixed::from_raw(def.speed_raw),
             def.damage,
             SimFixed::from_raw(def.range_raw),
+            0,
         );
         unit.gameplay.max_mana = def.mana;
         unit.gameplay.mana = def.mana;
@@ -1528,6 +1530,7 @@ impl RtsMatch {
                 SimFixed::from_raw(def.speed_raw),
                 def.damage,
                 SimFixed::from_raw(def.range_raw),
+                0,
             );
             unit.gameplay.mana = def.mana;
             unit.gameplay.max_mana = def.mana;

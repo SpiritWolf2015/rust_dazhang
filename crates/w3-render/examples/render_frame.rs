@@ -69,6 +69,7 @@ impl SimProducer {
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).unwrap(),
                     unit_def: 0,
+                    facing: 0,
                 },
             ))
             .unwrap();

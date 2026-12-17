@@ -261,6 +261,7 @@ fn duel_match(combat: CombatConstants) -> (RtsMatch, u64) {
             attack_damage: 40,
             attack_range: SimFixed::from_int(100).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_hero_spawn");
@@ -276,6 +277,7 @@ fn duel_match(combat: CombatConstants) -> (RtsMatch, u64) {
             attack_damage: 40,
             attack_range: SimFixed::from_int(100).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     ))
     .expect("reason=valid_attacker_spawn");

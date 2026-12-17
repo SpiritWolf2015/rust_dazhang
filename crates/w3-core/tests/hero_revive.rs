@@ -181,6 +181,7 @@ fn spawn(x: i64, y: i64, hp: i64) -> CommandKind {
         attack_damage: 0,
         attack_range: SimFixed::from_int(10).unwrap(),
         unit_def: 0,
+        facing: 0,
     }
 }
 
@@ -821,8 +822,8 @@ fn new_revive_fields_are_hashed_and_snapshot_safe() {
 /// 均属旧版本，不提供迁移）。
 #[test]
 fn old_v3_snapshot_is_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     let (sim, content) = dead_hero_match(100_000, 100_000);
     let mut old = sim.capture_snapshot();
     old.version = 3;

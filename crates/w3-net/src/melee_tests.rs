@@ -18,6 +18,7 @@ fn spawn(frame: u64, player: u8, sequence: u32) -> Command {
             attack_damage: 10,
             attack_range: SimFixed::from_raw(655360),
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -306,12 +307,16 @@ fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
 /// 往返成立、unknown fields 丢弃不回显，帧头与 budget 常量不退化。
 #[test]
 fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 19);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 20);
     assert_eq!(crate::packet::HEADER_LEN, 25);
     assert_eq!(MAX_OPENING_PAYLOAD, 1175);
     assert_eq!(MAX_UDP_PACKET_BYTES, 1200);
     let schema = include_str!("proto/w3net.proto");
     assert_eq!(schema.matches("PROTOCOL_VERSION 19（P26").count(), 1);
+    assert_eq!(
+        schema.matches("PROTOCOL_VERSION 20（开局权威朝向").count(),
+        1
+    );
     assert!(schema.contains("MeleeDescriptor melee = 7;"));
     assert!(schema.contains("bytes opening_batch = 7;"));
     assert!(schema.contains("reserved 10 to 16;"));

@@ -66,6 +66,7 @@ fn three_unit_match() -> (RtsMatch, u64) {
                 attack_damage: 0,
                 attack_range: SimFixed::from_int(1).unwrap(),
                 unit_def: 0,
+                facing: 0,
             },
         ))
         .unwrap();
@@ -457,8 +458,8 @@ fn regression_leash_three_phase_return_is_frame_deterministic() {
 /// v11 快照头部完整、恢复后逐帧哈希与销毁前一致、无残留。
 #[test]
 fn regression_v11_snapshot_roundtrip_is_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
     let (a, content) = seeded_match();
     let mut a = with_hero(a, content);
     let creeps = a.creep_camps().creeps.keys().copied().collect::<Vec<_>>();
@@ -467,8 +468,8 @@ fn regression_v11_snapshot_roundtrip_is_frame_deterministic() {
     }
     a.step();
     let snapshot = a.capture_snapshot();
-    assert_eq!(snapshot.version, 19, "reason=snapshot_header_v19");
-    assert_eq!(snapshot.sim_version, 19, "reason=sim_header_v19");
+    assert_eq!(snapshot.version, 20, "reason=snapshot_header_v19");
+    assert_eq!(snapshot.sim_version, 20, "reason=sim_header_v19");
     assert!(
         !snapshot.melee_mechanisms.xp_settlements.is_empty(),
         "reason=v12_snapshot_carries_mechanism_state"

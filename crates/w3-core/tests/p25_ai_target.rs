@@ -41,6 +41,7 @@ fn spawn(owner: u8, sequence: u32, x: i64, speed: i64, damage: i64) -> Command {
             attack_damage: damage,
             attack_range: SimFixed::from_int(10).unwrap(),
             unit_def: 0,
+            facing: 0,
         },
     )
 }
@@ -608,8 +609,8 @@ fn old_v17_snapshots_are_explicitly_rejected() {
             "reason=old_sim_version_rejected version={version}"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 19, "reason=snapshot_version_19");
-    assert_eq!(SIM_VERSION, 19, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
 }
 
 /// 已知帧过一决策周期的双实例交错与快照往返回归：逐帧哈希一致。

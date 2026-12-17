@@ -79,6 +79,15 @@ const WORLD_COORDINATE_DIVISOR: i64 = 64;
 /// `freeze_f64` 只做 `f64 → Q47.16 raw` 位分解、不执行浮点算术；投影用
 /// 整数除法而非 `value / 64.0`，避免宿主浮点差异进入冻结边界
 /// （ADR 0004）。量化残差与装配层 `COORDINATE_DIVISOR` 口径一致。
+/// 导出摆放角度（弧度）冻结成权威离散角（一整圈 = `ANGLE_SCALE`）。
+///
+/// 非有限值由 `freeze_f64` 显式拒绝；`f64` 只在冻结边界出现，
+/// 换算结果进入 `CommandKind::Spawn.facing` 整数面（ADR 0004）。
+fn discrete_facing(angle: f64) -> Result<i64, InjectError> {
+    let frozen = freeze_f64(angle)?;
+    Ok((frozen.raw() as f64 / std::f64::consts::TAU).round() as i64)
+}
+
 fn world_fixed(value: f64) -> Result<SimFixed, InjectError> {
     Ok(SimFixed::from_raw(
         freeze_f64(value)?.raw() / WORLD_COORDINATE_DIVISOR,
@@ -1332,6 +1341,9 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
         .map(|(index, unit)| {
             let x = world_fixed(unit.position.x)?;
             let y = world_fixed(unit.position.y)?;
+            // 导出摆放角度（弧度）→ 权威离散角：f64 只作冻结输入，
+            // 转换结果进命令面整数，不新增浮点到权威状态的路径（ADR 0004）。
+            let facing = discrete_facing(unit.angle)?;
             Ok(Command::new(
                 Frame::new(0),
                 owner_to_player(unit.owner),
@@ -1344,6 +1356,7 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
                     attack_damage: 10,
                     attack_range: SimFixed::from_int(10).expect("bounded spawn range"),
                     unit_def: 0,
+                    facing,
                 },
             ))
         })

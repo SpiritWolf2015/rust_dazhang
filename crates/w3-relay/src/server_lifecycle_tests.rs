@@ -109,7 +109,7 @@ fn w3n1_header_is_intact(packet: &Packet) -> bool {
     if bytes[..4] != MAGIC || MAGIC != *b"W3N1" || bytes[4] != PROTOCOL_VERSION {
         return false;
     }
-    if PROTOCOL_VERSION != 19 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
+    if PROTOCOL_VERSION != 20 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
         return false;
     }
     if bytes[7..11] != packet.sequence.to_le_bytes()

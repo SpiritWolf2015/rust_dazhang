@@ -1210,7 +1210,7 @@ fn version_mismatch_is_rejected_in_both_directions() {
         Err(NetError::VersionMismatch { expected, found }) => {
             assert_eq!(expected, PROTOCOL_VERSION);
             assert_eq!(expected, 20);
-            assert_eq!(found, 18);
+            assert_eq!(found, 19);
         }
         other => panic!("old relay welcome must be rejected: {other:?}"),
     }

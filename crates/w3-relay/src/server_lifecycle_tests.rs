@@ -605,7 +605,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(matches!(
         Packet::decode(&bad_version),
         Err(NetError::VersionMismatch {
-            expected: 19,
+            expected: 20,
             found: 18
         })
     ));

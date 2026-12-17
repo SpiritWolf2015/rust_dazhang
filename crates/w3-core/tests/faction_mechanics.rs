@@ -202,7 +202,7 @@ fn versions_are_bumped_to_11_and_old_v7_snapshot_is_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 7,
-            expected: 19
+            expected: 20
         })
     ));
     // v11 快照自身合法（无静默拒绝、无迁移歧义）。

@@ -1367,7 +1367,7 @@ fn old_v6_snapshot_and_sim_version_are_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 6,
-            expected: 19
+            expected: 20
         })
     ));
 }

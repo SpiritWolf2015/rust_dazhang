@@ -509,7 +509,7 @@ fn regression_old_v9_snapshot_and_replay_are_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 9,
-            expected: 19
+            expected: 20
         })
     ));
     // 拒单 MUST NOT 改写原对局权威状态。
@@ -554,7 +554,7 @@ fn regression_old_v10_snapshot_and_replay_are_explicitly_rejected() {
             RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
             Err(SnapshotError::SimVersionMismatch {
                 found: 10,
-                expected: 19
+                expected: 20
             })
         ),
         "reason=old_v10_sim_version_rejected"

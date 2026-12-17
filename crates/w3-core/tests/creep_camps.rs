@@ -895,7 +895,7 @@ fn old_v5_snapshot_and_sim_version_are_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 5,
-            expected: 19
+            expected: 20
         })
     ));
     // 定义内容哈希被篡改也明确拒绝（冻结定义内容进快照头）。

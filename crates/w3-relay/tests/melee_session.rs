@@ -416,7 +416,7 @@ fn stale_version_control_packets_are_rejected_in_both_directions() {
     assert!(matches!(
         session.poll(),
         Err(NetError::VersionMismatch {
-            expected: 19,
+            expected: 20,
             found: 18
         })
     ));

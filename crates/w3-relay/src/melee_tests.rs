@@ -1209,7 +1209,7 @@ fn version_mismatch_is_rejected_in_both_directions() {
     match Packet::decode(&old_welcome) {
         Err(NetError::VersionMismatch { expected, found }) => {
             assert_eq!(expected, PROTOCOL_VERSION);
-            assert_eq!(expected, 19);
+            assert_eq!(expected, 20);
             assert_eq!(found, 18);
         }
         other => panic!("old relay welcome must be rejected: {other:?}"),

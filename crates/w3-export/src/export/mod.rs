@@ -200,6 +200,8 @@ pub fn export_tables(
     let mut item_data: Option<SlkTableData> = None;
     let mut unit_weapons: Option<SlkTableData> = None;
     let mut unit_balance: Option<SlkTableData> = None;
+    let mut unit_abilities: Option<SlkTableData> = None;
+    let mut ability_data: Option<SlkTableData> = None;
 
     for &logical in REQUIRED_UNITS {
         if !should_export(logical) {
@@ -221,6 +223,12 @@ pub fn export_tables(
         }
         if logical.ends_with("UnitBalance.slk") {
             unit_balance = Some(table.clone());
+        }
+        if logical.ends_with("UnitAbilities.slk") {
+            unit_abilities = Some(table.clone());
+        }
+        if logical.ends_with("AbilityData.slk") {
+            ability_data = Some(table.clone());
         }
         let relative = logical.replace(".slk", ".yaml");
         yaml::write_table(&defs_dir.join(&relative), &table)?;
@@ -251,6 +259,10 @@ pub fn export_tables(
         unit_weapons.ok_or_else(|| ExportError::MissingTable("Units/UnitWeapons.slk".into()))?;
     let unit_balance =
         unit_balance.ok_or_else(|| ExportError::MissingTable("Units/UnitBalance.slk".into()))?;
+    let unit_abilities = unit_abilities
+        .ok_or_else(|| ExportError::MissingTable("Units/UnitAbilities.slk".into()))?;
+    let ability_data =
+        ability_data.ok_or_else(|| ExportError::MissingTable("Units/AbilityData.slk".into()))?;
     // R5.3 已核倍率真值源：`Units/MiscGame.txt` 是可选输入，归档缺表时
     // 回落中性空表（不令导出失败），其它读取错误仍显式上报。
     const MISC_GAME_LOGICAL: &str = "Units\\MiscGame.txt";
@@ -265,6 +277,8 @@ pub fn export_tables(
         &item_data,
         &unit_weapons,
         &unit_balance,
+        &unit_abilities,
+        &ability_data,
         misc_game.as_deref(),
     )? {
         let relative = format!("Misc/{name}");

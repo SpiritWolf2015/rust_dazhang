@@ -56,7 +56,11 @@ fn unit_weapons() -> SlkTableData {
 fn unit_balance() -> SlkTableData {
     let mut table = SlkTableData::empty("Units/UnitBalance.slk");
     table.records = vec![
-        balance_row("hpea", "large"),
+        {
+            let mut row = balance_row("hpea", "large");
+            row.insert("type".to_string(), "Peon".to_string());
+            row
+        },
         balance_row("hfoo", "medium"),
         balance_row("hkni", "hero"),
         balance_row("hbad", "fort"),
@@ -66,19 +70,33 @@ fn unit_balance() -> SlkTableData {
 }
 
 fn combat_rows() -> Vec<BTreeMap<String, String>> {
-    build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
-        .expect("reason=misc_build_ok")
-        .into_iter()
-        .find(|(name, _)| name == "UnitCombatTypes.yaml")
-        .expect("reason=combat_table_present")
-        .1
-        .records
+    build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok")
+    .into_iter()
+    .find(|(name, _)| name == "UnitCombatTypes.yaml")
+    .expect("reason=combat_table_present")
+    .1
+    .records
 }
 
 #[test]
 fn all_eight_misc_tables_are_produced_in_contract_order() {
-    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
-        .expect("reason=misc_build_ok");
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
     assert_eq!(tables.len(), 8, "reason=eight_tables");
     let produced: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
     let expected: Vec<&str> = REQUIRED_MISC
@@ -90,8 +108,15 @@ fn all_eight_misc_tables_are_produced_in_contract_order() {
 
 #[test]
 fn shop_shelves_are_derived_sorted_and_priced() {
-    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
-        .expect("reason=misc_build_ok");
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
     let shelves = &tables
         .iter()
         .find(|(name, _)| name == "ShopShelves.yaml")
@@ -115,10 +140,18 @@ fn shop_shelves_are_derived_sorted_and_priced() {
 
 #[test]
 fn structural_placeholders_carry_no_invented_values() {
-    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
-        .expect("reason=misc_build_ok");
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
     for (name, table) in &tables {
-        if name == "ShopShelves.yaml" || name == "UnitCombatTypes.yaml" {
+        if name == "ShopShelves.yaml" || name == "UnitCombatTypes.yaml" || name == "UnitRoles.yaml"
+        {
             continue;
         }
         assert!(
@@ -189,8 +222,15 @@ fn combat_enum_derivation_rejects_defect_states() {
     for row in &mut broken.records {
         row.insert("atkType1".to_string(), "_".to_string());
     }
-    let tables = build_misc_tables(&item_data(), &broken, &unit_balance(), None)
-        .expect("reason=misc_build_ok");
+    let tables = build_misc_tables(
+        &item_data(),
+        &broken,
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
     let combat = &tables
         .iter()
         .find(|(name, _)| name == "UnitCombatTypes.yaml")
@@ -213,13 +253,28 @@ fn item_data_without_usable_rows_is_rejected() {
     let mut empty = item_data();
     empty.records.clear();
     assert_eq!(
-        build_misc_tables(&empty, &unit_weapons(), &unit_balance(), None),
+        build_misc_tables(
+            &empty,
+            &unit_weapons(),
+            &unit_balance(),
+            &unit_abilities(),
+            &ability_data(),
+            None
+        ),
         Err(ExportError::NoItemRows),
         "reason=empty_item_data_must_fail"
     );
     // 元断言：补回一行后同入口必须成功，证明验红不是恒真。
     assert!(
-        build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None).is_ok(),
+        build_misc_tables(
+            &item_data(),
+            &unit_weapons(),
+            &unit_balance(),
+            &unit_abilities(),
+            &ability_data(),
+            None
+        )
+        .is_ok(),
         "reason=baseline_must_succeed"
     );
 }
@@ -241,6 +296,8 @@ fn mechanism_values_carry_r53_truth() {
         &item_data(),
         &unit_weapons(),
         &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
         Some(misc_game_truth()),
     )
     .expect("reason=misc_build_ok");
@@ -278,8 +335,15 @@ fn mechanism_values_carry_r53_truth() {
     assert_eq!(matrix[0][6], 5, "reason=zero_point_zero_five_to_5");
     assert_eq!(matrix[4], vec![100; 8], "reason=chaos_row_neutral");
     // 元断言：不给 MiscGame.txt 时回落中性空表，证明投射非恒真。
-    let neutral = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
-        .expect("reason=misc_build_ok");
+    let neutral = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
     let neutral_mechanism = &neutral
         .iter()
         .find(|(name, _)| name == "MechanismValues.yaml")
@@ -300,6 +364,8 @@ fn bad_misc_game_is_rejected() {
             &item_data(),
             &unit_weapons(),
             &unit_balance(),
+            &unit_abilities(),
+            &ability_data(),
             Some(missing_row),
         ),
         Err(ExportError::BadMiscGame(
@@ -313,6 +379,8 @@ fn bad_misc_game_is_rejected() {
             &item_data(),
             &unit_weapons(),
             &unit_balance(),
+            &unit_abilities(),
+            &ability_data(),
             Some(&bad_column),
         )
         .is_err(),
@@ -324,9 +392,128 @@ fn bad_misc_game_is_rejected() {
             &item_data(),
             &unit_weapons(),
             &unit_balance(),
+            &unit_abilities(),
+            &ability_data(),
             Some(misc_game_truth()),
         )
         .is_ok(),
         "reason=baseline_must_succeed"
     );
+}
+
+fn unit_abilities() -> SlkTableData {
+    let mut table = SlkTableData::empty("Units/UnitAbilities.slk");
+    table.records = vec![
+        {
+            let mut row = BTreeMap::new();
+            row.insert("unitAbilID".to_string(), "hkni".to_string());
+            row.insert("abilList".to_string(), "Aro1,AHbx".to_string());
+            row
+        },
+        {
+            let mut row = BTreeMap::new();
+            row.insert("unitAbilID".to_string(), "hpea".to_string());
+            row.insert("abilList".to_string(), "AHbx".to_string());
+            row
+        },
+    ];
+    table
+}
+
+fn ability_data() -> SlkTableData {
+    let mut table = SlkTableData::empty("Units/AbilityData.slk");
+    table.records = vec![
+        {
+            let mut row = BTreeMap::new();
+            row.insert("alias".to_string(), "Aro1".to_string());
+            row.insert("code".to_string(), "Aroo".to_string());
+            row
+        },
+        {
+            let mut row = BTreeMap::new();
+            row.insert("alias".to_string(), "AHbx".to_string());
+            row.insert("code".to_string(), "AHbz".to_string());
+            row
+        },
+    ];
+    table
+}
+
+#[test]
+fn unit_roles_derived_from_real_columns() {
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
+    let roles = &tables
+        .iter()
+        .find(|(name, _)| name == "UnitRoles.yaml")
+        .expect("reason=roles_table_present")
+        .1;
+    assert!(
+        roles.source.contains("Peon"),
+        "reason=derived_source_marker"
+    );
+    let by_id: BTreeMap<&str, &BTreeMap<String, String>> = roles
+        .records
+        .iter()
+        .map(|row| (row.get("unitID").unwrap().as_str(), row))
+        .collect();
+    assert_eq!(by_id.len(), 2, "reason=two_flagged_units");
+    assert_eq!(
+        by_id["hpea"].get("isWorker").unwrap(),
+        "1",
+        "reason=peon_is_worker"
+    );
+    assert_eq!(
+        by_id["hpea"].get("uprootable").unwrap(),
+        "0",
+        "reason=peon_not_rooted"
+    );
+    assert_eq!(
+        by_id["hkni"].get("uprootable").unwrap(),
+        "1",
+        "reason=aroo_alias_is_uprootable"
+    );
+    assert_eq!(
+        by_id["hkni"].get("isWorker").unwrap(),
+        "0",
+        "reason=knight_not_worker"
+    );
+    assert!(
+        !by_id["hpea"].contains_key("requiresBlight"),
+        "reason=no_invented_flags"
+    );
+    assert!(
+        !by_id["hpea"].contains_key("category"),
+        "reason=no_invented_categories"
+    );
+    // 改坏验红：去掉 Aro1 别名后 uprootable 行必须消失（元断言防恒真）。
+    let mut broken = unit_abilities();
+    broken.records[0].insert("abilList".to_string(), "AHbx".to_string());
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        &broken,
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
+    let roles = &tables
+        .iter()
+        .find(|(name, _)| name == "UnitRoles.yaml")
+        .expect("reason=roles_table_present")
+        .1;
+    assert_eq!(
+        roles.records.len(),
+        1,
+        "reason=defect_state_loses_uprootable"
+    );
+    assert_eq!(roles.records[0].get("unitID").unwrap(), "hpea");
 }

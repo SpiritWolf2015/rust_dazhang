@@ -68,10 +68,26 @@ def make_slk_dir(root: Path) -> Path:
             {"unitWeapID": "hxxx", "atkType1": "unknown"},
         ],
     )
+    # 最小 UnitAbilities / AbilityData：真实形状的 alias -> code 口径
+    # （与 crates/w3-app/src/real_melee.rs:90-91,119-133 一致）。
+    write_table(
+        slk / "Units" / "UnitAbilities.yaml",
+        [
+            {"unitAbilID": "hkni", "abilList": "Aro1,AHbx"},
+            {"unitAbilID": "hpea", "abilList": "AHbx"},
+        ],
+    )
+    write_table(
+        slk / "Units" / "AbilityData.yaml",
+        [
+            {"alias": "Aro1", "code": "Aroo"},
+            {"alias": "AHbx", "code": "AHbz"},
+        ],
+    )
     write_table(
         slk / "Units" / "UnitBalance.yaml",
         [
-            {"unitBalanceID": "hpea", "defType": "large"},
+            {"unitBalanceID": "hpea", "defType": "large", "type": "Peon"},
             {"unitBalanceID": "hfoo", "defType": "medium"},
             {"unitBalanceID": "hkni", "defType": "hero"},
             {"unitBalanceID": "hbad", "defType": "fort"},
@@ -156,8 +172,36 @@ def run() -> None:
         defs = [row["unitDef"] for row in combat_rows]
         assert defs == sorted(defs), "reason=numeric_stable_order"
 
-        # 6 张无导出对应源的表：结构完整空表 + 明确来源标注。
-        derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml")
+        # M1 第三块：UnitRoles 从真实 SLK 列派生两个无歧义标志。
+        roles = load(out / "UnitRoles.yaml")
+        role_rows = {row["unitID"]: row for row in roles["records"]}
+        assert "Peon" in roles["source"], "reason=roles_derived_source_marker"
+        assert role_rows["hpea"]["isWorker"] == "1", "reason=peon_is_worker"
+        assert role_rows["hpea"]["uprootable"] == "0", "reason=peon_not_rooted"
+        assert role_rows["hkni"]["uprootable"] == "1", "reason=aroo_alias_is_uprootable"
+        assert role_rows["hkni"]["isWorker"] == "0", "reason=knight_not_worker"
+        assert "requiresBlight" not in role_rows["hpea"], "reason=no_invented_flags"
+        assert "category" not in role_rows["hpea"], "reason=no_invented_categories"
+        # 改坏验红：去掉 Aro1 别名后 uprootable 必须消失（元断言防恒真）。
+        write_table(
+            slk / "Units" / "UnitAbilities.yaml",
+            [{"unitAbilID": "hkni", "abilList": "AHbx"}],
+        )
+        gen.generate(slk, out)
+        assert load(out / "UnitRoles.yaml")["records"] == [
+            {"unitID": "hpea", "isWorker": "1", "uprootable": "0"}
+        ], "reason=defect_state_loses_uprootable"
+        write_table(
+            slk / "Units" / "UnitAbilities.yaml",
+            [
+                {"unitAbilID": "hkni", "abilList": "Aro1,AHbx"},
+                {"unitAbilID": "hpea", "abilList": "AHbx"},
+            ],
+        )
+        gen.generate(slk, out)
+
+        # 5 张无导出对应源的表：结构完整空表 + 明确来源标注。
+        derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml", "UnitRoles.yaml")
         for name in gen.MISC_TABLES:
             if name in derived:
                 continue

@@ -8,7 +8,7 @@
 //! 一致，但由 Rust 导出器自带，让 CLI 一次产出完整 16 张表、不依赖外部
 //! Python 运行时。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{ExportError, REQUIRED_MISC, SlkTableData};
 
@@ -135,6 +135,7 @@ const DAMAGE_BONUS_KEYS: [&str; 7] = [
 ];
 const DAMAGE_COLUMNS: usize = 8;
 const MECHANISM_DERIVED_SOURCE: &str = "derived from Units/MiscGame.txt DamageBonus* (R5.3 7x8 truth); damage_matrix as percentage integers (ADR 0001 / 0004)";
+const ROLES_DERIVED_SOURCE: &str = "derived from Units/UnitBalance.slk type (Peon) + Units/UnitAbilities.slk abilList via AbilityData alias->code (Aroo); remaining flags neutral (ADR 0001 / 0004)";
 
 /// 按已核固定序把枚举名映射为合成整数码；未知枚举返回 `None`，不臆造编号。
 fn enum_code(order: &[&str], value: &str) -> Option<u8> {
@@ -281,15 +282,96 @@ fn build_unit_combat_types(
     rows
 }
 
+/// 从真实 SLK 列派生 `UnitRoles.yaml` 的两个无歧义标志（M1 第三块）。
+///
+/// `isWorker` 取 `UnitBalance.type` 分类含 Peon；`uprootable` 取
+/// `UnitAbilities.abilList` 经 `AbilityData.alias → code` 映射含 Aroo
+/// （与 `crates/w3-app/src/real_melee.rs:90-91,119-133` 既有口径一致）。
+/// `requiresBlight` / `category` 无对应导出列，保持中性、不臆造。
+fn build_unit_roles(
+    unit_balance: &SlkTableData,
+    unit_abilities: &SlkTableData,
+    ability_data: &SlkTableData,
+) -> Vec<BTreeMap<String, String>> {
+    let mut alias_code: BTreeMap<&str, &str> = BTreeMap::new();
+    for row in &ability_data.records {
+        if let (Some(alias), Some(code)) = (row.get("alias"), row.get("code")) {
+            let (alias, code) = (alias.trim(), code.trim());
+            if !alias.is_empty() && !code.is_empty() {
+                alias_code.entry(alias).or_insert(code);
+            }
+        }
+    }
+    let mut workers = BTreeSet::new();
+    let mut rooted = BTreeSet::new();
+    for row in &unit_balance.records {
+        let Some(id) = row.get("unitBalanceID") else {
+            continue;
+        };
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        let is_peon = row.get("type").is_some_and(|types| {
+            types
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("peon"))
+        });
+        if is_peon {
+            workers.insert(id.to_string());
+        }
+    }
+    for row in &unit_abilities.records {
+        let Some(id) = row.get("unitAbilID") else {
+            continue;
+        };
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        let Some(list) = row.get("abilList") else {
+            continue;
+        };
+        for ability in list.split(',') {
+            let ability = ability.trim();
+            if ability.is_empty() || ability == "_" {
+                continue;
+            }
+            if alias_code.get(ability).copied() == Some("Aroo") {
+                rooted.insert(id.to_string());
+                break;
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for id in workers.iter().chain(rooted.iter()).collect::<BTreeSet<_>>() {
+        let mut row = BTreeMap::new();
+        row.insert("unitID".to_string(), id.clone());
+        row.insert(
+            "isWorker".to_string(),
+            u8::from(workers.contains(id.as_str())).to_string(),
+        );
+        row.insert(
+            "uprootable".to_string(),
+            u8::from(rooted.contains(id.as_str())).to_string(),
+        );
+        rows.push(row);
+    }
+    rows
+}
+
 /// 生成 8 张 Misc 表；返回「文件名 → 表」按 `REQUIRED_MISC` 顺序。
 pub fn build_misc_tables(
     item_data: &SlkTableData,
     unit_weapons: &SlkTableData,
     unit_balance: &SlkTableData,
+    unit_abilities: &SlkTableData,
+    ability_data: &SlkTableData,
     misc_game: Option<&str>,
 ) -> Result<Vec<(String, SlkTableData)>, ExportError> {
     let mut shelves = build_shop_shelves(item_data)?;
     let mut combat = build_unit_combat_types(unit_weapons, unit_balance);
+    let mut roles = build_unit_roles(unit_balance, unit_abilities, ability_data);
     // 有 MiscGame.txt 时投射 R5.3 已核 7×8 倍率；缺省回落中性空表。
     let mut mechanism = vec![BTreeMap::new()];
     let mut mechanism_source = PLACEHOLDER_SOURCE;
@@ -309,6 +391,7 @@ pub fn build_misc_tables(
             "MechanismValues.yaml" => structure(std::mem::take(&mut mechanism), mechanism_source),
             "ShopShelves.yaml" => structure(std::mem::take(&mut shelves), DERIVED_SOURCE),
             "UnitCombatTypes.yaml" => structure(std::mem::take(&mut combat), COMBAT_DERIVED_SOURCE),
+            "UnitRoles.yaml" => structure(std::mem::take(&mut roles), ROLES_DERIVED_SOURCE),
             _ => structure(Vec::new(), PLACEHOLDER_SOURCE),
         };
         out.push((name, table));

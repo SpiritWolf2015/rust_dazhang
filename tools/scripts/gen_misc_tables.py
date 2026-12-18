@@ -75,6 +75,11 @@ MECHANISM_DERIVED_SOURCE = (
     "derived from Units/MiscGame.txt DamageBonus* (R5.3 已核 7x8); "
     "damage_matrix as percentage integers (ADR 0001 / 0004)"
 )
+ROLES_DERIVED_SOURCE = (
+    "derived from Units/UnitBalance.yaml type (Peon) + Units/UnitAbilities.yaml "
+    "abilList via AbilityData alias->code (Aroo); remaining flags neutral "
+    "(ADR 0001 / 0004)"
+)
 # R5.3 已核七行 DamageBonus* 顺序（WC3-MELEE-RULES.md:157、:515）；
 # 列序 SMALL,MEDIUM,LARGE,FORT,NORMAL,HERO,DIVINE,NONE 由 MiscGame.txt
 # 逗号分隔顺序给出，Warsmash CGameplayConstants.java:156-180 同口径。
@@ -361,6 +366,42 @@ def enum_code(order: tuple, value: str):
         return None
 
 
+def build_unit_roles(unit_balance: dict, unit_abilities: dict, ability_data: dict) -> list:
+    """从真实 SLK 列派生 UnitRoles 的两个无歧义标志（M1 第三块）。
+
+    `isWorker` 取 `UnitBalance.type` 分类含 Peon；`uprootable` 取
+    `UnitAbilities.abilList` 经 `AbilityData.alias -> code` 映射含 Aroo
+    （与 `crates/w3-app/src/real_melee.rs:90-91,119-133` 既有口径一致）。
+    `requiresBlight` / `category` 无对应导出列，保持中性、不臆造。
+    """
+    alias_code = {}
+    for row in ability_data["records"]:
+        alias, code = str(row.get("alias", "")).strip(), str(row.get("code", "")).strip()
+        if alias and code and alias not in alias_code:
+            alias_code[alias] = code
+    workers, rooted = set(), set()
+    for row in unit_balance["records"]:
+        unit_id = str(row.get("unitBalanceID", "")).strip()
+        if unit_id and any(t.strip().lower() == "peon" for t in str(row.get("type", "")).split(",")):
+            workers.add(unit_id)
+    for row in unit_abilities["records"]:
+        unit_id = str(row.get("unitAbilID", "")).strip()
+        if not unit_id:
+            continue
+        for ability in str(row.get("abilList", "")).split(","):
+            ability = ability.strip()
+            if ability and ability != "_" and alias_code.get(ability) == "Aroo":
+                rooted.add(unit_id)
+    return [
+        {
+            "unitID": unit_id,
+            "isWorker": "1" if unit_id in workers else "0",
+            "uprootable": "1" if unit_id in rooted else "0",
+        }
+        for unit_id in sorted(workers | rooted)
+    ]
+
+
 def build_unit_combat_types(unit_weapons: dict, unit_balance: dict) -> list:
     """从真实攻击 / 护甲枚举派生 UnitCombatTypes 行（M1 第一块）。
 
@@ -413,6 +454,8 @@ def generate(slk_dir: Path, out_dir: Path, misc_game: Path = None) -> dict:
     item_data = read_table(units_dir / "ItemData.yaml")
     unit_weapons = read_table(units_dir / "UnitWeapons.yaml")
     unit_balance = read_table(units_dir / "UnitBalance.yaml")
+    unit_abilities = read_table(units_dir / "UnitAbilities.yaml")
+    ability_data = read_table(units_dir / "AbilityData.yaml")
     shelves = build_shop_shelves(item_data)
     if not shelves:
         raise ValueError("Units/ItemData.yaml has no usable itemID rows")
@@ -431,6 +474,10 @@ def generate(slk_dir: Path, out_dir: Path, misc_game: Path = None) -> dict:
         "ShopShelves.yaml": slk_table(shelves, DERIVED_SOURCE),
         "UnitCombatTypes.yaml": slk_table(
             build_unit_combat_types(unit_weapons, unit_balance), COMBAT_DERIVED_SOURCE
+        ),
+        "UnitRoles.yaml": slk_table(
+            build_unit_roles(unit_balance, unit_abilities, ability_data),
+            ROLES_DERIVED_SOURCE,
         ),
     }
     for name in MISC_TABLES:
@@ -472,7 +519,7 @@ def main(argv=None) -> int:
         return 1
 
     print(f"generated 8 Misc tables in {out_dir}")
-    derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml")
+    derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml", "UnitRoles.yaml")
     if misc_game is not None:
         derived += ("MechanismValues.yaml",)
     for name in MISC_TABLES:

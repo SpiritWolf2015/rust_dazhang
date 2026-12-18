@@ -1412,6 +1412,21 @@ fn parse_mechanisms(table: Option<&SlkTable>) -> Result<MechanismValues, Definit
             object.insert(key.clone(), value.clone());
         }
     }
+    // M1 第二块：`MiscGame.txt` 投射的 7×8 倍率以 JSON 字符串列写入
+    // （`SlkTable` 单元格一律字符串标量），在此还原成整数矩阵再反序列化；
+    // 非法文本显式报错，不静默回落中性默认（ADR 0001 / 0004）。
+    if let Some(Value::String(text)) = object.get("damage_matrix") {
+        let matrix: Vec<Vec<i64>> =
+            serde_json::from_str(text).map_err(|error| DefinitionError::InvalidRow {
+                kind: DefinitionKind::Mechanism,
+                row: 0,
+                message: error.to_string(),
+            })?;
+        object.insert(
+            "damage_matrix".to_string(),
+            serde_json::to_value(matrix).expect("reason=i64_matrix_is_json_value"),
+        );
+    }
     serde_json::from_value(Value::Object(object)).map_err(|error| DefinitionError::InvalidRow {
         kind: DefinitionKind::Mechanism,
         row: 0,

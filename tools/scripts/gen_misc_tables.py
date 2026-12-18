@@ -33,6 +33,7 @@ YAML 读写器，只覆盖固定 `SlkTable` schema，零外部依赖、跨平台
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -70,6 +71,19 @@ COMBAT_DERIVED_SOURCE = (
     "defType (SLK export); synthetic enum codes in R5.3 order [待核] "
     "(ADR 0001 / 0004)"
 )
+MECHANISM_DERIVED_SOURCE = (
+    "derived from Units/MiscGame.txt DamageBonus* (R5.3 已核 7x8); "
+    "damage_matrix as percentage integers (ADR 0001 / 0004)"
+)
+# R5.3 已核七行 DamageBonus* 顺序（WC3-MELEE-RULES.md:157、:515）；
+# 列序 SMALL,MEDIUM,LARGE,FORT,NORMAL,HERO,DIVINE,NONE 由 MiscGame.txt
+# 逗号分隔顺序给出，Warsmash CGameplayConstants.java:156-180 同口径。
+DAMAGE_BONUS_KEYS = (
+    "DamageBonusNormal", "DamageBonusPierce", "DamageBonusSiege",
+    "DamageBonusMagic", "DamageBonusChaos", "DamageBonusSpells",
+    "DamageBonusHero",
+)
+DAMAGE_COLUMNS = 8
 PLACEHOLDER_SOURCE = (
     "structural placeholder: no War3 SLK export counterpart; "
     "app fallback is explicitly [待核] (ADR 0001 / 0004)"
@@ -287,6 +301,38 @@ def build_shop_shelves(item_data: dict) -> list:
     return shelves
 
 
+def percent_from_decimal(text: str) -> int:
+    """把 '1.50' / '0.05' 倍率文本转成百分比整数（纯整数、无浮点）。"""
+    value = text.strip()
+    integer, dot, fraction = value.partition(".")
+    if not integer or any(c not in "0123456789" for c in integer):
+        raise ValueError(f"invalid damage bonus value: {value}")
+    if dot and (not fraction or len(fraction) > 2 or any(c not in "0123456789" for c in fraction)):
+        raise ValueError(f"invalid damage bonus precision: {value}")
+    return int(integer) * 100 + int((fraction + "00")[:2]) if dot else int(integer) * 100
+
+
+def parse_misc_game(path: Path) -> list:
+    """从本机合法导出 MiscGame.txt 读 DamageBonus* 七行，按 R5.3 已核顺序产出 7x8 矩阵。"""
+    fields = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("//"):
+            continue
+        key, sep, value = line.partition("=")
+        if sep:
+            fields[key.strip()] = value.strip()
+    matrix = []
+    for key in DAMAGE_BONUS_KEYS:
+        if key not in fields:
+            raise ValueError(f"missing damage bonus field: {key}")
+        parts = fields[key].split(",")
+        if len(parts) != DAMAGE_COLUMNS:
+            raise ValueError(f"unexpected damage bonus column count: {key}")
+        matrix.append([percent_from_decimal(part) for part in parts])
+    return matrix
+
+
 def fnv1a_32(text: str) -> int:
     """与 w3-app::inject::definition_id 同款 FNV-1a 32（平台无关）。"""
     value = 0x811C9DC5
@@ -350,8 +396,13 @@ def build_unit_combat_types(unit_weapons: dict, unit_balance: dict) -> list:
     return rows
 
 
-def generate(slk_dir: Path, out_dir: Path) -> dict:
-    """校验输入、生成 8 张表；返回每张表的记录数（运行输出用）。"""
+def generate(slk_dir: Path, out_dir: Path, misc_game: Path = None) -> dict:
+    """校验输入、生成 8 张表；返回每张表的记录数（运行输出用）。
+
+    `misc_game` 指向本机合法导出的 `Units/MiscGame.txt`；给定时把 R5.3
+    已核 7x8 倍率投射进 MechanismValues.yaml，缺省回落结构空表（中性、
+    不臆造真值，ADR 0001 / 0004）。
+    """
     units_dir = slk_dir / "Units"
     for name in REQUIRED_UNITS:
         path = units_dir / name
@@ -366,10 +417,17 @@ def generate(slk_dir: Path, out_dir: Path) -> dict:
     if not shelves:
         raise ValueError("Units/ItemData.yaml has no usable itemID rows")
 
-    # MechanismValues 用单行空对象：parse_mechanisms 合并后得到
-    # MechanismValues::default()（显式合成占位 [待核]），不编造常量。
+    # MechanismValues：有 MiscGame.txt 时投射 R5.3 已核 7x8 倍率真值；
+    # 缺省用单行空对象，parse_mechanisms 合并后得到
+    # MechanismValues::default()（中性 100%），不编造常量。
+    mechanism = [{}]
+    mechanism_source = PLACEHOLDER_SOURCE
+    if misc_game is not None:
+        matrix = parse_misc_game(misc_game)
+        mechanism = [{"damage_matrix": json.dumps(matrix, separators=(",", ":"))}]
+        mechanism_source = MECHANISM_DERIVED_SOURCE
     tables = {
-        "MechanismValues.yaml": slk_table([{}], PLACEHOLDER_SOURCE),
+        "MechanismValues.yaml": slk_table(mechanism, mechanism_source),
         "ShopShelves.yaml": slk_table(shelves, DERIVED_SOURCE),
         "UnitCombatTypes.yaml": slk_table(
             build_unit_combat_types(unit_weapons, unit_balance), COMBAT_DERIVED_SOURCE
@@ -394,6 +452,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--slk-dir", required=True, help="local exported tables directory")
     parser.add_argument("--out-dir", default=None, help="output dir (default: <slk-dir>/Misc)")
+    parser.add_argument(
+        "--misc-game", default=None,
+        help="local exported Units/MiscGame.txt for R5.3 damage bonus truth",
+    )
     args = parser.parse_args(argv)
 
     slk_dir = Path(args.slk_dir)
@@ -401,19 +463,20 @@ def main(argv=None) -> int:
         print(f"error: slk-dir not found: {slk_dir}", file=sys.stderr)
         return 2
     out_dir = Path(args.out_dir) if args.out_dir else slk_dir / "Misc"
+    misc_game = Path(args.misc_game) if args.misc_game else None
 
     try:
-        counts = generate(slk_dir, out_dir)
+        counts = generate(slk_dir, out_dir, misc_game)
     except (ValueError, OSError, UnicodeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
     print(f"generated 8 Misc tables in {out_dir}")
+    derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml")
+    if misc_game is not None:
+        derived += ("MechanismValues.yaml",)
     for name in MISC_TABLES:
-        if name in ("ShopShelves.yaml", "UnitCombatTypes.yaml"):
-            kind = "derived"
-        else:
-            kind = "structural-placeholder"
+        kind = "derived" if name in derived else "structural-placeholder"
         print(f"  {name}: records={counts[name]} source={kind}")
     return 0
 

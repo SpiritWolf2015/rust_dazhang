@@ -121,12 +121,109 @@ const ARMOR_TYPE_ORDER: [&str; 8] = [
     "small", "medium", "large", "fort", "normal", "hero", "divine", "none",
 ];
 
+/// R5.3 已核七行 `DamageBonus*` 顺序（`WC3-MELEE-RULES.md:157,515`）；
+/// 列序 SMALL,MEDIUM,LARGE,FORT,NORMAL,HERO,DIVINE,NONE 由 `MiscGame.txt`
+/// 逗号分隔顺序给出（与 Warsmash `CGameplayConstants.java:156-180` 同口径）。
+const DAMAGE_BONUS_KEYS: [&str; 7] = [
+    "DamageBonusNormal",
+    "DamageBonusPierce",
+    "DamageBonusSiege",
+    "DamageBonusMagic",
+    "DamageBonusChaos",
+    "DamageBonusSpells",
+    "DamageBonusHero",
+];
+const DAMAGE_COLUMNS: usize = 8;
+const MECHANISM_DERIVED_SOURCE: &str = "derived from Units/MiscGame.txt DamageBonus* (R5.3 7x8 truth); damage_matrix as percentage integers (ADR 0001 / 0004)";
+
 /// 按已核固定序把枚举名映射为合成整数码；未知枚举返回 `None`，不臆造编号。
 fn enum_code(order: &[&str], value: &str) -> Option<u8> {
     order
         .iter()
         .position(|name| *name == value)
         .map(|index| index as u8)
+}
+
+/// 把 `1.50` / `0.05` 倍率文本转成百分比整数（纯整数、无浮点，ADR 0002）。
+fn percent_from_decimal(text: &str) -> Option<i64> {
+    let (integer, fraction) = match text.split_once('.') {
+        Some((left, right)) => (left, Some(right)),
+        None => (text, None),
+    };
+    if integer.is_empty() || !integer.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let mut percent = integer.parse::<i64>().ok()?.checked_mul(100)?;
+    if let Some(fraction) = fraction {
+        if fraction.is_empty()
+            || fraction.len() > 2
+            || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        let mut padded = fraction.to_string();
+        while padded.len() < 2 {
+            padded.push('0');
+        }
+        percent = percent.checked_add(padded.parse::<i64>().ok()?)?;
+    }
+    Some(percent)
+}
+
+/// 从本机合法导出 `MiscGame.txt` 的 `DamageBonus*` 七行派生 7×8 倍率矩阵，
+/// 以 JSON 字符串写进 `MechanismValues.yaml` 的 `damage_matrix` 单元格
+/// （内容层 `parse_mechanisms` 解析该字符串列；产物不入库，ADR 0001 / 0004）。
+/// 缺字段 / 列数不符 / 倍率文本非法一律显式报错，不静默补默认值。
+fn parse_damage_matrix(text: &str) -> Result<String, ExportError> {
+    let mut fields: BTreeMap<&str, &str> = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            fields.insert(key.trim(), value.trim());
+        }
+    }
+    let mut rows: Vec<Vec<i64>> = Vec::with_capacity(DAMAGE_BONUS_KEYS.len());
+    for key in DAMAGE_BONUS_KEYS {
+        let Some(value) = fields.get(key) else {
+            return Err(ExportError::BadMiscGame(format!("missing field: {key}")));
+        };
+        let parts: Vec<&str> = value.split(',').collect();
+        if parts.len() != DAMAGE_COLUMNS {
+            return Err(ExportError::BadMiscGame(format!(
+                "expected 8 columns: {key}"
+            )));
+        }
+        let mut row = Vec::with_capacity(DAMAGE_COLUMNS);
+        for part in parts {
+            let Some(percent) = percent_from_decimal(part.trim()) else {
+                return Err(ExportError::BadMiscGame(format!(
+                    "invalid damage bonus value: {key}"
+                )));
+            };
+            row.push(percent);
+        }
+        rows.push(row);
+    }
+    // 手工拼 JSON：元素是整数、无转义需求，避免引入 serde_json 依赖。
+    let mut out = String::from("[");
+    for (row_index, row) in rows.iter().enumerate() {
+        if row_index > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        for (col_index, value) in row.iter().enumerate() {
+            if col_index > 0 {
+                out.push(',');
+            }
+            out.push_str(&value.to_string());
+        }
+        out.push(']');
+    }
+    out.push(']');
+    Ok(out)
 }
 
 /// 从真实攻击 / 护甲类型枚举派生 `UnitCombatTypes.yaml` 行（M1 第一块）。
@@ -189,9 +286,19 @@ pub fn build_misc_tables(
     item_data: &SlkTableData,
     unit_weapons: &SlkTableData,
     unit_balance: &SlkTableData,
+    misc_game: Option<&str>,
 ) -> Result<Vec<(String, SlkTableData)>, ExportError> {
     let mut shelves = build_shop_shelves(item_data)?;
     let mut combat = build_unit_combat_types(unit_weapons, unit_balance);
+    // 有 MiscGame.txt 时投射 R5.3 已核 7×8 倍率；缺省回落中性空表。
+    let mut mechanism = vec![BTreeMap::new()];
+    let mut mechanism_source = PLACEHOLDER_SOURCE;
+    if let Some(text) = misc_game {
+        let mut row = BTreeMap::new();
+        row.insert("damage_matrix".to_string(), parse_damage_matrix(text)?);
+        mechanism = vec![row];
+        mechanism_source = MECHANISM_DERIVED_SOURCE;
+    }
     let mut out = Vec::with_capacity(REQUIRED_MISC.len());
     for &relative in REQUIRED_MISC {
         let name = relative
@@ -199,7 +306,7 @@ pub fn build_misc_tables(
             .unwrap_or(relative)
             .to_string();
         let table = match name.as_str() {
-            "MechanismValues.yaml" => structure(vec![BTreeMap::new()], PLACEHOLDER_SOURCE),
+            "MechanismValues.yaml" => structure(std::mem::take(&mut mechanism), mechanism_source),
             "ShopShelves.yaml" => structure(std::mem::take(&mut shelves), DERIVED_SOURCE),
             "UnitCombatTypes.yaml" => structure(std::mem::take(&mut combat), COMBAT_DERIVED_SOURCE),
             _ => structure(Vec::new(), PLACEHOLDER_SOURCE),

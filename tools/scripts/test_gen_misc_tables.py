@@ -6,6 +6,7 @@ ItemData 派生出非空行、price 来自 goldcost、类别来自 class，防�
 「脚本恒生成空表」这类缺陷态退化成恒真。
 """
 
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -172,6 +173,42 @@ def run() -> None:
         gen.generate(slk, out)
         after = {name: (out / name).read_bytes() for name in gen.MISC_TABLES}
         assert before == after, "reason=idempotent_output"
+
+        # M1 第二块：MiscGame.txt 的 R5.3 已核 7x8 倍率真值投射（合成 fixture，
+        # 不读本机导出数据；倍率乘 100 转百分比整数，纯整数换算）。
+        misc_game = root / "MiscGame.txt"
+        rows = [
+            "DamageBonusNormal=1.00,1.50,1.00,0.70,1.00,1.00,0.05,1.00",
+            "DamageBonusPierce=2.00,0.75,1.00,0.35,1.00,0.50,0.05,1.50",
+            "DamageBonusSiege=1.00,0.50,1.00,1.50,1.00,0.50,0.05,1.50",
+            "DamageBonusMagic=1.25,0.75,2.00,0.35,1.00,0.50,0.05,1.00",
+            "DamageBonusChaos=1.00,1.00,1.00,1.00,1.00,1.00,1.00,1.00",
+            "DamageBonusSpells=1.00,1.00,1.00,1.00,1.00,0.70,0.05,1.00",
+            "DamageBonusHero=1.00,1.00,1.00,0.50,1.00,1.00,0.05,1.00",
+        ]
+        misc_game.write_bytes(("\n".join(rows) + "\n").encode("utf-8"))
+        out2 = root / "out2"
+        gen.generate(slk, out2, misc_game)
+        mech = load(out2 / "MechanismValues.yaml")
+        assert mech["recordCount"] == 1, "reason=single_mechanism_row"
+        matrix = json.loads(mech["records"][0]["damage_matrix"])
+        assert len(matrix) == 7 and all(len(r) == 8 for r in matrix), "reason=7x8_matrix"
+        assert matrix[0][1] == 150, "reason=one_point_five_to_150"
+        assert matrix[1][0] == 200, "reason=two_to_200"
+        assert matrix[3][2] == 200, "reason=magic_vs_large_truth"
+        assert matrix[0][6] == 5, "reason=zero_point_zero_five_to_5"
+        assert matrix[4] == [100] * 8, "reason=chaos_row_neutral"
+        assert "DamageBonus" in mech["source"], "reason=derived_source_marker"
+        # 元断言：不给 misc-game 时回落中性空表，证明投射非恒真。
+        assert load(out / "MechanismValues.yaml")["records"] == [{}], "reason=neutral_fallback"
+        # 改坏验红：缺一行 DamageBonus MUST 显式报错，不静默补默认值。
+        misc_game.write_bytes(("\n".join(rows[:-1]) + "\n").encode("utf-8"))
+        try:
+            gen.generate(slk, out2, misc_game)
+        except ValueError as error:
+            assert "missing damage bonus field" in str(error), "reason=missing_field_reported"
+        else:
+            raise AssertionError("reason=missing_bonus_row_must_fail")
 
         # 缺陷态：攻击类型列全为缺列标记，派生必须为空（形态①改坏验红），
         # 与上面「正式态 3 行」构成元断言防恒真。

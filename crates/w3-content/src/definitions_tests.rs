@@ -439,6 +439,31 @@ fn mechanisms_default_and_override() {
 }
 
 #[test]
+fn mechanisms_damage_matrix_string_column_is_parsed() {
+    let misc = slk(
+        r#"{"records":[{"damage_matrix":"[[100,150,100,70,100,100,5,100],[200,75,100,35,100,50,5,150]]"}]}"#,
+    );
+    let defs = from_slk_tables(&DefinitionTables {
+        misc: Some(&misc),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(defs.mechanisms.damage_matrix.len(), 2);
+    assert_eq!(defs.mechanisms.damage_matrix[0][1], 150);
+    assert_eq!(defs.mechanisms.damage_matrix[1][0], 200);
+    assert_eq!(defs.mechanisms.damage_matrix[0][6], 5);
+    // 非法字符串列显式报错，不静默回落中性默认。
+    let bad = slk(r#"{"records":[{"damage_matrix":"[[1,2]"}]}"#);
+    assert!(
+        from_slk_tables(&DefinitionTables {
+            misc: Some(&bad),
+            ..Default::default()
+        })
+        .is_err()
+    );
+}
+
+#[test]
 fn unit_roles_table_is_parsed_and_changes_content_hash() {
     let roles = slk(r#"{"records":[
             {"unitID":"U001","category":5,"requiresBlight":1,"uprootable":0,"isWorker":1},

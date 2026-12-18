@@ -66,7 +66,7 @@ fn unit_balance() -> SlkTableData {
 }
 
 fn combat_rows() -> Vec<BTreeMap<String, String>> {
-    build_misc_tables(&item_data(), &unit_weapons(), &unit_balance())
+    build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
         .expect("reason=misc_build_ok")
         .into_iter()
         .find(|(name, _)| name == "UnitCombatTypes.yaml")
@@ -77,7 +77,7 @@ fn combat_rows() -> Vec<BTreeMap<String, String>> {
 
 #[test]
 fn all_eight_misc_tables_are_produced_in_contract_order() {
-    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance())
+    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
         .expect("reason=misc_build_ok");
     assert_eq!(tables.len(), 8, "reason=eight_tables");
     let produced: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
@@ -90,7 +90,7 @@ fn all_eight_misc_tables_are_produced_in_contract_order() {
 
 #[test]
 fn shop_shelves_are_derived_sorted_and_priced() {
-    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance())
+    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
         .expect("reason=misc_build_ok");
     let shelves = &tables
         .iter()
@@ -115,7 +115,7 @@ fn shop_shelves_are_derived_sorted_and_priced() {
 
 #[test]
 fn structural_placeholders_carry_no_invented_values() {
-    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance())
+    let tables = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
         .expect("reason=misc_build_ok");
     for (name, table) in &tables {
         if name == "ShopShelves.yaml" || name == "UnitCombatTypes.yaml" {
@@ -189,8 +189,8 @@ fn combat_enum_derivation_rejects_defect_states() {
     for row in &mut broken.records {
         row.insert("atkType1".to_string(), "_".to_string());
     }
-    let tables =
-        build_misc_tables(&item_data(), &broken, &unit_balance()).expect("reason=misc_build_ok");
+    let tables = build_misc_tables(&item_data(), &broken, &unit_balance(), None)
+        .expect("reason=misc_build_ok");
     let combat = &tables
         .iter()
         .find(|(name, _)| name == "UnitCombatTypes.yaml")
@@ -213,13 +213,120 @@ fn item_data_without_usable_rows_is_rejected() {
     let mut empty = item_data();
     empty.records.clear();
     assert_eq!(
-        build_misc_tables(&empty, &unit_weapons(), &unit_balance()),
+        build_misc_tables(&empty, &unit_weapons(), &unit_balance(), None),
         Err(ExportError::NoItemRows),
         "reason=empty_item_data_must_fail"
     );
     // 元断言：补回一行后同入口必须成功，证明验红不是恒真。
     assert!(
-        build_misc_tables(&item_data(), &unit_weapons(), &unit_balance()).is_ok(),
+        build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None).is_ok(),
+        "reason=baseline_must_succeed"
+    );
+}
+
+fn misc_game_truth() -> &'static str {
+    "DamageBonusNormal=1.00,1.50,1.00,0.70,1.00,1.00,0.05,1.00
+     DamageBonusPierce=2.00,0.75,1.00,0.35,1.00,0.50,0.05,1.50
+     DamageBonusSiege=1.00,0.50,1.00,1.50,1.00,0.50,0.05,1.50
+     DamageBonusMagic=1.25,0.75,2.00,0.35,1.00,0.50,0.05,1.00
+     DamageBonusChaos=1.00,1.00,1.00,1.00,1.00,1.00,1.00,1.00
+     DamageBonusSpells=1.00,1.00,1.00,1.00,1.00,0.70,0.05,1.00
+     DamageBonusHero=1.00,1.00,1.00,0.50,1.00,1.00,0.05,1.00
+"
+}
+
+#[test]
+fn mechanism_values_carry_r53_truth() {
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &unit_balance(),
+        Some(misc_game_truth()),
+    )
+    .expect("reason=misc_build_ok");
+    let mechanism = &tables
+        .iter()
+        .find(|(name, _)| name == "MechanismValues.yaml")
+        .expect("reason=mechanism_table_present")
+        .1;
+    assert_eq!(mechanism.records.len(), 1, "reason=single_mechanism_row");
+    assert!(
+        mechanism.source.contains("DamageBonus"),
+        "reason=derived_source_marker"
+    );
+    // 测试内手工解析整数矩阵，不引入 serde_json 依赖。
+    let text = mechanism.records[0]
+        .get("damage_matrix")
+        .expect("reason=matrix_column_present");
+    let matrix: Vec<Vec<i64>> = text
+        .trim_matches(|ch| ch == '[' || ch == ']')
+        .split("],[")
+        .map(|row| {
+            row.split(',')
+                .map(|value| value.parse::<i64>().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(matrix.len(), 7, "reason=seven_rows");
+    assert!(
+        matrix.iter().all(|row| row.len() == 8),
+        "reason=eight_columns"
+    );
+    assert_eq!(matrix[0][1], 150, "reason=one_point_five_to_150");
+    assert_eq!(matrix[1][0], 200, "reason=two_to_200");
+    assert_eq!(matrix[3][2], 200, "reason=magic_vs_large_truth");
+    assert_eq!(matrix[0][6], 5, "reason=zero_point_zero_five_to_5");
+    assert_eq!(matrix[4], vec![100; 8], "reason=chaos_row_neutral");
+    // 元断言：不给 MiscGame.txt 时回落中性空表，证明投射非恒真。
+    let neutral = build_misc_tables(&item_data(), &unit_weapons(), &unit_balance(), None)
+        .expect("reason=misc_build_ok");
+    let neutral_mechanism = &neutral
+        .iter()
+        .find(|(name, _)| name == "MechanismValues.yaml")
+        .expect("reason=mechanism_table_present")
+        .1;
+    assert!(
+        neutral_mechanism.records[0].is_empty(),
+        "reason=neutral_fallback"
+    );
+}
+
+#[test]
+fn bad_misc_game_is_rejected() {
+    let missing_row = "DamageBonusNormal=1.00,1.50,1.00,0.70,1.00,1.00,0.05,1.00
+";
+    assert_eq!(
+        build_misc_tables(
+            &item_data(),
+            &unit_weapons(),
+            &unit_balance(),
+            Some(missing_row),
+        ),
+        Err(ExportError::BadMiscGame(
+            "missing field: DamageBonusPierce".into()
+        )),
+        "reason=missing_field_must_fail"
+    );
+    let bad_column = misc_game_truth().replace("1.50", "1.505");
+    assert!(
+        build_misc_tables(
+            &item_data(),
+            &unit_weapons(),
+            &unit_balance(),
+            Some(&bad_column),
+        )
+        .is_err(),
+        "reason=bad_precision_must_fail"
+    );
+    // 元断言：正式态必须成功，证明验红不是恒真。
+    assert!(
+        build_misc_tables(
+            &item_data(),
+            &unit_weapons(),
+            &unit_balance(),
+            Some(misc_game_truth()),
+        )
+        .is_ok(),
         "reason=baseline_must_succeed"
     );
 }

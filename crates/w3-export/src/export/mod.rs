@@ -112,6 +112,8 @@ pub enum ExportError {
         logical: String,
         reason: String,
     },
+    /// `Units/MiscGame.txt` 的 `DamageBonus*` 真值格式不合法；`reason` 为英文。
+    BadMiscGame(String),
 }
 
 impl fmt::Display for ExportError {
@@ -127,6 +129,7 @@ impl fmt::Display for ExportError {
             Self::Slk { path, error } => write!(f, "export failed: {path}: {error}"),
             Self::Archive { path, error } => write!(f, "export failed: {path}: {error}"),
             Self::Io(kind) => write!(f, "export failed: io error: {kind}"),
+            Self::BadMiscGame(reason) => write!(f, "export failed: bad MiscGame.txt: {reason}"),
             Self::BadAsset { logical, reason } => {
                 write!(f, "export failed: asset {logical}: {reason}")
             }
@@ -248,7 +251,22 @@ pub fn export_tables(
         unit_weapons.ok_or_else(|| ExportError::MissingTable("Units/UnitWeapons.slk".into()))?;
     let unit_balance =
         unit_balance.ok_or_else(|| ExportError::MissingTable("Units/UnitBalance.slk".into()))?;
-    for (name, table) in misc::build_misc_tables(&item_data, &unit_weapons, &unit_balance)? {
+    // R5.3 已核倍率真值源：`Units/MiscGame.txt` 是可选输入，归档缺表时
+    // 回落中性空表（不令导出失败），其它读取错误仍显式上报。
+    const MISC_GAME_LOGICAL: &str = "Units\\MiscGame.txt";
+    let misc_game = match read_from_archives(archives, MISC_GAME_LOGICAL) {
+        Ok(bytes) => Some(
+            String::from_utf8(bytes).map_err(|_| ExportError::NonUtf8(MISC_GAME_LOGICAL.into()))?,
+        ),
+        Err(ExportError::MissingTable(_)) => None,
+        Err(error) => return Err(error),
+    };
+    for (name, table) in misc::build_misc_tables(
+        &item_data,
+        &unit_weapons,
+        &unit_balance,
+        misc_game.as_deref(),
+    )? {
         let relative = format!("Misc/{name}");
         yaml::write_table(&defs_dir.join(&relative), &table)?;
         report.push((relative, table.records.len()));

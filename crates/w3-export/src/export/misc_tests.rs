@@ -48,6 +48,7 @@ fn unit_weapons() -> SlkTableData {
         weapon_row("hkni", "hero"),
         weapon_row("hbad", "_"),
         weapon_row("hmis", "magic"),
+        weapon_row("hxxx", "unknown"),
     ];
     table
 }
@@ -59,6 +60,7 @@ fn unit_balance() -> SlkTableData {
         balance_row("hfoo", "medium"),
         balance_row("hkni", "hero"),
         balance_row("hbad", "fort"),
+        balance_row("hxxx", "large"),
     ];
     table
 }
@@ -135,14 +137,21 @@ fn structural_placeholders_carry_no_invented_values() {
 #[test]
 fn unit_combat_types_are_derived_from_real_enums() {
     let rows = combat_rows();
-    // hbad 的 atkType1 是缺列标记、hmis 无 UnitBalance 对应行，均稳定跳过。
+    // hbad 的 atkType1 是缺列标记、hmis 无 UnitBalance 对应行、
+    // hxxx 的枚举名不在已核序内，四者均稳定跳过。
     assert_eq!(rows.len(), 3, "reason=three_joined_rows");
-    // 枚举按字典序稳定编号：attack hero=0 / magic=1 / normal=2 / pierce=3。
-    // armor fort=0 / hero=1 / large=2 / medium=3。
+    // R5.3 已核固定序：attack normal=0 / pierce=1 / siege=2 / magic=3 /
+    // chaos=4 / spells=5 / hero=6；armor small=0 / medium=1 / large=2 /
+    // fort=3 / normal=4 / hero=5 / divine=6 / none=7（非字典序）。
     let mut expected = BTreeMap::new();
-    expected.insert("hpea", ("2", "2"));
-    expected.insert("hfoo", ("3", "3"));
-    expected.insert("hkni", ("0", "1"));
+    expected.insert("hpea", ("0", "2"));
+    expected.insert("hfoo", ("1", "1"));
+    expected.insert("hkni", ("6", "5"));
+    assert_eq!(
+        super::enum_code(&super::ATTACK_TYPE_ORDER, "chaos"),
+        Some(4)
+    );
+    assert_eq!(super::enum_code(&super::ATTACK_TYPE_ORDER, "unknown"), None);
     for row in &rows {
         let def = row.get("unitDef").expect("reason=unit_def_present");
         let id = ["hpea", "hfoo", "hkni"]
@@ -157,6 +166,12 @@ fn unit_combat_types_are_derived_from_real_enums() {
         );
         assert_eq!(row.get("armorType").unwrap(), *armor, "reason=armor_code");
     }
+    // 未知枚举名稳定跳过、不臆造编号。
+    let unknown = definition_id("hxxx").to_string();
+    assert!(
+        rows.iter().all(|row| row.get("unitDef") != Some(&unknown)),
+        "reason=unknown_enum_skipped"
+    );
     // 按 FNV 权威定义空间的数值升序稳定排序。
     let values: Vec<u32> = rows
         .iter()

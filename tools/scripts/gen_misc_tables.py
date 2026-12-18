@@ -21,8 +21,9 @@ YAML 读写器，只覆盖固定 `SlkTable` schema，零外部依赖、跨平台
   因为效果真值走块三十八 `ItemData.abilList` 独立通道。
 - `UnitCombatTypes.yaml`（M1 第一块）：从 `Units/UnitWeapons.yaml` 的
   `atkType1` 与 `Units/UnitBalance.yaml` 的 `defType` 真值枚举派生；
-  枚举按字典序稳定编号为合成原创整数码 `[待核]`，主键经同款 FNV-1a 32
-  转十进制 `unitDef`，与权威定义空间一致，不冒充原版枚举数值。
+  枚举按 R5.3 已核的固定 7 行 / 8 列序映射为合成原创整数码 `[待核]`
+  （`WC3-MELEE-RULES.md:157`），主键经同款 FNV-1a 32 转十进制 `unitDef`，
+  与权威定义空间一致，不冒充原版枚举数值。
 - 其余 6 张：本机导出无对应数据源，生成结构完整的空表，顶层 `source`
   明写「no War3 export counterpart; app fallback is explicitly [待核]」；
   不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
@@ -66,7 +67,8 @@ DERIVED_SOURCE = (
 )
 COMBAT_DERIVED_SOURCE = (
     "derived from Units/UnitWeapons.yaml atkType1 + Units/UnitBalance.yaml "
-    "defType (SLK export); synthetic enum codes [待核] (ADR 0001 / 0004)"
+    "defType (SLK export); synthetic enum codes in R5.3 order [待核] "
+    "(ADR 0001 / 0004)"
 )
 PLACEHOLDER_SOURCE = (
     "structural placeholder: no War3 SLK export counterpart; "
@@ -294,25 +296,33 @@ def fnv1a_32(text: str) -> int:
     return value
 
 
-def enum_codes(table: dict, column: str) -> dict:
-    """收集某一列的非空去重枚举值，按字典序稳定映射为合成整数码。"""
-    values = set()
-    for row in table["records"]:
-        value = str(row.get(column, "")).strip()
-        if value and value not in ("-", "_"):
-            values.add(value)
-    return {value: index for index, value in enumerate(sorted(values))}
+# R5.3 已核的 7 行攻击类型 / 8 列护甲类型（本机导出表物理行列序，
+# WC3-MELEE-RULES.md:157），与 Warsmash CAttackType / CDefenseType 枚举
+# ordinal 一致；MUST NOT 按字典序编号，否则 damage_ratio 行列语义错位。
+ATTACK_TYPE_ORDER = (
+    "normal", "pierce", "siege", "magic", "chaos", "spells", "hero",
+)
+ARMOR_TYPE_ORDER = (
+    "small", "medium", "large", "fort", "normal", "hero", "divine", "none",
+)
+
+
+def enum_code(order: tuple, value: str):
+    """按已核固定序把枚举名映射为合成整数码；未知枚举返回 None。"""
+    try:
+        return order.index(value)
+    except ValueError:
+        return None
 
 
 def build_unit_combat_types(unit_weapons: dict, unit_balance: dict) -> list:
     """从真实攻击 / 护甲枚举派生 UnitCombatTypes 行（M1 第一块）。
 
-    主键经同款 FNV-1a 32 转十进制 unitDef；类型码是按字典序稳定编号的
-    合成原创整数 [待核]，不冒充原版数值。两表主键未对齐或枚举列缺失的
-    行稳定跳过，不静默补默认值（ADR 0001 / 0004）。
+    主键经同款 FNV-1a 32 转十进制 unitDef；类型码按 R5.3 已核固定行列序
+    取值，是本项目 [取舍] 的合成整数 [待核]、不冒充原版数值。两表主键未
+    对齐、枚举列缺失或枚举名不在已核序内的行稳定跳过，不静默补默认值
+    （ADR 0001 / 0004）。
     """
-    attack = enum_codes(unit_weapons, "atkType1")
-    armor = enum_codes(unit_balance, "defType")
     armor_by_id = {}
     for row in unit_balance["records"]:
         unit_id = str(row.get("unitBalanceID", "")).strip()
@@ -324,16 +334,16 @@ def build_unit_combat_types(unit_weapons: dict, unit_balance: dict) -> list:
     for row in unit_weapons["records"]:
         unit_id = str(row.get("unitWeapID", "")).strip()
         atk = str(row.get("atkType1", "")).strip()
-        if not unit_id or atk not in attack:
-            continue
+        attack_code = enum_code(ATTACK_TYPE_ORDER, atk)
         defense = armor_by_id.get(unit_id, "")
-        if defense not in armor:
+        armor_code = enum_code(ARMOR_TYPE_ORDER, defense)
+        if not unit_id or attack_code is None or armor_code is None:
             continue
         rows.append(
             {
                 "unitDef": fnv1a_32(unit_id),
-                "attackType": attack[atk],
-                "armorType": armor[defense],
+                "attackType": attack_code,
+                "armorType": armor_code,
             }
         )
     rows.sort(key=lambda row: row["unitDef"])

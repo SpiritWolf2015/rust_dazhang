@@ -8,13 +8,13 @@
 //! 一致，但由 Rust 导出器自带，让 CLI 一次产出完整 16 张表、不依赖外部
 //! Python 运行时。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{ExportError, REQUIRED_MISC, SlkTableData};
 
 const DERIVED_SOURCE: &str =
     "derived from Units/ItemData.slk (SLK export); effect* columns left neutral";
-const COMBAT_DERIVED_SOURCE: &str = "derived from Units/UnitWeapons.slk atkType1 + Units/UnitBalance.slk defType (SLK export); synthetic enum codes [待核]";
+const COMBAT_DERIVED_SOURCE: &str = "derived from Units/UnitWeapons.slk atkType1 + Units/UnitBalance.slk defType (SLK export); synthetic enum codes in R5.3 order [待核]";
 const PLACEHOLDER_SOURCE: &str = "structural placeholder: no War3 SLK export counterpart";
 
 /// SLK 列可能是数字文本；无法解析时回落显式默认值，不臆造语义。
@@ -110,37 +110,36 @@ fn definition_id(id: &str) -> u32 {
     hash
 }
 
-/// 收集某一列的非空去重枚举值，按字典序稳定映射为合成原创整数码。
-/// 空值 / `-` / `_` 是 SLK 缺列标记，不参与枚举、不臆造第 8 列。
-fn enum_codes(table: &SlkTableData, column: &str) -> BTreeMap<String, u8> {
-    let mut values = BTreeSet::new();
-    for row in &table.records {
-        if let Some(value) = row.get(column) {
-            let value = value.trim();
-            if !value.is_empty() && value != "-" && value != "_" {
-                values.insert(value.to_string());
-            }
-        }
-    }
-    values
-        .into_iter()
-        .enumerate()
-        .map(|(index, value)| (value, index as u8))
-        .collect()
+/// R5.3 已核的 7 行攻击类型 / 8 列护甲类型（本机导出表物理行列序，
+/// `WC3-MELEE-RULES.md:157`），与 Warsmash `CAttackType` / `CDefenseType`
+/// 枚举 ordinal 一致；ADR 0002 下用整数合成码表达，MUST NOT 按字典序编号
+/// 否则 `damage_ratio` 的行列语义错位。
+const ATTACK_TYPE_ORDER: [&str; 7] = [
+    "normal", "pierce", "siege", "magic", "chaos", "spells", "hero",
+];
+const ARMOR_TYPE_ORDER: [&str; 8] = [
+    "small", "medium", "large", "fort", "normal", "hero", "divine", "none",
+];
+
+/// 按已核固定序把枚举名映射为合成整数码；未知枚举返回 `None`，不臆造编号。
+fn enum_code(order: &[&str], value: &str) -> Option<u8> {
+    order
+        .iter()
+        .position(|name| *name == value)
+        .map(|index| index as u8)
 }
 
 /// 从真实攻击 / 护甲类型枚举派生 `UnitCombatTypes.yaml` 行（M1 第一块）。
 ///
 /// 主键用四字符 String 经同款 FNV-1a 32 转十进制写入 `unitDef`（与权威
-/// 定义空间一致）；攻击 / 护甲码是「按字典序稳定编号」的合成原创整数
-/// `[待核]`，不冒充原版枚举数值。两表主键未对齐或任一枚举列缺失的行
-/// 稳定跳过，不静默补默认值（ADR 0001 / 0004）。
+/// 定义空间一致）；攻击 / 护甲码按 R5.3 已核的固定行列序取值，是本项目
+/// `[取舍]` 的合成整数码 `[待核]`、不冒充原版枚举数值。两表主键未对齐、
+/// 枚举列缺失或枚举名不在已核序内的行稳定跳过，不静默补默认值
+/// （ADR 0001 / 0004）。
 fn build_unit_combat_types(
     unit_weapons: &SlkTableData,
     unit_balance: &SlkTableData,
 ) -> Vec<BTreeMap<String, String>> {
-    let attack = enum_codes(unit_weapons, "atkType1");
-    let armor = enum_codes(unit_balance, "defType");
     let mut armor_by_id: BTreeMap<String, String> = BTreeMap::new();
     for row in &unit_balance.records {
         if let (Some(id), Some(value)) = (row.get("unitBalanceID"), row.get("defType")) {
@@ -161,13 +160,13 @@ fn build_unit_combat_types(
         let Some(attack_code) = row
             .get("atkType1")
             .map(|value| value.trim())
-            .and_then(|value| attack.get(value))
+            .and_then(|value| enum_code(&ATTACK_TYPE_ORDER, value))
         else {
             continue;
         };
         let Some(armor_code) = armor_by_id
             .get(id)
-            .and_then(|value| armor.get(value.as_str()))
+            .and_then(|value| enum_code(&ARMOR_TYPE_ORDER, value.as_str()))
         else {
             continue;
         };

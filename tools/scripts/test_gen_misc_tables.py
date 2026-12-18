@@ -64,6 +64,7 @@ def make_slk_dir(root: Path) -> Path:
             {"unitWeapID": "hkni", "atkType1": "hero"},
             {"unitWeapID": "hbad", "atkType1": "_"},
             {"unitWeapID": "hmis", "atkType1": "magic"},
+            {"unitWeapID": "hxxx", "atkType1": "unknown"},
         ],
     )
     write_table(
@@ -73,6 +74,7 @@ def make_slk_dir(root: Path) -> Path:
             {"unitBalanceID": "hfoo", "defType": "medium"},
             {"unitBalanceID": "hkni", "defType": "hero"},
             {"unitBalanceID": "hbad", "defType": "fort"},
+            {"unitBalanceID": "hxxx", "defType": "large"},
         ],
     )
     return slk
@@ -138,14 +140,18 @@ def run() -> None:
             gen.fnv1a_32("hfoo"),
             gen.fnv1a_32("hkni"),
         }, "reason=fnv_authority_space"
-        # 字典序合成码：hero=0 / magic=1 / normal=2 / pierce=3；
-        # fort=0 / hero=1 / large=2 / medium=3。
-        assert by_def[gen.fnv1a_32("hpea")]["attackType"] == 2
+        # R5.3 已核固定序（非字典序）：attack normal=0 / pierce=1 / siege=2 /
+        # magic=3 / chaos=4 / spells=5 / hero=6；armor small=0 / medium=1 /
+        # large=2 / fort=3 / normal=4 / hero=5 / divine=6 / none=7。
+        assert gen.enum_code(gen.ATTACK_TYPE_ORDER, "chaos") == 4
+        assert gen.enum_code(gen.ATTACK_TYPE_ORDER, "unknown") is None
+        assert by_def[gen.fnv1a_32("hpea")]["attackType"] == 0
         assert by_def[gen.fnv1a_32("hpea")]["armorType"] == 2
-        assert by_def[gen.fnv1a_32("hfoo")]["attackType"] == 3
-        assert by_def[gen.fnv1a_32("hfoo")]["armorType"] == 3
-        assert by_def[gen.fnv1a_32("hkni")]["attackType"] == 0
-        assert by_def[gen.fnv1a_32("hkni")]["armorType"] == 1
+        assert by_def[gen.fnv1a_32("hfoo")]["attackType"] == 1
+        assert by_def[gen.fnv1a_32("hfoo")]["armorType"] == 1
+        assert by_def[gen.fnv1a_32("hkni")]["attackType"] == 6
+        assert by_def[gen.fnv1a_32("hkni")]["armorType"] == 5
+        assert gen.fnv1a_32("hxxx") not in by_def, "reason=unknown_enum_skipped"
         defs = [row["unitDef"] for row in combat_rows]
         assert defs == sorted(defs), "reason=numeric_stable_order"
 

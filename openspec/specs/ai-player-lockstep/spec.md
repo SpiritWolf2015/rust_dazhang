@@ -140,3 +140,13 @@ Melee 真人对 AI SHALL 只以冻结开局帧 0 的 `SetAi{enabled:true}` 启�
 
 - **WHEN** 静态预放改由冻结身份派生后，以同一 seed 构造两台同源对局并启用席 2 的 AI，另以缺陷态让派生实体未确立存活归属却尝试成为 AI 目标
 - **THEN** 正式态 `is_playable_ai_target` 仍只接受由 Spawn / 派生创建路径确立的存活归属实体，两台逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`、各端 `run_ai` 重算一致；缺陷态对应回归验红，不出现中立 / 无主实体被 AI 接管
+
+
+### Requirement: 完整 JASS VM + 触发器作为 AI 决策器内部形态（2026-12-18 用户拍板 / R12.7 / §0.3 T5 / S1）
+
+完整 JASS VM + 触发器 SHALL 纳入 1.0：AI 决策器内部形态为 JASS 脚本解释，覆盖 R12.7 六类行为（建造 / 训练 / 进攻 / 战斗 / 清野 / 结算）。脚本 MUST 运行时读玩家本机合法客户端导出、不入库、不复制 AGPLv3 代码（ADR 0001 / 0003 第七次修订）。执行 MUST 落在 30 Hz 整数帧、`SimFixed` Q47.16、稳定 `EntityId` 序内，MUST NOT 引入墙钟 / 浮点权威态 / 第二大状态所有者；§0.3 T5 已拍板的各端 `run_ai` 重算、决策不进联机 `CommandBatch` 口径不变。实施由 M6 批次承接，本条不冒充已实现。
+
+#### Scenario: JASS 脚本决策各端重算一致且不出命令帧
+
+- **WHEN** 两台同源对局以同一冻结开局与真人命令流推进，AI 席位启用 JASS 脚本决策并覆盖六类行为
+- **THEN** 各端 `run_ai` 重算逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`、联机 `CommandBatch` 不含任何 AI 决策或脚本字节、脚本只在运行期从本机合法导出读取且仓库无脚本 / 资产入库；缺陷态（脚本决策注入权威批或墙钟参与）对应回归验红

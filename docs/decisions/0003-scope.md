@@ -175,3 +175,18 @@
   - 1.0 范围 S1–S6 / N1–N6、「明确不做（第一版）」清单、业务规则单一权威 `docs/references/WC3-MELEE-RULES.md §0`、五个只读参考项目矩阵、长期目标「像素级复刻 War3」且 1.0 为短期目标的口径全部不变。
 - **流程说明**：本修订**不**属「纯文档改动省略规格门」的小改动——它由已过规格门的 change `native-mpq-yaml-export` 的 `tasks.md` 6.4 承接，规格门已由用户 2026-12-03 会话拍板回填 `status: approved` + 指纹 `b88f0960…`（见该 change 的 `decision-memo.md`「## 规格门」）；批准依据为用户本会话明确授权执行 B5（仓库外人工确认项），非 AI self-approve、非沉默授权。本修订只追加修订记录、不新建 change、不成文四件套、不 archive、不 push；`python tools/scripts/verify_all.py` 门禁不可省。主 `openspec/specs/content-import/spec.md` 的 Purpose 同步（JSON → YAML）同批落盘，其 Requirements 的 `.json` 措辞由归档时 `specs/content-import/spec.md` 的 `## MODIFIED Requirements` 合并覆盖，本批不手动改。
 - **未变**：30 Hz 整数帧、10 玩家 / 300 单位验证规模、零资产边界、自建 lobby / relay、P0–P6 分期状态、其余复核点。
+
+
+### 2026-12-18（第七次修订）：完整 JASS VM + 触发器纳入 1.0（用户拍板）
+
+- **触发**：用户 2026-12-18 经 `AskUserQuestion` 在「JASS 形态」界定上明确拍板「完整 JASS VM + 触发器」，把正文 `## 明确不做（第一版）` `:38`「JASS / wtg 触发器 VM、自定义地图、战役与过场：三者皆无实现，属独立大工程；须单独立项后再开 ADR」中的 **JASS / wtg 触发器 VM** 一项自本修订起 supersede；按惯例**只追加修订记录、不改正文与既有修订记录**。`docs/references/WC3-MELEE-RULES.md` §0.2 N5 已同步收敛、§15 登记拍板决策行。
+- **决议**：
+  - 完整 JASS VM + 触发器纳入 1.0：脚本运行时读玩家本机合法客户端导出的 `common.j` / `Blizzard.j` / melee AI 脚本，执行能力覆盖触发器 / 原生函数子集到完整 VM 形态；AI 决策器内部形态改为 JASS 脚本解释，覆盖 R12.7 六类行为（建造 / 训练 / 进攻 / 战斗 / 清野 / 结算）。
+  - `openspec/specs/ai-player-lockstep/spec.md` 补 JASS VM 契约；`docs/roadmap/1.0-gameplay-milestones.md` 的 M6 扩为「JASS VM + 触发器 + 六类行为」、M3 扩为「四族 + 迷雾权威化」；`openspec/specs/fog-of-war/spec.md` 与 `openspec/config.yaml` context 同步。
+  - ADR 记「为什么决定」、OpenSpec 记「系统该做什么」（`CODEBUDDY.md §8`）；本修订只记范围变更，不代替后续 change 的四件套与 delta spec。
+- **红线不变（承 ADR 0001 / ADR 0002）**：
+  - [ADR 0001](0001-license.md)：仓库不含暴雪资产、不含 MPQ 派生 JSON / PNG / GLB / 音效，JASS 脚本一律运行时读本机、不入库；`WarsmashModEngine`（AGPLv3）只借语义、不复制代码、不引入 Java / LibGDX / Netty 依赖；GPLv3 不变。
+  - [ADR 0002](0002-determinism.md)：30 Hz 整数帧、`SimFixed` Q47.16、稳定命令排序、FNV-1a 状态哈希、`SNAPSHOT_VERSION` 快照四处同步、唯一状态所有者不动；JASS VM MUST NOT 引入墙钟 / 浮点权威态 / 第二大状态所有者；迷雾权威化按 0002 复核流程四处同步 + bump；§0.3 T5「各端 `run_ai` 重算、决策不进联机 `CommandBatch`」不变。
+  - **N3 自定义地图 / N4 剧情战役仍属 1.0 不做**：本次拍板只放开 JASS VM + 触发器能力，不等于开放 RPG 自定义地图 / 剧情战役形态；两者边界是否随 VM 能力重评如实登记为**待拍板**，不静默放开（不拿沉默当授权）。
+- **流程说明**：本修订属 1.0 目标迭代内的范围变更，按用户 2026-12-18 拍板「按 1.0 迭代砍流程口径直接落盘权威层、不走规格门」执行（不建 OpenSpec change / 省略规格门与决策纪要 / 不跑多轮 critic）；按 `WC3-MELEE-RULES.md §14` 第 2 条注明日期与依据，且不冒充任何代码 / 权威状态 / 版本号 / golden hash 已变更。
+- **未变**：10 玩家 / 300 单位验证规模、零资产边界、自建 lobby / relay、P0–P6 分期状态、长期目标「像素级复刻 War3」且 1.0 为短期目标的口径、其余复核点。

@@ -192,3 +192,6 @@
 
 - **WHEN** 校验真窗口人工验收清单与范围外承接登记
 - **THEN** `tasks.md` 第 8 组逐项保持 `- [ ]`「未执行 / 待人工」、先离屏 `render_headless_rgba` + `ViewImage` 自证与 CPU 回归全绿再请人工、不提供替代、不用离屏截图 / CPU 回归冒充真窗口验收、CI MUST NOT 声称已验证 GPU、清单未逐项勾选前不得归档（R10.1 / R10.5 / Q11 / `playable-window-entry/spec.md:149-176`）；范围外项（Q2 / Q3 拍板后仍留后续者）显式登记为后续 change / P9+ 四族承接待办、不冒充已解决（§14 / Q3）
+
+
+> **口径变更登记（2026-12-18 用户拍板，待 M3 批次 delta 合并）**：用户 2026-12-18 经 `AskUserQuestion` 明确拍板「对齐上游权威化迷雾」。上文既有 requirement 中「表现层只读派生」「MUST NOT 进权威状态 / 状态哈希 / 快照」「版本保持 7 不 bump、golden hash 不变」「只读派生联机两端与回放一致」「只读视图扩展边界与内核零 diff」等口径自本拍板起被 **supersede**，以 `docs/references/WC3-MELEE-RULES.md` R10.5 / §0.3 T3 / §15 2026-12-18 拍板行为准：迷雾 / 视野网格 SHALL 为 `w3-core` 按玩家视角分槽的权威状态，四处同步进 FNV-1a 状态哈希、快照、`first_difference()` 与恢复，并 bump 三版本号、golden hash 如实重取；表现层只读消费权威派生、MUST NOT 另立第二套网格。**处置口径**：本文件既有条文属 P8.5e 已归档 change 合并进来的历史规格，按「归档件四件套 / 历史主 spec 文字不追溯改写」先例暂不改写正文，由 M3 批次 change 的 `## MODIFIED Requirements` 合并收口；`crates/` 实现、`determinism` 与反向验证同步在 M3 承接。本登记段只记口径变更，不冒充任何代码 / 权威状态 / 版本号 / golden hash 已变更（`CODEBUDDY.md §8 / §9`）。

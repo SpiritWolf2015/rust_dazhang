@@ -195,6 +195,8 @@ pub fn export_tables(
     }
     let mut report = Vec::new();
     let mut item_data: Option<SlkTableData> = None;
+    let mut unit_weapons: Option<SlkTableData> = None;
+    let mut unit_balance: Option<SlkTableData> = None;
 
     for &logical in REQUIRED_UNITS {
         if !should_export(logical) {
@@ -210,6 +212,12 @@ pub fn export_tables(
         table.source = logical.to_string();
         if logical.ends_with("ItemData.slk") {
             item_data = Some(table.clone());
+        }
+        if logical.ends_with("UnitWeapons.slk") {
+            unit_weapons = Some(table.clone());
+        }
+        if logical.ends_with("UnitBalance.slk") {
+            unit_balance = Some(table.clone());
         }
         let relative = logical.replace(".slk", ".yaml");
         yaml::write_table(&defs_dir.join(&relative), &table)?;
@@ -236,7 +244,11 @@ pub fn export_tables(
 
     let item_data =
         item_data.ok_or_else(|| ExportError::MissingTable("Units/ItemData.slk".into()))?;
-    for (name, table) in misc::build_misc_tables(&item_data)? {
+    let unit_weapons =
+        unit_weapons.ok_or_else(|| ExportError::MissingTable("Units/UnitWeapons.slk".into()))?;
+    let unit_balance =
+        unit_balance.ok_or_else(|| ExportError::MissingTable("Units/UnitBalance.slk".into()))?;
+    for (name, table) in misc::build_misc_tables(&item_data, &unit_weapons, &unit_balance)? {
         let relative = format!("Misc/{name}");
         yaml::write_table(&defs_dir.join(&relative), &table)?;
         report.push((relative, table.records.len()));

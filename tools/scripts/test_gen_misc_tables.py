@@ -55,6 +55,26 @@ def make_slk_dir(root: Path) -> Path:
             },
         ],
     )
+    # 最小 UnitWeapons / UnitBalance：合成原创值，不冒充导出真值。
+    write_table(
+        slk / "Units" / "UnitWeapons.yaml",
+        [
+            {"unitWeapID": "hpea", "atkType1": "normal"},
+            {"unitWeapID": "hfoo", "atkType1": "pierce"},
+            {"unitWeapID": "hkni", "atkType1": "hero"},
+            {"unitWeapID": "hbad", "atkType1": "_"},
+            {"unitWeapID": "hmis", "atkType1": "magic"},
+        ],
+    )
+    write_table(
+        slk / "Units" / "UnitBalance.yaml",
+        [
+            {"unitBalanceID": "hpea", "defType": "large"},
+            {"unitBalanceID": "hfoo", "defType": "medium"},
+            {"unitBalanceID": "hkni", "defType": "hero"},
+            {"unitBalanceID": "hbad", "defType": "fort"},
+        ],
+    )
     return slk
 
 
@@ -63,6 +83,17 @@ def load(path: Path) -> dict:
 
 
 def run() -> None:
+    # 自研导出器写带引号的单元格键；MUST 去引号后按真实列名读取，
+    # 否则真实导出表会读成 '"itemID"' 导致派生恒为空（M1 第一块前置修复）。
+    quoted = gen.parse_yaml_table(
+        'source: "Units/ItemData.slk"\n'
+        "columns: 2\nrows: 1\nheaders: []\nrecordCount: 1\n"
+        'records:\n  - "itemID": "I001"\n    "goldcost": "51"\n'
+    )
+    assert quoted["records"] == [
+        {"itemID": "I001", "goldcost": "51"}
+    ], "reason=quoted_keys_stripped"
+
     with tempfile.TemporaryDirectory(prefix="w3_b39_") as tmp:
         root = Path(tmp)
         slk = make_slk_dir(root)
@@ -94,14 +125,39 @@ def run() -> None:
         for row in rows:
             assert (row["effectKind"], row["effectAmount"], row["effectDuration"]) == (0, 0, 0)
 
-        # 7 张无导出对应源的表：结构完整空表 + 明确来源标注。
+        # UnitCombatTypes：从真实枚举派生，主键走同款 FNV-1a 32 权威空间。
+        combat = load(out / "UnitCombatTypes.yaml")
+        combat_rows = combat["records"]
+        # 元断言防恒真：确实派生出非空行，hbad / hmis 因缺列或缺对应行跳过。
+        assert len(combat_rows) == 3, "reason=derived_from_real_enums"
+        assert len(combat_rows) > 0, "reason=meta_not_empty"
+        assert "atkType1" in combat["source"], "reason=derived_source_marker"
+        by_def = {row["unitDef"]: row for row in combat_rows}
+        assert set(by_def) == {
+            gen.fnv1a_32("hpea"),
+            gen.fnv1a_32("hfoo"),
+            gen.fnv1a_32("hkni"),
+        }, "reason=fnv_authority_space"
+        # 字典序合成码：hero=0 / magic=1 / normal=2 / pierce=3；
+        # fort=0 / hero=1 / large=2 / medium=3。
+        assert by_def[gen.fnv1a_32("hpea")]["attackType"] == 2
+        assert by_def[gen.fnv1a_32("hpea")]["armorType"] == 2
+        assert by_def[gen.fnv1a_32("hfoo")]["attackType"] == 3
+        assert by_def[gen.fnv1a_32("hfoo")]["armorType"] == 3
+        assert by_def[gen.fnv1a_32("hkni")]["attackType"] == 0
+        assert by_def[gen.fnv1a_32("hkni")]["armorType"] == 1
+        defs = [row["unitDef"] for row in combat_rows]
+        assert defs == sorted(defs), "reason=numeric_stable_order"
+
+        # 6 张无导出对应源的表：结构完整空表 + 明确来源标注。
+        derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml")
         for name in gen.MISC_TABLES:
-            if name == "ShopShelves.yaml":
+            if name in derived:
                 continue
             table = load(out / name)
             assert "no War3 SLK export counterpart" in table["source"], f"reason=labeled_{name}"
         for name in gen.MISC_TABLES:
-            if name in ("ShopShelves.yaml", "MechanismValues.yaml"):
+            if name in derived or name == "MechanismValues.yaml":
                 continue
             assert load(out / name)["records"] == [], f"reason=empty_{name}"
 
@@ -110,6 +166,15 @@ def run() -> None:
         gen.generate(slk, out)
         after = {name: (out / name).read_bytes() for name in gen.MISC_TABLES}
         assert before == after, "reason=idempotent_output"
+
+        # 缺陷态：攻击类型列全为缺列标记，派生必须为空（形态①改坏验红），
+        # 与上面「正式态 3 行」构成元断言防恒真。
+        write_table(
+            slk / "Units" / "UnitWeapons.yaml",
+            [{"unitWeapID": "hpea", "atkType1": "_"}],
+        )
+        gen.generate(slk, out)
+        assert load(out / "UnitCombatTypes.yaml")["records"] == [], "reason=defect_state_empty"
 
         # 缺一张真实 SLK 表 MUST 报错，不静默生成（① 边界）。
         (slk / "Units" / "AbilityData.yaml").unlink()

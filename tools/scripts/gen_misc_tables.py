@@ -19,7 +19,11 @@ YAML 读写器，只覆盖固定 `SlkTable` schema，零外部依赖、跨平台
 - `ShopShelves.yaml`：从 `Units/ItemData.yaml` 逐条派生（`itemID` /
   `goldcost` / `uses` / `class` / `stockMax` 等真实列）。效果三列保持中性，
   因为效果真值走块三十八 `ItemData.abilList` 独立通道。
-- 其余 7 张：本机导出无对应数据源，生成结构完整的空表，顶层 `source`
+- `UnitCombatTypes.yaml`（M1 第一块）：从 `Units/UnitWeapons.yaml` 的
+  `atkType1` 与 `Units/UnitBalance.yaml` 的 `defType` 真值枚举派生；
+  枚举按字典序稳定编号为合成原创整数码 `[待核]`，主键经同款 FNV-1a 32
+  转十进制 `unitDef`，与权威定义空间一致，不冒充原版枚举数值。
+- 其余 6 张：本机导出无对应数据源，生成结构完整的空表，顶层 `source`
   明写「no War3 export counterpart; app fallback is explicitly [待核]」；
   不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
 
@@ -59,6 +63,10 @@ DERIVED_SOURCE = (
     "derived from Units/ItemData.yaml (SLK export); "
     "effect* columns left neutral because effect truth flows through "
     "ItemData.abilList (block 38 2)"
+)
+COMBAT_DERIVED_SOURCE = (
+    "derived from Units/UnitWeapons.yaml atkType1 + Units/UnitBalance.yaml "
+    "defType (SLK export); synthetic enum codes [待核] (ADR 0001 / 0004)"
 )
 PLACEHOLDER_SOURCE = (
     "structural placeholder: no War3 SLK export counterpart; "
@@ -160,7 +168,9 @@ def parse_yaml_table(text: str) -> dict:
                 continue
             first = row_text[2:].strip()
             first_key, _, first_value = first.partition(":")
-            row = {first_key.strip(): parse_scalar(first_value)}
+            # 自研导出器把单元格键写成带引号字符串；键一律经 parse_scalar
+            # 去引号，避免真实导出表读成 '"itemID"' 之类的带引号键。
+            row = {str(parse_scalar(first_key.strip())): parse_scalar(first_value)}
             i += 1
             while i < len(lines):
                 cont = lines[i]
@@ -169,7 +179,7 @@ def parse_yaml_table(text: str) -> dict:
                 if cont_indent < 4 or cont_text.startswith("- "):
                     break
                 cont_key, _, cont_value = cont_text.partition(":")
-                row[cont_key.strip()] = parse_scalar(cont_value)
+                row[str(parse_scalar(cont_key.strip()))] = parse_scalar(cont_value)
                 i += 1
             records.append(row)
         out["records"] = records
@@ -275,6 +285,61 @@ def build_shop_shelves(item_data: dict) -> list:
     return shelves
 
 
+def fnv1a_32(text: str) -> int:
+    """与 w3-app::inject::definition_id 同款 FNV-1a 32（平台无关）。"""
+    value = 0x811C9DC5
+    for byte in text.encode("utf-8"):
+        value ^= byte
+        value = (value * 0x01000193) & 0xFFFFFFFF
+    return value
+
+
+def enum_codes(table: dict, column: str) -> dict:
+    """收集某一列的非空去重枚举值，按字典序稳定映射为合成整数码。"""
+    values = set()
+    for row in table["records"]:
+        value = str(row.get(column, "")).strip()
+        if value and value not in ("-", "_"):
+            values.add(value)
+    return {value: index for index, value in enumerate(sorted(values))}
+
+
+def build_unit_combat_types(unit_weapons: dict, unit_balance: dict) -> list:
+    """从真实攻击 / 护甲枚举派生 UnitCombatTypes 行（M1 第一块）。
+
+    主键经同款 FNV-1a 32 转十进制 unitDef；类型码是按字典序稳定编号的
+    合成原创整数 [待核]，不冒充原版数值。两表主键未对齐或枚举列缺失的
+    行稳定跳过，不静默补默认值（ADR 0001 / 0004）。
+    """
+    attack = enum_codes(unit_weapons, "atkType1")
+    armor = enum_codes(unit_balance, "defType")
+    armor_by_id = {}
+    for row in unit_balance["records"]:
+        unit_id = str(row.get("unitBalanceID", "")).strip()
+        value = str(row.get("defType", "")).strip()
+        if unit_id and unit_id not in armor_by_id:
+            armor_by_id[unit_id] = value
+
+    rows = []
+    for row in unit_weapons["records"]:
+        unit_id = str(row.get("unitWeapID", "")).strip()
+        atk = str(row.get("atkType1", "")).strip()
+        if not unit_id or atk not in attack:
+            continue
+        defense = armor_by_id.get(unit_id, "")
+        if defense not in armor:
+            continue
+        rows.append(
+            {
+                "unitDef": fnv1a_32(unit_id),
+                "attackType": attack[atk],
+                "armorType": armor[defense],
+            }
+        )
+    rows.sort(key=lambda row: row["unitDef"])
+    return rows
+
+
 def generate(slk_dir: Path, out_dir: Path) -> dict:
     """校验输入、生成 8 张表；返回每张表的记录数（运行输出用）。"""
     units_dir = slk_dir / "Units"
@@ -285,6 +350,8 @@ def generate(slk_dir: Path, out_dir: Path) -> dict:
         read_table(path)
 
     item_data = read_table(units_dir / "ItemData.yaml")
+    unit_weapons = read_table(units_dir / "UnitWeapons.yaml")
+    unit_balance = read_table(units_dir / "UnitBalance.yaml")
     shelves = build_shop_shelves(item_data)
     if not shelves:
         raise ValueError("Units/ItemData.yaml has no usable itemID rows")
@@ -294,6 +361,9 @@ def generate(slk_dir: Path, out_dir: Path) -> dict:
     tables = {
         "MechanismValues.yaml": slk_table([{}], PLACEHOLDER_SOURCE),
         "ShopShelves.yaml": slk_table(shelves, DERIVED_SOURCE),
+        "UnitCombatTypes.yaml": slk_table(
+            build_unit_combat_types(unit_weapons, unit_balance), COMBAT_DERIVED_SOURCE
+        ),
     }
     for name in MISC_TABLES:
         if name not in tables:
@@ -330,7 +400,10 @@ def main(argv=None) -> int:
 
     print(f"generated 8 Misc tables in {out_dir}")
     for name in MISC_TABLES:
-        kind = "derived" if name == "ShopShelves.yaml" else "structural-placeholder"
+        if name in ("ShopShelves.yaml", "UnitCombatTypes.yaml"):
+            kind = "derived"
+        else:
+            kind = "structural-placeholder"
         print(f"  {name}: records={counts[name]} source={kind}")
     return 0
 

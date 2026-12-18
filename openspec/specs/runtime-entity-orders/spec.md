@@ -23,7 +23,7 @@
 
 ### Requirement: 动态实体可移动性的分层只读派生
 
-系统 SHALL 按实体来源分层判定可移动性：frame-0 装配实体由装配期 `FrozenDefinitions::units()` 的 `UnitDef.speed_raw` 派生映射判定（P8.0 D1，权威）；装配映射未登记的运行时动态实体由只读 `EntityView.speed` 判定（`== 0` 不可移动、`> 0` 可移动）。两条来源 MUST NOT 互相替代，判定 MUST 在表现层输入翻译层完成、MUST NOT 反写模拟状态（R1.4 / R13.6 / ADR 0002）。
+真实 Melee SHALL 从冻结建筑分类、可拔根资格与当前权威根状态派生移动资格，供输入、权威执行和延迟提交共用；普通建筑、资源点和扎根古树不可移动，已拔根的古树仍须有正移动速度。合成模式保留装配映射及运行时速度分层。不得用正的 Spawn 参数代替真实资格或使用白名单；EntityView.speed 原样投影，资格不进权威状态、哈希或快照（R1.2 / R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: 运行时 Train/Build 产出的建筑不响应 Move
 
@@ -43,11 +43,11 @@
 #### Scenario: frame-0 speed 被抬过、视图 speed 不可替代装配映射
 
 - **WHEN** `setup.rs::Builder::spawn` 因 `CommandQueue::submit` 的 `speed.raw() <= 0 → InvalidSpawn` 校验而把 frame-0 实体 `speed` 强制为 `max(1)`，其运行时视图 `speed > 0` 无法区分建筑
-- **THEN** 系统 MUST 以装配期 `UnitDef.speed_raw` 派生映射为 frame-0 唯一权威判据，MUST NOT 以 `EntityView.speed` 取代它；运行时动态实体 MUST NOT 回查装配期映射（`command.rs::CommandKind::Spawn` / `command.rs::CommandQueue::submit` / `setup.rs::Builder::spawn`）
+- **THEN** 合成夹具继续使用装配映射；真实 Melee 使用冻结分类与当前根状态，不能仅凭 Spawn 正速度放行普通/扎根建筑，也不永久拦截已拔根古树。
 
 ### Requirement: 默认空映射经合并函数兜底
 
-`input.rs::InputState::apply` 的群体 `Move` 分支 SHALL 在调用 `filter_movable` 前，经新增合并函数把 `WorldView` 中「装配映射未登记」的实体按 `EntityView.speed != 0` 补进有效映射；`filter_movable` 的签名与对已登记实体的行为 MUST NOT 改变（`apply` 已持有 `view: &WorldView`，MUST NOT 改其签名）。`app.rs::ClientApp::new` 默认 `MovabilityMap::new()` 空映射与 `examples/playable.rs` 未注入映射的场景，MUST NOT 再等价「全部可移动」缺陷态（R1.4 / R13.6 / ADR 0002）。
+在 filter_movable 前 SHALL 合并有效判据：真实新局以权威只读资格优先并保留本席与静态资源过滤；合成装配以已有映射优先，EntityView.speed 补未登记项。保持 filter_movable 的签名、孤立用例及默认空映射回归，缺项不等价于全部放行（R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: 默认空映射不再等价缺陷态
 

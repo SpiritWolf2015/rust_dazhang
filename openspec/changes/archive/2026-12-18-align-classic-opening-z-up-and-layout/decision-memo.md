@@ -37,11 +37,13 @@
 
 ## 规则文档同步
 
-- B 触及 R1.1 / R1.2 / R1.4、R4.1、R11.5、R12.2 / R12.4 / R12.7 与 R13.6 相关实现覆盖。提案期未同步；收尾复核附录与 §15，按实际能力更新，明确本轮不新增矿权玩法、资源或英雄规则。
+- **结论：需同步且已同步（2026-12-18 收尾）。** 依据 `openspec/config.yaml` 正式规则与 §14 第 5 条：本 change 是玩法 change、design 引用 `R-x.y`，不豁免。B 触及 R1.1 / R1.2 / R1.4、R4.1、R11.5、R12.2 / R12.4 / R12.7 与 R13.6 相关实现覆盖；实际落地范围按 CPU 回归、CI 与 Debian13 真窗口证据登记，已在附录「规则 → 实现覆盖对照」追加本轮承接补记、在 §15 追加 2026-12-18 变更记录。
+- 不把规则编号引用冒充已实现：B 批 `3.1 / 3.2 / 3.3 / 3.5` 的真实双端联机、回放与同机双窗实证未勾，矿外观 / HUD / 碰撞 / 迷雾与光晕颜色差异属已知限制；R1.4 / R13.6 现行「合成速度分层」文字与真实正速度扎根古树不符，按 §14 第 2 条保持 `[待核 / 待批准]`，本轮不改正文、不新增矿权玩法、资源或英雄规则编号。
 
 ## 移植文档同步
 
-- 触及 token `warsmash`。收尾在 `docs/porting/warsmash/details/` 与 `docs/porting/comparison/` 就地纠正轴、焦点与模型口径，核对两处最近索引；记录 `python tools/scripts/check_porting_docs.py` 实际退出码。目前无生产修复或同步结果可登记。
+- **结论：A 批同步已完成，B 批考古结论同步未做（如实登记）。** 触及 token `warsmash`：A 批已就地订正 `docs/porting/warsmash/details/05-经典相机真值链与朝向链.md`、`07-开局镜头链与单位朝向.md` 与 `docs/porting/comparison/04-开局镜头与朝向结构对照.md` 及对应索引，固定提交锚统一为 `f9e0aeed…`；B 批在 design「## 参考项目对照」补 Warsmash 拾取语义锚（`War3MapViewer.java:1557-1606`、`MeleeUI.java:4591-4604,4673-4686`），仅语义对照、不复制代码。
+- `python tools/scripts/check_porting_docs.py` 实际退出码 0：`files=18 violations=0 selftest=29 failed=0`；两处最近 `00-索引.md` 与总索引已核。B 批考古结论的 `port-doc-syncer` 就地同步未执行，属 B 批遗留，不冒充完成；知识库为 L3 推导层，不覆盖权威规格。
 
 ## 修复前真窗口基线
 
@@ -111,3 +113,10 @@
 - 定向回归：`cargo test -p w3-client --test interaction` 29 项通过（含三组新验红）、`w3-render` lib 81、`gpu_headless` 4、`determinism` 34、`cargo fmt --all -- --check`、代码预算、严格 OpenSpec 与新指纹 `19839b21…` 均通过。
 - GitHub Actions 双平台 `verify_all.py` 的 `cargo test` 检查报错根因不是 `input.rs` 拾取修复，而是 `5c368bf` 把 `examples/melee.rs` 与 `lan_launch.rs` 重写为真实装配链后，7 个 `include_str!` 源码级接线 / 次序 / 资产判据仍检查旧字符串：`closure_layout_tests.rs`、`lan_start_tests.rs`（3 项）、`p26_startup_derivation.rs`（2 项 `missing_token=load_export_definitions(defs_dir)`）、`playable_assets_regression.rs`（2 项 replace 未命中与旧 `with_local_seat`）。本轮只把测试判据、缺陷态 `replace` 目标与元断言同步到当前真实接线（`inject_real_melee`、`classic_opening::assemble`、`bind_classic_opening_entities`、`.with_local_seat(seat, Some(focus))`、`assemble_for_lan`），未改生产代码，形态①缺陷态仍验红；Debian13 `cargo test --workspace`（与 CI 同一入口）、`cargo fmt --all -- --check` 全绿，本机编码 / 源码约定 / 提交信息 / 规格门 / 规则文档同步检查通过。CI 双平台由用户 push 后复核。
 - 边界：AI 自测不代签 5.1 人工验收；矿外观、HUD、碰撞、资源与队伍色光晕仍属已知未复刻项，不宣称像素级等同经典。
+
+## 归档处置（2026-12-18）
+
+- **用户结论与 5.1 边界**：用户 2026-12-18 明确「已推送。GitHub Action执行成功。我看截图开局相机镜头已正确，农民已在主城和金矿之间了，可以归档相关change了」，并经批准归档本 change 与旧 `align-opening-camera-focus-frame`、同步 delta 后归档。用户口述只覆盖开局相机镜头与农民相对矿/主城的位置，**未逐项签收 5.1 全文**（暗夜主城—五小精灵—金矿构图、朝向、点击与框选）；只读 critic 代码门复核按清单 10④/13 判定「真窗口人工清单 MUST NOT 标通过」为阻塞项，已撤回本轮误勾的 `5.1 [x]`，保持 `- [ ]`。AI 真窗口自测、自动截图与 CI 全绿不代签人工验收。
+- **代码门复核（critic，只读）**：结论「阻塞 1 项，撤回后归档；另登记 4 项警告」。已核查通过：`w3-core` 无 state_hash / snapshot / fixed / frame / command 改动、`SNAPSHOT_VERSION=20` 未 bump、无新增权威字段；A 前后 62 条状态哈希与完整快照逐字节相等（末帧 `dada5f16…`）；三组新验红与 7 个 `include_str` 判据仍具判别力；固定提交 `f9e0aeed…` 与 AGPLv3 语义对照边界、资产零入库、编码/源码约定/提交信息/移植知识库/严格 OpenSpec/批准指纹一致；双平台 CI 全绿采信用户登记（本机按约定不重跑 cargo）。D5：主 `wc3-viewport-parity/spec.md:11-53` 与 `3d-render/spec.md:63-96` 无待接管旧焦点/朝向键，7 个 delta 的 ADDED 合法、停止条件未触发。
+- **同步与归档范围**：本 change 7 个 delta spec 已按 `openspec-sync-specs` 智能合并进主 specs（ADDED 10 条、MODIFIED 21 个 Requirement、Scenario 新增或更新 63 个；`openspec validate --specs` 42 passed / 0 failed、编码 OK），随后移入 `openspec/changes/archive/2026-12-18-align-classic-opening-z-up-and-layout/`。旧 `align-opening-camera-focus-frame` 按 D5 以 `--skip-specs` 无规格合并归档，避免旧 `sloc+pad` 焦点口径覆盖本 change 同名 ADDED 接管键；旧 change 的 `5.1 / 5.2` 保持未勾、不动其锁定指纹。
+- **归档警告（如实登记、不冒充完成）**：`tasks.md` 的 `3.1 / 3.2 / 3.3 / 3.5` 未勾＝B 批真实双端联机、回放与同机双窗实证遗留；`4.3` 已勾仅覆盖 A 批知识库就地订正与 `check_porting_docs.py`（`files=18 violations=0 selftest=29 failed=0`），B 批考古结论的 `port-doc-syncer` 同步未执行；delta `lan-playable-window/spec.md:122` 的「v19 快照」历史身份键标题与主 spec 19 / 代码 v20 口径不一，按 critic 建议登记、不改标题；矿外观、HUD、碰撞、资源、队伍色光晕与像素级等价属已知未复刻项，不声称跨平台确定性已达成。

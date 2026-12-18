@@ -36,7 +36,7 @@
 
 ### Requirement: 群体移动只作用于可移动单位
 
-群体 `Move` 命令生成时 SHALL 只选中可移动实体；建筑、金矿、树木等不可移动实体 MUST NOT 生成 `Move`、MUST NOT 改变位置、MUST NOT 影响其余单位落点分配。可移动性判据 SHALL 在表现层输入翻译层完成、MUST NOT 回退建筑类型白名单，并按实体来源分层：frame-0 装配实体用装配期冻结定义派生的只读映射判定（权威），运行时 `Train` / `Build` 动态实体用只读 `EntityView.speed == 0` 判不可移动、`> 0` 判可移动，两条来源 MUST NOT 互相替代。`EntityView.speed` SHALL 投影已有权威 `UnitState.speed`、MUST NOT 新增权威状态字段或改动命令语义 / 状态哈希 / 快照 / `SNAPSHOT_VERSION`（3）/ golden hash（ADR 0002；分层判据与约束放松依据见 `WC3-MELEE-RULES.md` R1.4 / R13.6 / §14）。
+群体 Move SHALL 只为当前可移动者生成命令。真实新局按冻结类别与权威根状态，合成夹具按既有装配映射与动态速度分层；禁止单位白名单。不可移动者不改变位置、不影响其他单位落点；EntityView.speed 保留原始速度，移动资格是只读派生，不进哈希和快照（R1.2 / R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: 混合选中集合右键移动
 
@@ -45,7 +45,7 @@
 
 #### Scenario: 全为不可移动实体
 
-- **WHEN** 选中集合只含建筑 / 资源点并右键下达移动命令
+- **WHEN** 选中集合只含不可移动建筑 / 资源点并右键下达移动命令
 - **THEN** 不生成任何 `Move` 命令，权威状态与状态哈希不变，且有明确的无可执行目标反馈
 
 #### Scenario: 落点分配不受过滤影响
@@ -55,7 +55,7 @@
 
 ### Requirement: 群体移动过滤覆盖运行时动态实体
 
-群体右键 / `M` 键 `Move` 命令生成 SHALL 把 R1.4 / R13.6 的可移动性过滤从 frame-0 装配实体扩展到运行时 `Train` / `Build` 产出的动态实体：装配期映射未登记的实体由只读视图 `EntityView.speed` 判定（`== 0` 不生成 `Move`、`> 0` 生成）。frame-0 建筑 / 金矿 / 主城与任何不可移动实体 MUST NOT 出现在 `Move` 生成集合中；既有 frame-0 过滤行为与落点分配 MUST NOT 退化（R1.4 / R13.6 / ADR 0002）。
+群体右键和 M SHALL 对初始及运行时产出的实体应用同一 R1.4 判据。真实 Melee 使用冻结分类和当前权威根状态，合成装配仍以原映射优先，未登记者用 EntityView.speed 兜底。普通建筑、资源点、扎根古树都不得出现在 Move 生成集合，也不影响稳定 EntityId 顺序的落点分配（R1.2 / R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: 运行时 Train/Build 产出的建筑 speed==0 不响应 Move
 
@@ -74,8 +74,8 @@
 
 #### Scenario: 状态哈希、快照与 SNAPSHOT_VERSION 不变
 
-- **WHEN** 为支持动态实体判据而在 `sim_match.rs::EntityView` 加只读 `speed` 字段、在 `read_view` 投影 `UnitState.speed.raw()`、在 `input.rs::InputState::apply` 加合并函数后，重跑 `cargo test -p w3-core --test determinism` 并与基线比对
-- **THEN** golden hash 逐字节不变，`SNAPSHOT_VERSION` 仍为 3，状态哈希字段集合、快照头部布局（`defs_hash` / `content_hash`）、`first_difference()`、命令 / 事件、`ExecuteFrame → PlayerId → Sequence → Arrival` 排序键均不变（ADR 0002 §6-8 / `CODEBUDDY.md` §5 / R13.6）
+- **WHEN** 重跑对应的合成输入与确定性回归
+- **THEN** 同一合成基线的逐帧哈希和快照字节不变；真实新局只与同一冻结输入比较，不与旧布局比字节。快照字段、命令编码与排序契约不变（ADR 0002 / R13.6）。
 
 #### Scenario: 默认空映射不再等价缺陷态
 
@@ -84,41 +84,41 @@
 
 ### Requirement: 人族新增实体沿用可移动性过滤并覆盖端到端一局
 
-人族新增单位 / 建筑 SHALL 沿用由冻结定义 `UnitDef.speed_raw` 派生的表现层只读可移动性映射（R1.4 / R13.6 / P8.0 D1）；含新增建筑 / 资源点 / 主城的选中集合 MUST NOT 为其生成 `Move` 命令、MUST NOT 改变位置。端到端一局 SHALL 覆盖「采集 → 建造 → 训练 → 英雄施法 → 研发 → 战斗 → 结算 → 重开」各阶段且逐帧哈希一致（R3.1 / R4 / R5 / R6 / R11 / ADR 0002）。判据按实体来源分层：frame-0 装配实体用装配期 `UnitDef.speed_raw` 派生的只读映射判定（权威），运行时 `Train` / `Build` 动态实体用只读 `EntityView.speed == 0` 判不可移动、`> 0` 判可移动，两条来源 MUST NOT 互相替代；系统 MUST NOT 回退建筑类型白名单（`WC3-MELEE-RULES.md` R1.4 / R13.6 / §14、change `runtime-entity-movability`）。
+人族新增实体 SHALL 使用与右键及 M 一致的 R1.4 资格：真实新局使用冻结分类和当前权威资格；本族合成专项仍按装配映射和运行时速度分层。普通建筑与资源点不可移动，禁用白名单。既有合成整局仍覆盖采集至结算重开（R1.4 / R3.1 / R4 / R5 / R6 / R11 / R13.6 / ADR 0002）。
 
 #### Scenario: 新增实体可移动性由 speed_raw 派生
 
-- **WHEN** 装配期从 `FrozenDefinitions::units()` 对含人族新定义的 `EntityId→DefId` 关联派生可移动性映射
+- **WHEN** 在本族合成专项夹具中，装配期从 `FrozenDefinitions::units()` 对含人族新定义的 `EntityId→DefId` 关联派生可移动性映射
 - **THEN** 远程 / 反重甲单位与英雄为可移动、人口建筑 / 祭坛 / 研发建筑与主城 / 金矿 / 树木为不可移动，且判据不来自运行时 `speed` 或类型白名单（R1.4 / R13.6）
 
 #### Scenario: 混合选中集合右键移动排除新增建筑与资源点
 
-- **WHEN** 框选集合同时含农民、远程单位、新增人口建筑 / 祭坛 / 主城与金矿，玩家右键或 `M` 下达移动命令
+- **WHEN** 在本族合成专项夹具中，框选集合同时含农民、远程单位、新增人口建筑 / 祭坛 / 主城与金矿，玩家右键或 `M` 下达移动命令
 - **THEN** 只为农民与远程单位生成 `Move` 命令，新增建筑 / 资源点 / 主城 MUST NOT 出现在 `Move` 命令集合中、位置不变，逐帧状态哈希与「只选中可移动单位」的等效脚本一致（R1.4 / R13.6）
 
 #### Scenario: 全为新增建筑时不生成 Move
 
-- **WHEN** 选中集合只含新增建筑 / 主城 / 资源点并下达移动命令
+- **WHEN** 在本族合成专项夹具中，选中集合只含新增建筑 / 主城 / 资源点并下达移动命令
 - **THEN** 不生成任何 `Move` 命令、权威状态与状态哈希不变，且有明确的无可执行目标反馈（R1.4 / R13.6）
 
 #### Scenario: 端到端一局各阶段可达且结算重开干净
 
-- **WHEN** 按既有命令面依次执行「采集 → 建造 → 训练 → 英雄施法 → 研发 → 战斗 → 摧毁全部建筑结算 → 重开」
+- **WHEN** 在本族合成专项夹具中，按既有命令面依次执行「采集 → 建造 → 训练 → 英雄施法 → 研发 → 战斗 → 摧毁全部建筑结算 → 重开」
 - **THEN** 每阶段产生预期权威状态变化、胜负只结算一次、重开无残留，逐帧 `compute_state_hash()` 与 `capture_snapshot()` 字节与基线一致（R3.1 / R4 / R5 / R6 / R11.1 / R11.4 / R11.5 / ADR 0002）
 
 #### Scenario: 新增定义不新增权威状态且进入快照头部
 
-- **WHEN** 校验人族新增定义对权威状态与快照的影响
-- **THEN** MUST NOT 新增权威状态字段；新增定义是冻结定义内容变化，经 `defs_hash` / `content_hash` 进入由 `SNAPSHOT_VERSION`（当前 3）定义的快照头部，状态哈希字段集合与快照头部布局不变（ADR 0002 §6-8 / C3）
+- **WHEN** 在本族合成专项夹具中，校验人族新增定义对权威状态与快照的影响
+- **THEN** MUST NOT 新增权威状态字段；新增定义是冻结定义内容变化，经 `defs_hash` / `content_hash` 进入现行快照头部，状态哈希字段集合与快照头部布局不变（ADR 0002 §6-8 / C3）
 
 #### Scenario: 反向验证（改坏验红）
 
-- **WHEN** 以退化过滤器（不过滤、把新增建筑也当可移动）替换正式实现
+- **WHEN** 在本族合成专项夹具中，以退化过滤器（不过滤、把新增建筑也当可移动）替换正式实现
 - **THEN** 混合集合断言在缺陷态失败、修复态通过，两条证据均可复现（`CODEBUDDY.md` §5 / C5）
 
 ### Requirement: 键盘 M / A 路径复用 R1.4 分层可移动性过滤
 
-键盘 `M` → `Move` / `A` → `Attack` 生成命令时 SHALL 与 `R1.3` 右键路径走同一输入翻译与命令生成处（`input.rs::InputState::apply`），MUST 由 `input.rs::effective_movability` 实体来源分层判据过滤：frame-0 装配实体用装配期 `UnitDef.speed_raw` 只读映射（权威），运行时动态实体用 `EntityView.speed == 0` 判不可移动、`> 0` 判可移动，两条 MUST NOT 互替。金矿 / 树木 / 主城 / 建筑 MUST NOT 出现在键盘 `Move` 生成集合、MUST NOT 生成 `Move`、MUST NOT 改变位置；落点按稳定 `EntityId` 顺序、过滤后集合与「只含可移动单位」逐条相同（`R1.4` / `R13.6` / §14）。只读派生数据 MUST NOT 进权威状态 / 状态哈希 / `SNAPSHOT_VERSION`（3）快照（ADR 0002）。
+键盘 M / A SHALL 与右键走同一 InputState::apply 与 R1.4 资格判据。真实新局按定义类别和当前根状态，合成夹具维持原分层；禁止单位白名单。不可移动者不发 Move、不改变位置、不影响其余单位落点。派生不进入权威状态、哈希或快照（R1.2 / R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: frame-0 混合选中集合键盘 M 排除建筑与资源点（R1.4 / R13.6）
 
@@ -128,7 +128,7 @@
 #### Scenario: 框选含建筑时键盘 M 只为可移动单位生成 Move（R1.4 / R13.6）
 
 - **WHEN** 左键框选同时选中单位与建筑 / 资源点后按 `M` 指定地面落点
-- **THEN** 框选允许建筑进入选中集合，但命令生成集合 MUST 只含可移动单位；任何建筑 / 金矿 / 树木 MUST NOT 出现在 `Move` 生成集合中、位置不变（R1.4）
+- **THEN** 框选允许建筑进入选中集合，但命令生成集合 MUST 只含可移动单位；普通建筑、扎根古树和资源点 MUST NOT 出现在 `Move` 生成集合中、位置不变（R1.4）
 
 #### Scenario: 运行时动态实体建筑键盘 M 不响应 Move（R1.4 / R13.6）
 
@@ -137,7 +137,7 @@
 
 #### Scenario: 全为不可移动实体键盘 M 不生成 Move（R1.4 / R13.6）
 
-- **WHEN** 选中集合只含建筑 / 资源点并按 `M` 指定地面落点
+- **WHEN** 选中集合只含不可移动建筑 / 资源点并按 `M` 指定地面落点
 - **THEN** 不生成任何 `Move` 命令，权威状态与状态哈希不变、有明确的「无可执行目标」反馈位（表现层只读、不进哈希 / 快照）
 
 #### Scenario: 键盘 A 生成既有 Attack 且复用同一过滤（R13.2 / R13.6）
@@ -147,13 +147,13 @@
 
 #### Scenario: 状态哈希 / 快照 / SNAPSHOT_VERSION 不变（ADR 0002 / R13.6）
 
-- **WHEN** 键盘 `M` / `A` 路径接线后重跑 `cargo test -p w3-core --test determinism`（26 项）并与基线比对
-- **THEN** golden hash 逐字节不变、`SNAPSHOT_VERSION` 仍 3，状态哈希字段集合、快照头部布局（`defs_hash` / `content_hash`）、`first_difference()`、命令 / 事件、`ExecuteFrame → PlayerId → Sequence → Arrival` 排序键均不变；`git diff -- crates/w3-core/` 为空（ADR 0002 §6-8）
+- **WHEN** 重跑对应的合成输入与确定性回归
+- **THEN** 同一合成基线的逐帧哈希和快照字节不变；真实新局只与同一冻结输入比较，不与旧布局比字节。快照字段、命令编码与排序契约不变（ADR 0002 / R13.6）。
 
 #### Scenario: 分层判据边界与只读派生（R1.2 / R1.4 / R13.6 / ADR 0002）
 
 - **WHEN** 校验键盘 `M` / `A` 路径的分层判据实现与改动面
-- **THEN** MUST NOT 扩展 `WorldView` / `EntityView`（已是只读视图字段）、MUST NOT 用运行时实体 `speed` 替代 frame-0 装配映射、MUST NOT 回退建筑类型白名单（`R1.2`）；frame-0 与运行时两条判据 MUST NOT 互相替代（`R1.4` / §14）；只读派生数据 MUST NOT 进权威状态 / 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 3）定义的快照，`crates/w3-core/` 零 diff（ADR 0002 / `R13.6`）
+- **THEN** 合成夹具仍按既有装配映射与速度判据；真实 Melee 用当前权威移动资格，speed 仍原样投影。两者均不扩展权威状态、哈希或快照，并禁止单位白名单（ADR 0002 / R1.2 / R1.4 / R13.6）。
 
 #### Scenario: 反向验证（改坏验红）（CODEBUDDY.md §5 / R1.4 / R13.6）
 
@@ -162,41 +162,41 @@
 
 ### Requirement: 兽族新增实体沿用分层可移动性过滤并覆盖端到端一局
 
-兽族新增实体 SHALL 沿用 R1.4 / R13.6 的实体来源分层可移动性判据（`WC3-MELEE-RULES.md` §14、已归档 `runtime-entity-movability`、承接 `p9-command-hotkeys`）：frame-0 装配实体用 `UnitDef.speed_raw` 派生只读映射（权威），运行时动态实体用只读 `EntityView.speed == 0` 判不可移动，两条来源 MUST NOT 互替。含新增建筑 / 资源点 / 主城的选中集合 MUST NOT 生成 `Move`、MUST NOT 改变位置；系统 MUST NOT 回退白名单、扩权威视图或新增权威状态字段。端到端一局 SHALL 覆盖「采集 → 建造 → 训练 → 英雄施法 → 研发 → 战斗 → 结算 → 重开」且逐帧哈希一致（R3.1 / R4 / R5 / R6 / R11 / ADR 0002）。本 Requirement 只追加、不改写既有 7 条 requirement。
+兽族新增实体 SHALL 使用与右键及 M 一致的 R1.4 资格：真实新局使用冻结分类和当前权威资格；本族合成专项仍按装配映射和运行时速度分层。普通建筑与资源点不可移动，禁用白名单。既有合成整局仍覆盖采集至结算重开（R1.4 / R3.1 / R4 / R5 / R6 / R11 / R13.6 / ADR 0002）。
 
 #### Scenario: 新增实体可移动性由 speed_raw 派生
 
-- **WHEN** 装配期从 `FrozenDefinitions::units()` 对含兽族新定义的 `EntityId→DefId` 关联派生可移动性映射
+- **WHEN** 在本族合成专项夹具中，装配期从 `FrozenDefinitions::units()` 对含兽族新定义的 `EntityId→DefId` 关联派生可移动性映射
 - **THEN** 远程 / 猎头 / 反重甲单位与英雄为可移动、人口地洞 / 祭坛 / 战争磨坊与主城 / 金矿 / 树木为不可移动，且判据来自 `UnitDef.speed_raw`、不来自运行时视图 `speed` 或类型白名单（R1.4 / R13.6）
 
 #### Scenario: 混合选中集合右键与键盘 M 排除新增建筑与资源点
 
-- **WHEN** 框选集合同时含兽族苦工、远程单位、新增人口地洞 / 祭坛 / 战争磨坊 / 主城与金矿，玩家右键或按 `M` 下达移动命令
+- **WHEN** 在本族合成专项夹具中，框选集合同时含兽族苦工、远程单位、新增人口地洞 / 祭坛 / 战争磨坊 / 主城与金矿，玩家右键或按 `M` 下达移动命令
 - **THEN** 只为苦工与远程单位生成 `Move` 命令，新增建筑 / 资源点 / 主城 MUST NOT 出现在 `Move` 命令生成集合中、位置不变，落点按稳定 `EntityId` 顺序，逐帧状态哈希与「只选中可移动单位」的等效脚本一致（R1.4 / R13.6 / 承接 `p9-command-hotkeys`）
 
 #### Scenario: 全为新增建筑时不生成 Move
 
-- **WHEN** 选中集合只含新增建筑 / 主城 / 资源点并下达移动命令（右键或键盘 `M`）
+- **WHEN** 在本族合成专项夹具中，选中集合只含新增建筑 / 主城 / 资源点并下达移动命令（右键或键盘 `M`）
 - **THEN** 不生成任何 `Move` 命令、权威状态与状态哈希不变，且有明确的无可执行目标反馈（R1.4 / R13.6）
 
 #### Scenario: 运行时 Train/Build 产出的兽族建筑不响应 Move
 
-- **WHEN** 运行时经 `Train` / `Build` 产出兽族建筑（`speed_raw == 0`、运行时视图 `EntityView.speed == 0`、不在装配期 `def_ids` 关联中）与苦工一起框选并对地面右键或按 `M` 下达移动命令
+- **WHEN** 在本族合成专项夹具中，运行时经 `Train` / `Build` 产出兽族建筑（`speed_raw == 0`、运行时视图 `EntityView.speed == 0`、不在装配期 `def_ids` 关联中）与苦工一起框选并对地面右键或按 `M` 下达移动命令
 - **THEN** 该建筑 MUST NOT 出现在 `Move` 生成集合中、位置不变，由只读 `EntityView.speed == 0` 判不可移动；产出的兽族战斗单位（`speed_raw > 0`、`EntityView.speed > 0`）正常生成 `Move`、按稳定 `EntityId` 顺序分配落点（R1.4 / R13.6 / ADR 0002）
 
 #### Scenario: 端到端一局各阶段可达且结算重开干净
 
-- **WHEN** 按既有命令面依次执行「采集 → 建造 → 训练 → 英雄施法 → 研发 → 战斗 → 摧毁全部建筑结算 → 重开」
+- **WHEN** 在本族合成专项夹具中，按既有命令面依次执行「采集 → 建造 → 训练 → 英雄施法 → 研发 → 战斗 → 摧毁全部建筑结算 → 重开」
 - **THEN** 每阶段产生预期权威状态变化、胜负只结算一次、重开无残留，逐帧 `compute_state_hash()` 与 `capture_snapshot()` 字节与基线一致（R3.1 / R4 / R5 / R6 / R11.1 / R11.4 / R11.5 / ADR 0002）
 
 #### Scenario: 新增定义不新增权威状态且进入快照头部
 
-- **WHEN** 校验兽族新增定义对权威状态与快照的影响
-- **THEN** MUST NOT 新增权威状态字段；新增定义是冻结定义内容变化，经 `defs_hash` / `content_hash` 进入由 `SNAPSHOT_VERSION`（当前 3）定义的快照头部，状态哈希字段集合与快照头部布局不变（ADR 0002 §6-8 / C2 / C3）
+- **WHEN** 在本族合成专项夹具中，校验兽族新增定义对权威状态与快照的影响
+- **THEN** MUST NOT 新增权威状态字段；新增定义是冻结定义内容变化，经 `defs_hash` / `content_hash` 进入现行快照头部，状态哈希字段集合与快照头部布局不变（ADR 0002 §6-8 / C2 / C3）
 
 #### Scenario: 反向验证（改坏验红）
 
-- **WHEN** 以退化过滤器（不过滤、把新增建筑也当可移动 / 把新增建筑 `speed_raw` 改为非 0 / 用运行时视图 `speed` 替代 frame-0 装配映射）替换正式实现
+- **WHEN** 在本族合成专项夹具中，以退化过滤器（不过滤、把新增建筑也当可移动 / 把新增建筑 `speed_raw` 改为非 0 / 用运行时视图 `speed` 替代 frame-0 装配映射）替换正式实现
 - **THEN** 混合集合断言在缺陷态失败、修复态通过，两条证据均可复现（`CODEBUDDY.md` §5 / C5）
 
 ### Requirement: 三条经典单位命令变体的权威命令面（R13.2 / R13.6）
@@ -215,13 +215,7 @@
 
 ### Requirement: 三命令的确定性结算语义（R13.2 / R1.4）
 
-三条命令 SHALL 产生真实、可观测、逐 30 Hz 整数帧确定的结算效果，MUST NOT 只登记结构或合成占位：
-
-- `HoldPosition`：`Order::HoldPosition` 钉住单位、MUST NOT 参与移动积分与主动追击（与 `Order::Stop` 的「待机并自动追击」区分，R13.2:280）；对进入攻击射程的敌方单位 MUST 在既有 `resolve_attacks` 帧阶段反击、不移动位置。
-- `AttackMove`：`Order::AttackMove { x, y, group }` 向目标点行军；行军途中按稳定 `EntityId` 顺序确定性索敌，发现射程 / 警戒范围内敌方单位 MUST 停止当前移动并转入 `Order::AttackMoveEngaged { x, y, group, target }` 交战（自带原行军目标、不新增 `UnitState.resume` 权威槽），目标死亡 / 消失后 MUST 在同一索敌帧阶段转回 `Order::AttackMove` 恢复向原目标点行军（R13.2:271 / R13.2:279）。索敌半径 / 警戒范围为编译期合成原创整数 `[待核]`，MUST NOT 冒充原版数值、不入库（ADR 0001 / 0004）。
-- `Patrol`：`Order::Patrol { x, y, anchor_x, anchor_y, group, leg }` 在下达时的当前位置与指定目标点两点间往返；到达一端 MUST 翻转 `leg` 重新寻路到另一端，MUST NOT 在 `finish_order` 处退化为 `Order::Idle`（R13.2:273）。往返全程位置 / 朝向 / 到达事件序号 MUST 逐帧确定。
-
-四种新订单变体（含交战态 `AttackMoveEngaged`）MUST 全部进入 `hash_order` 显式小端编码、`order_record` / `order_from_record` 快照往返、`capture_snapshot()` 的 `PositionRecord`、`first_difference()` 的 `units` 差异诊断与 `restore_snapshot()`（ADR 0002 §6-8 / `CODEBUDDY.md §5` 四处同步硬门禁）。
+HoldPosition SHALL 钉住单位并原地反击；AttackMove SHALL 向目标行军、按 EntityId 稳定索敌，交战后回到原目标；Patrol SHALL 在锚点与目标间往返并稳定发 Arrived。索敌参数为合成待核，不作经典真值。三命令复用当前权威移动资格；四种订单及交战状态继续完整进入显式哈希、快照、首差异与恢复（R1.4 / R13.2 / R13.6 / ADR 0001 / ADR 0002）。
 
 #### Scenario: 保持位置钉住单位并原地反击
 
@@ -241,7 +235,7 @@
 #### Scenario: 不可移动实体 MUST NOT 响应三命令（R1.4 / R13.6）
 
 - **WHEN** 框选集合含农民、主城、金矿、树木与运行时 `Build` 产出的建筑，分别提交 `HoldPosition` / `Patrol` / `AttackMove`
-- **THEN** 命令分发处按 `is_actionable` + `is_movable_entity`（运行时权威 `UnitState.speed == 0`，数据驱动、非名字白名单，R1.2）过滤，主城 / 金矿 / 树木 / 建筑 MUST NOT 生成任何新订单、MUST NOT 改变位置、MUST NOT 影响其余可移动单位的落点分配；逐帧状态哈希与「只选中可移动单位」的等效脚本一致
+- **THEN** 命令分发处按 `is_actionable` + `is_movable_entity`（真实新局消费定义类别与根状态，合成夹具保留运行时速度，禁止单位白名单，R1.2）过滤，普通主城、金矿、树木和其他当前不可移动的建筑 MUST NOT 生成任何新订单、MUST NOT 改变位置、MUST NOT 影响其余可移动单位的落点分配；逐帧状态哈希与「只选中可移动单位」的等效脚本一致
 
 #### Scenario: 状态哈希 / 快照 / 恢复四处同步（ADR 0002）
 

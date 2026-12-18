@@ -10,7 +10,7 @@
 
 ### Requirement: 命令卡 12 格由定义层数据派生并随选中类型切换
 
-命令卡 12 格 SHALL 由定义层数据派生并随选中类型切换；`RACE_ROWS`（`command_card.rs:239`）SHALL 按 Q1' 已拍板扩到 **4**、`RACE_TRAIN_TARGETS`（`:254-277`）2 行×9 列扩到 **4 行×9 列**（新增不死族 `3xx` / 暗夜族 `4xx` 段目标），`race_row()`（`:299-304`）仍为唯一 `match Race` 单一查表处、`DEFAULT_COMMAND_TARGETS`（`:283`）缺失回落人族段 + 英文结构化 `key=value` 日志显式报告、MUST NOT 静默降级（`CODEBUDDY.md §3` / R1.2 / R13.1 / R13.3 / D6）。键位与命令解耦、命令卡 / 编队 / 子菜单 MUST 为表现层只读派生、不进权威状态 / 哈希 / 快照（R13.6 / ADR 0002 §5 / R10.5）；族分派 MUST 由定义层数据驱动、MUST NOT 散落 `if race` 白名单（`BUILD_SYSTEM.md:296-298`）。Q2 / Q3 新增 `GameplayCommandKind` 码 24 起的族特色机制命令 MUST 经既有公开命令入口结算、不进快捷键 / 命令卡白名单（由 `specs/undead-faction/spec.md`「新增命令 / 事件变体」Requirement 承接）。
+命令卡 12 格 SHALL 由定义层数据派生，随单位类型与四族切换。合成夹具保留原四行九列的段位映射及已测试的英文缺项日志；族分派不散落白名单。键位和命令解耦，命令卡、编队及子菜单为只读；族机制走已有权威命令入口，不进热键白名单。真实开局的 Move 资格按 R1.2 / R1.4 / R13.6 判定（ADR 0002）。
 
 > 身份键说明（随归档并入主 spec）：历史 `### Requirement:` / `#### Scenario:` 标题作 OpenSpec 归档合并身份键、字面保留不代表本 change 的行为断言；行为口径一律以各 Scenario 的 THEN 与本 requirement 新正文为准（参照主 `openspec/specs/gameplay-systems/spec.md:10` 与本 change `design.md` Context 末「MODIFIED delta 的身份键说明」）。
 
@@ -27,7 +27,7 @@
 #### Scenario: 空选中不显示命令卡且不生成命令（R13.1）
 
 - **WHEN** 在 4 族任一装配下清空选中集合并触发命令卡刷新 / 快捷键
-- **THEN** 不显示命令卡、不生成任何权威命令，逐帧 `compute_state_hash()` 与 v8 新基线一致；含金矿 / 树木 / 主城 / 新增不死 / 暗夜建筑（含 rooted 古树）的选中集合 MUST NOT 生成 `Move`、拔根古树可移动性由定义层 `speed_raw` 数据判定（R1.2 / R1.1 / R1.4 / R13.1 / R13.6 / Q3 / `openspec/config.yaml:57-58`）
+- **THEN** 不显示命令卡、不生成任何权威命令，逐帧 `compute_state_hash()` 与 v8 新基线一致；含金矿 / 树木 / 主城 / 新增不死 / 暗夜建筑（含 rooted 古树）的选中集合 MUST NOT 生成 `Move`、真实规则中可拔根古树由定义类别和当前根状态判定；合成夹具保留旧判据（R1.2 / R1.1 / R1.4 / R13.1 / R13.6 / Q3 / `openspec/config.yaml:57-58`）
 
 ### Requirement: 经典键位映射汇入同一输入翻译链生成既有命令
 
@@ -94,7 +94,7 @@
 
 ### Requirement: 键盘 M / A 路径复用 R1.4 分层可移动性过滤
 
-键盘 `M` / `A` 生成 `Move` / `Attack` 命令时 SHALL 与 `R1.3` 右键路径走同一输入翻译与命令生成处，MUST 由 `input.rs::effective_movability` 分层判据过滤选中集合：frame-0 装配实体用装配期 `UnitDef.speed_raw` 派生的只读映射（权威），运行时动态实体用只读 `EntityView.speed == 0` 判不可移动、`> 0` 判可移动，两条来源 MUST NOT 互相替代。金矿 / 树木 / 主城 / 建筑等不可移动实体 MUST NOT 生成 `Move`、MUST NOT 改变位置；落点按稳定 `EntityId` 顺序、过滤后集合与「只含可移动单位」逐条相同（`R1.4` / `R13.6` / ADR 0002）。MUST NOT 扩展视图、用运行时 `speed` 替代装配映射、或回退建筑类型白名单。
+键盘 M / A SHALL 与右键走同一输入翻译及 R1.4 判据。真实新局使用定义类别和当前权威根状态，合成夹具保留装配映射及速度兜底；禁止按单位名、段位或白名单。不可移动者不发 Move、不改变位置；落点按 EntityId 稳定分配，与仅选择可移动者逐条一致（R1.2 / R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: 混合选中集合键盘 M 只为可移动单位生成 Move（R1.4 / R13.6）
 
@@ -108,7 +108,7 @@
 
 #### Scenario: 全为不可移动实体不生成 Move（R1.4 / R13.6）
 
-- **WHEN** 选中集合只含建筑 / 资源点并按下 `M`
+- **WHEN** 选中集合只含不可移动建筑 / 资源点并按下 `M`
 - **THEN** 不生成任何 `Move` 命令，权威状态与状态哈希不变，且有明确的「无可执行目标」反馈位（表现层只读、不进快照）
 
 ### Requirement: UI 文案走 i18n 且不进日志 / 哈希 / 快照
@@ -170,13 +170,7 @@
 
 ### Requirement: 经典 P / H / A 点地面键位映射（R13.1 / R13.2 / R13.6）
 
-命令卡 / 键盘输入翻译层 SHALL 支持经典布局的三条命令入口，且 MUST NOT 与既有键位混淆：
-
-- `H`：保持位置，产出 `CommandKind::HoldPosition { entity }`（MUST NOT 复用开发夹具期的 `H→Stop` 别名，R13.2:272 / R13.2:280）。
-- `P`：巡逻瞄准，进入表现层 `AimState::Patrol`，左键定点后产出 `CommandKind::Patrol { entity, x, y, group, append }`（R13.2:273）。
-- `A` 点地面：攻击移动，进入表现层 `AimState::Attack`（既有），但点地面 MUST 产出 `CommandKind::AttackMove { ... }` 而非空命令集；`A` 点敌方单位仍走既有 `CommandKind::Attack { attacker, target }`（R13.2:271 / R13.2:279，由本 change 承接 `[待核]` 的 attack-move 语义）。
-
-三入口 MUST 与右键 / 既有 `M` 路径共用同一 `InputState::apply` 命令生成处，MUST 由 R1.4 / R13.6 分层可移动性过滤（frame-0 装配期 `UnitDef.speed_raw` 只读映射 + 运行时动态实体 `EntityView.speed == 0` 判据，两条来源 MUST NOT 互替、MUST NOT 回退名字 / 段位白名单，R1.2）。键位映射 / 命令卡格位 / 瞄准态 / 子菜单栈 MUST 全部为表现层只读派生，MUST NOT 进入权威状态 / FNV-1a 状态哈希 / `SNAPSHOT_VERSION`（当前 12）快照（ADR 0002 §5 / R13.6:317）。键位字母为合成原创编译期定义表 `[待核]`，不冻结进 `FrozenDefinitions`、不入库（ADR 0001 / 0004）。
+命令卡 SHALL 将 H 映射到 HoldPosition、P 瞄准后生成 Patrol、A 点地生成 AttackMove、A 点敌生成 Attack，不混同 Stop。三键与右键、M 走同一 InputState::apply 移动资格；真实规则读当前权威资格，存量合成夹具按原判据。禁止名称白名单；映射与瞄准态为只读，合成待核键位不冻结（R1.4 / R13.1 / R13.2 / R13.6 / ADR 0001 / ADR 0002 / ADR 0004）。
 
 #### Scenario: 三键产出对应新命令且复用 R1.4 过滤
 
@@ -257,7 +251,7 @@
 
 ### Requirement: B/T 归一不触碰 R1.4 分层可移动性过滤
 
-系统 SHALL 保持 `b` / `t` 归一链路只产训练 / 建造 / 子菜单命令，MUST NOT 生成 `Move`；键盘 `M` / `A` 及框选含建筑时的 R1.4 分层过滤 MUST NOT 因本 change 退化（R1.4 / R13.6）。
+B/T 归一 SHALL 只处理训练、建造与子菜单，不生成 Move；M / A 等入口继续通过同一移动资格判据，真实 Melee 使用权威只读资格，合成夹具保持原装配与运行时速度派生（R1.4 / R13.6 / ADR 0002）。
 
 #### Scenario: 建筑 / 资源点不响应 Move（R1.4 / R13.6）
 

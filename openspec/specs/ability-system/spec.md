@@ -160,7 +160,7 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 #### Scenario: 合成原创与零资产合规
 
 - **WHEN** 核对 `crates/w3-client/src/melee/defs.rs` 与 `crates/w3-core/src/ability_system.rs` 的清单定义与仓库跟踪文件
-- **THEN** 无四字符 ID 常量与映射层、命名非经典具名、数值均 `[待核]`；无 `*.slk` / MPQ 派生 JSON / PNG / GLB / `*.j` / `.jui` 入库（`python tools/verify_all.py` 资产扫描通过）；`WarsmashModEngine`（AGPLv3）只借语义、不复制代码、`ConcordRTS`（GPL-3.0-only）RA2/YR 数值 / 规则不作 WC3 事实来源（ADR 0001 / `docs/references/UPSTREAM.md:109,112,114`）
+- **THEN** 无四字符 ID 常量与映射层、命名非经典具名、数值均 `[待核]`；无 `*.slk` / MPQ 派生 JSON / PNG / GLB / `*.j` / `.jui` 入库（`python tools/verify_all.py` 资产扫描通过）；`WarsmashModEngine`（AGPLv3）只借语义、不复制代码、`openwar3`（MIT）README / docs 实测与自述结论不作本项目已验证事实、不作 WC3 业务规则 / 数值事实来源（ADR 0001 / `docs/references/UPSTREAM.md:101,104,106`）
 
 ### Requirement: 新增权威运行态的确定性契约与 bump 10→11 全套
 

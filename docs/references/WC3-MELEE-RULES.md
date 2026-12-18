@@ -355,7 +355,7 @@
 
 ### 参考项目佐证锚（2026-11-17 只读调研）
 
-> 本节是 `reference-researcher` 按 `UPSTREAM.md`「按任务类型的强制参考矩阵」中 T3 / T4 / T5 任务产出的**只读对照报告**摘录，下表锚已抽查打开核实。路径相对 `UPSTREAM.md:9-14` 表格中四个参考项目各自的项目根（该次调研时点为四个；ConcordRTS 于 2026-11-22 作为第五个项目加入、T7 通用 RTS 引擎架构参考，不参与本节 T3/T4/T5 历史调研结论），均写出从项目根起的完整路径。`WarsmashModEngine` 为 AGPLv3，只借设计语义、不复制代码（ADR 0001）。**全部锚只佐证机制，不构成数值 / 键位绑定的核实，不改变本文任何状态标记**；`[待核]` 的权威来源仍是本机导出数据或原版客户端（本文 §11 与「核实约定」段）。
+> 本节是 `reference-researcher` 按 `UPSTREAM.md`「按任务类型的强制参考矩阵」中 T3 / T4 / T5 任务产出的**只读对照报告**摘录，下表锚已抽查打开核实。路径相对 `UPSTREAM.md:9-14` 表格中四个参考项目各自的项目根（该次调研时点为四个；第五个项目现为 openwar3、T7 为运行时数据读取 / 联机回放工程实践参考，不参与本节 T3/T4/T5 历史调研结论），均写出从项目根起的完整路径。`WarsmashModEngine` 为 AGPLv3，只借设计语义、不复制代码（ADR 0001）。**全部锚只佐证机制，不构成数值 / 键位绑定的核实，不改变本文任何状态标记**；`[待核]` 的权威来源仍是本机导出数据或原版客户端（本文 §11 与「核实约定」段）。
 
 | 规则编号（含文档行号） | 参考项目与 `file:line` 锚（路径相对 `UPSTREAM.md:9-14` 项目根） | 佐证的机制（一句话） | 边界 |
 |---|---|---|---|
@@ -374,7 +374,7 @@
 
 ### 参考缺口与防误用清单（2026-11-17 只读调研）
 
-**(1) B 类「纯数值 / 具体键位绑定」——四个参考项目不是权威来源。**（同『参考项目佐证锚』节括注口径：该次调研时点为四个；五个只读参考项目均不作 B 类数值 / 键位绑定的权威来源，ConcordRTS 亦然） 统一依据：`WC3-MELEE-RULES.md:340`（凡 `[待核]` 数值 / 倍率 / 阈值 MUST 经 `godot_warcraft3` 导出的本机 SLK / MiscGame 表或原版客户端核对，不得把公开攻略数值冻结进权威定义）、`UPSTREAM.md:77`（T3 = 42 张 SLK 表 schema 与导出管线）、`UPSTREAM.md:32-40`（导出目录留在仓库外）、ADR 0001 / ADR 0004。以下项本次一律保持 `[待核]`、不因参考项目而核实：R1.5 工人上限、R2 各族数值 / 解锁、R3.2 阈值倍率、R3.3 金矿 5 工人、R4.6 建造约束细节数值、R5.3 克制倍率、R6.1 经验阈值、R6.3 复活费用 / 时间、R6.5 的 `HeroExpRange` / 比例、R7.3 商店清单、R7.4 回购价、R8.2 营地分级、R10.2 昼夜时长、R13.1 / R13.3 / R13.5 键位绑定、R13.2 `S` / `H` 口径差异与 `A` attack-move 命令表达。`WarsmashModEngine/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CGameplayConstants.java` 里这些常量全部经 `miscData.getField*()` 从 Misc 表读取——**代码里没有权威值，值在数据表里**；`godot_warcraft3/docs/roadmap/CLASSIC_RULES_BASELINE.md:3,34` 自承「未锁定具体经典补丁」「不得把网页值与未验证本地表混合后称作原版一致」。按 `UPSTREAM.md:88` 第 5 条如实登记参考缺口，不臆造。
+**(1) B 类「纯数值 / 具体键位绑定」——四个参考项目不是权威来源。**（同『参考项目佐证锚』节括注口径：该次调研时点为四个；五个只读参考项目均不作 B 类数值 / 键位绑定的权威来源，openwar3 亦然） 统一依据：`WC3-MELEE-RULES.md:340`（凡 `[待核]` 数值 / 倍率 / 阈值 MUST 经 `godot_warcraft3` 导出的本机 SLK / MiscGame 表或原版客户端核对，不得把公开攻略数值冻结进权威定义）、`UPSTREAM.md:77`（T3 = 42 张 SLK 表 schema 与导出管线）、`UPSTREAM.md:32-40`（导出目录留在仓库外）、ADR 0001 / ADR 0004。以下项本次一律保持 `[待核]`、不因参考项目而核实：R1.5 工人上限、R2 各族数值 / 解锁、R3.2 阈值倍率、R3.3 金矿 5 工人、R4.6 建造约束细节数值、R5.3 克制倍率、R6.1 经验阈值、R6.3 复活费用 / 时间、R6.5 的 `HeroExpRange` / 比例、R7.3 商店清单、R7.4 回购价、R8.2 营地分级、R10.2 昼夜时长、R13.1 / R13.3 / R13.5 键位绑定、R13.2 `S` / `H` 口径差异与 `A` attack-move 命令表达。`WarsmashModEngine/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CGameplayConstants.java` 里这些常量全部经 `miscData.getField*()` 从 Misc 表读取——**代码里没有权威值，值在数据表里**；`godot_warcraft3/docs/roadmap/CLASSIC_RULES_BASELINE.md:3,34` 自承「未锁定具体经典补丁」「不得把网页值与未验证本地表混合后称作原版一致」。按 `UPSTREAM.md:88` 第 5 条如实登记参考缺口，不臆造。
 
 **(2)「不得写入本文的具体值」防误用清单。** 以下值仅出现在参考项目代码 / 文档中，不得当作经典规则事实写入本文：
 

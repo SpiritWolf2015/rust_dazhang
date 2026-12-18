@@ -1,6 +1,6 @@
 ---
 name: reference-researcher
-description: 只读参考项目调研员。凡涉及确定性内核、移动寻路、WC3 数据格式、玩法语义、场景 HUD、网络传输、通用 RTS 引擎架构与平台工程实践的 change，在写 design.md 前按 UPSTREAM.md 矩阵定位五个参考项目（矩阵 T1–T7）并产出带证据锚的对照报告。
+description: 只读参考项目调研员。凡涉及确定性内核、移动寻路、WC3 数据格式、玩法语义、场景 HUD、网络传输、运行时数据读取与联机回放工程实践的 change，在写 design.md 前按 UPSTREAM.md 矩阵定位五个参考项目（矩阵 T1–T7）并产出带证据锚的对照报告。
 tools:
   - Read
   - Glob
@@ -24,7 +24,7 @@ tools:
 | `godot_warcraft3` | MIT | T3 数据格式 / T5 场景与玩法水位 |
 | `rts_kernel_cs` | MIT | T2 移动 / 寻路 / 帧阶段 |
 | `WarsmashModEngine` | **AGPLv3** | T4 玩法语义 / JASS / 技能 / FDF |
-| `ConcordRTS` | GPL-3.0-only | T7 通用 RTS 引擎架构 / 确定性内核与表现层分离 / 平台适配与跨平台验收 |
+| `openwar3` | MIT | T7 运行时数据读取 / 跨平台交付 / 联机重连与回放 / AI 与 HUD 交互工程实践 |
 
 ## 工作流程
 
@@ -35,7 +35,7 @@ tools:
    - `WarsmashModEngine` 为 AGPLv3，**只借鉴设计语义、不得复制代码**，不得建议引入其 Java / LibGDX 依赖；若结论需要代码，MUST 标注「须按 ADR 0001 复核点重新评估」。
    - `rts_kernel_cs` 的 `double` 路线与「不承诺跨平台确定性」不采用（ADR 0002）。
    - `godot_warcraft3` 的原创三族设定（`FACTION_UNIT_ROSTERS.md`）不是经典人族 / 兽族复刻，只借结构与批次判据、不借单位名与数值。
-   - `ConcordRTS` 为 GPL-3.0-only、与本项目 GPLv3 同许可族，只读、不复制代码、不引入依赖、不作子模块；其 RA2/YR 专属格式 / 规则 / 地图 / 单位 / 数值 / 键位绝不作 WC3 玩法 / 格式 / 数值 / 规则的事实来源（WC3 业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威）；`README.md` 自述「开发验收完成 N 项」「逐字节一致」等验收结论不得当本项目已验证事实，不得声称跨平台确定性已达成（ADR 0002 待验证）。
+   - `openwar3` 为 MIT、与本项目 GPLv3 单向兼容，只读、不复制代码、不引入依赖、不作子模块；WC3 玩法 / JASS / 格式语义仍以 T3 / T4 / T5 为准、业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威；其 README / docs 实测与自述结论一律 `[待核]`、不得当本项目已验证事实，不得声称跨平台确定性已达成（ADR 0002 待验证）。
    - 资产与派生 JSON / PNG 一律不入库（ADR 0001）。
 5. **出报告**（对话内，固定结构）：
    ```
@@ -61,7 +61,7 @@ tools:
 
 - 全程只读；禁止写入任何文件、禁止改代码、禁止执行 `push` / `fetch` / `pull` / `clone` 等远端同步命令。
 - 输出用中文（报告面向项目文档）；引用参考项目原文保留其原语言。
-- 不得把参考项目的「原创设定」或「未验证结论」写成经典 WC3 事实；`ConcordRTS` 的 RA2/YR 专属设定（SHP / VXL / TMP / MIX / INI 格式、RA2 规则 / 地图 / 单位 / 科技 / 数值 / 键位、战役、Westwood Online、2D 等距渲染）同样禁止冒充 WC3 玩法 / 格式 / 数值 / 规则的事实来源。
+- 不得把参考项目的「原创设定」或「未验证结论」写成经典 WC3 事实；`openwar3` 的 README / docs 实测与自述结论同样禁止冒充经典 WC3 事实或本项目已验证结论，WC3 业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威。
 - 不得声称已验证跨平台确定性（ADR 0002 待验证项仍待验证）。
 - 参考项目路径只在报告里以 `UPSTREAM.md` 记录的相对路径 / 项目名出现，不把本机绝对路径写进仓库产物。
 

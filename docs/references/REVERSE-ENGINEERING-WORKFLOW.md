@@ -2,7 +2,7 @@
 
 > **文档定位**：本文件是 `rust_dazhang` 项目自己整理的「反编译证据使用流程」参考说明，把 clean-room 取证的一般工程环节、`craft-anything`（本机外部工具）与本项目 p15 形态 A 串成一条可照抄的端到端流程；权威依据是 [ADR 0003](../decisions/0003-scope.md) 第二次修订（2026-11-25）。它是纯文档、非玩法、不进权威状态 / 门禁，产出的是流程说明，不是代码、不是业务逻辑 oracle。本文件不引用、不转述任何外部内部文章，只记录本项目自定的通用工程流程。
 >
-> **不是上游参考项目**：五个只读参考项目仍在 `UPSTREAM.md`（`vera20k` / `godot_warcraft3` / `rts_kernel_cs` / `WarsmashModEngine` / `ConcordRTS`）；`craft-anything` 是本机外部工具，MUST NOT 登记为第六个只读参考项目，本文件与 `UPSTREAM.md` 互不替代。
+> **不是上游参考项目**：五个只读参考项目仍在 `UPSTREAM.md`（`vera20k` / `godot_warcraft3` / `rts_kernel_cs` / `WarsmashModEngine` / `openwar3`）；`craft-anything` 是本机外部工具，MUST NOT 登记为第六个只读参考项目，本文件与 `UPSTREAM.md` 互不替代。
 >
 > **合规边界（[ADR 0001](../decisions/0001-license.md)）**：零资产入库、MPQ 派生数据不入库、反编译产物留本机仓库外（只读 / 离线 / 本机 / 不入库 / 不随发行物分发）、不绕过 EULA / DRM / 登录 / 反作弊、仅用于用户合法自备经典客户端、不声称获授权；锚 `docs/decisions/0003-scope.md:118`、`README.md:29`、`CONTRIBUTING.md:11`。
 >

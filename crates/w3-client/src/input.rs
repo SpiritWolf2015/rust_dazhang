@@ -715,9 +715,15 @@ impl InputState {
         let max_y = start[1].max(end[1]);
         // 阈值只区分「单击」与「拖框」，命中判定改用单位标记屏幕包围盒。
         let is_click = (max_x - min_x).abs() < 4.0 && (max_y - min_y).abs() < 4.0;
+        // 单击候选只保留一个最近者；`(距离平方, EntityId)` 的字典序同时给出
+        // 等距时的稳定 ID 打破平局，与 `view.entities` 的迭代次序无关。
+        let mut nearest: Option<(f64, u64)> = None;
 
         for entity in &view.entities {
-            if !entity.alive {
+            // 只把本席存活实体纳入可指挥的选中集合：敌方 / 中立受既有可见性
+            // 限制只读查看，或经 `pick_enemy` 成为合法目标，MUST NOT 从它们
+            // 派生可发命令主体（P25 / D2 / R1.4 / R13.6）。
+            if !entity.alive || entity.owner != self.local_player {
                 continue;
             }
             let world = [
@@ -728,23 +734,39 @@ impl InputState {
             // 替代旧 `unit_screen_bounds`（24 世界单位四面体估算，放大后近乎
             // 全屏、拖框选不准）。未注入 boxes 时回退旧口径，既有测试零改动。
             let (unit_min, unit_max) = mapper.entity_screen_box(entity.id, world);
-            let inside = if is_click {
-                end[0] >= unit_min[0] - PICK_RADIUS
-                    && end[0] <= unit_max[0] + PICK_RADIUS
-                    && end[1] >= unit_min[1] - PICK_RADIUS
-                    && end[1] <= unit_max[1] + PICK_RADIUS
+            if is_click {
+                // 命中不做额外外扩：加法发光四边形已把包围盒撑大，再扩
+                // `PICK_RADIUS` 会把邻近实体一并卷入候选（B 批拾取缺陷态）。
+                // 未注入 boxes 的回退 box 自身仍含 24 像素半径，此处不动它。
+                let inside = end[0] >= unit_min[0]
+                    && end[0] <= unit_max[0]
+                    && end[1] >= unit_min[1]
+                    && end[1] <= unit_max[1];
+                if inside {
+                    let center = mapper.entity_screen_center(entity.id, world);
+                    let dx = center[0] - end[0];
+                    let dy = center[1] - end[1];
+                    let distance = dx * dx + dy * dy;
+                    if nearest.is_none_or(|(d, id)| (distance, entity.id) < (d, id)) {
+                        nearest = Some((distance, entity.id));
+                    }
+                }
             } else {
-                unit_min[0] <= max_x
-                    && unit_max[0] >= min_x
-                    && unit_min[1] <= max_y
-                    && unit_max[1] >= min_y
-            };
-            // 只把本席实体纳入可指挥的选中集合：敌方 / 中立受既有可见性
-            // 限制只读查看，或经 `pick_enemy` 成为合法目标，MUST NOT 从它们
-            // 派生可发命令主体（P25 / D2 / R1.4 / R13.6）。
-            if inside && entity.owner == self.local_player {
-                self.selection.insert(entity.id);
+                // 框选只收选择中心落在拖框矩形内者（含边界），取代「包围盒与
+                // 拖框相交」：生命之树的大包围盒与只圈小单位的框相交也不入
+                // selection；拖大框覆盖其中心时仍可混选建筑。
+                let center = mapper.entity_screen_center(entity.id, world);
+                let inside = center[0] >= min_x
+                    && center[0] <= max_x
+                    && center[1] >= min_y
+                    && center[1] <= max_y;
+                if inside {
+                    self.selection.insert(entity.id);
+                }
             }
+        }
+        if let Some((_, id)) = nearest {
+            self.selection.insert(id);
         }
         self.drag_start = None;
         self.drag_current = None;

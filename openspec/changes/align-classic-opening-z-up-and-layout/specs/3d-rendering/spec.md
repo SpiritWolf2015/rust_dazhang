@@ -44,6 +44,11 @@
 - **WHEN** 动态实体带半透明 Additive 网格，与普通场景和另一加法层投影交叠
 - **THEN** 正常深度遮挡仍生效，前后两层可加色且不遮掉对方；零 alpha 保留底色。只含 Additive 的真实小精灵网格可绘制和拾取，静态和其他混合模式不因此放开。
 
+#### Scenario: 加法发光层不放大命中判定
+
+- **WHEN** 五个只含 Additive 的真实小精灵网格以同一顶点流投影出被发光四边形撑大且互相重叠的实体屏幕包围盒，分别单击其一与拖一个只覆盖五只的框
+- **THEN** HUD 标记与选中框仍用该包围盒同一真值源，但输入层命中判定改用实体选择中心近似：单击只选中心最近的一只、拖框只收选择中心落框者，加法发光层 MUST NOT 借撑大的包围盒放大命中判定或误收生命之树；不改 SceneVertex / Globals / VertexInput / VertexBufferLayout ABI、加法混合 GPU 路径或顶点流本身（ADR 0001 / ADR 0002；R1.4 / R13.6）。
+
 ## MODIFIED Requirements
 
 ### Requirement: 静态模型逐帧节点 billboard 呈现

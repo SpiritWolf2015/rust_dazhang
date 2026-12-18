@@ -1191,3 +1191,258 @@ fn hud_collect_uses_injected_entity_box_bounds() {
     assert!((unit.screen[0] - 160.0).abs() < 1.0);
     assert!((unit.screen[1] - 115.0).abs() < 1.0);
 }
+
+// ---------------------------------------------------------------------------
+// B 批拾取修复：单击单选与拖框命中收紧的缺陷态验红（D3.2 / tasks 3.2b）
+// ---------------------------------------------------------------------------
+
+/// 可控拾取夹具：`(实体 ID, 席位, 注入屏幕包围盒)` → 只读视图与同源投影的
+/// `ScreenMapper`。包围盒与选择中心全由 `with_entity_boxes` 注入值决定，
+/// `with_projection` 保证与 Z-up 相机 / 内容区同源；不接 GPU、不读本机资产。
+fn pick_fixture(specs: &[(u64, u8, ([f64; 2], [f64; 2]))]) -> (WorldView, ScreenMapper) {
+    use w3_core::EntityView;
+
+    let mut boxes = std::collections::BTreeMap::new();
+    let entities = specs
+        .iter()
+        .map(|&(id, owner, bounds)| {
+            boxes.insert(id, bounds);
+            EntityView {
+                id,
+                x: 0,
+                y: 0,
+                facing: 0,
+                speed: 3 * SCALE,
+                hp: 100,
+                owner,
+                alive: true,
+                has_target: false,
+            }
+        })
+        .collect();
+    let view = WorldView {
+        tick: 0,
+        rng: 0,
+        entities,
+    };
+    let mapper = ScreenMapper::new(1280.0, 720.0, 256.0, [0.0, 0.0], 1.0)
+        .with_projection(ScreenProjection::new(
+            &Camera::new(1280.0 / 720.0),
+            &synthetic_terrain(),
+            1280.0,
+            720.0,
+        ))
+        .with_entity_boxes(boxes);
+    (view, mapper)
+}
+
+/// 两屏幕点的距离平方；仅表现层几何，不进权威状态 / 哈希 / 快照。
+fn screen_distance_sq(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+}
+
+/// 走与真窗口相同的 `InputState::apply` 路径提交一次单击 / 拖框选择。
+fn committed_selection(
+    view: &WorldView,
+    mapper: &ScreenMapper,
+    start: [f64; 2],
+    end: [f64; 2],
+) -> std::collections::BTreeSet<u64> {
+    let events: Vec<Event> = Vec::new();
+    let mut input = InputState::new(1);
+    for action in [InputAction::SelectStart(start), InputAction::SelectEnd(end)] {
+        assert!(
+            input
+                .apply(action, view, mapper, &events, &legacy_movability())
+                .unwrap()
+                .is_empty(),
+            "selection must not emit commands: reason=presentation_only"
+        );
+    }
+    input.selection().clone()
+}
+
+/// ① 单击两个发光包围盒重叠的本席实体：只选选择中心距点击点最近的一个。
+/// 旧规则「所有命中插入」在此夹具下必得 ≥2；旧 `PICK_RADIUS` 外扩还会把
+/// 盒外 10 像素的点判为命中，故缺陷态在两组断言上分别验红。
+#[test]
+fn click_on_overlapping_boxes_picks_only_nearest_center() {
+    let (view, mapper) = pick_fixture(&[
+        (11, 1, ([580.0, 380.0], [660.0, 440.0])), // 选择中心 (620,410)
+        (12, 1, ([600.0, 380.0], [680.0, 440.0])), // 选择中心 (640,410)
+    ]);
+    let click = [632.0, 410.0];
+
+    // 元断言：无外扩命中口径下候选恰有两个，缺陷态「全部插入」必得 ≥2。
+    let hits: Vec<u64> = view
+        .entities
+        .iter()
+        .filter(|entity| {
+            let (lo, hi) = mapper.entity_screen_box(entity.id, [0.0, 0.0]);
+            click[0] >= lo[0] && click[0] <= hi[0] && click[1] >= lo[1] && click[1] <= hi[1]
+        })
+        .map(|entity| entity.id)
+        .collect();
+    assert_eq!(
+        hits,
+        vec![11_u64, 12],
+        "reason=two_overlapping_hit_candidates"
+    );
+    // 中心距平方：11 → 144、12 → 64，最近者必须是 12。
+    let center_11 = mapper.entity_screen_center(11, [0.0, 0.0]);
+    let center_12 = mapper.entity_screen_center(12, [0.0, 0.0]);
+    assert!(
+        screen_distance_sq(center_12, click) < screen_distance_sq(center_11, click),
+        "reason=nearest_center_is_12"
+    );
+    assert_eq!(
+        committed_selection(&view, &mapper, click, click)
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![12_u64],
+        "defect_state=insert_all_hits selects 11 and 12; only 12 must remain"
+    );
+
+    // 等距点 (630,410)：按稳定 `EntityId` 次序打破平局，必为 11。
+    let tie = [630.0, 410.0];
+    assert_eq!(
+        screen_distance_sq(center_11, tie),
+        screen_distance_sq(center_12, tie),
+        "reason=equidistant_centers"
+    );
+    assert_eq!(
+        committed_selection(&view, &mapper, tie, tie)
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![11_u64],
+        "defect_state=insert_all_hits breaks the stable id tie-break"
+    );
+
+    // 盒外 10 像素、旧 `PICK_RADIUS=24` 覆盖内的点：缺陷态会选中 12。
+    let near_outside = [690.0, 410.0];
+    assert!(
+        near_outside[0] > 680.0 && near_outside[0] < 680.0 + 24.0,
+        "reason=point_outside_box_but_within_old_pick_radius"
+    );
+    assert!(
+        committed_selection(&view, &mapper, near_outside, near_outside).is_empty(),
+        "defect_state=pick_radius_expansion selects 12 outside its box"
+    );
+}
+
+/// ② 只圈两个小实体的小拖框：恰好选中它们，不捎带附近大体量建筑。
+/// 旧规则按「包围盒与拖框相交」必把生命之树（大盒与拖框相交）收进来；
+/// 元断言独立复算该缺陷态命中集合，明确旧规则在此夹具下必失败。
+#[test]
+fn small_drag_box_excludes_large_building_by_selection_center() {
+    let (view, mapper) = pick_fixture(&[
+        (21, 1, ([600.0, 400.0], [620.0, 420.0])), // 选择中心 (610,410)
+        (22, 1, ([640.0, 400.0], [660.0, 420.0])), // 选择中心 (650,410)
+        (30, 1, ([560.0, 360.0], [760.0, 500.0])), // 生命之树，中心 (660,430)
+    ]);
+    // 拖框右 / 下边界恰落在两个选择中心上，验证「含边界」。
+    let start = [600.0, 395.0];
+    let end = [650.0, 410.0];
+    let [min_x, min_y] = start;
+    let [max_x, max_y] = end;
+    assert!(
+        max_x - min_x >= 4.0 || max_y - min_y >= 4.0,
+        "reason=rect_is_drag_not_click"
+    );
+    assert_eq!(
+        mapper.entity_screen_center(30, [0.0, 0.0]),
+        [660.0, 430.0],
+        "reason=building_center_outside_drag_rect"
+    );
+    assert!(660.0 > max_x && 430.0 > max_y, "reason=center_outside_rect");
+
+    // 缺陷态复算：旧「包围盒相交」判据下 30 号建筑必在命中集合内。
+    let old_rule_hits: Vec<u64> = view
+        .entities
+        .iter()
+        .filter(|entity| {
+            let (lo, hi) = mapper.entity_screen_box(entity.id, [0.0, 0.0]);
+            lo[0] <= max_x && hi[0] >= min_x && lo[1] <= max_y && hi[1] >= min_y
+        })
+        .map(|entity| entity.id)
+        .collect();
+    assert!(
+        old_rule_hits.contains(&30),
+        "defect_state=box_intersection must wrongly include the building"
+    );
+    assert_eq!(
+        committed_selection(&view, &mapper, start, end)
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![21_u64, 22],
+        "defect_state=box_intersection would also select building 30"
+    );
+}
+
+/// ③ 拖大框仍允许建筑与单位混选，且既有移动资格过滤 / 命令生成不退化。
+/// 大框覆盖生命之树选择中心；敌方实体只验本席过滤；选中后右键地面必须
+/// 只给两个小单位产出 `Move`（R1.4 / R13.6 / 现有 unit-orders 条款）。
+#[test]
+fn large_drag_box_mixes_building_and_units_and_keeps_move_filter() {
+    let (view, mapper) = pick_fixture(&[
+        (21, 1, ([600.0, 400.0], [620.0, 420.0])),
+        (22, 1, ([640.0, 400.0], [660.0, 420.0])),
+        (30, 1, ([560.0, 360.0], [760.0, 500.0])),
+        (40, 2, ([100.0, 100.0], [120.0, 120.0])), // 敌方，不入选中集合
+    ]);
+    let start = [540.0, 340.0];
+    let end = [780.0, 520.0];
+    let selection = committed_selection(&view, &mapper, start, end);
+    assert_eq!(
+        selection.iter().copied().collect::<Vec<_>>(),
+        vec![21_u64, 22, 30],
+        "large drag box must mix units and building, excluding the enemy"
+    );
+
+    // 既有移动资格：建筑 30 显式不可移动；登记项由 `effective_movability` 原样保留。
+    let mut movability = MovabilityMap::new();
+    movability.insert(21, true);
+    movability.insert(22, true);
+    movability.insert(30, false);
+    assert_eq!(
+        w3_client::filter_movable(&selection, &movability),
+        vec![21_u64, 22],
+        "reason=filter_movable_excludes_building"
+    );
+
+    // 端到端命令生成：远离敌方 box 的地面点走既有 `Move` 路径。
+    let events: Vec<Event> = Vec::new();
+    let mut input = InputState::new(1);
+    for action in [InputAction::SelectStart(start), InputAction::SelectEnd(end)] {
+        input
+            .apply(action, &view, &mapper, &events, &movability)
+            .unwrap();
+    }
+    let commands = input
+        .apply(
+            InputAction::ContextAction([640.0, 360.0]),
+            &view,
+            &mapper,
+            &events,
+            &movability,
+        )
+        .unwrap();
+    let movers: Vec<u64> = commands
+        .iter()
+        .filter_map(|command| match command {
+            ClientCommand::Simulation(value) => match value.kind {
+                CommandKind::Move { entity, .. } => Some(entity.value()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        movers,
+        vec![21_u64, 22],
+        "reason=mixed_selection_emits_move_only_for_movable_units"
+    );
+}

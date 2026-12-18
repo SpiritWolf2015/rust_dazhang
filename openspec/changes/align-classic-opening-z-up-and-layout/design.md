@@ -49,6 +49,15 @@
 - 复用同一顶点布局、纹理数组、场景投影和实体拾取几何。仅为 Additive 分批复用场景绑定，普通场景后以 SrcAlpha/One 混合，使用原场景深度测试且不写深度；片元保留透明度，不套遮罩阈值。只新增表现层材质分支，不改变 SceneVertex / Globals / VertexInput / VertexBufferLayout ABI 或模拟。
 - 参考固定 Warsmash 提交的 FilterMode.java:11-21 与 Layer.java:44-63；只对照混合和深度语义，不复制代码，也不引入粒子、动画或其它材质模式。保留深度测试是本项目的最小范围取舍，不实现上游逐材质关闭深度测试的标志。验证模型展开、深度遮挡及透明加法像素，并在 Debian13 真窗口核对左上暗夜工人位置、点选和框选。
 
+### D3.2｜B：经典单击单选与拖框命中收紧
+
+- [已核] 根因：`crates/w3-render/src/scene.rs:1629-1664` 的 `Scene::entity_screen_boxes` 用 `instance_vertices` 的全部模型顶点投影屏幕包围盒，作为 HUD 标记 / 选中框 / 框选命中的单一真值源；小精灵材质全是 `wc3FilterMode=3`（Additive），烘焙后顶点 `TEX_MODE_ADDITIVE=5`（`crates/w3-render/src/scene.rs:69`），发光四边形把选择包围盒撑大，五只互相重叠。`crates/w3-client/src/input.rs:706-751` 的 `commit_selection`：单击分支在包围盒外再扩 `PICK_RADIUS=24.0`（:120, :732-735）并把所有命中的本席实体插入 selection；框选分支按「包围盒与拖框相交」即选（:736-741）。生命之树本体包围盒很大，与只圈五只的拖框相交，故被误收。Debian13 左上暗夜 EI 真窗口已证实单击一只同时选中邻近实体、拖框能选到五只却把生命之树也选进来（纪要「B 批拾取真窗口证据」）。
+- 单击：从命中候选中按实体屏幕选择中心距点击点最近者只选一个，不再额外外扩 `PICK_RADIUS`（未注入 boxes 的回退 box 仍保留 24 像素半径）；不改 `pick_enemy`、右键或命令生成层。框选：候选要求实体选择中心落在拖框矩形内（取代包围盒相交），仍允许拖大框混选建筑；混选后由既有移动资格过滤保证命令生成集合只含可移动单位（现有 unit-orders / wc3-viewport-parity 条款继续成立，R1.4 / R13.6）。
+- 不改相机、Z-up 投影、内容区、SceneVertex / Globals / VertexInput / VertexBufferLayout ABI、加法混合 GPU 路径、权威状态 / 哈希 / 快照、模拟、网络与版本；不改 `Scene::entity_screen_boxes` 的顶点流本身（HUD 标记与选中框仍用同一真值源），只收紧输入层的命中判定。ADR 0002：仅操作表现层选中集合的只读派生，固定输入、初始命令、逐帧哈希 / 快照与基线成对比较应不变；不承诺额外平台结果，不新增权威字段或 `SNAPSHOT_VERSION` 字段。ADR 0001：真窗口截图与资产不入库，证据只登记仓库内相对路径与代码锚。
+- [取舍] 屏幕中心距离近似 Warsmash 的「射线最近网格」，中心落框近似其「世界碰撞矩形 + 非建筑优先」；不引入射线—三角形相交或 JASS VM，不宣称像素级等同经典。R1.4 / R13.6 按现有口径引用，不扩充矿权规则。涉及确定性代码边界的现有 `tests/determinism.rs` 判据不因本改动放宽。
+- 验红要求（`CODEBUDDY.md` §5 形态①/②、config.yaml rules.tasks）：缺陷态（单击多选邻近实体、拖框误收生命之树）分别验红，修复态五只逐只单选与仅五只框选通过；现有交互 / A 批拾取与混选命令回归不退化。对应 tasks 3.2b、3.4 与各 spec 的 `#### Scenario:`。
+- 备选：① 改 `entity_screen_boxes` 剔除 Additive 顶点以缩小包围盒——拒绝：会改变 HUD 标记 / 选中框 / 命中共用的单一真值源与顶点流，越出输入层；② 引入射线—三角形相交复刻经典 `rayPickUnit`——拒绝：范围过大，AGPLv3 只读语义边界（ADR 0001）与不复制 Java 代码的硬要求，且需新几何/依赖；③ 在拖框提交时按建筑类别过滤选中集合——拒绝：会改变既有混选语义与命令生成层，既有移动资格过滤已保证命令集合只含可移动单位（unit-orders / wc3-viewport-parity）；④ 仅缩小 `PICK_RADIUS` 或改相机 / 投影——拒绝：不解决「全部命中插入」和「包围盒相交」两个根因，且触碰 A 已批准的视图链。按 SRP / OCP 把命中判定收敛在 `commit_selection` 单点，表现层只读派生不改分层依赖。
+
 ### D4｜B：同构建 relay 裁决、录像与恢复
 
 - ClientSession::verify_opening 校验本地 Welcome 配置、单包预算和开局合法性；跨席由 relay handle_ready 比较完整 opening，封帧前再核对席 1 上行 canonical 批与接受的 Ready，摘要也含批字节（crates/w3-net/src/session.rs:245-259、melee.rs:201-219；crates/w3-relay/src/melee.rs:472-504,633-655）。
@@ -76,6 +85,7 @@
 - [Risk] Z-up 对几何消费者影响广；审查必须走完整调用链，覆盖 terrain/markers/model/billboard/水/法线/拾取/旋转/视口以及真窗口。只保留共享视图投影和输入资产适配，不做长期开关或双手性运行。
 - [Risk] 暗夜参考图包含原版模型/缠绕外观与 HUD；同族真实截图验位置和可选性，视觉差异与未验证项单列。若参考图实测几何不匹配，先比较坐标、实际初始焦点、群组、屏幕点和相机高度，不直接调参数。
 - [Risk] 有在途规格仍写旧焦点来源和 Y-up 符号候选；本 change 只保留旧焦点换算接缝和共享投影规则，不延续固定 pad 或反手性实现。按 D5 逐键接管并在临时树验证合并效果，不私改对方批准文本或指纹。
+- [Risk] Additive 发光四边形把小精灵选择包围盒撑大，单击「全部命中插入」与拖框「包围盒相交」会多选邻近实体或误收生命之树。D3.2 只收紧输入层命中判定、不改顶点流真值源；以缺陷态 / 修复态验红和真窗口逐只点选、仅五只框选证据收口，仍不代签人工验收（5.1）。
 
 ## Migration Plan
 
@@ -92,6 +102,7 @@
 ## 参考项目对照
 
 - **WarsmashModEngine（T4/T5，AGPLv3）**：固定提交 `f9e0aeed4be372d6016519d0e97b384aa873f374`（`docs/references/UPSTREAM.md:14`），下列路径均相对其 `core/src/com/etheller/warsmash/`：`viewer5/handlers/w3x/camera/CameraManager.java:47`、`viewer5/handlers/w3x/camera/GameCameraManager.java:95-123`、`viewer5/handlers/w3x/rendersim/RenderUnit.java:394-405`、`util/WarsmashConstants.java:60`。只借 Z-up、实例绕 +Z 与地图脚本装载/本地镜头分层；不复制代码、不引 Java/LibGDX/JASS VM。同一提交的 viewer5/handlers/mdx/FilterMode.java:11-21 和 Layer.java:44-63,135-147 另证加法混合与深度状态分离，供 D3.1 对照。固定提交只证明装载链，不能直接证明经典 `MeleeStartingUnits*`；后者独立证据来自本机合法 1.27a 和 EI（纪要 C3）。
+- **WarsmashModEngine 拾取对照（T4/T5，AGPLv3，仅借鉴语义；供 D3.2 对照）**：同一固定提交 `f9e0aeed4be372d6016519d0e97b384aa873f374`，路径相对 `core/src/com/etheller/warsmash/`：`viewer5/handlers/w3x/War3MapViewer.java:1557-1606` 的 `rayPickUnit` 用射线—网格相交返回单一最近实体；`viewer5/handlers/w3x/ui/MeleeUI.java:4591-4604` 拖框提交时优先只保留本席非建筑单位、`:4673-4686` 的 `processClickSelect` 单击只加一个。借鉴：单击单选、拖框非建筑优先、射线最近的语义取舍；不借鉴：Java 射线—三角形相交实现、LibGDX 网格/相机管线、JASS VM、任何代码复制或新依赖——AGPLv3 只作语义对照，组合有条件且未经 ADR 0001 复核不得引入其代码（矩阵 T4/T5 `/` `docs/references/UPSTREAM.md:109-110`）。本项目取舍：屏幕中心距离近似「射线最近网格」、选择中心落框近似「世界碰撞矩形 + 非建筑优先」，不宣称像素级等同经典；无参考缺口需回人拍板，用户 2026-12-17 已批准最小修复方案与实窗复测（纪要「规格门」）。
 - **godot_warcraft3（T3/T5，MIT）**：固定提交 `18b7a70`，`tools/asset-convert/src/mat4.js:138-141、tools/asset-convert/src/mdx-gltf.js:32,229-248,374` 与 `docs/design/game/ROADMAP.md` §0 / §2-C；借源数据与宿主格式分层及开局装配、呈现分离，不借 Godot 轴/缩放数值、原创三族、浮点排序或默认队形，不复制代码或导入依赖。
 - **rts_kernel_cs（T2，MIT）**：固定提交 edb8790，docs/MOVEMENT.md:73-81。只参考延期计划提交时重查资格和移除单成员不取消其他成员；不采用 C# 实现、double、工作预算或落点算法，沿用本项目定点与帧阶段（ADR 0002）。
 - **vera20k（T1/T6，只核边界）**：固定提交 `305ea3a75`，`docs/Networking.md:108-122`；借鉴单一已认可开局与单一命令流的验证原则，不借线格式/实现、未引入代码，不触 Section 7。T7 非通用网络/架构迁移，`ConcordRTS` 不作 WC3 事实来源（`docs/references/UPSTREAM.md:106-115`）。

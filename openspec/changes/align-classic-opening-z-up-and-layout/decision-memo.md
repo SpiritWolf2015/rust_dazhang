@@ -56,12 +56,20 @@
 ## 规格门
 
 - status: approved
-- fingerprint: 7a97d49eb4494337d82f062e0b02c0aba28def544b84b421381eb6f460123e70
+- fingerprint: 19839b217c2cc9631d9b2b66a41e5b0a56b2548a4c1afc250e8aad3b5c4c434e
 - A 批人工批准：2026-12-17，用户明确选择「批准 A 批开工（推荐）」，对应四件套指纹 372c56e3b7f1431c2584bac904f7ccadff2fb0f5aa57bfb4403328568e7af674。仅授权右手 Z-up 呈现、模型资产边界、拾取及 Debian13 自测；不批准 B，不代签人工验收。
 - B 批人工批准：2026-12-17，用户明确回复「批准按当前规格开工 B 批」。Debian13 严格校验通过，指纹与 A 批锁定版本一致。两批均获实施许可；人工窗口验收不在此批准内。
 
 - B 最小渲染增量：用户明确回复「确认最小加法混合方案，直接在 Debian13 实现、自测左上暗夜 EI的五个小精灵是否位于生命之树与金矿之间且可选」。本轮确认仅覆盖 D3.1、已知真实启动阻塞和自动自测，不代签人工验收；上方历史 A/B 批记录仍各自锚定原指纹，后文 A 批的 pending 叙述仅指当时。
 - 证据：Debian13 启动已执行帧 0（836 定义、12 条 Spawn），但出现 missing_or_mismatched_model key=ewsp；本机 glTF 六个网格只使用 mode=3，crates/w3-render/src/model_geometry.rs:151 旧过滤会丢弃它们。只读规格复审确认范围与 ABI，采纳近层先画的深度回归与上游取舍区分；不重复入库本机资产。
+- 拾取修复人工批准：2026-12-17，用户明确指示「先提交现有改动。然后批准修复小精灵拾取，先更新规格再实窗复测」。这是对本轮「更新规格四件套与决策纪要 + 按批准的最小方案修复小精灵拾取 + 实窗复测」的人工批准，status: approved 保留，四件套指纹由 7a97d49e… 更新为 19839b217c2cc9631d9b2b66a41e5b0a56b2548a4c1afc250e8aad3b5c4c434e（新四件套，见 D3.2 与各 spec 的 ADDED/Scenario、tasks 3.2b/3.4）。批准只覆盖规格更新、拾取修复与实窗复测，不改相机 / Z-up 投影 / 内容区 / 顶点 ABI / 加法混合 GPU 路径 / 命令生成层；**不代签用户真窗口效果或人工验收**，5.1 与「A 批实窗自测」的人工边界不变，真窗口截图只留本机忽略路径。
+- 拾取方案被否方向台账（与 design D3.2 备选对应）：改 `entity_screen_boxes` 剔除 Additive 顶点（会改 HUD/选中框/命中共用的顶点流真值源、越出输入层）；引入射线—三角形相交复刻经典 `rayPickUnit`（范围过大、只读语义边界与不复制 Java 代码）；拖框提交时按建筑类别过滤选中集合（改既有混选语义与命令生成层，移动资格过滤已足够）；仅缩小 `PICK_RADIUS` 或改相机/投影（不解决「全部命中插入」与「包围盒相交」两个根因，且触 A 已批准的视图链）。
+
+## B 批拾取真窗口证据与根因
+
+- Debian13 左上暗夜 EI 真窗口（同族、相当内容区、真实模型）已证实五个真实小精灵位于生命之树与金矿之间、可辨；帧 0 绑定审计 `tick=1 verified=107` 通过。但拾取失败：单击一只会同时选中邻近实体，拖框能选到五只却把生命之树也选进来。截图只留本机忽略路径、不入库、不含资产，仓库内相对路径为 `target/opening-b-ei-nightelf-recheck-1.png`（单击）与 `target/opening-b-ei-nightelf-recheck-box.png`（拖框）。此为修复前缺陷态，不是修复后验收，不代签人工窗口效果（5.1）。
+- 根因锚（VM 与本机均已核对）：`crates/w3-render/src/scene.rs:1629-1664` 的 `Scene::entity_screen_boxes` 用 `instance_vertices` 全部模型顶点投影屏幕包围盒，作为 HUD 标记 / 选中框 / 框选命中的单一真值源；小精灵材质全是 `wc3FilterMode=3`（Additive），烘焙顶点 `TEX_MODE_ADDITIVE=5`（`crates/w3-render/src/scene.rs:69`），发光四边形把选择包围盒撑大、五只互相重叠。`crates/w3-client/src/input.rs:706-751` 的 `commit_selection`：单击分支在包围盒外再扩 `PICK_RADIUS=24.0`（:120, :732-735）并把所有命中的本席实体插入 selection；框选分支按「包围盒与拖框相交」即选（:736-741）；生命之树本体包围盒很大，与只圈五只的拖框相交故被误收。
+- 固定 Warsmash 提交 `f9e0aeed4be372d6016519d0e97b384aa873f374` 的拾取语义对照（矩阵 T4/T5，锚 `docs/references/UPSTREAM.md:109-110`）：`core/src/com/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer.java:1557-1606` 的 `rayPickUnit` 用射线—网格相交返回单一最近实体；`core/src/com/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI.java:4591-4604` 拖框提交时优先只保留本席非建筑单位、`:4673-4686` 的 `processClickSelect` 单击只加一个。仅作语义对照、不复制 Java 代码、不引入新依赖（AGPLv3 / ADR 0001）；取舍与备选见 design D3.2 与「## 参考项目对照」，不宣称像素级等同经典。
 
 ## A 批实窗自测
 
@@ -92,4 +100,13 @@
 - 二轮代码审查指出两项问题：对照文档把拆分版的摆放、权威角和 JASS 行号混入固定版；真实几何拾取测试的质心距逻辑中心过近，缺盒也会命中占位。分别订正 04、05、07 的固定证据，将拆分版单独标注；偏移合成几何，四组视口/姿态下正例均命中、空盒及未注入盒的点选与框选均不命中。最后一轮仅变交互测试和文档，未改生产代码。
 - Debian13 的 workspace 最终生产代码回归覆盖 124 个测试集、2126 项通过、零失败、1 项忽略；随后同 workspace 特性集合重跑加强后的 interaction，26 项通过、零失败。格式检查、代码预算、严格 OpenSpec 和 A 原批准指纹通过；知识库 18 篇零违规、29 项内置自测通过。
 - 最终读取器重跑本机真实农民、主城，普通与季节结果各自相等，新旧模型的位置、法线、索引、UV 和所测贴图一致；原生带 ObjectId 的枢轴数量仍分别为 31、55。A 的自测及定向复验已完成，不代签 B 或人工验收。
-- 整项规格门仍为 pending；其机械检查拒绝此状态。整项代码门未放行，双平台 CI 未运行，暂不提交，不把 A 的单批批准改记为整项批准。
+- 整项规格门仍为 pending；其机械检查拒绝此状态。整项代码门未放行，双平台 CI 未运行，暂不提交，不把 A 的单批批准改记为整项批准。时点标注：本条及 :95 的 pending 叙述为当时 A 批单批状态；整项规格门已于 2026-12-17 记为 status: approved（见「## 规格门」，本轮新指纹 19839b21…），两者不矛盾。
+
+## B 批拾取修复实窗复测
+
+- 同构建、同隔离资源目录、同 EI 左上暗夜真窗口；`opening binding audit passed: tick=1 verified=107`，`opening entity bindings assembled: bound=107`。修复后未选首帧与修复前 `target/opening-b-ei-nightelf.png` 字节一致（`c1ae322f…`），说明只改输入层命中判定、未改渲染或加法混合。
+- 逐只单击五个真实小精灵：每张截图恰有一对竖边与一对横边，即一个矩形选中框；五张的框坐标分别为 `(893,1026)×(295,388)`、`(844,980)×(326,418)`、`(939,1075)×(327,419)`、`(861,1001)×(371,462)`、`(918,1058)×(371,463)`，互不相同，HUD 显示 `Unit HP: 120/120`（小精灵）。修复前 `target/opening-b-ei-nightelf-recheck-1.png` 单击同类点同时出现多个框且 HUD 为 `756/1300`（生命之树）。
+- 仅圈五只的拖框：恰好五个框（10 条竖边、6 组横边，与五张单图边框集合一致），无生命之树大框，HUD 仍为 `120/120`，矿与树均未误选。修复前 `target/opening-b-ei-nightelf-recheck-box.png` 多出 `(926,158)` 竖边与 `(351,216)` 横边（树的大框）且 HUD 为 `654/1300`。截图与 `target/zoom_png.py`、`target/pick_diag.py` 只读诊断脚本均留本机忽略目录，不入库、不含资产。
+- 证据相对路径：`target/opening-b-ei-pick-fixed-idle.png`、`target/opening-b-ei-pick-fixed-click-{1..5}.png`、`target/opening-b-ei-pick-fixed-drag.png`、`target/opening-b-ei-pick-fixed-box.png`；同窗日志在 VM 隔离目录的 `opening-fixed.log`。
+- 定向回归：`cargo test -p w3-client --test interaction` 29 项通过（含三组新验红）、`w3-render` lib 81、`gpu_headless` 4、`determinism` 34、`cargo fmt --all -- --check`、代码预算、严格 OpenSpec 与新指纹 `19839b21…` 均通过。`cargo test -p w3-client --lib` 的 3 项失败为 `5c368bf` 提交版本即存在的入口源码文本断言（`closure_layout_tests.rs:516`、`lan_start_tests.rs:590,631`，检查 `examples/melee.rs` 与 `lan_launch.rs` 旧字符串），与本轮 `input.rs` 改动无关，属 B 3.1/3.2 遗留，如实登记不冒充全绿。
+- 边界：AI 自测不代签 5.1 人工验收；矿外观、HUD、碰撞、资源与队伍色光晕仍属已知未复刻项，不宣称像素级等同经典。

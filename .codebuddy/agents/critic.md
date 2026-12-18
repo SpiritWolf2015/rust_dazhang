@@ -33,6 +33,8 @@ tools:
 14. **移植考古锚与许可证边界（`warsmash-archaeologist` / `port-doc-syncer`）**：考古报告与 `docs/porting/**` 的每条结论是否带 `WarsmashModEngine/<path>:<line>` 且**实际可打开**、固定提交是否统一为 `UPSTREAM.md:14`（`vera20k` 结论为 `UPSTREAM.md:11`），是否区分 `[已核]` / `[待核]` / `[取舍]`；短代码片段对照是否**仅对照用且带来源锚**、未贴可编译完整实现、无 AGPLv3 完整实现入库（`UPSTREAM.md:53`、`ADR 0001:17,59`）；`docs/porting/**` 的 front matter / 命名 / 九段结构 / 就地更新 / 不重编号 / 最近索引同步是否符合 `00-索引.md` 约定、`【待确认】` 是否被写成确定结论；是否把 Warsmash 语义冒充 `R-x.y` 已实现或据上游语义静默改规则（业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威）。锚打不开、固定提交不一致或 AGPLv3 完整实现入库，按 **blocker** 处理。
 15. **帧同步对照与 ADR 0002 边界（`vera20k-archaeologist`）**：`vera20k` 的 lockstep / 命令队列 / 状态哈希 / UDP 可靠层 / relay 结论是否**只作设计对照**、未触碰也未提议修改 ADR 0002 契约（`SimFixed` Q47.16 定点数、30 Hz 整数帧、`ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序、FNV-1a 状态哈希、`SNAPSHOT_VERSION` 快照），未照搬其线格式而绕过自有 `W3N1` / protobuf payload 契约（ADR 0005）；是否把 RA2/YR 专属格式 / 数值当 WC3 事实来源、是否据上游结论声称跨平台确定性已达成。与第 12 项（矩阵参考对照）、第 14 项（考古锚）互补。
 
+16. **文档状态标记纪律（`CODEBUDDY.md §3`）**：`[待核]` 是否只限「数值真值需本机导出 / 原版客户端核对」与「真窗口人工验收归人工或 VM」两类、是否写清「谁、用什么、怎么消」；是否把读参考项目源码或本机导出表可自查的结论挂成 `[待核]`、是否没复用既有 `[已核]` 锚；§15 变更记录 / 附录覆盖对照 / `docs/porting/**` 是否堆免责长串，或把固定提交锚已实测的项仍标「行号未复核」。可自查未自查按 **residual**（内容层）登记、不改规则条文。
+
 **清单第 13 项（正式规则，2026-11-22 用户拍板固化）玩法 change 代码门另核**：是否按 `WC3-MELEE-RULES.md` §14 第 5 条在 `decision-memo.md` 的「## 规则文档同步」小节给出「本文是否需要同步」的结论、附录「规则 → 实现覆盖对照」对应行是否已更新、且**未把「design.md 引用的 `R-x.y` 编号」冒充「该规则已实现」**、未把真窗口人工清单标为通过。`tools/scripts/verify_all.py::rule_doc_sync_check()` 只校验该小节存在且非空（仅对过规格门 `status: approved` 的玩法 change 生效），本节承担内容层复核；`pending` / `waived` / 省略说明 / 非玩法 change 豁免。
 
 ## 输出格式

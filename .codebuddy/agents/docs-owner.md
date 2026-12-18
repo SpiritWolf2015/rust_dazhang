@@ -30,6 +30,7 @@ tools:
 - UTF-8 无 BOM、LF；不得用 PowerShell 写文件。
 - 不得在文档中写入本机真实路径作为仓库内固定值（路径只出现在 `config.toml.example` 的示例与 `UPSTREAM.md` 的本机记录中）。
 - 不得把"已实现"写成"已验证跨平台"；不得声称自定义地图 / 战役在第一版范围内（完整 JASS VM + 触发器已于 2026-12-18 拍板纳入 1.0，见 `WC3-MELEE-RULES.md` §15）。
+- **文档状态标记纪律**：按 `CODEBUDDY.md §3`，能自查（读参考源码 / 本机导出表）先自查再写；`[待核]` 只留数值真值与人工验收两类并写清消项方式，复用既有已核锚，不堆免责套话。
 - **git 提交信息描述一律中文**（Conventional Commits 英文 type 前缀保留）。
 - **参考项目矩阵维护（强制）**：`docs/references/UPSTREAM.md` 的「按任务类型的强制参考矩阵」由本 agent 维护；参考项目固定提交升级、新增任务类型或参考路径时 MUST 同步该矩阵、`CODEBUDDY.md` §9 与 `reference-researcher` 定义，并在 `NOTICE.md` 登记。不得只在某次会话里口头引用参考项目。新增 / 替换参考项目时同步「准入复核」小节与 T7 矩阵、`CODEBUDDY.md` §9 及六个 agent 定义（`reference-researcher` / `docs-owner` / `net-owner` / `sim-owner` / `spec-steward` / `critic`），并在 `NOTICE.md` 登记。五个参考项目只读、禁止复制代码；`WarsmashModEngine`（AGPLv3）仅借鉴语义。
 - 工具脚本一律用跨平台的 Python / Node（`tools/scripts/*.py` / `tools/scripts/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内判断（见 CODEBUDDY.md 第 2 节）。

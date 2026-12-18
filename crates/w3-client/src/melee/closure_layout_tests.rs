@@ -511,9 +511,9 @@ fn entry_melee_example_is_wired_to_driver_and_entity_defs() {
     assert!(MELEE_SRC.contains("MeleeDriver::from_real_match("));
     assert!(MELEE_SRC.contains("AiScript::from_definitions("));
     assert!(MELEE_SRC.contains(".with_entity_defs(layout.entity_defs)"));
-    assert!(!MELEE_SRC.contains("let driver = FixedStepClient::from_match(real.sim);"));
+    assert!(!MELEE_SRC.contains("let driver = FixedStepClient::from_match("));
     // 元断言：通用步进客户端仍作为 `MeleeDriver` 的 inner 存在、判据非恒真。
-    assert!(MELEE_SRC.contains("FixedStepClient::from_match(real.sim),"));
+    assert!(MELEE_SRC.contains("FixedStepClient::from_match(sim),"));
     assert_eq!(
         MELEE_SRC.matches(".with_entity_defs(").count(),
         1,

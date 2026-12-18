@@ -250,35 +250,37 @@ fn token_position(src: &str, token: &str) -> usize {
         .unwrap_or_else(|| panic!("p26 tests: reason=missing_token token={token}"))
 }
 
-/// 入口判据：Hello → 有效 Welcome → 资产装配 → 席 1 帧 0 → 创建接缝 →
-/// 派生呈现绑定；且无本地静默提交 / 第二份 `Spawn` 来源。
+/// 入口判据：Hello → 有效 Welcome → 资产装配 → FNV 冻结定义注入 →
+/// 经典开局装配 → 席 1 帧 0 → 创建接缝 → 派生呈现绑定；且无本地静默
+/// 提交 / 第二份 `Spawn` 来源。
 fn startup_order_is_hello_first(src: &str) -> bool {
     let hello = token_position(src, "session.send_melee_hello()");
     let welcome = token_position(src, "melee().and_then(|binding| binding.seat())");
     let valid_config = token_position(src, "config.validate()");
     let load_map = token_position(src, "load_map(map_dir)");
     let assemble = token_position(src, "assemble_for_lan(&parsed");
-    let load_defs = token_position(src, "load_export_definitions(defs_dir)");
-    let inject = token_position(src, "inject_map_with_definitions(&parsed");
+    let inject = token_position(src, "inject_real_melee(&parsed");
+    let classic = token_position(src, "classic_opening::assemble(");
     let seat_one = token_position(src, "if seat == SEAT_ONE");
     let uplink = token_position(src, ".uplink_canonical(&mut session)");
     let creation = token_position(src, "NetSessionDriver::with_definitions(");
     let derived = token_position(src, "DerivedPlacementSources::new(");
+    // `injection.spawn_commands.len()` 只作日志 / 计数，不产出第二份命令来源。
     hello < welcome
         && welcome < valid_config
         && valid_config < load_map
         && load_map < assemble
-        && assemble < load_defs
-        && load_defs < inject
-        && inject < seat_one
+        && assemble < inject
+        && inject < classic
+        && classic < seat_one
         && seat_one < uplink
         && uplink < creation
         && creation < derived
-        && src.contains("injection.definitions.static_placements().len()")
-        && src.contains(".with_opening_binding_source(")
-        && src.contains("opening.commands.clone()")
+        && src.contains("opening.commands.len()")
+        && src.contains(".with_classic_binding_source(")
+        && src.contains("opening.canonical_batch()")
         && src.contains("parsed.units.clone()")
-        && src.contains("derived.clone()")
+        && src.contains("injection.spawn_commands.len()")
         && src.contains("DerivedPlacementSources::new(")
         && src.contains("&derived,")
         && !src.contains("submit_command(")

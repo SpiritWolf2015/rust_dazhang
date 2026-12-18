@@ -157,7 +157,7 @@ fn config_uses_only_self_exported_local_data() {
 fn defect_states_fail_asset_aware_criterion() {
     // 形态①：构造缺陷态并加元断言防退化，证明判据不是恒真。
     let reverted = MELEE_SRC.replace(
-        "assemble_for_playable(&parsed, Path::new(\"config.toml\"))",
+        "assemble_for_lan(&parsed, Path::new(\"config.toml\"))",
         "assemble_from(&parsed)",
     );
     assert_ne!(reverted, MELEE_SRC, "替换必须真的改到源码");
@@ -709,13 +709,13 @@ const APP_SRC: &str = include_str!("../src/app.rs");
 
 /// 联机开局镜头 / 迷雾 / HUD / 输入身份 MUST 从 Welcome 本席派生（P25 / D2）。
 ///
-/// 旧 `owner=0` 固定视角由 `with_local_seat` 取代；本席只配置一次，重复
-/// Welcome 不 rebase / 不改镜头。纯表现层口径，不进权威状态 / 哈希 / 快照。
+/// 本席焦点由 `classic.focus(seat)` 派生，`with_local_seat` 只配置一次；
+/// 旧 `owner=0` 固定视角已封闭。纯表现层口径，不进权威状态 / 哈希 / 快照。
 #[test]
 fn lan_window_aligns_fog_local_player_to_opening_seat() {
     assert!(
-        LAN_MELEE_SRC.contains(".with_local_seat(seat, seat_plan.camera_pan(seat))"),
-        "reason=local_seat_must_come_from_welcome_and_seat_plan"
+        LAN_MELEE_SRC.contains(".with_local_seat(seat, Some(focus))"),
+        "reason=local_seat_must_come_from_welcome_and_classic_focus"
     );
     assert!(
         !LAN_MELEE_SRC.contains(".with_fog_local_player(0)"),
@@ -732,13 +732,13 @@ fn lan_window_aligns_fog_local_player_to_opening_seat() {
     );
     // 元断言：反例退回旧的固定 owner=0 视角，其余装配链保持完整。
     let legacy = LAN_MELEE_SRC.replace(
-        ".with_local_seat(seat, seat_plan.camera_pan(seat))",
+        ".with_local_seat(seat, Some(focus))",
         ".with_fog_local_player(0)",
     );
     assert!(
         legacy.contains(".with_fog_local_player(0)")
             && legacy.contains("ClientSession::with_melee(")
-            && legacy.contains("SeatPlan::from_map("),
+            && legacy.contains("classic.focus(seat)"),
         "reason=counterexample_has_discriminating_power"
     );
 }

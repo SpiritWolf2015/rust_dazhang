@@ -522,22 +522,24 @@ fn lan_binding_criterion(library: &ModelLibrary, baked: &BTreeSet<String>) -> bo
     })
 }
 
-/// 联机入口必须装配席位段绑定、不弹选族 overlay、不改 FNV 单路径目录，
-/// 且真实烘焙网格仍注入同一呈现管线。
+/// 联机入口必须装配席位段绑定与本席精确开局绑定、不弹选族 overlay、
+/// 不改 FNV 单路径目录，且真实烘焙网格仍注入同一呈现管线；握手只走
+/// 唯一合法路径，本席视角由本席派生而非固定 owner=0。
 fn lan_example_binds_segments(src: &str) -> bool {
     src.contains("RuntimeModelPlan::from_faction(")
-        && src.contains("plan.bind_seats(&mut library)")
-        && src.contains("library.bind_seat(SEAT_ONE, keys_one.unit, keys_one.building)")
-        && src.contains("library.bind_seat(SEAT_TWO, keys_two.unit, keys_two.building)")
-        && src.contains("bind_opening_entities(")
+        && src.contains(".bind_seats(&mut library)")
+        && src.contains("library.bind_seat(SEAT_ONE, one.unit, one.building)")
+        && src.contains("library.bind_seat(SEAT_TWO, two.unit, two.building)")
+        && src.contains("bind_classic_opening_entities(")
         && src.contains(".with_start_locations(start_locations)")
         && src.contains(".with_entity_models(real_map.entity_models)")
         && src.contains(".with_command_catalog(catalog)")
+        && src.contains(".with_classic_binding_source(")
         && src.contains("ClientSession::with_melee(")
         && src.contains("send_melee_hello()")
         && src.contains("ReadyClaim::new(")
         && src.contains("verify_opening(")
-        && src.contains(".with_local_seat(seat, seat_plan.camera_pan(seat))")
+        && src.contains(".with_local_seat(seat, Some(focus))")
         && !src.contains("with_faction_selection")
         && !src.contains("with_fog_local_player(0)")
 }
@@ -629,16 +631,13 @@ fn lan_defect_state_fails_model_binding_criterion() {
     // 缺陷态 3 / 4：生产入口去掉任一绑定，或改走会弹选族 overlay 的入口。
     let src = include_str!("lan_launch.rs");
     assert!(lan_example_binds_segments(src));
-    let no_bind = src.replace("plan.bind_seats(&mut library)", "");
+    let no_bind = src.replace(".bind_seats(&mut library)", "");
     assert!(!lan_example_binds_segments(&no_bind));
-    let no_seat_two = src.replace(
-        "library.bind_seat(SEAT_TWO, keys_two.unit, keys_two.building)",
-        "",
-    );
+    let no_seat_two = src.replace("library.bind_seat(SEAT_TWO, two.unit, two.building)", "");
     assert!(!lan_example_binds_segments(&no_seat_two));
     // 缺陷态 3'：去掉本席派生，退回旧的固定 owner=0 迷雾视角（C1）。
     let no_local_seat = src.replace(
-        ".with_local_seat(seat, seat_plan.camera_pan(seat))",
+        ".with_local_seat(seat, Some(focus))",
         ".with_fog_local_player(0)",
     );
     assert_ne!(no_local_seat, src, "替换必须真的改到源码");
@@ -646,9 +645,9 @@ fn lan_defect_state_fails_model_binding_criterion() {
         !lan_example_binds_segments(&no_local_seat),
         "reason=fixed_owner_zero_defect_must_fail"
     );
-    // 缺陷态 3''：去掉 frame-0 精确 `EntityId → key` 绑定，主城会按
-    // `speed>0` 被段绑定误判成农民。
-    let no_exact = src.replace("bind_opening_entities(", "");
+    // 缺陷态 3''：去掉 `bind_classic_opening_entities` 的 frame-0 精确
+    // `EntityId → key` 绑定，主城会按 `speed>0` 被段绑定误判成农民。
+    let no_exact = src.replace("bind_classic_opening_entities(", "");
     assert_ne!(no_exact, src, "替换必须真的改到源码");
     assert!(!lan_example_binds_segments(&no_exact));
     let overlay = src.replace(

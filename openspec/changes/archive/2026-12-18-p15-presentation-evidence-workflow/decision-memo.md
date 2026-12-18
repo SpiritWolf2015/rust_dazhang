@@ -89,6 +89,7 @@
 - **本轮 `git diff` 边界**：`-- openspec/specs/` / `-- docs/` / `-- crates/` / `-- tools/` / `-- README.md` / `-- CONTRIBUTING.md` 为空；只新增 p15 目录内文件；主 specs 是否变化以 leader 归档合并时复核（C15 / `proposal.md` Capabilities 注释）。
 - **`spec_gate_check()` fail-closed 与「## 规格门」pending**：`invalid spec gate status 'pending'` 属预期信号；本纪要「## 规格门」严格只有 `- status: pending` + 一段说明，无 `fingerprint` / `approved_by` / `date` / `reason` 字段行、不写省略说明、不 self-approve（C12）。
 
+- **收尾决定（2026-12-18 用户拍板）：clean-room 反编译证据试点不继续做，按已知限制归档。** `tasks.md` 组 2 / 3 / 4 的 6 项（`2.1` 配置 `craft-anything` 并逐条合规核对、`2.2` `--deep` 产行为规格文档、`2.3` AlphaKey / FilterMode `[待核]` 登记、`3.1` 仓库外证据目录到主仓库的只读文档交接、`3.2` 独立重审、`4.1` 离屏 A-B 对照）保持 `- [ ]`，工具本体未运行、试点未端到端跑通（与 `p16-reverse-engineering-workflow/decision-memo.md:73`「工具本体尚未运行 / p15 未 apply / 试点未验证闭环」一致）；用户确认不继续试点，本 change 只以已完成的 9 项 AI 侧自证登记收尾，不冒充试点闭环、不改四件套、不扩范围（依据：本会话用户消息，仓库文件外证据 / 人工确认项）。
 ## 停止条件（追加阶段 / 归档前）
 
 1. 承重约束 C1–C15 逐条仍有证据锚、无一条被本轮改动证伪。

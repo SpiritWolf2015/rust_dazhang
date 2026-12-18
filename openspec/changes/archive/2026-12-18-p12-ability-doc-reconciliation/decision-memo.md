@@ -53,6 +53,7 @@
 - **零确定性门禁**：本 change 不触 `w3-core` 确定性代码，不重跑 `cargo test -p w3-core --test determinism`、`CODEBUDDY.md §5` 形态①反向验证不适用，如实登记、不冒充全量门禁（D4）。
 - **未新出 `reference-researcher` 对照报告**：本 change 判定不命中矩阵 T1–T7（C10），无报告、无借鉴、无参考缺口；该判定待规格门复核。
 
+- **收尾决定（2026-12-18 用户拍板）：主 specs 版本号口径差登记为已知限制、不收口。** 本 change 的 1.1 / 1.2 目标是把主 `openspec/specs/**` 表达当前版本号的消费者由 `==8` 订正为 9；实际权威值已由后续批次 bump 到 20（`crates/w3-core/src/snapshot.rs:159-160`、`crates/w3-net/src/packet.rs:97`），主 specs 仍残留 4 处「当前 8 / 本期 bump 9」口径（`openspec/specs/ability-system/spec.md:4,67`、`gameplay-systems/spec.md:42`、`melee-match/spec.md:82`）。用户明确决定按现状登记为已知限制、不继续订正，不冒充已完成；归档时按 delta 同步主 specs 只新建本 capability，不改写上述既有正文（依据：本会话用户消息，仓库文件外证据 / 人工确认项）。
 ## 停止条件（追加阶段 / 归档前）
 
 1. 承重约束 C1–C10 逐条仍有证据锚、无一条被本轮改动证伪。

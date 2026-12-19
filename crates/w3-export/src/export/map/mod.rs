@@ -3,7 +3,8 @@
 //! 本模块是离线文件转换层：只产出 `local_data/maps/<slug>/` 下的 YAML，
 //! 产物是 MPQ 派生数据，绝不入库（ADR 0001）。格式语义按只读参考项目
 //! `tools/map-parse/src/parsers/*` 的公开子集（design.md G4），自研实现、
-//! 不复制上游 JS 代码。`w3u` 等参考缺口② 由本项目自定义 schema、不臆造格式。
+//! 不复制上游 JS 代码。`war3map.w3u` 原生二进制按 Warsmash
+//! `War3ObjectDataChangeset` 语义解析为 `object-changes.yaml`，不臆造格式。
 
 mod doo;
 mod reader;
@@ -18,8 +19,12 @@ use std::path::Path;
 use crate::export::ExportError;
 use crate::mpq::{MpqArchive, MpqError};
 
-pub use w3u::{CustomUnitsFile, parse_custom_units, render_custom_units};
+pub use w3u::{
+    CustomUnitsFile, ObjectDataChangeset, parse_custom_units, parse_w3u_binary,
+    render_custom_units, render_object_changes,
+};
 
+const W3U: &str = "war3map.w3u";
 const W3E: &str = "war3map.w3e";
 const W3I: &str = "war3map.w3i";
 const UNITS_DOO: &str = "war3mapUnits.doo";
@@ -103,14 +108,21 @@ pub fn export_map(map_path: &Path, out_dir: &Path) -> Result<Vec<(String, usize)
     let info = w3i::parse(&read_required(&archive, W3I)?)?;
     let units = doo::parse_units(&read_required(&archive, UNITS_DOO)?)?;
     let doodads = doo::parse_doodads(&read_required(&archive, DOODADS_DOO)?)?;
-    // 参考缺口②：不臆造 WC3 原生 w3u 二进制，只写不含真值的结构模板。
+    // 历史兼容的结构模板（不含真值）。
     let custom = CustomUnitsFile {
         format_version: 1,
         source: "war3map.w3u".to_string(),
         units: Vec::new(),
     };
+    // 原生 w3u 变更集：地图归档内有该文件时按 Warsmash 语义解析，
+    // 产出 object-changes.yaml；官方 Melee 地图常无此文件，则中性跳过。
+    let changes = match archive.read_file(W3U) {
+        Ok(bytes) => Some(w3u::parse_w3u_binary(&bytes)?),
+        Err(MpqError::FileNotFound(_)) => None,
+        Err(error) => return Err(MapError::Mpq(error)),
+    };
 
-    let outputs: Vec<(String, String, usize)> = vec![
+    let mut outputs: Vec<(String, String, usize)> = vec![
         (
             "terrain-heightfield.yaml".into(),
             yaml::render_heightfield(&terrain),
@@ -134,6 +146,13 @@ pub fn export_map(map_path: &Path, out_dir: &Path) -> Result<Vec<(String, usize)
         ),
     ];
 
+    if let Some(changeset) = &changes {
+        outputs.push((
+            "object-changes.yaml".into(),
+            render_object_changes(changeset),
+            changeset.original.len() + changeset.custom.len(),
+        ));
+    }
     let mut report = Vec::with_capacity(outputs.len());
     for (name, text, rows) in outputs {
         crate::export::yaml::write_text(&out_dir.join(&name), &text)?;

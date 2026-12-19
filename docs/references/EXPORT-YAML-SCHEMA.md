@@ -11,7 +11,7 @@ local_data/
   tables/Doodads/*.yaml     # Doodads.yaml 装饰物模型映射
   tables/Misc/*.yaml        # 8 张内容层结构表
   tables/TerrainArt/*.yaml  # tileset 表
-  maps/<slug>/*.yaml        # terrain-heightfield / units / doodads
+  maps/<slug>/*.yaml        # terrain-heightfield / units / doodads / object-changes（含 w3u 时）
   textures/*.png            # BLP→PNG
   models/*.gltf|*.bin       # MDX→glTF（glTF 交换格式本身是 JSON 标准）
   audio/*.wav|*.mp3         # 音效
@@ -39,6 +39,8 @@ records:
 ```
 
 `recordCount` 必须等于 `records` 长度（0 豁免），由 `SlkTable::validate()` 校验。
+
+`object-changes.yaml` 由 `war3map.w3u` 原生二进制解析产出（Warsmash `War3ObjectDataChangeset` 同口径），登记文件版本、原始/自定义表条目与四字符字段 ID、值类型，不贴原版字符串真值；官方 Melee 地图无 `war3map.w3u` 时不产出该文件。
 
 ## 标量约定（重要）
 
@@ -116,7 +118,7 @@ cargo run -p w3-app --example inject_export -- <map-dir> local_data/tables
 
 ## B3：地图解析与产物
 
-`w3-export --map <file.w3x> --map-dir <dir>` 从一张地图导出 5 个 YAML 到 `<dir>`（git 排除的 `local_data/maps/<slug>/`）。
+`w3-export --map <file.w3x> --map-dir <dir>` 从一张地图导出 5 个 YAML 到 `<dir>`（git 排除的 `local_data/maps/<slug>/`）；归档内含 `war3map.w3u` 时额外产出第 6 个 `object-changes.yaml`。
 
 ### 内嵌 MPQ
 

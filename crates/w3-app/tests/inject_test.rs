@@ -668,3 +668,35 @@ fn empty_definitions_keep_legacy_spawn_path() {
     sim.step();
     assert_eq!(sim.read_view().entities.len(), 2, "reason=legacy_spawns");
 }
+
+/// 元数据合并层：可选加载 `Units/UnitMetaData.yaml` 并解析字段 ID 映射。
+#[test]
+fn unit_metadata_is_optional_and_resolves_field_ids() {
+    let dir = std::env::temp_dir().join(format!("w3_unit_metadata_{}", std::process::id()));
+    let units = dir.join("Units");
+    std::fs::create_dir_all(&units).unwrap();
+    // 缺表中性。
+    assert!(w3_app::load_unit_metadata(&dir).unwrap().is_none());
+    let path = units.join("UnitMetaData.yaml");
+    std::fs::write(
+        &path,
+        "source: \"Units/UnitMetaData.slk\"\ncolumns: 0\nrows: 1\nheaders: []\nrecordCount: 1\nrecords:\n  - \"ID\": \"ureq\"\n    \"field\": \"Requires\"\n    \"slk\": \"Profile\"\n",
+    )
+    .unwrap();
+    let meta = w3_app::load_unit_metadata(&dir)
+        .unwrap()
+        .expect("reason=metadata_present");
+    assert_eq!(meta.field("ureq"), Some("Requires"));
+    assert!(meta.requirement_fields().is_empty());
+    // 非法表显式报错，不静默降级。
+    std::fs::write(
+        &path,
+        "recordCount: 1\nrecords:\n  - \"field\": \"Requires\"\n",
+    )
+    .unwrap();
+    assert!(
+        w3_app::load_unit_metadata(&dir).is_err(),
+        "reason=bad_metadata_must_fail"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

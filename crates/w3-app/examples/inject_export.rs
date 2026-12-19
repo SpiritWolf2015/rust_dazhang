@@ -19,6 +19,7 @@ use std::path::Path;
 
 use w3_app::{
     Injection, create_match, inject_map, inject_map_with_definitions, load_export_definitions,
+    load_unit_metadata,
 };
 use w3_content::{ParsedMap, load_map};
 
@@ -28,6 +29,17 @@ fn build_injection(map: &ParsedMap, defs_dir: Option<&String>) -> Result<Injecti
         return inject_map(map).map_err(|error| format!("inject_map failed: {error}"));
     };
     let defs = load_export_definitions(Path::new(defs_dir))?;
+    // 元数据合并层：可选加载字段 ID 映射，只作读取证明、不改冻结定义哈希。
+    match load_unit_metadata(Path::new(defs_dir)) {
+        Ok(Some(meta)) => println!(
+            "metadata fields={} ureq={:?} requirement_tiers={}",
+            meta.fields.len(),
+            meta.field("ureq"),
+            meta.requirement_fields().len()
+        ),
+        Ok(None) => println!("metadata absent"),
+        Err(error) => return Err(format!("metadata load failed: {error}")),
+    }
     inject_map_with_definitions(map, &defs)
         .map_err(|error| format!("inject_map_with_definitions failed: {error}"))
 }

@@ -65,6 +65,33 @@ pub const REQUIRED_UNITS: &[&str] = &[
     "Units/AbilityBuffData.slk",
 ];
 
+/// 7 张 `Units/*MetaData.slk` 元数据表（归档内逻辑路径 → 输出路径）。
+///
+/// `UnitMetaData.slk` 等定义 `ureq`/`urqa`/`urqc`/`urq1..8` →
+/// `Requires`/`Requiresamount`/`Requirescount`/`Requires1..8` 的字段 ID 映射
+/// （Warsmash `CUnitData.java:176-179` 同口径），是内容层
+/// `w3_content::metadata::MetaData` 合并层的输入；与 16 张玩法定义表分开
+/// 列出，不撑大 `load_export_definitions` 的必需表口径。缺表为可选（中性），
+/// 解析 / 读取错误仍显式上报。
+pub const REQUIRED_METADATA: &[(&str, &str)] = &[
+    ("Units/UnitMetaData.slk", "Units/UnitMetaData.yaml"),
+    ("Units/AbilityMetaData.slk", "Units/AbilityMetaData.yaml"),
+    ("Units/UpgradeMetaData.slk", "Units/UpgradeMetaData.yaml"),
+    (
+        "Units/AbilityBuffMetaData.slk",
+        "Units/AbilityBuffMetaData.yaml",
+    ),
+    (
+        "Units/UpgradeEffectMetaData.slk",
+        "Units/UpgradeEffectMetaData.yaml",
+    ),
+    ("Units/MiscMetaData.slk", "Units/MiscMetaData.yaml"),
+    (
+        "Units/DestructableMetaData.slk",
+        "Units/DestructableMetaData.yaml",
+    ),
+];
+
 /// 3 张表现层映射表（归档内逻辑路径 → 相对 `defs_dir` 的输出路径）。
 ///
 /// `w3_content::ModelCatalog` 需要 `Doodads/Doodads.yaml` 与
@@ -242,6 +269,28 @@ pub fn export_tables(
             return Err(ExportError::ExcludedTable(logical.to_string()));
         }
         let bytes = read_from_archives(archives, logical)?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| ExportError::NonUtf8(logical.to_string()))?;
+        let mut table = parse_slk(&text).map_err(|error| ExportError::Slk {
+            path: logical.to_string(),
+            error,
+        })?;
+        table.source = logical.to_string();
+        yaml::write_table(&defs_dir.join(relative), &table)?;
+        report.push((relative.to_string(), table.records.len()));
+    }
+
+    // 元数据表与玩法表同一 SYLK 解析路径、同一 YAML schema；缺表为可选
+    // （不令导出失败），其它读取 / 解析错误仍显式上报。
+    for &(logical, relative) in REQUIRED_METADATA {
+        if !should_export(logical) {
+            return Err(ExportError::ExcludedTable(logical.to_string()));
+        }
+        let bytes = match read_from_archives(archives, logical) {
+            Ok(bytes) => bytes,
+            Err(ExportError::MissingTable(_)) => continue,
+            Err(error) => return Err(error),
+        };
         let text =
             String::from_utf8(bytes).map_err(|_| ExportError::NonUtf8(logical.to_string()))?;
         let mut table = parse_slk(&text).map_err(|error| ExportError::Slk {

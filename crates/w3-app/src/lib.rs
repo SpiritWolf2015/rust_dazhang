@@ -20,6 +20,6 @@ pub mod replay;
 pub use freeze::{FrozenError, freeze_f64};
 pub use inject::{
     InjectError, Injection, combine_content_hash, create_match, definition_id, freeze_definitions,
-    inject_map, inject_map_with_definitions, load_export_definitions,
+    inject_map, inject_map_with_definitions, load_export_definitions, load_unit_metadata,
 };
 pub use replay::{REPLAY_VERSION, Replay, ReplayError, apply_replay, load_replay, save_replay};

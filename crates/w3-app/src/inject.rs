@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
+use w3_content::metadata::MetaData;
 use w3_content::{
     CampScriptRow, ConstantsPatch, DefinitionTables, DropTableRow,
     FrozenDefinitions as ContentDefinitions, HeightfieldError, ItemDefAliasRow, MechanismValues,
@@ -1197,6 +1198,23 @@ fn freeze_faction_roles(
 /// 只读：不写仓库、不打印任何导出真值；文件缺失视为该类空定义集。路径由
 /// 调用方在运行时提供（来自 gitignored `config.toml` 或环境变量），绝不入库
 /// （ADR 0001）。真实导出表优先于旧版规范化合成表；机制数值表为可选扩展点。
+/// 可选加载 `Units/UnitMetaData.yaml` 并解析成元数据字段映射（合并层输入）。
+///
+/// 缺文件返回 `None`（中性，不令 16 张必需表加载失败）；读取 / 解析失败
+/// 显式上报英文错误。元数据只作字段 ID → 可读名的合并视图，不进
+/// `content_hash` / `defs_hash` / 快照（ADR 0002）。
+pub fn load_unit_metadata(dir: &Path) -> Result<Option<MetaData>, String> {
+    let path = dir.join("Units/UnitMetaData.yaml");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let table = load_table(&path)
+        .map_err(|error| format!("load_table failed for {}: {error}", path.display()))?;
+    MetaData::from_table(&table)
+        .map(Some)
+        .map_err(|error| format!("metadata parse failed: {error}"))
+}
+
 pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String> {
     /// 块三十八：必需导出表缺失 / 解析失败 MUST 显式报错，
     /// 不再静默回退合成默认假装数据齐全（错误信息只含相对路径）。

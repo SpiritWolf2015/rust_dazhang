@@ -1,6 +1,21 @@
 //! `export/mod.rs` 单元测试：排除规则与表清单契约。
 
-use super::{REQUIRED_MISC, REQUIRED_PRESENTATION, REQUIRED_UNITS, should_export};
+use super::{
+    REQUIRED_METADATA, REQUIRED_MISC, REQUIRED_PRESENTATION, REQUIRED_UNITS, should_export,
+};
+
+#[test]
+fn metadata_tables_contract_is_separate_from_required_definitions() {
+    assert_eq!(REQUIRED_METADATA.len(), 7, "reason=seven_metadata_tables");
+    assert!(REQUIRED_METADATA.contains(&("Units/UnitMetaData.slk", "Units/UnitMetaData.yaml",)));
+    for &(logical, relative) in REQUIRED_METADATA {
+        assert!(logical.starts_with("Units/") && logical.ends_with("MetaData.slk"));
+        assert!(relative.ends_with("MetaData.yaml"));
+        assert!(should_export(logical), "reason=should_export_{logical}");
+    }
+    // 元数据表不混入 16 张玩法必需表口径（load_export_definitions 契约不变）。
+    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 16);
+}
 
 #[test]
 fn required_table_contract_has_eight_units_and_eight_misc() {

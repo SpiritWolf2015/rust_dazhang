@@ -7,7 +7,7 @@
 ```
 local_data/
   mpq/                      # 自备合法客户端的 war3 1.27a MPQ 原件
-  tables/Units/*.yaml       # 8 张真实 SLK 玩法表 + unitUI.yaml 模型映射
+  tables/Units/*.yaml       # 8 张真实 SLK 玩法表 + unitUI.yaml 模型映射 + 7 张 *MetaData.yaml 元数据表
   tables/Doodads/*.yaml     # Doodads.yaml 装饰物模型映射
   tables/Misc/*.yaml        # 8 张内容层结构表
   tables/TerrainArt/*.yaml  # tileset 表
@@ -19,7 +19,7 @@ local_data/
 
 `config.toml` 的 7 个键（`map_dir` / `tileset_table` / `minimap_image` / `tileset_dir` / `water_texture` / `models_dir` / `slk_dir`）指向上述目录；相对路径按进程 CWD 解析，建议从仓库根运行。`cargo run -p w3-app --example inject_export` 的 `<defs-dir>` 传 `local_data/tables`。
 
-`--defs-dir` 一次导出 16 张玩法定义表与 3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`），后者由同一个自研 SYLK 解析器从 `*.slk` 产出、schema 相同，供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；`load_export_definitions` 的 16 张必需表口径不受影响。运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
+`--defs-dir` 一次导出 16 张玩法定义表、3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`）与 7 张 `Units/*MetaData.yaml` 元数据表；后两类与玩法表共用同一个自研 SYLK 解析器和 schema。元数据表把 `ureq`/`urqa`/`urqc`/`urq1..8` 等四字符字段 ID 映射成 `Requires*` 可读字段名（Warsmash `CUnitData.java:176-179` 同口径），由 `w3_content::metadata::MetaData` 作合并层输入；`w3-app::load_unit_metadata` 可选加载，不进 `load_export_definitions` 的 16 张必需表口径、不进内容哈希。供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
 
 ## SlkTable YAML schema
 

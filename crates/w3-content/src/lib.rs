@@ -26,6 +26,7 @@ pub mod gltf;
 pub mod heightfield;
 pub mod load;
 pub mod melee_opening;
+pub mod metadata;
 pub mod model_index;
 pub mod placements;
 pub mod table;

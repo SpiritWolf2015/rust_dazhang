@@ -307,6 +307,9 @@ impl RtsMatch {
         // M3：迷雾 / 视野按玩家视角分槽的三态网格 / 当前可见集合 MUST 进入
         // 同一条 FNV-1a 链；漏接任一字段在反向验证中验红（R10.5 / ADR 0002 §6）。
         self.fog_of_war.hash(&mut hasher);
+        // M4：效果组合身份 / 分派计数 / 升级链快照 MUST 进入同一条
+        // FNV-1a 链；漏接任一字段在反向验证中验红（S3 / R5 / R6 / ADR 0002 §6）。
+        self.ability_effect.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -421,6 +424,12 @@ impl RtsMatch {
         // 诊断名（`fog_of_war_slots` / `fog_of_war_cells` /
         // `fog_of_war_visible`），漏接任一字段 MUST 在反向验证中验红。
         if let Some(field) = self.fog_of_war.first_difference(&other.fog_of_war) {
+            return Some(field);
+        }
+        // M4：效果组合 / 分派计数 / 升级链按同一稳定顺序返回独立诊断名
+        // （`ability_effect_compositions` / `ability_effect_dispatches` /
+        // `ability_effect_upgrade_chain`），漏接任一字段 MUST 验红。
+        if let Some(field) = self.ability_effect.first_difference(&other.ability_effect) {
             return Some(field);
         }
         None
@@ -540,6 +549,9 @@ impl RtsMatch {
             // M3 / D1：帧 N 提交后的完整状态 MUST 含迷雾分槽权威态，恢复后
             // 从 N+1 继续、不重复降级 / 揭示、不丢失已探索层（ADR 0002 §6-8）。
             fog_of_war: self.fog_of_war.clone(),
+            // M4 / D1：帧 N 提交后的完整状态 MUST 含效果组合分派权威态，
+            // 恢复后从 N+1 继续、不重复累计分派与升级链快照。
+            ability_effect: self.ability_effect.clone(),
         }
     }
 
@@ -739,12 +751,15 @@ impl RtsMatch {
             // p26：从 v19 快照恢复派生身份与稳定生成顺序，四处同步、
             // 逐帧哈希与销毁前一致、不重复派生实体（ADR 0002 §6-8）。
             static_placement: snapshot.static_placement.clone(),
-            // M2：从 v23 快照恢复逐实体相位 / 当前行为 / 队列长度与
+            // M2：从 v24 快照恢复逐实体相位 / 当前行为 / 队列长度与
             // 玩家分槽，四处同步、逐帧哈希与销毁前一致。
             order_behavior: snapshot.order_behavior.clone(),
-            // M3：从 v23 快照恢复迷雾分槽权威态，四处同步、逐帧哈希与
+            // M3：从 v24 快照恢复迷雾分槽权威态，四处同步、逐帧哈希与
             // 销毁前一致、不重复累积已探索层（ADR 0002 §6-8 / R10.5）。
             fog_of_war: snapshot.fog_of_war.clone(),
+            // M4：从 v24 快照恢复效果组合分派权威态，四处同步、
+            // 逐帧哈希与销毁前一致、不重复累计。
+            ability_effect: snapshot.ability_effect.clone(),
         })
     }
 }

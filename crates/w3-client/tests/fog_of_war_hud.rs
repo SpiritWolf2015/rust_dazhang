@@ -5,7 +5,7 @@
 //! `RtsMatch::create_with_definitions` → `submit_command` → `step()` →
 //! `capture_snapshot()` / `restore_snapshot()` 既有确定性生产路径注入夹具。
 //! M3 起迷雾是 `w3-core` 按玩家视角分槽的**权威状态**，四处同步进
-//! FNV-1a 状态哈希 / v23 快照 / `first_difference()` / 恢复；表现层
+//! FNV-1a 状态哈希 / v24 快照 / `first_difference()` / 恢复；表现层
 //! `FogGrid` 只是 `Snapshot.fog_of_war` 的 owned 只读投影，MUST NOT
 //! 另立第二套网格或反写权威状态（R10.5 / §0.3 T3 / ADR 0002 §5 / D4）。
 //!
@@ -366,7 +366,7 @@ fn degenerate_first_difference_with_fog(
     sim.first_difference(&degenerate)
 }
 
-/// 快照字节中是否出现三态迷雾标记；正式 v23 快照 MUST 含权威分槽字段。
+/// 快照字节中是否出现三态迷雾标记；正式 v24 快照 MUST 含权威分槽字段。
 fn contains_fog_marker(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
     text.contains("masked") || text.contains("fogged") || text.contains("fog_grid")
@@ -778,7 +778,7 @@ fn two_clients_same_script_and_8_frame_batches_match_authoritative_and_fog() {
             "reason=two_clients_explored_layer_matches"
         );
     });
-    assert_eq!(PROTOCOL_VERSION, 23, "reason=protocol_version_23");
+    assert_eq!(PROTOCOL_VERSION, 24, "reason=protocol_version_24");
 }
 
 #[test]
@@ -882,9 +882,9 @@ fn reconnect_restores_the_same_authoritative_explored_layer() {
 
 #[test]
 fn version_numbers_and_snapshot_header_stay_at_v12() {
-    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
-    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
-    assert_eq!(PROTOCOL_VERSION, 23, "reason=protocol_version_23");
+    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
+    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
+    assert_eq!(PROTOCOL_VERSION, 24, "reason=protocol_version_24");
     let defs = synthetic_definitions();
     let sim = build_match(0);
     let snapshot = sim.capture_snapshot();

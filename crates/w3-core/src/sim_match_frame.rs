@@ -109,6 +109,8 @@ impl RtsMatch {
             order_behavior: OrderBehaviorRuntimeState::default(),
             // M3：迷雾 / 视野分槽权威态以空容器初始化，首帧由稳定单位序建槽。
             fog_of_war: FogOfWarState::default(),
+            // M4：效果组合分派态以空容器初始化，联机两端一致。
+            ability_effect: EffectCompositionState::default(),
         }
     }
 
@@ -292,6 +294,15 @@ impl RtsMatch {
     /// `first_difference()` / `restore_snapshot()` 四处同步一致。
     pub fn fog_of_war_state(&self) -> FogOfWarState {
         self.fog_of_war.clone()
+    }
+
+    /// M4 效果组合 / 升级链权威态的只读 owned 投影（ADR 0002 §5）。
+    ///
+    /// 表现层只能消费拷贝，MUST NOT 反写权威状态；与
+    /// `compute_state_hash()` / `Snapshot.ability_effect` /
+    /// `first_difference()` / `restore_snapshot()` 四处同步一致。
+    pub fn ability_effect_state(&self) -> EffectCompositionState {
+        self.ability_effect.clone()
     }
 
     pub fn submit_command(&mut self, command: Command) -> Result<u64, CommandError> {

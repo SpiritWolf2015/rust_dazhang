@@ -17,6 +17,7 @@
 //! `drain_events`、`capture_snapshot`、`restore_snapshot`、
 //! `compute_state_hash`、`first_difference`。
 
+pub mod ability_effect;
 pub mod ability_runtime;
 pub mod ability_system;
 pub mod angle;
@@ -40,6 +41,10 @@ pub mod state_hash;
 pub mod static_placement;
 pub mod world;
 
+pub use ability_effect::{
+    EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,
+    UpgradeChainRecord,
+};
 pub use ability_runtime::{
     ABILITY_ROSTER_HASHED_FIELDS, AbilityCastRecord, AbilityRosterRuntimeState,
 };

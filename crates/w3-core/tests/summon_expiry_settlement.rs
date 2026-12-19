@@ -382,8 +382,8 @@ fn snapshot_roundtrip_preserves_reclaimed_state() {
 fn snapshot_versions_still_thirteen() {
     let sim = settled(vec![(id(SUMMON), 1)], false, 1);
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 23, "reason=snapshot_version_unchanged");
-    assert_eq!(snapshot.sim_version, 23, "reason=sim_version_unchanged");
+    assert_eq!(snapshot.version, 24, "reason=snapshot_version_unchanged");
+    assert_eq!(snapshot.sim_version, 24, "reason=sim_version_unchanged");
 }
 
 // ---------------------------------------------------------------------------

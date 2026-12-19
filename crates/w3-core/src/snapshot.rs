@@ -96,6 +96,7 @@
 //! 明确拒绝，不提供跨版本迁移、不静默降级（ADR 0002 §7 / ADR 0005 §3）。
 //! golden hash 按 v12 实现如实重取，不沿用 v11 基线、不声称双平台比对完成。
 
+use crate::ability_effect::EffectCompositionState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::command::Command;
 use crate::creep::CreepCampState;
@@ -189,13 +190,25 @@ use crate::static_placement::StaticPlacementDerivation;
 // 不静默降级；回放仍靠 `REPLAY_VERSION=3` 头部身份哈希校验，MUST NOT
 // 声称按 sim 版本拒绝（ADR 0002 §6-8 / ADR 0005 §3）。golden hash 按
 // v23 实现连跑两次如实重取，不沿用 v22 基线。
-pub const SNAPSHOT_VERSION: u32 = 23;
-pub const SIM_VERSION: u32 = 23;
+// v24 由 M4（能力 / 效果层全量）引入：新增顶层权威状态 `ability_effect`
+// （按 `(EntityId, DefId)` 稳定键序的效果组合身份 / 分派计数 / 升级链快照
+// 与 R5 真值消费后的伤害），四处同步进 FNV-1a 状态哈希 / 本快照顶层字段 /
+// `first_difference()` / `restore_snapshot()`；由唯一状态所有者在既有
+// `apply_ability_effects()` 效果链按稳定效果码序与稳定 `EntityId` 序结算，
+// 不改帧阶段 / 命令排序键 / `CommandKind` 变体，不扩展 `WorldView` /
+// `EntityView`（R5 / R6 / R7.6 / ADR 0002 §2-3、§6-8）。真值仍运行时读
+// 玩家本机合法导出表、不入库、不冻结进权威定义（ADR 0001 / 0004 / §14）。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 23→24 全套同步，
+// 旧 v23 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
+// golden hash 按 v24 实现连跑两次如实重取，不沿用 v23 基线。
+pub const SNAPSHOT_VERSION: u32 = 24;
+pub const SIM_VERSION: u32 = 24;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 23）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 24）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -370,6 +383,11 @@ pub struct Snapshot {
     /// `restore_snapshot()`，恢复后从 N+1 继续、不重复降级 / 揭示、
     /// 已探索层单调保留（ADR 0002 §6-8 / D1 / D4）。
     pub fog_of_war: FogOfWarState,
+    /// M4 效果组合序列 / 技能升级链顶层权威状态（v24 新增，S3 / R5 / R6）。
+    /// 帧 N 提交后的完整状态 MUST 含组合身份 / 分派计数 / 升级链快照；
+    /// 四处同步进 FNV-1a 状态哈希 / `first_difference()` /
+    /// `restore_snapshot()`，恢复后从 N+1 继续、不重复累计分派。
+    pub ability_effect: EffectCompositionState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

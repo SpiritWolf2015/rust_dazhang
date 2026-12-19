@@ -236,8 +236,8 @@ fn behavior_and_slot_fields_are_hashed_snapshotted_and_diagnosed() {
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
     assert_eq!(snapshot.sim_version, SIM_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 23, "reason=v23_snapshot_contract");
-    assert_eq!(SIM_VERSION, 23, "reason=v23_sim_contract");
+    assert_eq!(SNAPSHOT_VERSION, 24, "reason=v24_snapshot_contract");
+    assert_eq!(SIM_VERSION, 24, "reason=v24_sim_contract");
     assert_eq!(snapshot.order_behavior, sim.order_behavior_state());
     assert!(
         !snapshot.order_behavior.units.is_empty(),

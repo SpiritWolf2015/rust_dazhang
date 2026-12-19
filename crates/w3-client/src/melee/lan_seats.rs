@@ -18,7 +18,7 @@
 //! 原始浮点只经既有冻结边界 [`w3_app::freeze_f64`] 与静态世界整数投影
 //! （`lan_start::COORDINATE_DIVISOR`）落在表现层坐标（ADR 0004）。席位 / 焦点
 //! / 归属分类全是表现层只读派生，MUST NOT 进入 FNV-1a 状态哈希或
-//! `SNAPSHOT_VERSION`（当前 23）快照（ADR 0002）。
+//! `SNAPSHOT_VERSION`（当前 24）快照（ADR 0002）。
 
 use std::collections::{BTreeMap, BTreeSet};
 

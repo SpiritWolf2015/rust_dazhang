@@ -609,8 +609,8 @@ fn old_v17_snapshots_are_explicitly_rejected() {
             "reason=old_sim_version_rejected version={version}"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
-    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
+    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
+    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
 }
 
 /// 已知帧过一决策周期的双实例交错与快照往返回归：逐帧哈希一致。

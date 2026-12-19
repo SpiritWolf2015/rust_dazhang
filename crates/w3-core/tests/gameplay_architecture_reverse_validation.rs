@@ -592,9 +592,9 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
     // 固定基线判据：任一权威字段（含分层派生身份）漏接哈希即令本断言变红。
     assert_eq!(
         sim.compute_state_hash(),
-        // M3 v23：新增迷雾分槽权威状态进入 FNV-1a 链尾，基线按新实现
-        // 重取，不沿用 v22 值；漏接任一字段本断言仍必变红。
-        0xe4beaa4d282a04cf,
+        // M4 v24：新增效果组合分派权威状态进入 FNV-1a 链尾，基线按新实现
+        // 重取，不沿用 v23 值；漏接任一字段本断言仍必变红。
+        0xa01a4f706c38086f,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

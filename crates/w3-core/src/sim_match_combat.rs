@@ -812,6 +812,54 @@ impl RtsMatch {
     pub(super) fn apply_ability_effects(&mut self, context: AbilityEffectContext) {
         let effects = resolve_effects(&self.defs, &self.gameplay, context.ability);
         let target = context.target.entity_or(context.caster);
+        // M4：效果组合序列先按稳定码序经既有 `BehaviorCatalog` 分派并登记
+        // 权威组合身份 / 分派计数 / R5 真值消费后的伤害 / 升级链快照，
+        // 再由既有 `apply_effect()` 消费同一序列（唯一状态所有者写入）。
+        let (attack_code, _) = self.unit_combat_codes(context.caster);
+        let (_, armor_code) = self.unit_combat_codes(target);
+        let ratio = self
+            .defs
+            .melee_mechanisms()
+            .damage_ratio(attack_code, armor_code);
+        let hero_level = self
+            .units
+            .get(&context.caster)
+            .and_then(|unit| unit.gameplay.hero.map(|hero| hero.level))
+            .unwrap_or(0);
+        let skill_points = self
+            .gameplay
+            .abilities
+            .hero_skill_points
+            .get(&context.caster)
+            .copied()
+            .unwrap_or(0);
+        let learned_level = self
+            .gameplay
+            .abilities
+            .ability_levels
+            .get(&(context.caster, context.ability))
+            .copied()
+            .unwrap_or(0);
+        let learned_total: u32 = self
+            .gameplay
+            .abilities
+            .ability_levels
+            .iter()
+            .filter(|((unit, _), _)| *unit == context.caster)
+            .map(|(_, &level)| level)
+            .sum();
+        self.ability_effect.settle_composition(
+            context.caster,
+            context.ability,
+            &effects,
+            &self.defs.ability_system().behaviors,
+            ratio,
+            hero_level,
+            skill_points,
+            learned_level,
+            learned_total,
+            context.frame,
+        );
         for effect in effects {
             self.apply_effect(target, &effect, Some(context));
         }

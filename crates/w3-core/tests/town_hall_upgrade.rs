@@ -1076,8 +1076,8 @@ fn replay_matches_original() {
 /// `SIM_VERSION` 已 bump 到 11（P13），不提供跨版本迁移。
 #[test]
 fn old_v4_snapshot_is_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
-    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
+    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
+    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
     let (sim, content) = funded_match(100_000, 100_000);
     let mut old = sim.capture_snapshot();
     old.version = 4;
@@ -1091,7 +1091,7 @@ fn old_v4_snapshot_is_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 4,
-            expected: 23
+            expected: 24
         })
     ));
 }

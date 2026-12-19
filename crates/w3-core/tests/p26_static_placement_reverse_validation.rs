@@ -218,8 +218,8 @@ fn reverse_validation_omitted_restore_derivation_fails_the_same_assertion() {
 /// 当前版本号 MUST NOT 回退到 18，旧 v18 golden 不得当作 v19 基线。
 #[test]
 fn reverse_validation_v18_version_or_old_golden_fails_the_same_assertion() {
-    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
-    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
+    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
+    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
     assert_ne!(SNAPSHOT_VERSION, 18, "reason=v18_version_must_fail");
     let content = defs().content_hash();
     let mut sim = make();

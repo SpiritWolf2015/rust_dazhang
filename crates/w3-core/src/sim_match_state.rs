@@ -302,6 +302,9 @@ impl RtsMatch {
         // 条 FNV-1a 链；派生实体本身已由上面的 `hash_unit` 覆盖。漏接本段
         // 在反向验证中按「只差派生状态的两状态对照」验红。
         self.static_placement.hash(&mut hasher);
+        // M2：逐实体相位 / 当前行为 / 队列长度与玩家分槽 MUST 进入同一
+        // 条 FNV-1a 链；漏接任一字段在反向验证中验红（ADR 0002 §6）。
+        self.order_behavior.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -405,6 +408,12 @@ impl RtsMatch {
             .static_placement
             .first_difference(&other.static_placement)
         {
+            return Some(field);
+        }
+        // M2：行为状态机 / 玩家分槽 / 提交校验结论按同一稳定顺序返回
+        // 独立诊断名（`order_behavior_units` / `order_behavior_slots` /
+        // `order_behavior_submission_checks`）。
+        if let Some(field) = self.order_behavior.first_difference(&other.order_behavior) {
             return Some(field);
         }
         None
@@ -519,6 +528,9 @@ impl RtsMatch {
             // p26 / D1 / D2：帧 N 提交后的完整状态 MUST 含派生身份与
             // 稳定生成顺序，恢复后从 N+1 继续、不重复派生实体。
             static_placement: self.static_placement.clone(),
+            // M2 / D1 / D3：帧 N 提交后的完整状态 MUST 含逐实体相位 /
+            // 当前行为 / 队列长度与玩家分槽，恢复后从 N+1 继续。
+            order_behavior: self.order_behavior.clone(),
         }
     }
 
@@ -718,6 +730,9 @@ impl RtsMatch {
             // p26：从 v19 快照恢复派生身份与稳定生成顺序，四处同步、
             // 逐帧哈希与销毁前一致、不重复派生实体（ADR 0002 §6-8）。
             static_placement: snapshot.static_placement.clone(),
+            // M2：从 v22 快照恢复逐实体相位 / 当前行为 / 队列长度与
+            // 玩家分槽，四处同步、逐帧哈希与销毁前一致。
+            order_behavior: snapshot.order_behavior.clone(),
         })
     }
 }

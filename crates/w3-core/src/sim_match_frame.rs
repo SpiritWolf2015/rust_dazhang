@@ -1,5 +1,46 @@
 use super::*;
-use crate::gameplay_architecture::OrderPhase;
+use crate::gameplay_architecture::{OrderExecutorCheck, OrderPhase, OrderTarget};
+
+/// 取命令的订单执行器校验目标实体（纯派生，不含实体状态判据）。
+pub(super) fn order_executor_entity(kind: &CommandKind) -> Option<EntityId> {
+    match *kind {
+        CommandKind::Move { entity, .. }
+        | CommandKind::Stop { entity }
+        | CommandKind::HoldPosition { entity }
+        | CommandKind::Patrol { entity, .. }
+        | CommandKind::AttackMove { entity, .. } => Some(entity),
+        CommandKind::Attack { attacker, .. } => Some(attacker),
+        _ => None,
+    }
+}
+
+/// M2 相位 2「目标解析」的只读派生（由权威 `Order` 映射，不写状态）。
+fn order_target_of(order: Order) -> OrderTarget {
+    match order {
+        Order::Move { x, y, .. } | Order::AttackMove { x, y, .. } => OrderTarget::Point { x, y },
+        Order::Patrol {
+            x,
+            y,
+            anchor_x,
+            anchor_y,
+            leg,
+            ..
+        } => {
+            if leg {
+                OrderTarget::Point { x, y }
+            } else {
+                OrderTarget::Point {
+                    x: anchor_x,
+                    y: anchor_y,
+                }
+            }
+        }
+        Order::AttackMoveEngaged { target, .. } | Order::Attack { target } => {
+            OrderTarget::Widget { id: target }
+        }
+        Order::Idle | Order::Stop | Order::HoldPosition => OrderTarget::None,
+    }
+}
 
 impl RtsMatch {
     /// R5.3 完整按 DefId：查单位权威运行态 `UnitState.def_id` → 定义层
@@ -64,6 +105,8 @@ impl RtsMatch {
             // （R11.5 / R12.4 / ADR 0002 §6-8）。
             melee_mechanisms: MeleeMechanismsState::default(),
             static_placement,
+            // M2：逐帧行为状态机与玩家分槽以空容器初始化，联机两端一致。
+            order_behavior: OrderBehaviorRuntimeState::default(),
         }
     }
 
@@ -231,9 +274,28 @@ impl RtsMatch {
             .map(|economy| (economy.gold, economy.supply_used))
     }
 
+    /// M2 逐帧行为状态机与玩家分槽的只读 owned 投影（ADR 0002 §5）。
+    ///
+    /// 表现层只能消费拷贝，MUST NOT 反写权威状态；与
+    /// `compute_state_hash()` / `Snapshot.order_behavior` /
+    /// `first_difference()` / `restore_snapshot()` 四处同步一致。
+    pub fn order_behavior_state(&self) -> OrderBehaviorRuntimeState {
+        self.order_behavior.clone()
+    }
+
     pub fn submit_command(&mut self, command: Command) -> Result<u64, CommandError> {
         if command.execute_frame.value() < self.clock.current().value() {
             return Err(CommandError::FrameInPast);
+        }
+        // M2 订单执行器归属校验（第一次，提交时）：对**当前已存在**的实体
+        // 做只读资格判定，结论登记进权威 `order_behavior.submission_checks`
+        // （进四处同步）；实体尚未生成则放行，由执行帧第二次校验兜底。
+        // 接收 MUST NOT 等同于执行成功（R1.3 / R1.4 / R13.6 / D2）。
+        if let Some(entity) = order_executor_entity(&command.kind) {
+            if self.entities.contains(entity) {
+                let check = self.order_executor_check(entity, command.player_id, &command.kind);
+                self.order_behavior.record_submission_check(entity, check);
+            }
         }
         self.commands.submit(command)
     }
@@ -261,6 +323,10 @@ impl RtsMatch {
     /// 完整推进一个逻辑帧；不接受调用方传入的 delta，也不读取墙钟。
     pub fn step(&mut self) {
         let frame = self.clock.current();
+
+        // 0. M2 玩家分槽：每帧开头清空各槽的当帧工作量，槽位顺序
+        //    由 BTreeMap<u8, _> 稳定保持（D3 / ADR 0002 §2-3）。
+        self.order_behavior.reset_frame_work();
 
         // 1. 冻结本帧命令，按稳定顺序执行。
         let due = self.commands.freeze_frame(frame);
@@ -373,8 +439,53 @@ impl RtsMatch {
         //     与事件驱动掉落流 `creep_camps.rng_state` 分离，ADR 0002 §4）。
         self.rng = rng_after;
 
+        // 12a. M2 逐帧行为状态机：按稳定 `EntityId` 顺序每帧推进一个
+        //      固定相位，行为切换只由唯一状态所有者写入；`FrameAdvance`
+        //      相位与下面的 `clock.advance()` 同帧对齐（D1 / R13）。
+        self.advance_order_behaviors(frame);
+
         // 12. 提交本帧。
         self.clock.advance();
+    }
+
+    /// M2 相位序列推进（每实体每帧恰好一格）与 `BehaviorBegin` 行为同步。
+    ///
+    /// 相位 1「归属校验」在此只做只读复核：越权 / 死亡 / 眩晕实体相位
+    /// 停滞、不触发行为切换、不写入部分状态；其余可行动实体每帧恰好
+    /// 前进一格。相位 2「目标」由 `order_target` 纯派生；相位 3
+    /// 「BehaviorBegin」把当前行为与队列长度同步进权威记录；相位 4/5
+    /// 由 `advance` 按固定序列推进（R1.3 / R13 / ADR 0002）。
+    pub(super) fn advance_order_behaviors(&mut self, frame: Frame) {
+        let tick = frame.value();
+        let ids: Vec<EntityId> = self.units.keys().copied().collect();
+        for id in ids {
+            let Some(unit) = self.units.get(&id) else {
+                continue;
+            };
+            if !self.is_actionable(id, unit.owner) {
+                continue;
+            }
+            let phase = self
+                .order_behavior
+                .units
+                .get(&id)
+                .map(|record| record.phase)
+                .unwrap_or(OrderPhase::OwnershipCheck);
+            // 目标解析相位是纯派生，不读墙钟、不写权威状态。
+            if phase == OrderPhase::Target {
+                let _ = order_target_of(unit.order);
+            }
+            if phase == OrderPhase::BehaviorBegin {
+                self.order_behavior.begin_behavior(
+                    id,
+                    order_record(unit.order),
+                    unit.pending.len() as u32,
+                    tick,
+                );
+            } else {
+                self.order_behavior.advance(id, tick);
+            }
+        }
     }
 
     pub(super) fn apply(
@@ -385,6 +496,17 @@ impl RtsMatch {
         group_requests: &mut BTreeMap<u32, Vec<(EntityId, SimFixed, SimFixed)>>,
         obstacles_changed: &mut bool,
     ) {
+        // M2 订单执行器归属校验（第二次，目标帧执行）：提交时通过不代表
+        // 目标帧仍可执行，存活 / 归属 / 眩晕 / 可移动性在此统一重新校验；
+        // 失败直接丢弃、不留下部分状态变更。判据集中在唯一入口，各命令
+        // 分支不再散落重复校验（R1.3 / R1.4 / R13.6 / D2）。
+        if let Some(entity) = order_executor_entity(&command.kind) {
+            if self.order_executor_check(entity, command.player_id, &command.kind)
+                == OrderExecutorCheck::Rejected
+            {
+                return;
+            }
+        }
         match command.kind {
             CommandKind::Noop => {}
             CommandKind::Spawn {
@@ -421,21 +543,12 @@ impl RtsMatch {
                 group,
                 append,
             } => {
-                // 执行时重新校验：被接收不等于可执行。订单骨架相位 1
-                // 「归属校验」→ 相位 2「目标」由 order_skeleton_target 派生，
-                // 相位 3/4「行为 begin / update」落在 assign_move /
-                // advance_motions，相位 5「帧计数递增」落在 clock.advance()，
-                // 全部处于既有 30 Hz 整数帧与稳定排序内（R12.2 / R12.7 / R11.4）。
-                if self
-                    .order_ownership_phase(entity, command.player_id)
-                    .is_none()
-                {
-                    return;
-                }
+                // 相位 1「归属校验」已由本帧入口的订单执行器统一完成；
+                // 相位 2「目标」由 order_skeleton_target 派生，相位 3/4
+                // 「行为 begin / update」落在 assign_move / advance_motions，
+                // 相位 5「帧计数递增」落在 clock.advance()，全部处于既有
+                // 30 Hz 整数帧与稳定排序内（R12.2 / R12.7 / R11.4）。
                 let _order_target = self.order_skeleton_target(&command.kind);
-                if !self.is_movable_entity(entity) {
-                    return;
-                }
                 if append {
                     if let Some(unit) = self.units.get_mut(&entity) {
                         if unit.pending.len() < MAX_PENDING_ORDERS {
@@ -455,22 +568,13 @@ impl RtsMatch {
                 }
             }
             CommandKind::Stop { entity } => {
-                if !self.is_actionable(entity, command.player_id) {
-                    return;
-                }
                 self.stop_unit(entity);
                 self.push_event(frame, entity, EventKind::Stopped);
             }
             // P19 三命令：`HoldPosition` 与 `Stop` 语义分离（R13.2:280），
-            // 三者都复用 `is_actionable` + `is_movable_entity` 的 R1.4
-            // 分层可移动性过滤（冻结角色、速度与根态，非名字白名单）。
+            // 三者都由入口统一复用 `is_actionable` + `is_movable_entity`
+            // 的 R1.4 分层可移动性过滤（冻结角色、速度与根态，非白名单）。
             CommandKind::HoldPosition { entity } => {
-                if !self.is_actionable(entity, command.player_id) {
-                    return;
-                }
-                if !self.is_movable_entity(entity) {
-                    return;
-                }
                 self.stop_unit(entity);
                 if let Some(unit) = self.units.get_mut(&entity) {
                     unit.order = Order::HoldPosition;
@@ -484,12 +588,6 @@ impl RtsMatch {
                 group,
                 append,
             } => {
-                if !self.is_actionable(entity, command.player_id) {
-                    return;
-                }
-                if !self.is_movable_entity(entity) {
-                    return;
-                }
                 // 锚点 = 下达命令时单位的当前位置（权威只读，非表现层输入）。
                 let (anchor_x, anchor_y) = self
                     .units
@@ -521,12 +619,6 @@ impl RtsMatch {
                 group,
                 append,
             } => {
-                if !self.is_actionable(entity, command.player_id) {
-                    return;
-                }
-                if !self.is_movable_entity(entity) {
-                    return;
-                }
                 let order = Order::AttackMove { x, y, group };
                 if append {
                     if let Some(unit) = self.units.get_mut(&entity) {
@@ -539,7 +631,8 @@ impl RtsMatch {
                 self.assign_order(entity, order);
             }
             CommandKind::Attack { attacker, target } => {
-                if !self.is_actionable(attacker, command.player_id) || !self.is_alive(target) {
+                // 攻击者归属 / 眩晕由入口统一校验；目标存活属相位 2 目标解析。
+                if !self.is_alive(target) {
                     return;
                 }
                 // P8.5c：玩家命令与野怪 AI 共用同一订单赋值路径（复用既有
@@ -552,10 +645,14 @@ impl RtsMatch {
                     return;
                 }
                 self.obstacles.insert(id, area);
+                let slot = self.order_behavior.slot_mut(command.player_id);
+                slot.obstacle_edits = slot.obstacle_edits.saturating_add(1);
                 *obstacles_changed = true;
             }
             CommandKind::RemoveObstacle { id } => {
                 if self.obstacles.remove(&id).is_some() {
+                    let slot = self.order_behavior.slot_mut(command.player_id);
+                    slot.obstacle_edits = slot.obstacle_edits.saturating_add(1);
                     *obstacles_changed = true;
                 }
             }
@@ -577,6 +674,34 @@ impl RtsMatch {
         } else {
             None
         }
+    }
+
+    /// M2 订单执行器归属校验：定义层资格 + 运行时权威判据，不用白名单。
+    ///
+    /// `is_actionable` 覆盖存活 / 归属 / 眩晕 / 中立登记；移动类命令再由
+    /// `is_movable_entity` 覆盖 R1.4 的不可移动建筑与资源点。通过只表示
+    /// 可进入目标解析相位，MUST NOT 等同于订单执行成功
+    /// （R1.3 / R1.4 / R13.6 / D2）。
+    pub(super) fn order_executor_check(
+        &self,
+        entity: EntityId,
+        player_id: u8,
+        kind: &CommandKind,
+    ) -> OrderExecutorCheck {
+        if self.order_ownership_phase(entity, player_id).is_none() {
+            return OrderExecutorCheck::Rejected;
+        }
+        if matches!(
+            *kind,
+            CommandKind::Move { .. }
+                | CommandKind::HoldPosition { .. }
+                | CommandKind::Patrol { .. }
+                | CommandKind::AttackMove { .. }
+        ) && !self.is_movable_entity(entity)
+        {
+            return OrderExecutorCheck::Rejected;
+        }
+        OrderExecutorCheck::Accepted(OrderPhase::Target)
     }
 
     pub(super) fn is_alive(&self, entity: EntityId) -> bool {
@@ -808,19 +933,49 @@ impl RtsMatch {
         });
     }
 
+    /// M2 碰撞 / 寻路玩家分槽：按稳定 group 键序推进群体规划，把每作业的
+    /// 固定工作量与提交数归并到由首成员归属派生的 `PlayerId` 槽位
+    /// （槽位容器 `BTreeMap<u8, _>` 天然稳定序）。规划工作量 / 提交作业数
+    /// 进入权威 `order_behavior`；既有每作业预算、每帧最多提交一个作业与
+    /// 稳定 group 顺序不变，不破坏 `pathfinding` 三条契约
+    /// （D3 / R5 / R13 / ADR 0002 §2-3）。
     pub(super) fn advance_group_plans(&mut self) {
         let mut committed = None;
         let group_ids: Vec<u32> = self.group_plans.keys().copied().collect();
         for group in group_ids {
-            let plan = self.group_plans.get_mut(&group).expect("key from keys()");
-            let remaining = plan.members.len().saturating_sub(plan.progress);
-            plan.progress += remaining.min(PLAN_BUDGET);
-            if plan.progress >= plan.members.len() && committed.is_none() {
+            let player = self
+                .group_plans
+                .get(&group)
+                .and_then(|plan| plan.members.first())
+                .and_then(|id| self.units.get(id))
+                .map(|unit| unit.owner)
+                .unwrap_or(0);
+            let remaining = {
+                let plan = self.group_plans.get(&group).expect("key from keys()");
+                plan.members.len().saturating_sub(plan.progress)
+            };
+            let work = remaining.min(PLAN_BUDGET).min(SLOT_PLAN_BUDGET as usize);
+            let done = {
+                let plan = self.group_plans.get_mut(&group).expect("key from keys()");
+                plan.progress += work;
+                plan.progress >= plan.members.len()
+            };
+            let slot = self.order_behavior.slot_mut(player);
+            slot.plan_work = slot.plan_work.saturating_add(work as u32);
+            if done && committed.is_none() {
                 committed = Some(group);
             }
         }
         if let Some(group) = committed {
             let plan = self.group_plans.remove(&group).expect("committed key");
+            let player = plan
+                .members
+                .first()
+                .and_then(|id| self.units.get(id))
+                .map(|unit| unit.owner)
+                .unwrap_or(0);
+            let slot = self.order_behavior.slot_mut(player);
+            slot.plans_committed = slot.plans_committed.saturating_add(1);
             for (index, &id) in plan.members.iter().enumerate() {
                 // 延迟期间可能已扎根或死亡；提交前重查，不影响其余成员。
                 if !self.is_movable_entity(id) {

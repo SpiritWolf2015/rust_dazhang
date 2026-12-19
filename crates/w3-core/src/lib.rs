@@ -32,6 +32,7 @@ pub mod gameplay_architecture;
 pub mod item_shop;
 pub mod melee_mechanisms;
 pub mod nav;
+pub mod order_behavior;
 pub mod sim_match;
 pub mod snapshot;
 pub mod state_hash;
@@ -79,8 +80,8 @@ pub use gameplay::{
 };
 pub use gameplay_architecture::{
     DefinitionLayerCounts, DefinitionTables, LAYER_FORMATION_OFFSETS, LAYERED_HASHED_FIELDS,
-    LayeredView, ORDER_SKELETON_PHASES, OrderPhase, OrderTarget, PlayerTier, UnitTier, WidgetTier,
-    formation_slot, order_skeleton_phases, order_target,
+    LayeredView, ORDER_SKELETON_PHASES, OrderExecutorCheck, OrderPhase, OrderTarget, PlayerTier,
+    UnitTier, WidgetTier, formation_slot, order_phase_advance, order_skeleton_phases, order_target,
 };
 pub use item_shop::{
     BAG_SLOTS, ItemBag, ItemCategory, ItemShopConstants, ItemShopDefinitions, ItemShopFact,
@@ -98,6 +99,10 @@ pub use melee_mechanisms::{
     synthetic_level_tier, synthetic_xp_threshold,
 };
 pub use nav::{DEFAULT_NODE_BUDGET, DynamicObstacles, GridArea};
+pub use order_behavior::{
+    ORDER_BEHAVIOR_HASHED_FIELDS, OrderBehaviorRuntimeState, PathfindingSlotState,
+    SLOT_PLAN_BUDGET, SUBMISSION_ACCEPTED, SUBMISSION_REJECTED, UnitBehaviorRecord, phase_code,
+};
 pub use sim_match::{EntityView, Event, EventKind, MatchConfig, RtsMatch, WorldView};
 pub use snapshot::{
     GroupPlanRecord, ObstacleRecord, OrderRecord, PositionRecord, SIM_VERSION, SNAPSHOT_VERSION,

@@ -48,6 +48,7 @@ use crate::melee_mechanisms::{
     XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,
 };
 use crate::nav::{self, DEFAULT_NODE_BUDGET, DynamicObstacles, GridArea};
+use crate::order_behavior::{OrderBehaviorRuntimeState, SLOT_PLAN_BUDGET};
 use crate::snapshot::{
     GroupPlanRecord, ObstacleRecord, OrderRecord, PositionRecord, SIM_VERSION, SNAPSHOT_VERSION,
     Snapshot, SnapshotError,
@@ -113,7 +114,7 @@ impl Default for MatchConfig {
 /// P19 三命令变体（R13.2 / R13.6）：`HoldPosition` / `AttackMove` /
 /// `AttackMoveEngaged` / `Patrol` 与既有 `Move` / `Stop` 同属订单状态机，
 /// 全部经 `hash_order` → `hash_unit` 进 FNV-1a 状态哈希、经
-/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 21）
+/// `order_record` / `order_from_record` 进 `SNAPSHOT_VERSION`（当前 22）
 /// 定义的快照。`AttackMoveEngaged` 把原行军目标与交战目标一并编码进
 /// 订单本身，避免新增 `UnitState` 权威字段造成第五处同步（ADR 0002 §6-8）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -441,7 +442,7 @@ pub struct RtsMatch {
     /// P8.5d 物品 / 商店 / 回城卷轴全部权威状态（Q6 / Q7 / D1 / D5）。
     /// 字段私有，仅本结构可写；六格定长实例背包与 `creep_camps`
     /// 的 `item_instances` 按稳定 `EntityId` 构成单一实例身份口径。
-    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 21）定义的快照与差异诊断。
+    /// 同时进入状态哈希、由 `SNAPSHOT_VERSION`（当前 22）定义的快照与差异诊断。
     item_shop: ItemShopState,
     /// P9 / Q2 / Q4 族特色机制顶层权威状态（腐地 / 尸体 / 金矿 / 古树 /
     /// 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身 + Q4 全量）。
@@ -456,7 +457,7 @@ pub struct RtsMatch {
     /// 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）。
     /// 字段私有，仅本结构可写；全落 `BTreeMap` 确定性有序容器、按稳定
     /// `EntityId` 顺序遍历；四处同步进 FNV-1a 状态哈希、由
-    /// `SNAPSHOT_VERSION`（当前 21）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 22）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot`（ADR 0002 §6-8 /
     /// `CODEBUDDY.md §5` / D1）。本容器只存每帧结算派生出的运行态；机制常量
     /// 是 `FrozenDefinitions.melee_mechanisms` 的**定义层内容**（注入优先、
@@ -467,11 +468,17 @@ pub struct RtsMatch {
     /// 生成顺序）。派生实体本身经既有 `UnitState::new` 落地，由
     /// `entities` / `hash_unit` / `PositionRecord` / `first_difference()`
     /// 覆盖；本字段四处同步进 `compute_state_hash()`、由
-    /// `SNAPSHOT_VERSION`（当前 21）定义的 `Snapshot` 顶层字段、
+    /// `SNAPSHOT_VERSION`（当前 22）定义的 `Snapshot` 顶层字段、
     /// `first_difference()` 与 `restore_snapshot()`（ADR 0002 §6-8）。
     /// 帧 0 前按冻结身份重算，不符以
     /// `SnapshotError::DerivedPlacementMismatch` 明确拒绝。
     static_placement: StaticPlacementDerivation,
+    /// M2 订单 / 行为逐帧状态机与碰撞 / 寻路玩家分槽的顶层权威运行态。
+    /// 相位按 `ORDER_SKELETON_PHASES` 固定序列逐帧迁移，槽位按稳定
+    /// `PlayerId` 顺序、每槽固定工作量分帧规划；四处同步进 FNV-1a
+    /// 状态哈希 / `Snapshot.order_behavior` / `first_difference()` /
+    /// `restore_snapshot()`（ADR 0002 §6-8 / D1 / D3）。
+    order_behavior: OrderBehaviorRuntimeState,
 }
 
 /// 技能效果结算上下文：全部为冻结整数输入，不携带闭包或宿主随机源。

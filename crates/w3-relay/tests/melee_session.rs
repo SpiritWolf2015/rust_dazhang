@@ -138,7 +138,7 @@ impl Harness {
             assert_eq!(session.melee_config(), Some(&self.config));
         }
         assert_eq!(self.relay.lobby().players().len(), self.sessions.len());
-        assert_eq!(PROTOCOL_VERSION, 21);
+        assert_eq!(PROTOCOL_VERSION, 22);
     }
 
     /// 各真人确认同一冻结开局，席 1 经 submit_input 上行完整帧 0。
@@ -416,7 +416,7 @@ fn stale_version_control_packets_are_rejected_in_both_directions() {
     assert!(matches!(
         session.poll(),
         Err(NetError::VersionMismatch {
-            expected: 21,
+            expected: 22,
             found: 18
         })
     ));
@@ -472,7 +472,7 @@ fn same_version_udp_packet_and_canonical_payload_roundtrip() {
         .encode()
         .unwrap();
     assert_eq!(&bytes[..4], b"W3N1");
-    assert_eq!(bytes[4], 21);
+    assert_eq!(bytes[4], 22);
     assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
     sender.send(&Endpoint::Udp(address), &bytes).unwrap();
     let mut received = None;

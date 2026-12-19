@@ -176,8 +176,8 @@ fn alias_table_enters_defs_hash_and_content_identity() {
 #[test]
 fn version_numbers_stay_v19() {
     // 纯冻结定义层改动：不新增权威运行态字段、不升三版本号。
-    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_stays_18");
-    assert_eq!(SIM_VERSION, 21, "reason=sim_version_stays_18");
+    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_stays_22");
+    assert_eq!(SIM_VERSION, 22, "reason=sim_version_stays_22");
 }
 
 // ---------------------------------------------------------------------------

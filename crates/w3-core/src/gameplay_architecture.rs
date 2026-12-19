@@ -16,9 +16,10 @@
 //! `read_view()` / `capture_snapshot()` 派生的 owned 拷贝，订单骨架是纯函数
 //! 与编译期常量；因此四者 MUST NOT 进入 `compute_state_hash()` /
 //! `capture_snapshot()` / `restore_snapshot()` / `first_difference()`，
-//! 表现层与数据注入层 MUST NOT 反写权威状态。真正的唯一写入者仍是
-//! `RtsMatch`（`sim_match.rs`），字段全私有、全落 `BTreeMap` / `BTreeSet`
-//! 稳定序。
+//! 表现层与数据注入层 MUST NOT 反写权威状态。M2 的相位迁移 / 归属校验
+//! 判据同样是纯函数；真正的逐帧行为状态机与玩家分槽权威字段落在
+//! `order_behavior.rs`，由唯一写入者 `RtsMatch`（`sim_match.rs`）持有，
+//! 全落 `BTreeMap` 稳定序。
 //!
 //! 全部量为整数与 [`SimFixed`] Q47.16（`i128` 中间量），`f32` / `f64`
 //! MUST NOT 进入本模块；无 `HashMap` 迭代顺序、无 delta / 墙钟 / 渲染帧率、
@@ -56,16 +57,22 @@ pub const LAYER_FORMATION_OFFSETS: [(i64, i64); 16] = [
     (2, -2),
 ];
 
-/// 分层视图所投影的既有权威字段清单（只读锚，供反向验证元断言核对）。
+/// 既有权威字段清单（只读锚，供反向验证元断言核对）。
 ///
-/// 清单只登记**既有**权威字段；本 change 不新增权威状态字段，故无需
-/// 改动 `compute_state_hash()` / 快照 / `first_difference()` 的字段集合。
+/// M2 追加 `order_behavior_units` / `order_behavior_slots` /
+/// `order_behavior_submission_checks` 三个独立诊断名：逐帧行为状态机、
+/// 玩家分槽与提交时归属校验结论登记都是新增权威状态，MUST 同步进
+/// `compute_state_hash()` / 快照 / `first_difference()` / 恢复四处
+/// （ADR 0002 §6-8）。
 pub const LAYERED_HASHED_FIELDS: &[&str] = &[
     "units",
     "frozen_definitions",
     "gameplay_players",
     "static_placement_identity",
     "pending_commands",
+    "order_behavior_units",
+    "order_behavior_slots",
+    "order_behavior_submission_checks",
 ];
 
 /// 冻结定义分层查表（`C*Data` 语义）：构造注入的冻结定义的只读借用视图。
@@ -467,6 +474,30 @@ pub const ORDER_SKELETON_PHASES: [OrderPhase; 5] = [
 /// 返回固定相位序列（纯函数，不读取状态、不推进帧）。
 pub fn order_skeleton_phases() -> [OrderPhase; 5] {
     ORDER_SKELETON_PHASES
+}
+
+/// 逐帧相位迁移：在固定序列中前进一位，末位回到首位。
+///
+/// M2 把 `BehaviorBegin` / `BehaviorUpdate` 从编译期常量升级为实际逐帧
+/// 状态迁移；本函数只做纯映射，帧递增仍由 `FrameClock::advance()` 承担，
+/// MUST NOT 引入第二处帧推进（D1 / ADR 0002 §2-3）。
+pub fn order_phase_advance(phase: OrderPhase) -> OrderPhase {
+    let index = ORDER_SKELETON_PHASES
+        .iter()
+        .position(|candidate| *candidate == phase)
+        .unwrap_or(0);
+    ORDER_SKELETON_PHASES[(index + 1) % ORDER_SKELETON_PHASES.len()]
+}
+
+/// 订单执行器归属校验的只读结果（提交与目标帧执行各一次）。
+///
+/// `Accepted` 只表示校验通过、可进入目标解析相位，MUST NOT 等同于订单
+/// 执行成功；`Rejected` 时唯一状态所有者不产生部分状态变更
+/// （R1.3 / R1.4 / R13.6）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OrderExecutorCheck {
+    Accepted(OrderPhase),
+    Rejected,
 }
 
 /// 订单目标（`COrder` 目标类型的只读派生）。

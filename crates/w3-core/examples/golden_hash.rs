@@ -966,6 +966,20 @@
 //!   `6950dfad84f483417e3dd92e3a8426fdb157891067f673dd7fcc56d73ffb662a`；
 //! - 两次输出逐字节一致，输出格式未变、`GOLDEN_SCHEMA` 仍为 `golden-hash/1`；
 //! - 三版本号同步 bump 20→21、旧版本明确拒绝，记录值仅作人工比对留档。
+//!
+//! 复核（1.0 迭代 M2「订单 / 行为逐帧状态机 + 碰撞 / 寻路玩家分槽」，2026-12-19）：
+//! 新增顶层权威状态 `order_behavior`（逐实体相位 / 当前行为 / 队列长度 /
+//! 提交校验结论登记 / 玩家分槽）经 `OrderBehaviorRuntimeState::hash`
+//! 追加到 `compute_state_hash()` 的 FNV-1a 链尾，逐帧哈希布局实质变化，
+//! 三版本号 21→22 全套同步，故基线必变、不沿用 v21 值、不冒充可免跑。
+//! 按新实现连跑两次实跑重取（不沿用旧记录、两次输出逐字节一致）：
+//! - 41 行 / 1371 字节，`final_hash=0x63c15734f9ba9643`、整份文本 sha256
+//!   `129e6a5ea719caf0a07cdec4c8defbc73efd5ff57742289244512f2e91c82290`；
+//! - 输出格式未变，`GOLDEN_SCHEMA` 仍为 `golden-hash/1`；
+//! - 上文 M1 的 `final_hash=0x64b716e1af322186` 已失效、不沿用；
+//! - 本记录为 Debian13 VM（rustc 1.100.1 / x86_64）一侧实跑值，
+//!   Windows / Debian 双平台逐字节比对与 macOS / ARM64 / 其它 rustc
+//!   仍待人工 / VM 执行，不声称全平台确定性达成（ADR 0002）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

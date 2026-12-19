@@ -7,7 +7,7 @@
 //! （ADR 0001 / 0004）。
 //!
 //! v3 头部仍存冻结 `seed`，与 `SNAPSHOT_VERSION` / `SIM_VERSION` /
-//! `PROTOCOL_VERSION` 21 同版；含头部布局复核、旧 v2 / v1 显式拒绝与 seed
+//! `PROTOCOL_VERSION` 22 同版；含头部布局复核、旧 v2 / v1 显式拒绝与 seed
 //! 承重改坏验红。p26 / 任务 2.5 追加双模式（双真人 / 真人对 AI）记录 →
 //! 保存 / 加载 → 逐帧重放 → v19 快照恢复，比较全部状态哈希与首差异，
 //! 并验唯一帧 0、无 AI 决策重复、无补造开局与「只记录成功应用帧」。
@@ -422,9 +422,9 @@ fn replay_reproduces_hashes_from_seed(bytes: &[u8], expected: &[u64]) -> bool {
 #[test]
 fn replay_version_is_3_and_matches_v19_contract() {
     assert_eq!(REPLAY_VERSION, 3, "reason=replay_v3");
-    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_v20");
-    assert_eq!(SIM_VERSION, 21, "reason=sim_v20");
-    assert_eq!(PROTOCOL_VERSION, 21, "reason=protocol_v20");
+    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_v22");
+    assert_eq!(SIM_VERSION, 22, "reason=sim_v22");
+    assert_eq!(PROTOCOL_VERSION, 22, "reason=protocol_v22");
     let bytes = replay().encode().expect("reason=encode");
     assert_eq!(bytes[4], REPLAY_VERSION, "reason=version_byte_is_v3");
 }
@@ -629,15 +629,15 @@ fn assert_v3_mode_replay(mode: Mode, tag: &str) {
     assert_eq!(full.first_difference(&recorded.original), None);
 
     // 非零帧 v19 快照恢复后继续应用剩余帧，全部哈希与首差异仍一致。
-    assert_eq!(SNAPSHOT_VERSION, 21, "reason=v20_snapshot_contract");
+    assert_eq!(SNAPSHOT_VERSION, 22, "reason=v20_snapshot_contract");
     let split = loaded.frames.len() / 2;
     let mut partial = make_match();
     for frame in &loaded.frames[..split] {
         apply_frame(&mut partial, &frame.commands, &frame.gameplay).expect("reason=partial_frame");
     }
     let snapshot = partial.capture_snapshot();
-    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v20");
-    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_v20");
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v22");
+    assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_v22");
     assert!(snapshot.tick > 0, "reason=nonzero_frame_restore");
     let mut restored = RtsMatch::restore_snapshot(
         snapshot,

@@ -109,7 +109,7 @@ fn w3n1_header_is_intact(packet: &Packet) -> bool {
     if bytes[..4] != MAGIC || MAGIC != *b"W3N1" || bytes[4] != PROTOCOL_VERSION {
         return false;
     }
-    if PROTOCOL_VERSION != 21 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
+    if PROTOCOL_VERSION != 22 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
         return false;
     }
     if bytes[7..11] != packet.sequence.to_le_bytes()
@@ -574,7 +574,7 @@ fn server_turn_tick_does_not_drive_simulation() {
 fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
-    assert_eq!(PROTOCOL_VERSION, 21);
+    assert_eq!(PROTOCOL_VERSION, 22);
     assert_eq!(PacketKind::Ready.tag(), 10);
 
     let packet = Packet::new(
@@ -587,7 +587,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(w3n1_header_is_intact(&packet));
     let bytes = packet.encode().unwrap();
     assert_eq!(&bytes[..4], b"W3N1");
-    assert_eq!(bytes[4], 21);
+    assert_eq!(bytes[4], 22);
     assert_eq!(bytes[5], PacketKind::Frame.tag());
     assert_eq!(bytes[6], 0);
     assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
@@ -605,7 +605,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(matches!(
         Packet::decode(&bad_version),
         Err(NetError::VersionMismatch {
-            expected: 21,
+            expected: 22,
             found: 18
         })
     ));

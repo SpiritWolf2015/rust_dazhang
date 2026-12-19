@@ -103,6 +103,7 @@ use crate::gameplay::{
 };
 use crate::item_shop::ItemShopState;
 use crate::melee_mechanisms::MeleeMechanismsState;
+use crate::order_behavior::OrderBehaviorRuntimeState;
 use crate::static_placement::StaticPlacementDerivation;
 
 // v14 由块三十（R5.3 克制矩阵维度 7×8 + 完整按 DefId）引入：`Spawn`
@@ -156,13 +157,25 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SNAPSHOT_VERSION` 与 `SIM_VERSION` 18→19 同步，旧 v18 及更早快照按
 // `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
 // 迁移（ADR 0002 §6-8 / R12.4 / R12.7 / D1 / D2）。
-pub const SNAPSHOT_VERSION: u32 = 21;
-pub const SIM_VERSION: u32 = 21;
+// v22 由 M2（订单 / 行为逐帧状态机 + 碰撞 / 寻路玩家分槽）引入：新增
+// 顶层权威状态 `order_behavior`（逐实体相位 / 当前行为 / 队列长度与
+// 按 `PlayerId` 分槽的规划工作量 / 提交数 / 占地增删计数），四处同步进
+// FNV-1a 状态哈希 / 本快照顶层字段 / `first_difference()` /
+// `restore_snapshot`；相位按 `ORDER_SKELETON_PHASES` 固定序列逐帧迁移，
+// 槽位顺序稳定、每槽固定工作量，既有 `pathfinding` 三条契约不变。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 21→22 全套
+// 同步，旧 v21 及更早快照 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移、
+// 不静默降级；回放靠 `REPLAY_VERSION=3` 头部身份哈希校验，MUST NOT
+// 声称按 sim 版本拒绝（ADR 0002 §6-8 / ADR 0005 §3 / D1 / D3）。golden hash 按
+// v22 实现如实重取，不沿用 v21 基线。
+pub const SNAPSHOT_VERSION: u32 = 22;
+pub const SIM_VERSION: u32 = 22;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 21）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 22）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -324,6 +337,12 @@ pub struct Snapshot {
     /// 顺序；恢复时按冻结身份重算期望值，不符明确拒绝、不重复派生实体，
     /// 与 `compute_state_hash()` / `first_difference()` 四处同步。
     pub static_placement: StaticPlacementDerivation,
+    /// M2 订单 / 行为逐帧状态机与碰撞 / 寻路玩家分槽顶层权威状态（v22）。
+    /// 帧 N 提交后的完整状态 MUST 含逐实体相位 / 当前行为 / 队列长度与
+    /// 稳定 `PlayerId` 槽位状态；四处同步进 FNV-1a 状态哈希 /
+    /// `first_difference()` / `restore_snapshot()`，恢复后从 N+1 继续、
+    /// 不重复推进相位或分槽工作量（ADR 0002 §6-8 / D1 / D3）。
+    pub order_behavior: OrderBehaviorRuntimeState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

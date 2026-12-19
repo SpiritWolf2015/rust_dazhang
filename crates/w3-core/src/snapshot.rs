@@ -39,8 +39,11 @@
 //! 进 FNV-1a 状态哈希 / 本快照顶层字段 / `first_difference()` /
 //! `restore_snapshot`；族特色机制冻结常量段与回血条件定义层类别登记
 //! 经 `compute_defs_hash` 进入 `defs_hash` / `content_hash` 快照头部。
-//! 迷雾 / 视野可见性 MUST 表现层只读派生、MUST NOT 进本快照
-//! （R10.5 / §0.3 T3 / Q2'、对照差异 D1 明确不借鉴）。同步
+//! 迷雾 / 视野可见性当时 MUST 表现层只读派生、MUST NOT 进本快照
+//! （R10.5 / §0.3 T3 / Q2'、对照差异 D1 明确不借鉴）；该口径已被
+//! 2026-12-18「对齐上游权威化迷雾」拍板 supersede，v23 起迷雾改为
+//! `fog_of_war` 分槽权威态进本快照（见下文 v23 段），本行按先例保留
+//! 作历史沿革叙述、不作为当前契约。同步
 //! `SNAPSHOT_VERSION` 与 `SIM_VERSION` 到 8。旧 v7 及更早快照按
 //! `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
 //! 迁移、不静默兼容（ADR 0002 §7 / Q3 / Q5'）。
@@ -97,6 +100,7 @@ use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::command::Command;
 use crate::creep::CreepCampState;
 use crate::faction_mechanics::FactionMechanicsState;
+use crate::fog_of_war::FogOfWarState;
 use crate::gameplay::{
     DefId, FrozenDefinitions, HeroReviveState, TownHallUpgradeState, UnitGameplayState,
     WorldGameplayState,
@@ -169,13 +173,29 @@ use crate::static_placement::StaticPlacementDerivation;
 // 不静默降级；回放靠 `REPLAY_VERSION=3` 头部身份哈希校验，MUST NOT
 // 声称按 sim 版本拒绝（ADR 0002 §6-8 / ADR 0005 §3 / D1 / D3）。golden hash 按
 // v22 实现如实重取，不沿用 v21 基线。
-pub const SNAPSHOT_VERSION: u32 = 22;
-pub const SIM_VERSION: u32 = 22;
+// v23 由 M3（四族完整化 + 迷雾权威化）引入：新增顶层权威状态
+// `fog_of_war`（按 `PlayerId` 分槽的三态网格 / 当前可见集合 / 已探索层），
+// 四处同步进 FNV-1a 状态哈希 / 本快照顶层字段 / `first_difference()` /
+// `restore_snapshot()`；每帧固定工作量、稳定 `EntityId` 序结算降级 /
+// 揭示 / 单调累积，昼夜半径只取既有权威 `DayNightClock` 相位。表现层
+// 只经 owned 只读投影消费、MUST NOT 另立第二套网格或反写权威状态
+// （R10.5 / §0.3 T3 / 2026-12-18 拍板 / D1 / D4）。网格边长 / 格跨度 /
+// 视野半径仍是合成原创编译期整数 `[待核]` 常量，MUST NOT 进
+// `compute_defs_hash` / `defs_hash` / `content_hash` 快照头部
+// （ADR 0001 / ADR 0004 / §14）。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 22→23 全套
+// 同步，旧 v22 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移、
+// 不静默降级；回放仍靠 `REPLAY_VERSION=3` 头部身份哈希校验，MUST NOT
+// 声称按 sim 版本拒绝（ADR 0002 §6-8 / ADR 0005 §3）。golden hash 按
+// v23 实现连跑两次如实重取，不沿用 v22 基线。
+pub const SNAPSHOT_VERSION: u32 = 23;
+pub const SIM_VERSION: u32 = 23;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 22）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 23）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -313,7 +333,8 @@ pub struct Snapshot {
     /// Q4 全量结算态，全落 `BTreeMap` / `BTreeSet`、稳定 `EntityId`
     /// 顺序，恢复后从 N+1 继续不残留、不重复结算
     /// （ADR 0002 §6-8 / CODEBUDDY.md §5 / Q2 / Q3）。
-    /// 迷雾 / 视野可见性 MUST NOT 进本字段（R10.5 / §0.3 T3 / Q2'）。
+    /// 迷雾 / 视野网格自 M3 起由独立的 `fog_of_war` 分槽权威字段承接，
+    /// MUST NOT 塞进本字段（R10.5 / §0.3 T3）。
     pub faction_mechanics: FactionMechanicsState,
     /// P18 全量 Melee 机制顶层权威运行态（三类经验机制结算 / 经验阈值分档 /
     /// 克制矩阵查表产出 / 买活 / 回购 / leash 归巢计数）。
@@ -343,6 +364,12 @@ pub struct Snapshot {
     /// `first_difference()` / `restore_snapshot()`，恢复后从 N+1 继续、
     /// 不重复推进相位或分槽工作量（ADR 0002 §6-8 / D1 / D3）。
     pub order_behavior: OrderBehaviorRuntimeState,
+    /// M3 迷雾 / 视野按玩家视角分槽的顶层权威状态（v23 新增，R10.5）。
+    /// 帧 N 提交后的完整状态 MUST 含全部槽位的三态网格与当前可见集合；
+    /// 四处同步进 FNV-1a 状态哈希 / `first_difference()` /
+    /// `restore_snapshot()`，恢复后从 N+1 继续、不重复降级 / 揭示、
+    /// 已探索层单调保留（ADR 0002 §6-8 / D1 / D4）。
+    pub fog_of_war: FogOfWarState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

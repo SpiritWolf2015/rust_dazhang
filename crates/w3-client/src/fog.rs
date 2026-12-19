@@ -1,65 +1,47 @@
-//! 战争迷雾：表现层本地只读派生（P8.5e / R10.1 / R10.5 / §0.3 T3 / ADR 0002 §5）。
+//! 战争迷雾：**权威态的 owned 只读投影**（M3 / R10.1 / R10.5 / §0.3 T3 / ADR 0002 §5）。
 //!
-//! 本模块是**表现层专属**，MUST NOT 进入 `w3-core` 权威状态、FNV-1a 状态哈希、
-//! `SNAPSHOT_VERSION`（当前 22）定义的快照或 `first_difference()`。唯一的权威写入者
-//! 仍是 `RtsMatch`；迷雾网格 / 当前可见 / 已探索层 / 雾遮罩全部是
-//! [`FogGrid`] 内的表现层本地跨帧累积状态，每个本地视角一份（design D5）。
+//! 用户 2026-12-18 拍板「对齐上游权威化迷雾」后，三态网格 / 当前可见 /
+//! 已探索层由 `w3-core` 按玩家视角分槽持有并进 FNV-1a 状态哈希 / 快照 /
+//! `first_difference()` / 恢复；本模块 MUST NOT 另立第二套网格、MUST NOT
+//! 跨帧累积、MUST NOT 反写权威状态（R10.5 / D4）。[`FogGrid`] 只是
+//! `Snapshot.fog_of_war` 指定玩家槽的 owned 拷贝加上只读派生的元数据
+//! （昼夜相位 / 中立标记 / 隐身过滤集合 / 事件计数）。
 //!
-//! 派生输入固定为：只读 `WorldView`（`tick` / `entities` 的 `x` / `y` /
-//! `owner` / `alive`）+ 事实事件拷贝 + 只读 `Snapshot`（`creep_camps` /
-//! `item_shop` / `defs`）+ 装配期 `entity_defs`。派生全程使用 `i64` / `i128`
-//! 整数运算，MUST NOT 读取墙钟 / `SystemTime` / `Instant` / 渲染帧率 /
-//! `HashMap` 迭代顺序 / `f64` / 表现层独立随机源；昼夜相位只由整数帧号
-//! `tick % (day_frames + night_frames)` 派生（R10.1 / R10.2）。
+//! 派生输入固定为：只读 `Snapshot`（含 `fog_of_war` 分槽权威态、
+//! `creep_camps` / `item_shop` / `defs` / `faction_mechanics`）+ 只读
+//! `WorldView` + 事实事件拷贝。派生全程使用整数运算，MUST NOT 读取墙钟 /
+//! `SystemTime` / `Instant` / 渲染帧率 / `HashMap` 迭代顺序 / `f64` /
+//! 表现层独立随机源；同一 `tick` 重复 `observe()` 幂等（R10.1 / R10.2）。
 //!
-//! 视野半径昼 / 夜、昼夜时长、格子分辨率、视野阻挡、隐身触发 / 反隐半径、
-//! 雾遮罩不透明度全部为**表现层合成原创编译期整数常量 `[待核]`**（B 类）。
-//! 它们 MUST NOT 进 `w3-core::FrozenDefinitions` / `UnitDef` /
-//! `compute_defs_hash` / `defs_hash` / `content_hash`：否则定义层内容变化会
-//! 改变 golden hash 基线，与 P8.5e 当时「保持 7 不 bump」决策自相矛盾（design D3 / Q6；
-//! P9 已按 Q2 / Q3 拍板 bump 8、P11 已按 Q5 拍板三者同步 bump 9，两次均按当期
-//! 版本重取 golden hash 基线；本行属历史沿革叙述，按先例保留并加夹注）。
-//! 数值不含任何 MPQ 派生数据 / 真实导出 JSON / PNG / GLB / Warsmash
-//! `GRID_STEP` / `PATHING_RATIO` / `DYING_UNIT_VISION_RADIUS`、godot 网页值
-//! 或 `melee.jui` JASS UI 帧定义值；不读 `config.toml`、零文件 IO（ADR 0001 / §14）。
+//! 网格边长 / 格跨度 / 昼 / 夜视野半径由 `w3-core::fog_of_war` 提供，
+//! 仍是合成原创编译期整数 `[待核]` 常量，MUST NOT 进 `FrozenDefinitions` /
+//! `UnitDef` / `compute_defs_hash` / `defs_hash` / `content_hash`（ADR 0001 /
+//! ADR 0004 / §14）。飞行视野 / 昼夜时长 / 视野阻挡 / 隐身触发 / 反隐半径 /
+//! 雾遮罩不透明度是**表现层专属**合成常量，只服务 HUD 呈现、不参与权威
+//! 揭示结算。数值不含任何 MPQ 派生数据 / 真实导出 JSON / PNG / GLB /
+//! Warsmash `GRID_STEP` / `PATHING_RATIO`、godot 网页值或 `melee.jui` JASS
+//! UI 帧定义值；不读 `config.toml`、零文件 IO（ADR 0001 / §14）。
 //!
 //! 参考项目对照（design.md「## 参考项目对照」，只读语义、零代码复制）：
 //! 三态 / 单调累积 / 每帧降级重算借 Warsmash `CFogState` 与
 //! `CPlayerFogOfWar` 语义（AGPLv3，仅语义）；小地图点「喂入前过滤」借
-//! godot `SHARED_MINIMAP.md`（MIT，仅结构）；「派生缓存不进快照、恢复后重建」
-//! 借 `rts_kernel_cs` `FRAMEWORK.md` / `MOVEMENT.md`（MIT，仅语义）。
-//! `vera20k` 把 fog 进状态哈希 / 快照 / `first_difference()` 是**对照差异、
-//! 明确不借鉴**（R10.5 / §0.3 T3）。
+//! godot `SHARED_MINIMAP.md`（MIT，仅结构）。`vera20k` 把 fog 进状态哈希 /
+//! 快照 / `first_difference()` 的做法在 2026-12-18 拍板后按权威态口径借鉴
+//! 其结构语义，仍 MUST NOT 复制 GPLv3 / AGPLv3 代码（ADR 0001）。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{DefId, Event, SCALE, Snapshot, WorldView, shop_fixture_id};
 
+// 权威迷雾常量 / 三态格由 w3-core 单一来源提供，表现层只做只读投影。
+pub use w3_core::{
+    FOG_CELL_SPAN_RAW, FOG_GRID_SIDE, FOG_HALF_EXTENT_RAW, FOG_SIGHT_DAY_RAW, FOG_SIGHT_NIGHT_RAW,
+    FogCell, FogOfWarState, FogSlot,
+};
+
 // ---------------------------------------------------------------------------
-// 表现层合成原创编译期整数常量 `[待核]`（B 类，MUST NOT 进 FrozenDefinitions）
+// 表现层专属合成原创编译期整数常量 `[待核]`（不参与权威揭示结算）
 // ---------------------------------------------------------------------------
-
-/// 迷雾网格每边格数 `[待核]`；合成原创整数，非任何参考项目数值。
-pub const FOG_GRID_SIDE: usize = 64;
-
-/// 每个迷雾格覆盖的世界跨度（Q47.16 raw）`[待核]`；合成原创整数。
-pub const FOG_CELL_SPAN_RAW: i64 = 4 * SCALE;
-
-/// 网格世界半跨度（Q47.16 raw）；由格子数与格跨度纯整数派生，居中于世界原点。
-pub const FOG_HALF_EXTENT_RAW: i64 = (FOG_GRID_SIDE as i64) * FOG_CELL_SPAN_RAW / 2;
-
-/// 昼间视野半径（Q47.16 raw）`[待核]`；合成原创整数，非权威 / 导出事实。
-///
-/// 16 世界单位由真窗口根因反推：本席主城 `(-81,46)` 与起始金矿
-/// `(-88,56)` 相距 `sqrt(149)≈12.2` 世界单位，旧值 12 恰在揭示圈外；
-/// 揭示按格中心判定，起始矿所在格中心与主城相距 `sqrt(169)=13` 世界
-/// 单位，故取 16 留格半跨度余量。数值只属表现层合成编译期常量，
-/// 不含 Warsmash `GRID_STEP` / `PATHING_RATIO` 等 MPQ 派生或导出数值，
-/// MUST NOT 进权威状态 / 状态哈希 / 快照（R10.1 / R10.5 / ADR 0002）。
-pub const FOG_SIGHT_DAY_RAW: i64 = 16 * SCALE;
-
-/// 夜间视野半径（Q47.16 raw）`[待核]`；合成原创整数，昼值更大（R10.1 / R10.2）。
-pub const FOG_SIGHT_NIGHT_RAW: i64 = 7 * SCALE;
 
 /// 飞行单位视野半径（Q47.16 raw）`[待核]`；飞行视野不受地形限制（R5.6）。
 pub const FOG_SIGHT_FLYING_RAW: i64 = 16 * SCALE;
@@ -104,46 +86,8 @@ pub const FOG_DETECT_RADIUS_RAW: i64 = 9 * SCALE;
 pub const FOG_FLYING_DEF_IDS: &[DefId] = &[97_001, 97_002];
 
 // ---------------------------------------------------------------------------
-// 三态网格
+// 三态网格（FogCell 由 w3-core 权威定义重导出）
 // ---------------------------------------------------------------------------
-
-/// 迷雾格三态：未探索 MASKED / 已探索 FOGGED / 当前可见 VISIBLE（R10.1）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FogCell {
-    /// 从未进入过视野；地形与实体均不可呈现。
-    #[default]
-    Masked,
-    /// 曾进入过视野、当前不在视野；地形底图保留，敌方变化不可见。
-    Fogged,
-    /// 当前在己方存活单位视野内；地形与实体按本帧只读视图呈现。
-    Visible,
-}
-
-impl FogCell {
-    /// 稳定单字节编码，供只读投影 / 断言使用，不依赖枚举内存布局。
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Masked => 0,
-            Self::Fogged => 1,
-            Self::Visible => 2,
-        }
-    }
-
-    /// 是否当前可见（R10.1）；小地图单位点过滤的唯一可见性判据。
-    pub const fn is_visible(self) -> bool {
-        matches!(self, Self::Visible)
-    }
-
-    /// 是否「已探索但当前不可见」（FOGGED）；冻结上一已知态用（R10.1）。
-    pub const fn is_fogged(self) -> bool {
-        matches!(self, Self::Fogged)
-    }
-
-    /// 是否已探索（FOGGED / VISIBLE）；单调累积，MUST NOT 回退为 MASKED。
-    pub const fn is_explored(self) -> bool {
-        !matches!(self, Self::Masked)
-    }
-}
 
 /// 昼夜相位（R10.2）；只由整数帧号派生，与墙钟 / 太阳时无关。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -240,11 +184,13 @@ pub struct FogNeutralMarker {
     pub category: FogNeutralCategory,
 }
 
-/// 表现层本地三态迷雾网格：每个本地视角一份、跨帧累积（design D1 / D5）。
+/// 权威迷雾分槽状态的 owned 只读投影：每个本地视角一份、不跨帧累积。
 ///
-/// 结构上只持有 `Vec<FogCell>` 与只读派生的元数据，不持有 `RtsMatch` 句柄，
-/// 因此**无法反写**权威状态；也 MUST NOT 被塞进 `Snapshot` /
-/// `compute_state_hash()` / `first_difference()`（R10.5 / ADR 0002 §5）。
+/// 结构上只持有 `Vec<FogCell>` 的 owned 拷贝与只读派生元数据，不持有
+/// `RtsMatch` 句柄、不写入 `Snapshot` / `compute_state_hash()` /
+/// `first_difference()`；三态格的唯一写入者是 `w3-core` 唯一状态所有者
+/// （R10.5 / ADR 0002 §5 / D4）。`reveal_all()` 是房间 Map Revealed
+/// 呈现选项，只改这份 owned 拷贝、下一次 `observe()` 即被权威态覆盖。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FogGrid {
     cells: Vec<FogCell>,
@@ -266,6 +212,7 @@ pub struct FogGrid {
 
 impl FogGrid {
     /// 干净环境构造：网格初始全 MASKED，零文件 IO、不读 `config.toml`。
+    /// 生产路径的格内容一律由 [`Self::observe()`] 从权威态拷贝覆盖。
     pub fn new(local_player: u8) -> Self {
         Self {
             cells: vec![FogCell::Masked; FOG_GRID_SIDE * FOG_GRID_SIDE],
@@ -279,7 +226,26 @@ impl FogGrid {
         }
     }
 
-    /// 网格每边格数（表现层合成常量 `[待核]`）。
+    /// 由权威迷雾分槽状态构造 owned 只读投影（不写权威状态）。
+    ///
+    /// 指定玩家槽不存在时投影为全 MASKED，不臆造揭示、不静默建槽；
+    /// 三态格与稳定行优先顺序由 `FogSlot` 提供，表现层只做拷贝。
+    pub fn from_authority(state: &FogOfWarState, local_player: u8) -> Self {
+        let mut grid = Self::new(local_player);
+        if let Some(slot) = state.slot(local_player) {
+            grid.cells.copy_from_slice(&slot.cells);
+        }
+        grid
+    }
+
+    /// 由单个权威槽构造 owned 只读投影（CPU 回归 / 夹具用）。
+    pub fn from_slot(slot: &FogSlot) -> Self {
+        let mut grid = Self::new(slot.player);
+        grid.cells.copy_from_slice(&slot.cells);
+        grid
+    }
+
+    /// 网格每边格数（合成常量 `[待核]`）。
     pub const fn side(&self) -> usize {
         FOG_GRID_SIDE
     }
@@ -344,26 +310,10 @@ impl FogGrid {
         counts
     }
 
-    /// 世界坐标（Q47.16 raw）→ 行优先格索引；越界钳到边缘格，纯整数、确定性。
-    fn cell_index(raw: i64) -> usize {
-        let span = FOG_CELL_SPAN_RAW as i128;
-        let half = FOG_HALF_EXTENT_RAW as i128;
-        let shifted = (raw as i128) + half;
-        let index = shifted.div_euclid(span);
-        index.clamp(0, (FOG_GRID_SIDE - 1) as i128) as usize
-    }
-
-    /// 格中心的世界坐标（Q47.16 raw），用二倍坐标避免中点非整数，纯 `i128`。
-    fn cell_center_raw(index: usize) -> i128 {
-        let span = FOG_CELL_SPAN_RAW as i128;
-        let half = FOG_HALF_EXTENT_RAW as i128;
-        -half + (2 * index as i128 + 1) * span / 2
-    }
-
-    /// 查询世界坐标所在格的三态；只读、纯整数。
+    /// 查询世界坐标所在格的三态；与权威槽同一 `FogSlot::cell_index` 判据。
     pub fn cell_at(&self, x: i64, y: i64) -> FogCell {
-        let gx = Self::cell_index(x);
-        let gy = Self::cell_index(y);
+        let gx = FogSlot::cell_index(x);
+        let gy = FogSlot::cell_index(y);
         self.cells[gy * FOG_GRID_SIDE + gx]
     }
 
@@ -418,57 +368,28 @@ impl FogGrid {
         ids
     }
 
-    /// 圆形揭示：把落在 `radius_raw` 半径内的格批量升为 VISIBLE。
+    /// 只读消费权威派生：把 `Snapshot.fog_of_war` 的本地视角槽拷贝成
+    /// owned 投影，并派生只读元数据（M3 / R10.5 / D4）。
     ///
-    /// 只改表现层网格；稳定行优先遍历、`i128` 平方距离、无随机源、无 `f64`。
-    /// MASKED 与 FOGGED 都升为 VISIBLE，但永不再写回 MASKED（单调累积）。
-    fn reveal_circle(&mut self, x: i64, y: i64, radius_raw: i64) {
-        let span = FOG_CELL_SPAN_RAW as i128;
-        let radius = radius_raw as i128;
-        let radius_sq = radius * radius;
-        let gx = Self::cell_index(x) as i128;
-        let gy = Self::cell_index(y) as i128;
-        let reach = radius.div_euclid(span) + 1;
-        let side = FOG_GRID_SIDE as i128;
-        for dy in -reach..=reach {
-            let cy = gy + dy;
-            if !(0..side).contains(&cy) {
-                continue;
-            }
-            let center_y = Self::cell_center_raw(cy as usize);
-            let ddy = center_y - y as i128;
-            for dx in -reach..=reach {
-                let cx = gx + dx;
-                if !(0..side).contains(&cx) {
-                    continue;
-                }
-                let center_x = Self::cell_center_raw(cx as usize);
-                let ddx = center_x - x as i128;
-                if ddx * ddx + ddy * ddy <= radius_sq {
-                    self.cells[(cy * side + cx) as usize] = FogCell::Visible;
-                }
-            }
-        }
-    }
-
-    /// 每逻辑帧重算当前可见（R10.1 / design D1）：先把上一帧全部 VISIBLE
-    /// **批量降为 FOGGED**，再按本帧己方存活单位与合成视野半径做圆形揭示。
+    /// 表现层 MUST NOT 在这里降级 / 揭示 / 累积三态格——那由 `w3-core`
+    /// 唯一状态所有者按整数帧与稳定 `EntityId` 序结算，且已进状态哈希 /
+    /// 快照 / `first_difference()` / 恢复四处同步（ADR 0002 §6-8）。
+    /// 派生输入 = 只读 `Snapshot` + 只读 `WorldView` + 事实事件拷贝；
+    /// 无 `RtsMatch` 字段写入路径、无墙钟 / `SystemTime` / `Instant` /
+    /// 渲染帧率 / `HashMap` 迭代顺序 / `f64` / 表现层独立随机源。
     ///
-    /// 派生输入 = 只读 `WorldView`（`tick` / `entities`）+ 事实事件拷贝 +
-    /// 只读 `Snapshot` + 装配期 `entity_defs`；MUST 只读取、无 `RtsMatch`
-    /// 字段写入路径、无墙钟 / `SystemTime` / `Instant` / 渲染帧率 /
-    /// `HashMap` 迭代顺序 / `f64` / 表现层独立随机源。
-    ///
-    /// 同一 `tick` 重复调用是**幂等**的（不重复降级 / 揭示），故相机操作、
-    /// 重绘、插值帧丢失、网络帧抖动 / 乱序 / 重传都 MUST NOT 驱动本派生
-    /// （ADR 0002 §2-3 / ADR 0005 §4）；`tick` 回退同样不重算，回放从帧 0
-    /// 按同一权威状态序列逐帧重放得到同一网格（R12.4 / design D5）。
+    /// 同一 `tick` 重复调用是**幂等**的，故相机操作、重绘、插值帧丢失、
+    /// 网络帧抖动 / 乱序 / 重传都 MUST NOT 驱动本派生（ADR 0002 §2-3 /
+    /// ADR 0005 §4）；回放从帧 0 按同一权威状态序列逐帧重放得到同一投影
+    /// （R12.4）。`entity_defs` 只保留给既有调用点签名兼容、不参与权威
+    /// 揭示结算（视野分类属内核既有视图边界，见 design D4）。
+    #[allow(clippy::too_many_arguments)]
     pub fn observe(
         &mut self,
         view: &WorldView,
         snapshot: &Snapshot,
         events: &[Event],
-        entity_defs: &BTreeMap<u64, DefId>,
+        _entity_defs: &BTreeMap<u64, DefId>,
         local_player: u8,
     ) {
         if let Some(last) = self.last_tick {
@@ -476,39 +397,32 @@ impl FogGrid {
                 return;
             }
         }
-        // 1) 批量降级：VISIBLE → FOGGED；FOGGED 单调保留，绝不回退 MASKED。
-        for cell in &mut self.cells {
-            if *cell == FogCell::Visible {
-                *cell = FogCell::Fogged;
+        // 1) 三态格 / 已探索层：只从权威分槽状态拷贝，不本地累积。
+        if let Some(slot) = snapshot.fog_of_war.slot(local_player) {
+            self.cells.copy_from_slice(&slot.cells);
+        } else {
+            for cell in &mut self.cells {
+                *cell = FogCell::Masked;
             }
         }
-        // 2) 昼夜相位只由整数帧号派生。
-        self.phase = day_phase(view.tick);
-        // 3) 按本帧己方存活单位 `x` / `y` / `owner` / `alive` 做圆形揭示。
-        for entity in &view.entities {
-            if !entity.alive || entity.owner != local_player {
-                continue;
-            }
-            let flying = entity_defs
-                .get(&entity.id)
-                .is_some_and(|def_id| FOG_FLYING_DEF_IDS.contains(def_id));
-            let radius = sight_radius_raw(self.phase, flying);
-            self.reveal_circle(entity.x, entity.y, radius);
-        }
-        // 4) 承接 P8.5c / P8.5d：中立实体位置 / 类别经只读 Snapshot 查表，
+        // 2) 昼夜相位只取权威 `DayNightClock`，与内核揭示半径同源。
+        self.phase = match snapshot.faction_mechanics.day_night.phase {
+            w3_core::DayNightPhase::Day => FogPhase::Day,
+            w3_core::DayNightPhase::Night => FogPhase::Night,
+        };
+        // 3) 承接 P8.5c / P8.5d：中立实体位置 / 类别经只读 Snapshot 查表，
         //    按当前可见格过滤；地面物品不是实体、MUST NOT 只靠 WorldView.entities。
         self.visible_markers = visible_neutral_markers(snapshot, self);
-        // 5) 记录只读元数据（事实事件拷贝条数 / 只读快照帧号），不进哈希 / 快照。
+        // 4) 记录只读元数据（事实事件拷贝条数 / 只读快照帧号），不进哈希 / 快照。
         self.event_count = events.len();
         self.snapshot_tick = snapshot.tick;
         self.local_player = local_player;
         self.last_tick = Some(view.tick);
-        // 6) R10.4 / S3 隐身 / 反隐表现层只读消费：核心
+        // 5) R10.4 / S3 隐身 / 反隐表现层只读消费：核心
         //    `FactionMechanicsState` 已按昼夜相位 / 夜间隐身 / 反隐半径
         //    把结果写进 `stealth[].cloaked` 与 `detected`（本帧被揭示）。
         //    表现层只登记「隐身且本帧未被反隐揭示」的实体编号，不重算
-        //    判定、不反写权威状态、不进哈希 / 快照 / `first_difference()`
-        //    （R10.5 / §0.3 T3）。`BTreeMap` 稳定键序、纯整数、无随机源。
+        //    判定、不反写权威状态（R10.5 / §0.3 T3）。
         let mut hidden = BTreeSet::new();
         for (entity, record) in &snapshot.faction_mechanics.stealth {
             if record.cloaked && !snapshot.faction_mechanics.detected.contains(entity) {
@@ -616,7 +530,8 @@ pub const fn overlay_opacity(cell: FogCell) -> u8 {
 mod tests {
     use super::*;
     use w3_core::{
-        EntityId, EntityView, MatchConfig, RtsMatch, SimFixed, StaticWorld, StealthRecord,
+        Command, CommandKind, EntityId, EntityView, Frame, MatchConfig, RtsMatch, SimFixed,
+        StaticWorld, StealthRecord,
     };
 
     /// 合成一个己方存活单位视图；整数坐标、无浮点、无墙钟。
@@ -749,11 +664,14 @@ mod tests {
             rng: 0,
             entities,
         };
-        // 与 `observe` 相同的揭示函数 / 可见集合判据，只有半径不同。
+        // 与权威结算相同的 `FogSlot::reveal_circle` 揭示函数 / 只读投影
+        // 可见集合判据，只有半径不同（形态①改坏验红）。
         let mine_visible_with_radius = |radius_raw: i64| {
-            let mut grid = FogGrid::new(1);
-            grid.reveal_circle(hall.0, hall.1, radius_raw);
-            grid.visible_entity_ids(&view).contains(&MINE_ID)
+            let mut slot = FogSlot::new(1);
+            slot.reveal_circle(hall.0, hall.1, radius_raw);
+            FogGrid::from_slot(&slot)
+                .visible_entity_ids(&view)
+                .contains(&MINE_ID)
         };
         let legacy = 12 * SCALE;
         assert_ne!(
@@ -768,9 +686,11 @@ mod tests {
             mine_visible_with_radius(FOG_SIGHT_DAY_RAW),
             "reason=formal_radius_reveals_start_mine"
         );
-        // 正式生产路径：只读视图 + 只读快照 + 整数帧昼夜相位。
+        // 正式生产路径：真实 `RtsMatch` 逐帧结算出的权威分槽态 →
+        // 只读快照 → owned 只读投影（不在表现层揭示 / 累积）。
+        let snapshot = authoritative_snapshot(hall.0, hall.1);
         let mut grid = FogGrid::new(1);
-        grid.observe(&view, &owned_snapshot(), &[], &BTreeMap::new(), 1);
+        grid.observe(&view, &snapshot, &[], &BTreeMap::new(), 1);
         assert_eq!(grid.phase(), FogPhase::Day, "reason=opening_tick_is_day");
         assert!(grid.is_visible(mine.0, mine.1), "reason=mine_cell_visible");
         assert!(
@@ -808,18 +728,15 @@ mod tests {
 
     #[test]
     fn explored_layer_never_rolls_back_to_masked() {
-        let mut grid = FogGrid::new(1);
-        grid.reveal_circle(0, 0, FOG_SIGHT_DAY_RAW);
-        let before = grid.counts();
+        let mut slot = FogSlot::new(1);
+        slot.reveal_circle(0, 0, FOG_SIGHT_DAY_RAW);
+        let before = FogGrid::from_slot(&slot).counts();
         assert!(before.visible > 0, "reason=reveal_creates_visible_cells");
         assert!(before.explored > 0, "reason=visible_implies_explored");
-        // 模拟每帧「先降级再揭示」：VISIBLE 批量降为 FOGGED，不得回退 MASKED。
-        for cell in &mut grid.cells {
-            if *cell == FogCell::Visible {
-                *cell = FogCell::Fogged;
-            }
-        }
-        let after = grid.counts();
+        // 权威槽每帧「先降级再揭示」：VISIBLE 批量降为 FOGGED，
+        // 不得回退 MASKED；表现层只消费该结果的 owned 投影。
+        slot.downgrade();
+        let after = FogGrid::from_slot(&slot).counts();
         assert_eq!(after.visible, 0, "reason=visible_cells_are_downgraded");
         assert_eq!(after.fogged, before.visible, "reason=fogged_is_monotonic");
         assert_eq!(
@@ -835,10 +752,10 @@ mod tests {
     #[test]
     fn render_visibility_sets_split_visible_fogged_and_masked_entities() {
         let mut grid = FogGrid::new(1);
-        let row = FogGrid::cell_index(0);
-        let own_col = FogGrid::cell_index(0);
-        let fogged_col = FogGrid::cell_index(10 * FOG_CELL_SPAN_RAW);
-        let masked_col = FogGrid::cell_index(20 * FOG_CELL_SPAN_RAW);
+        let row = FogSlot::cell_index(0);
+        let own_col = FogSlot::cell_index(0);
+        let fogged_col = FogSlot::cell_index(10 * FOG_CELL_SPAN_RAW);
+        let masked_col = FogSlot::cell_index(20 * FOG_CELL_SPAN_RAW);
         grid.cells[row * FOG_GRID_SIDE + own_col] = FogCell::Visible;
         grid.cells[row * FOG_GRID_SIDE + fogged_col] = FogCell::Fogged;
         grid.cells[row * FOG_GRID_SIDE + masked_col] = FogCell::Masked;
@@ -867,22 +784,43 @@ mod tests {
         );
     }
 
-    /// 由真实 `RtsMatch` 取得 owned 只读快照，避免手写伪造 `Snapshot`。
-    fn owned_snapshot() -> Snapshot {
-        let world = StaticWorld::open_world(
-            16,
-            16,
-            SimFixed::from_int(8).expect("fog: reason=world_fixed_failed"),
-        );
-        RtsMatch::create_with_world(
+    /// 由真实 `RtsMatch` 逐帧结算出权威迷雾分槽态的 owned 只读快照。
+    ///
+    /// 己方单位在 `(x, y)` 经 `Spawn` + `step()` 落地，揭示只发生在
+    /// `w3-core` 权威态内；表现层 MUST NOT 自行揭示（R10.5 / ADR 0002）。
+    fn authoritative_snapshot(x: i64, y: i64) -> Snapshot {
+        let mut sim = RtsMatch::create_with_world(
             MatchConfig {
                 seed: 0xF06,
                 logic_fps: 30,
                 content_hash: 0xC0_FF_EE,
             },
-            world,
-        )
-        .capture_snapshot()
+            StaticWorld::default(),
+        );
+        sim.submit_command(Command::new(
+            Frame::new(0),
+            1,
+            1,
+            CommandKind::Spawn {
+                x: SimFixed::from_raw(x),
+                y: SimFixed::from_raw(y),
+                hp: 100,
+                speed: SimFixed::from_int(3).expect("fog: reason=world_fixed_failed"),
+                attack_damage: 1,
+                attack_range: SimFixed::from_int(10).expect("fog: reason=world_fixed_failed"),
+                unit_def: 0,
+                facing: 0,
+            },
+        ))
+        .expect("fog: reason=spawn_rejected");
+        sim.step();
+        sim.capture_snapshot()
+    }
+
+    /// 由真实 `RtsMatch` 取得含权威迷雾分槽态的 owned 只读快照，
+    /// 避免手写伪造 `Snapshot`；己方单位在原点揭示原点附近格。
+    fn owned_snapshot() -> Snapshot {
+        authoritative_snapshot(0, 0)
     }
 
     /// 三实体视图：1 己方 / 2、3 敌方，同处 (0, 0) 的 VISIBLE 格。

@@ -291,7 +291,6 @@ impl RtsMatch {
         // 古树 / 昼夜相位 / 隐身目标判定 / 月亮井 / 缠绕金矿 / 夜间隐身
         // + Q4 全量结算态）必须进入哈希；全落 BTreeMap / BTreeSet、
         // 按稳定 EntityId 顺序遍历（ADR 0002 §6 / CODEBUDDY.md §5）。
-        // fog 可见性 MUST NOT 进入哈希（R10.5 / §0.3 T3）。
         self.faction_mechanics.hash(&mut hasher);
         // P18：全量 Melee 机制顶层权威运行态（三类经验机制结算 / 阈值分档 /
         // 克制矩阵查表 / 买活 / 回购 / leash 归巢计数）必须进入哈希；
@@ -305,6 +304,9 @@ impl RtsMatch {
         // M2：逐实体相位 / 当前行为 / 队列长度与玩家分槽 MUST 进入同一
         // 条 FNV-1a 链；漏接任一字段在反向验证中验红（ADR 0002 §6）。
         self.order_behavior.hash(&mut hasher);
+        // M3：迷雾 / 视野按玩家视角分槽的三态网格 / 当前可见集合 MUST 进入
+        // 同一条 FNV-1a 链；漏接任一字段在反向验证中验红（R10.5 / ADR 0002 §6）。
+        self.fog_of_war.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -384,8 +386,7 @@ impl RtsMatch {
         }
         // P9 / Q2 / Q4：族特色机制顶层权威状态按同一稳定顺序定位首个差异
         // 字段（ADR 0002 §6）。新增字段 MUST 同步接入本处 / 哈希 / 快照 /
-        // 恢复（CODEBUDDY.md §5 硬门禁）。fog 可见性 MUST NOT 进入
-        // first_difference()（R10.5 / §0.3 T3）。
+        // 恢复（CODEBUDDY.md §5 硬门禁）。
         if let Some(field) = self
             .faction_mechanics
             .first_difference(&other.faction_mechanics)
@@ -414,6 +415,12 @@ impl RtsMatch {
         // 独立诊断名（`order_behavior_units` / `order_behavior_slots` /
         // `order_behavior_submission_checks`）。
         if let Some(field) = self.order_behavior.first_difference(&other.order_behavior) {
+            return Some(field);
+        }
+        // M3：迷雾分槽 / 三态网格 / 当前可见集合按同一稳定顺序返回独立
+        // 诊断名（`fog_of_war_slots` / `fog_of_war_cells` /
+        // `fog_of_war_visible`），漏接任一字段 MUST 在反向验证中验红。
+        if let Some(field) = self.fog_of_war.first_difference(&other.fog_of_war) {
             return Some(field);
         }
         None
@@ -516,7 +523,6 @@ impl RtsMatch {
             // P9 / Q2 / Q4：帧 N 提交后的完整状态 MUST 含族特色机制顶层
             // 权威状态（由 SNAPSHOT_VERSION = 11 定义的 Snapshot 顶层字段），
             // 恢复后从 N+1 继续不残留、不重复结算（ADR 0002 §6-8）。
-            // fog 可见性 MUST NOT 进入快照（R10.5 / §0.3 T3）。
             faction_mechanics: self.faction_mechanics.clone(),
             // P18：帧 N 提交后的完整状态 MUST 含全量 Melee 机制顶层权威
             // 运行态（六字段全落 BTreeMap 稳定序），恢复后从 N+1 继续
@@ -531,6 +537,9 @@ impl RtsMatch {
             // M2 / D1 / D3：帧 N 提交后的完整状态 MUST 含逐实体相位 /
             // 当前行为 / 队列长度与玩家分槽，恢复后从 N+1 继续。
             order_behavior: self.order_behavior.clone(),
+            // M3 / D1：帧 N 提交后的完整状态 MUST 含迷雾分槽权威态，恢复后
+            // 从 N+1 继续、不重复降级 / 揭示、不丢失已探索层（ADR 0002 §6-8）。
+            fog_of_war: self.fog_of_war.clone(),
         }
     }
 
@@ -730,9 +739,12 @@ impl RtsMatch {
             // p26：从 v19 快照恢复派生身份与稳定生成顺序，四处同步、
             // 逐帧哈希与销毁前一致、不重复派生实体（ADR 0002 §6-8）。
             static_placement: snapshot.static_placement.clone(),
-            // M2：从 v22 快照恢复逐实体相位 / 当前行为 / 队列长度与
+            // M2：从 v23 快照恢复逐实体相位 / 当前行为 / 队列长度与
             // 玩家分槽，四处同步、逐帧哈希与销毁前一致。
             order_behavior: snapshot.order_behavior.clone(),
+            // M3：从 v23 快照恢复迷雾分槽权威态，四处同步、逐帧哈希与
+            // 销毁前一致、不重复累积已探索层（ADR 0002 §6-8 / R10.5）。
+            fog_of_war: snapshot.fog_of_war.clone(),
         })
     }
 }

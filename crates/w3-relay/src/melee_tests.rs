@@ -333,7 +333,7 @@ fn non_melee_welcome_does_not_bind_and_ordinary_relay_path_is_unchanged() {
         None
     );
     assert_eq!(parse_welcome(&welcome.payload).unwrap().0, 1);
-    assert_eq!(PROTOCOL_VERSION, 22);
+    assert_eq!(PROTOCOL_VERSION, 23);
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
     assert_eq!(PacketKind::Ready.tag(), 10);
@@ -1209,8 +1209,8 @@ fn version_mismatch_is_rejected_in_both_directions() {
     match Packet::decode(&old_welcome) {
         Err(NetError::VersionMismatch { expected, found }) => {
             assert_eq!(expected, PROTOCOL_VERSION);
-            assert_eq!(expected, 22);
-            assert_eq!(found, 21);
+            assert_eq!(expected, 23);
+            assert_eq!(found, 22);
         }
         other => panic!("old relay welcome must be rejected: {other:?}"),
     }

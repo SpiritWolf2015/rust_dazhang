@@ -281,6 +281,6 @@ fn two_instances_are_deterministic() {
 #[test]
 fn version_numbers_stay_v19() {
     // 纯结算接线 + app 注入层改动：不新增权威态、不升版本号。
-    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_v22");
-    assert_eq!(SIM_VERSION, 22, "reason=sim_version_v22");
+    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_v23");
+    assert_eq!(SIM_VERSION, 23, "reason=sim_version_v23");
 }

@@ -1258,10 +1258,10 @@ impl HudModel {
         )
     }
 
-    /// 真实装配入口：附带表现层本地迷雾网格的只读 owned 值拷贝。
+    /// 真实装配入口：附带权威迷雾态 owned 只读投影的只读值拷贝。
     ///
-    /// 迷雾网格只来自 `FogGrid::observe()` 的表现层派生，MUST NOT 反写
-    /// `RtsMatch`、进状态哈希 / 快照 / `first_difference()`（R10.5）。
+    /// 投影只来自 `FogGrid::observe()` 对 `Snapshot.fog_of_war` 的拷贝，
+    /// MUST NOT 反写 `RtsMatch`、另立第二套网格或反写权威状态（R10.5 / D4）。
     pub fn collect_with_fog(
         view: &WorldView,
         snapshot: &Snapshot,

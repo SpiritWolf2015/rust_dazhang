@@ -1128,8 +1128,8 @@ fn stun_buff_blocks_player_actions() {
 /// 四席位技能帧流各自双实例交错逐帧哈希一致，且技能随机消费序列非空。
 #[test]
 fn four_faction_ability_streams_are_frame_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_22");
-    assert_eq!(SIM_VERSION, 22, "reason=sim_version_22");
+    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
+    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
     for faction in FactionSlot::ALL {
         let stream = ability_common::command_stream(faction);
         let (mut a, _, _) = ability_common::setup(&stream);
@@ -1207,8 +1207,8 @@ fn ability_v11_snapshot_roundtrip_continues_identically() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 22, "reason=snapshot_version_22");
-    assert_eq!(snapshot.sim_version, 22, "reason=sim_version_22");
+    assert_eq!(snapshot.version, 23, "reason=snapshot_version_23");
+    assert_eq!(snapshot.sim_version, 23, "reason=sim_version_23");
     assert_eq!(
         snapshot.gameplay.abilities,
         original.ability_system_state(),
@@ -1261,8 +1261,8 @@ fn old_v8_snapshot_and_sim_version_are_explicitly_rejected() {
         ),
         "reason=old_v8_sim_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_22");
-    assert_eq!(SIM_VERSION, 22, "reason=sim_version_22");
+    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
+    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
 }
 
 /// 旧 v10 快照 / 回放明确拒绝；当前 v11 快照仍合法，不提供跨版本迁移。
@@ -1303,8 +1303,8 @@ fn old_v10_snapshot_and_replay_are_explicitly_rejected() {
         baseline_hash,
         "reason=rejection_does_not_mutate_state"
     );
-    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_22");
-    assert_eq!(SIM_VERSION, 22, "reason=sim_version_22");
+    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
+    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
     let current = sim.capture_snapshot();
     assert!(
         RtsMatch::restore_snapshot(current, StaticWorld::default(), config().content_hash).is_ok(),
@@ -1404,8 +1404,8 @@ fn derived_state_nonzero_frame_snapshot_roundtrip() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 22, "reason=snapshot_version_22");
-    assert_eq!(snapshot.sim_version, 22, "reason=sim_version_22");
+    assert_eq!(snapshot.version, 23, "reason=snapshot_version_23");
+    assert_eq!(snapshot.sim_version, 23, "reason=sim_version_23");
     assert_eq!(snapshot.static_placement, original.static_placement_state());
     let mut restored =
         RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content).unwrap();
@@ -1455,4 +1455,80 @@ fn derived_state_rejects_content_identity_and_old_v18_snapshot() {
             expected: SIM_VERSION
         })
     ));
+}
+
+/// M3：迷雾 / 视野分槽权威态双实例逐帧哈希 / 快照一致，旧 v22 明确拒绝，
+/// 恢复后从 N+1 继续且已探索层不重复累积（R10.5 / ADR 0002 §6-8）。
+#[test]
+fn fog_authority_dual_instance_and_old_v22_rejection() {
+    let mut a = RtsMatch::create(config());
+    let mut b = RtsMatch::create(config());
+    for command in script() {
+        a.submit_command(command.clone()).unwrap();
+        b.submit_command(command).unwrap();
+    }
+    for frame in 0..20 {
+        a.step();
+        b.step();
+        assert_eq!(
+            a.compute_state_hash(),
+            b.compute_state_hash(),
+            "reason=fog_dual_instance_hash frame={frame}"
+        );
+        assert_eq!(
+            a.capture_snapshot(),
+            b.capture_snapshot(),
+            "reason=fog_dual_instance_snapshot"
+        );
+        assert_eq!(
+            a.fog_of_war_state(),
+            b.fog_of_war_state(),
+            "reason=fog_dual_instance_projection"
+        );
+        assert_eq!(a.first_difference(&b), None);
+    }
+    let snapshot = a.capture_snapshot();
+    assert!(
+        snapshot.fog_of_war.slots.len() >= 2,
+        "reason=multi_player_slots"
+    );
+    assert!(
+        snapshot
+            .fog_of_war
+            .slots
+            .values()
+            .any(|slot| slot.cells.iter().any(|cell| cell.is_visible())),
+        "reason=cells_in_snapshot"
+    );
+    let mut old_version = snapshot.clone();
+    old_version.version = 22;
+    assert!(matches!(
+        RtsMatch::restore_snapshot(old_version, StaticWorld::default(), config().content_hash),
+        Err(SnapshotError::UnsupportedVersion { found: 22 })
+    ));
+    let mut old_sim = snapshot.clone();
+    old_sim.sim_version = 22;
+    assert!(matches!(
+        RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), config().content_hash),
+        Err(SnapshotError::SimVersionMismatch {
+            found: 22,
+            expected: SIM_VERSION
+        })
+    ));
+    let mut restored = RtsMatch::restore_snapshot(
+        snapshot.clone(),
+        StaticWorld::default(),
+        config().content_hash,
+    )
+    .unwrap();
+    assert_eq!(restored.compute_state_hash(), a.compute_state_hash());
+    assert_eq!(restored.fog_of_war_state(), snapshot.fog_of_war);
+    a.step();
+    restored.step();
+    assert_eq!(
+        restored.compute_state_hash(),
+        a.compute_state_hash(),
+        "reason=continue_from_n_plus_1"
+    );
+    assert_eq!(restored.first_difference(&a), None);
 }

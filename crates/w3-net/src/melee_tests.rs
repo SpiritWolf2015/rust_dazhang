@@ -307,7 +307,7 @@ fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
 /// 往返成立、unknown fields 丢弃不回显，帧头与 budget 常量不退化。
 #[test]
 fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 22);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 23);
     assert_eq!(crate::packet::HEADER_LEN, 25);
     assert_eq!(MAX_OPENING_PAYLOAD, 1175);
     assert_eq!(MAX_UDP_PACKET_BYTES, 1200);
@@ -355,7 +355,7 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
         .encode()
         .unwrap();
     assert_eq!(&packet[..4], b"W3N1");
-    assert_eq!(packet[4], 22);
+    assert_eq!(packet[4], 23);
     assert_eq!(&packet[19..21], &(bytes.len() as u16).to_le_bytes());
     assert_eq!(&packet[crate::packet::HEADER_LEN..], &bytes[..]);
 }

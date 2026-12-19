@@ -107,6 +107,8 @@ impl RtsMatch {
             static_placement,
             // M2：逐帧行为状态机与玩家分槽以空容器初始化，联机两端一致。
             order_behavior: OrderBehaviorRuntimeState::default(),
+            // M3：迷雾 / 视野分槽权威态以空容器初始化，首帧由稳定单位序建槽。
+            fog_of_war: FogOfWarState::default(),
         }
     }
 
@@ -283,6 +285,15 @@ impl RtsMatch {
         self.order_behavior.clone()
     }
 
+    /// M3 迷雾 / 视野分槽权威态的只读 owned 投影（ADR 0002 §5 / R10.5）。
+    ///
+    /// 表现层只能消费拷贝，MUST NOT 反写权威状态或另立第二套网格；与
+    /// `compute_state_hash()` / `Snapshot.fog_of_war` /
+    /// `first_difference()` / `restore_snapshot()` 四处同步一致。
+    pub fn fog_of_war_state(&self) -> FogOfWarState {
+        self.fog_of_war.clone()
+    }
+
     pub fn submit_command(&mut self, command: Command) -> Result<u64, CommandError> {
         if command.execute_frame.value() < self.clock.current().value() {
             return Err(CommandError::FrameInPast);
@@ -416,8 +427,7 @@ impl RtsMatch {
         //     隐身反隐 / 夜间隐身 / 野怪睡眠（Q2 / Q4 / ADR 0002 §2-3）。
         //     结算由冻结常量 + 整数帧 + 稳定 EntityId 顺序确定性派生，
         //     无墙钟 / 无 f64 / 无 HashMap 迭代顺序 / 无表现层独立随机源。
-        //     fog 可见性 MUST 表现层只读派生（R10.5 / §0.3 T3），本阶段
-        //     MUST NOT 把 fog 可见性反写权威状态。
+        //     本阶段产出的权威昼夜相位供 12b 迷雾揭示半径消费（R10.2）。
         self.advance_faction_mechanics(frame);
 
         // 8g. P11 技能系统帧阶段：先取本帧唯一主 LCG 后继状态，供 zone /
@@ -444,8 +454,30 @@ impl RtsMatch {
         //      相位与下面的 `clock.advance()` 同帧对齐（D1 / R13）。
         self.advance_order_behaviors(frame);
 
+        // 12b. M3 迷雾 / 视野权威态：按玩家视角分槽，每帧固定工作量、稳定
+        //      `EntityId` 顺序结算降级 / 揭示 / 已探索层单调累积；昼夜半径
+        //      只取 8f 已结算的权威相位，不读墙钟 / 渲染帧率（R10.5 / ADR 0002）。
+        self.advance_fog_of_war();
+
         // 12. 提交本帧。
         self.clock.advance();
+    }
+
+    /// M3 迷雾 / 视野分槽权威态的逐帧结算（唯一状态所有者调用）。
+    ///
+    /// 输入只取本帧权威单位运行态与权威昼夜相位：`self.units` 是
+    /// `BTreeMap<EntityId, _>`，天然稳定 `EntityId` 顺序；槽位由
+    /// `FogOfWarState` 的 `BTreeMap<u8, _>` 稳定键序维护。不新增帧阶段 /
+    /// 排序键 / 命令变体，不扩展 `WorldView` / `EntityView`（D1 / D4）。
+    fn advance_fog_of_war(&mut self) {
+        let units: Vec<(EntityId, i64, i64, u8)> = self
+            .units
+            .iter()
+            .filter(|(_, unit)| unit.alive)
+            .map(|(&id, unit)| (id, unit.x.raw(), unit.y.raw(), unit.owner))
+            .collect();
+        self.fog_of_war
+            .settle_frame(&units, self.faction_mechanics.day_night.phase);
     }
 
     /// M2 相位序列推进（每实体每帧恰好一格）与 `BehaviorBegin` 行为同步。

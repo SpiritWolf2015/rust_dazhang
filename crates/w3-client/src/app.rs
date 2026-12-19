@@ -293,14 +293,15 @@ pub struct ClientApp<P: StepDriver> {
     clock: HostClock,
     cursor: [f64; 2],
     dragging: bool,
-    /// 每个本地视角一份的表现层三态迷雾网格（P8.5e / R10.1 / R10.5）。
-    /// 只由 `FogGrid::observe()` 从只读视图 / 快照 / 事实事件拷贝累积，
-    /// MUST NOT 进 `RtsMatch` / 状态哈希 / 快照 / `first_difference()`。
+    /// 每个本地视角一份的权威迷雾态 owned 只读投影（M3 / R10.1 / R10.5）。
+    /// 只由 `FogGrid::observe()` 从只读快照的 `fog_of_war` 分槽权威态拷贝，
+    /// 不跨帧累积、MUST NOT 另立第二套网格或反写 `RtsMatch` / 状态哈希 /
+    /// 快照 / `first_difference()`（ADR 0002 §5 / D4）。
     /// `RefCell` 只服务 `hud_model(&self)` 的本地只读派生，不引入异步或并行。
     fog_grid: RefCell<FogGrid>,
-    /// 地图全亮（房间 Map Revealed 选项）：每次重算迷雾后把三态格强制
-    /// 设为 VISIBLE。纯表现层只读状态，MUST NOT 进权威状态 / 状态哈希 /
-    /// 快照（R10.5 / ADR 0002 §5）。
+    /// 地图全亮（房间 Map Revealed 选项）：每次刷新投影后把三态格强制
+    /// 设为 VISIBLE。只改 owned 投影、不进权威状态 / 状态哈希 / 快照，
+    /// 下一次 `observe()` 即被权威态覆盖（R10.5 / ADR 0002 §5）。
     revealed_map: bool,
     /// 迷雾 / HUD 的本地视角 `PlayerId`。默认 [`LOCAL_PLAYER`]；真实导出地图
     /// 的 `sloc` owner 投影席位为 0 / 1，联机窗口可经
@@ -866,10 +867,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.fog_grid.borrow().clone()
     }
 
-    /// 只从只读视图 / 快照 / 事实事件拷贝重算本地迷雾；同一 `tick` 幂等。
+    /// 只从只读快照的权威迷雾分槽态拷贝刷新本地投影；同一 `tick` 幂等。
     ///
-    /// 相机操作、重绘、插值帧丢失、网络帧抖动 / 乱序 / 重传 MUST NOT
-    /// 驱动本派生；`FogGrid::observe()` 只按整数帧号推进（ADR 0002 §2-3）。
+    /// 三态格的唯一写入者是 `w3-core`，本函数 MUST NOT 揭示 / 降级 /
+    /// 累积；相机操作、重绘、插值帧丢失、网络帧抖动 / 乱序 / 重传
+    /// MUST NOT 驱动本派生（ADR 0002 §2-3 / R10.5 / D4）。
     fn observe_fog(&self, view: &WorldView, snapshot: &Snapshot, events: &[Event]) -> FogGrid {
         let mut grid = self.fog_grid.borrow_mut();
         grid.observe(

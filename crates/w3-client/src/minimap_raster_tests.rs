@@ -522,10 +522,11 @@ fn normalized_axis_is_shared_and_fog_stays_presentation_only() {
         format!("{:?}", sim.capture_snapshot()),
         format!("{:?}", snapshot)
     );
-    // 迷雾网格 MUST NOT 进 `Snapshot`（`fog-of-war/spec.md`）。
+    // M3 起迷雾是 `w3-core` 分槽权威态、MUST 进 `Snapshot` 顶层字段；
+    // 表现层 `FogGrid` 只是 owned 只读投影，MUST NOT 被塞进快照。
     let snapshot_src = include_str!("../../w3-core/src/snapshot.rs");
     assert!(!snapshot_src.contains("FogGrid"));
-    assert!(!snapshot_src.contains("pub fog"));
+    assert!(snapshot_src.contains("pub fog_of_war: FogOfWarState"));
 }
 
 /// 4.4 反向验证（形态①）：单独翻图标 Y / 视口框改用另一套缩放 /

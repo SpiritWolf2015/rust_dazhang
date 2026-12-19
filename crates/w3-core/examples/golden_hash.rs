@@ -980,6 +980,19 @@
 //! - 本记录为 Debian13 VM（rustc 1.100.1 / x86_64）一侧实跑值，
 //!   Windows / Debian 双平台逐字节比对与 macOS / ARM64 / 其它 rustc
 //!   仍待人工 / VM 执行，不声称全平台确定性达成（ADR 0002）。
+//!
+//! 复核（1.0 迭代 M3「四族完整化 + 迷雾权威化」，2026-12-19）：新增顶层
+//! 权威状态 `fog_of_war`（按 `PlayerId` 分槽的三态网格 / 当前可见集合 /
+//! 已探索层）经 `FogOfWarState::hash` 追加到 `compute_state_hash()` 的
+//! FNV-1a 链尾、进 `Snapshot` 顶层字段与 `first_difference()`，逐帧哈希
+//! 布局实质变化，三版本号 22→23 全套同步，故基线必变、不沿用 v22 值、
+//! 不冒充可免跑。按新实现连跑两次实跑重取（不沿用旧记录、`diff` 无差异）：
+//! - 41 行 / 1371 字节，`final_hash=0xa5d7b3a7732ded86`、整份文本 sha256
+//!   `5ce40ff977d9e5aa6db89f910bd569c72a15bc79793133a13d687c87d2210c05`；
+//! - 输出格式未变，`GOLDEN_SCHEMA` 仍为 `golden-hash/1`；
+//! - 上文 M2 的 `final_hash=0x63c15734f9ba9643` 已失效、不沿用；
+//! - 本记录仍为 Debian13 VM 一侧实跑值，双平台逐字节比对与 macOS /
+//!   ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称全平台确定性达成。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

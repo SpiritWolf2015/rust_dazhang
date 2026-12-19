@@ -26,6 +26,7 @@ pub mod entity;
 pub mod faction_mechanics;
 pub mod faction_neutral;
 pub mod fixed;
+pub mod fog_of_war;
 pub mod frame;
 pub mod gameplay;
 pub mod gameplay_architecture;
@@ -66,6 +67,10 @@ pub use faction_neutral::{
     hash_neutral_building_instances,
 };
 pub use fixed::{FRACTIONAL_BITS, FixedError, SCALE, SimFixed, isqrt};
+pub use fog_of_war::{
+    FOG_CELL_SPAN_RAW, FOG_GRID_SIDE, FOG_HALF_EXTENT_RAW, FOG_HASHED_FIELDS, FOG_SIGHT_DAY_RAW,
+    FOG_SIGHT_NIGHT_RAW, FogCell, FogOfWarState, FogSlot,
+};
 pub use frame::{Frame, FrameClock};
 pub use gameplay::{
     AbilityDef, AiState, AuraState, BehaviorSpec, BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime,

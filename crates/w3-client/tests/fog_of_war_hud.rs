@@ -1,11 +1,13 @@
 //! P8.5e 战争迷雾：真实装配只读隔离、HUD 可见性过滤、联机 / 回放一致性与改坏验红。
 //!
 //! 全部用合成命令脚本、`synthetic_definitions()` 与手工 CPU 地形，不读取本机
-//! 导出资产、不开 GPU 窗口、不引入权威状态字段。测试经
+//! 导出资产、不开 GPU 窗口。测试经
 //! `RtsMatch::create_with_definitions` → `submit_command` → `step()` →
-//! `capture_snapshot()` / `restore_snapshot()` 既有确定性生产路径注入夹具；
-//! 迷雾只驻留 `w3-client` / `w3-render` 表现层，MUST NOT 进 `w3-core` 权威
-//! 状态 / FNV-1a 状态哈希 / v11 快照 / `first_difference()`（R10.5 / ADR 0002 §5）。
+//! `capture_snapshot()` / `restore_snapshot()` 既有确定性生产路径注入夹具。
+//! M3 起迷雾是 `w3-core` 按玩家视角分槽的**权威状态**，四处同步进
+//! FNV-1a 状态哈希 / v23 快照 / `first_difference()` / 恢复；表现层
+//! `FogGrid` 只是 `Snapshot.fog_of_war` 的 owned 只读投影，MUST NOT
+//! 另立第二套网格或反写权威状态（R10.5 / §0.3 T3 / ADR 0002 §5 / D4）。
 //!
 //! Q9 反向验证采用 `CODEBUDDY.md §5` 形态①：测试内构造缺陷态，并写元断言
 //! 证明同一断言在正式态通过、退化态失败；退化态真经 `capture_snapshot()` /
@@ -28,7 +30,7 @@ use w3_client::{
 };
 use w3_core::{
     AbilityDef, CampState, Command, CommandKind, CreepState, DefId, EffectDef, EffectKind,
-    EntityId, EntityView, Event, Frame, FrozenDefinitions, GroundItemState, ItemDef,
+    EntityId, EntityView, Event, FogOfWarState, Frame, FrozenDefinitions, GroundItemState, ItemDef,
     ItemInstanceState, LeashPhase, MatchConfig, RtsMatch, SCALE, SIM_VERSION, SNAPSHOT_VERSION,
     SimFixed, Snapshot, StaticWorld, UnitDef, UpgradeDef, WorldView, shop_fixture_id,
 };
@@ -325,32 +327,46 @@ fn degenerate_writeback(sim: &mut RtsMatch) {
     sim.step();
 }
 
-/// 退化态①：在 `capture_snapshot()` 字节视图后追加迷雾网格字节。
-fn degenerate_fog_snapshot_bytes(sim: &RtsMatch, grid: &FogGrid) -> Vec<u8> {
-    let mut bytes = snapshot_bytes(&sim.capture_snapshot());
-    bytes.extend_from_slice(format!("{:?}", grid.cells()).as_bytes());
-    bytes
+/// 退化态①：把 `Snapshot.fog_of_war` 权威字段抹成空容器后取字节视图，
+/// 等价于「分槽字段漏进快照」的缺陷态（经快照 public 字段注入）。
+fn degenerate_fog_snapshot_bytes(sim: &RtsMatch, _grid: &FogGrid) -> Vec<u8> {
+    let mut snapshot = sim.capture_snapshot();
+    snapshot.fog_of_war = FogOfWarState::default();
+    snapshot_bytes(&snapshot)
 }
 
-/// 退化态①：把迷雾格计数混入 `compute_state_hash()` 返回值。
-fn degenerate_hash_with_fog(sim: &RtsMatch, grid: &FogGrid) -> u64 {
-    sim.compute_state_hash() ^ (grid.counts().visible as u64 + 1)
+/// 退化态①：把权威迷雾字段抹空后经 `restore_snapshot()` 生产路径恢复，
+/// 取其 `compute_state_hash()`（等价于「分槽字段漏进哈希」）。
+fn degenerate_hash_with_fog(sim: &RtsMatch, _grid: &FogGrid) -> u64 {
+    let mut snapshot = sim.capture_snapshot();
+    snapshot.fog_of_war = FogOfWarState::default();
+    RtsMatch::restore_snapshot(
+        snapshot,
+        StaticWorld::default(),
+        synthetic_definitions().content_hash(),
+    )
+    .expect("reason=degenerate_snapshot_rejected")
+    .compute_state_hash()
 }
 
-/// 退化态①：伪造 `first_difference()` 多出 fog 字段。
+/// 退化态①：把权威迷雾字段抹空后经生产路径恢复，取 `first_difference()`。
 fn degenerate_first_difference_with_fog(
     sim: &RtsMatch,
-    plain: &RtsMatch,
-    grid: &FogGrid,
+    _plain: &RtsMatch,
+    _grid: &FogGrid,
 ) -> Option<&'static str> {
-    if grid.counts().visible > 0 && sim.first_difference(plain) == None {
-        Some("fog_grid")
-    } else {
-        sim.first_difference(plain)
-    }
+    let mut snapshot = sim.capture_snapshot();
+    snapshot.fog_of_war = FogOfWarState::default();
+    let degenerate = RtsMatch::restore_snapshot(
+        snapshot,
+        StaticWorld::default(),
+        synthetic_definitions().content_hash(),
+    )
+    .expect("reason=degenerate_snapshot_rejected");
+    sim.first_difference(&degenerate)
 }
 
-/// 快照字节中是否出现三态迷雾标记；正式 v11 快照 MUST NOT 含这些字段。
+/// 快照字节中是否出现三态迷雾标记；正式 v23 快照 MUST 含权威分槽字段。
 fn contains_fog_marker(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
     text.contains("masked") || text.contains("fogged") || text.contains("fog_grid")
@@ -762,7 +778,7 @@ fn two_clients_same_script_and_8_frame_batches_match_authoritative_and_fog() {
             "reason=two_clients_explored_layer_matches"
         );
     });
-    assert_eq!(PROTOCOL_VERSION, 22, "reason=protocol_version_22");
+    assert_eq!(PROTOCOL_VERSION, 23, "reason=protocol_version_23");
 }
 
 #[test]
@@ -812,12 +828,12 @@ fn replay_from_frame_zero_rebuilds_fog_and_state_hash() {
 }
 
 #[test]
-fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
+fn reconnect_restores_the_same_authoritative_explored_layer() {
     let commands = move_script();
-    // 昼视野放宽到 16 世界单位后，原 8 帧回放的位移不足一格，「探索层严格
-    // 更少」只剩格中心量化偶然（正式态会退化成相等）。把回放拉长到己方
-    // 单位真正跨出一个揭示圈，判据语义「中途加入无历史已探索层」不变、
-    // 判别力更强；MUST NOT 把 `<` 放宽成 `<=` 来迁就常量。
+    // M3 起已探索层是 `w3-core` 分槽权威态、进快照与回放：中途加入按
+    // 权威快照恢复同一已探索层，不再有「表现层本地累积更少」的降级口径。
+    // R12.3 / R12.5 的中途加入 / 降级契约仍 `[待核]`、回到人拍板，不臆造。
+    // 回放拉长到 240 帧保证己方单位真正跨出一个揭示圈，防判据恒真。
     let (traces, from_zero) = replay_trace(&commands, 240);
     let final_tick = traces.last().expect("reason=missing_replay_trace").tick;
     let mut sim = build_match_from_commands(&commands);
@@ -846,10 +862,11 @@ fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
         own.x,
         FOG_SIGHT_DAY_RAW
     );
-    // Q7 结论未定：中途加入按当前帧起算，不冒充「从帧 0 重放派生」已核。
-    assert!(
-        mid_join.counts().explored < from_zero.counts().explored,
-        "reason=mid_join_explored_layer_is_degraded mid_join={} from_zero={} tick={} mid_fogged={} from_fogged={}",
+    // 权威口径：中途加入与从帧 0 重放得到同一分槽权威态 / 已探索层。
+    assert_eq!(
+        mid_join.counts().explored,
+        from_zero.counts().explored,
+        "reason=mid_join_restores_authoritative_explored_layer mid_join={} from_zero={} tick={} mid_fogged={} from_fogged={}",
         mid_join.counts().explored,
         from_zero.counts().explored,
         final_tick,
@@ -865,9 +882,9 @@ fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
 
 #[test]
 fn version_numbers_and_snapshot_header_stay_at_v12() {
-    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_22");
-    assert_eq!(SIM_VERSION, 22, "reason=sim_version_22");
-    assert_eq!(PROTOCOL_VERSION, 22, "reason=protocol_version_22");
+    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_23");
+    assert_eq!(SIM_VERSION, 23, "reason=sim_version_23");
+    assert_eq!(PROTOCOL_VERSION, 23, "reason=protocol_version_23");
     let defs = synthetic_definitions();
     let sim = build_match(0);
     let snapshot = sim.capture_snapshot();
@@ -888,8 +905,8 @@ fn version_numbers_and_snapshot_header_stay_at_v12() {
     );
     let bytes = snapshot_bytes(&snapshot);
     assert!(
-        !contains_fog_marker(&bytes),
-        "reason=snapshot_has_no_fog_fields"
+        contains_fog_marker(&bytes),
+        "reason=snapshot_has_authoritative_fog_fields"
     );
 }
 
@@ -925,15 +942,15 @@ fn reverse_validation_q9_degenerate_fails_the_same_isolation_assertion() {
 }
 
 #[test]
-fn reverse_validation_q9_formal_passes_no_fog_in_snapshot_hash_and_difference() {
+fn reverse_validation_q9_formal_passes_authoritative_fog_assertion() {
     let rendered = build_match(0);
     let plain = build_match(0);
     let grid = observe_grid(&rendered);
     let rendered_bytes = snapshot_bytes(&rendered.capture_snapshot());
     let plain_bytes = snapshot_bytes(&plain.capture_snapshot());
     assert!(
-        !contains_fog_marker(&rendered_bytes),
-        "reason=formal_snapshot_has_no_fog_marker"
+        contains_fog_marker(&rendered_bytes),
+        "reason=formal_snapshot_has_authoritative_fog_marker"
     );
     assert_eq!(
         rendered_bytes, plain_bytes,
@@ -942,18 +959,18 @@ fn reverse_validation_q9_formal_passes_no_fog_in_snapshot_hash_and_difference() 
     assert_eq!(
         rendered.compute_state_hash(),
         plain.compute_state_hash(),
-        "reason=formal_hash_ignores_fog_grid"
+        "reason=formal_hash_matches_with_authoritative_fog"
     );
     assert_eq!(
         rendered.first_difference(&plain),
         None,
-        "reason=formal_first_difference_has_no_fog_field"
+        "reason=formal_first_difference_stays_none"
     );
     assert!(grid.counts().visible > 0, "reason=formal_grid_is_non_empty");
 }
 
 #[test]
-fn reverse_validation_q9_degenerate_fails_the_same_no_fog_assertion() {
+fn reverse_validation_q9_degenerate_fails_the_same_fog_assertion() {
     let rendered = build_match(0);
     let plain = build_match(0);
     let grid = observe_grid(&rendered);
@@ -964,8 +981,13 @@ fn reverse_validation_q9_degenerate_fails_the_same_no_fog_assertion() {
     let plain_hash = plain.compute_state_hash();
     let plain_diff = rendered.first_difference(&plain);
     assert!(
-        contains_fog_marker(&degenerate_bytes),
-        "reason=degenerate_snapshot_contains_fog_marker"
+        !contains_fog_marker(&degenerate_bytes),
+        "reason=degenerate_snapshot_drops_fog_marker"
+    );
+    assert_eq!(
+        degenerate_diff,
+        Some("fog_of_war_slots"),
+        "reason=degenerate_diagnostic_locates_missing_slots"
     );
     assert!(
         degenerate_bytes != plain_bytes
@@ -1073,28 +1095,37 @@ fn reverse_validation_q9_degenerate_fails_the_same_content_hash_assertion() {
 
 #[test]
 fn reverse_validation_q9_formal_passes_explored_layer_monotonic_assertion() {
-    let sim = build_match(0);
-    let view_a = sim.read_view();
-    let snapshot = sim.capture_snapshot();
-    let mut view_b = view_a.clone();
-    view_b.tick += 1;
-    for entity in &mut view_b.entities {
-        if entity.owner == PLAYER {
-            entity.x = 40 * SCALE;
-        }
-    }
+    // 权威态由真实 `RtsMatch` 逐帧结算；表现层每帧新建投影只读消费。
+    let mut sim = build_match_from_commands(&move_script());
     let empty_defs = BTreeMap::<u64, DefId>::new();
     let mut grid = FogGrid::new(PLAYER);
-    grid.observe(&view_a, &snapshot, &[], &empty_defs, PLAYER);
+    let view = sim.read_view();
+    let snapshot = sim.capture_snapshot();
+    grid.observe(&view, &snapshot, &[], &empty_defs, PLAYER);
     let explored_a = grid.counts().explored;
-    grid.observe(&view_b, &snapshot, &[], &empty_defs, PLAYER);
+    let mut saw_fogged_origin = false;
+    // 30 Hz 下每帧位移远小于世界单位，需推进到己方单位真正跨出揭示圈。
+    for _ in 0..240 {
+        sim.step();
+        let view = sim.read_view();
+        let snapshot = sim.capture_snapshot();
+        let mut grid = FogGrid::new(PLAYER);
+        grid.observe(&view, &snapshot, &[], &empty_defs, PLAYER);
+        assert!(
+            grid.counts().explored >= explored_a,
+            "reason=formal_explored_layer_is_monotonic"
+        );
+        if grid.cell_at(0, 0).is_fogged() {
+            saw_fogged_origin = true;
+            assert!(
+                grid.cell_at(0, 0).is_explored(),
+                "reason=formal_old_cell_is_fogged_not_masked"
+            );
+        }
+    }
     assert!(
-        grid.counts().explored >= explored_a,
-        "reason=formal_explored_layer_is_monotonic"
-    );
-    assert!(
-        grid.cell_at(0, 0).is_explored() && !grid.cell_at(0, 0).is_visible(),
-        "reason=formal_old_cell_is_fogged_not_masked"
+        saw_fogged_origin,
+        "reason=unit_left_origin_and_layer_persists"
     );
 }
 
@@ -1109,11 +1140,13 @@ fn reverse_validation_q9_degenerate_fails_the_same_explored_layer_assertion() {
             entity.x = 40 * SCALE;
         }
     }
-    // 退化态：每帧只画圆形黑幕、不保留已探索层，等价于每帧新建网格。
+    // 退化态：抹掉权威分槽态（不保留已探索层），等价于每帧新建网格。
+    let mut degenerate_snapshot = snapshot;
+    degenerate_snapshot.fog_of_war = FogOfWarState::default();
     let mut degenerate = FogGrid::new(PLAYER);
     degenerate.observe(
         &moved,
-        &snapshot,
+        &degenerate_snapshot,
         &[],
         &BTreeMap::<u64, DefId>::new(),
         PLAYER,

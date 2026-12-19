@@ -581,7 +581,7 @@ fn keyboard_m_and_a_paths_reuse_r14_filter() {
 #[test]
 fn presentation_mapping_does_not_change_state_hash_or_snapshot() {
     let (defs, view, mapper, _map) = fixture();
-    assert_eq!(SNAPSHOT_VERSION, 22, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 23, "reason=snapshot_version_unchanged");
     let driver = FixedStepClient::new(0x5eed, 0xC0FFEE, StaticWorld::default());
     let hash_before = driver.sim().compute_state_hash();
     let snapshot_before = driver.sim().capture_snapshot();

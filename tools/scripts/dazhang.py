@@ -246,7 +246,7 @@ def cmd_check(args) -> int:
     """check：转发统一门禁；openspec CLI 缺失时先给明确提示，不让新人面对裸报错。"""
     if not openspec_available():
         emit("ERROR: openspec CLI not found; verify_all.py calls `openspec validate`")
-        emit("HINT: npm install -g @fission-ai/openspec@1.3.1 (see .github/workflows/ci.yml)")
+        emit("HINT: npm install -g @fission-ai/openspec@2.3.0 (see .github/workflows/ci.yml)")
         return 2
     return run_command(python_script("verify_all.py"))
 

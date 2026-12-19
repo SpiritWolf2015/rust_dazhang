@@ -25,23 +25,23 @@ use std::path::Path;
 
 use w3_content::metadata::MetaData;
 use w3_content::{
-    ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions, HeightfieldError,
-    MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow, UnitRoleRow,
-    from_slk_tables, load_table,
+    AbilityCatalogRow, ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions,
+    HeightfieldError, MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow,
+    UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
-    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, AbilitySystemConstants,
-    AttackMode, BuybackConstants, CombatConstants, Command, CommandKind,
-    CreepConstants, DefId, DefinitionError as CoreDefinitionError, EffectDef,
-    EffectKind, FactionMechanicsConstants, FactionSlot, FactionUnitRole, Frame,
-    FrozenDefinitions as CoreDefinitions, ItemCategory, ItemDef as CoreItemDef, ItemShopConstants,
-    ItemShopDefinitions, MatchConfig, MeleeMechanismsConstants, NeutralBuildingInstance,
-    NeutralBuildingKind, NeutralCategory, ReviveConstants, RtsMatch, SCALE,
-    SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS,
-    SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS,
-    SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed, StaticPlacement, StaticWorld,
-    TomeBonus, TownHallConstants, UnitDef as CoreUnitDef, UpgradeDef as CoreUpgradeDef,
-    decode_effect_kind, synthetic_item_shop_definitions,
+    ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityCatalog, AbilityCatalogEntry, AbilityCategory,
+    AbilityDef as CoreAbilityDef, AbilityRace, AbilitySystemConstants, AbilitySystemDefinitions,
+    AttackMode, BuybackConstants, CombatConstants, Command, CommandKind, CreepConstants, DefId,
+    DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
+    FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions, ItemCategory,
+    ItemDef as CoreItemDef, ItemShopConstants, ItemShopDefinitions, MatchConfig,
+    MeleeMechanismsConstants, NeutralBuildingInstance, NeutralBuildingKind, ReviveConstants,
+    RtsMatch, SCALE, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS,
+    SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS,
+    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed,
+    StaticPlacement, StaticWorld, TomeBonus, TownHallConstants, UnitDef as CoreUnitDef,
+    UpgradeDef as CoreUpgradeDef, decode_effect_kind, synthetic_item_shop_definitions,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
@@ -329,7 +329,7 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
         // 未注入（缺 misc 表 / 缺列）时 `MechanismValues::default()` 与
         // `ConstantsPatch::default()`（全 None）逐字段回落内核 `SYNTHETIC_*`
         // 合成占位 fallback，`defs_hash` / `content_hash` 与既有行为逐字节一致。
-        .map(|core| {
+        .and_then(|core| {
             // 四族角色 / 8 类中立建筑类别：从真实 SLK `race` / `spd` 列与
             // 可选本机角色表注入（零真值硬编码，ADR 0001）。缺表时四族
             // 仍按 race 稳定映射、角色标志取显式 false、类别为空（fallback
@@ -359,10 +359,94 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             } else {
                 core.with_item_shop(build_item_shop_definitions(&defs.shop_shelves, item_shop))
             };
+            // 方案 B：仅当两张导出表派生出落位行时替换技能清单，保留已注入
+            // 的技能常量与合成行为目录；缺表时合成清单与 defs_hash 逐字节不变。
+            let core = if defs.ability_catalog.is_empty() {
+                core
+            } else {
+                core.with_ability_system(build_ability_catalog(
+                    &defs.ability_catalog,
+                    ability_system,
+                )?)
+            };
             // 块三十八：SLK `abilList` 派生真值无条件覆盖 `item_effects`
             // （R7.6 独立通道，不受 `shop_shelves` 是否为空门控；空表中性）。
-            core.with_item_effects(abil_effects.clone())
+            Ok(core.with_item_effects(abil_effects.clone()))
         })
+}
+
+/// 内容层席位码 → 内核 `FactionSlot`；非法码回落到中立。
+fn faction_from_code(code: u8) -> FactionSlot {
+    match code {
+        1 => FactionSlot::First,
+        2 => FactionSlot::Second,
+        3 => FactionSlot::Third,
+        4 => FactionSlot::Fourth,
+        _ => FactionSlot::Neutral,
+    }
+}
+
+/// 内容层族别码 → 内核 `AbilityRace`；非法码回落到非四族。
+fn race_from_code(code: u8) -> AbilityRace {
+    match code {
+        1 => AbilityRace::First,
+        2 => AbilityRace::Second,
+        3 => AbilityRace::Third,
+        4 => AbilityRace::Fourth,
+        _ => AbilityRace::NonFaction,
+    }
+}
+
+/// 内容层分类码 → 内核 `AbilityCategory`；非法码回落到非四族单位技能。
+fn category_from_code(code: u8) -> AbilityCategory {
+    match code {
+        1 => AbilityCategory::HeroBasic,
+        2 => AbilityCategory::HeroUltimate,
+        3 => AbilityCategory::Unit,
+        4 => AbilityCategory::Item,
+        5 => AbilityCategory::NeutralHero,
+        6 => AbilityCategory::NeutralHeroUltimate,
+        7 => AbilityCategory::Creep,
+        8 => AbilityCategory::NeutralUnit,
+        9 => AbilityCategory::NeutralItem,
+        _ => AbilityCategory::NeutralUnit,
+    }
+}
+
+/// 方案 B：把内容层落位行转成内核冻结技能清单，并保留已注入的技能常量。
+///
+/// `alias` 经 `definition_id()` FNV-1a 32 派生权威 `DefId`；`behavior_id`
+/// 由同一主键加固定前缀稳定派生，不臆造行为原语真值（行为目录接通归
+/// 后续 JASS / behavior 批次）。两个不同主键碰撞时显式拒绝，不静默合并
+/// 清单条目（ADR 0002）。
+fn build_ability_catalog(
+    rows: &[AbilityCatalogRow],
+    constants: AbilitySystemConstants,
+) -> Result<AbilitySystemDefinitions, InjectError> {
+    let mut seen: BTreeSet<DefId> = BTreeSet::new();
+    let mut entries: Vec<AbilityCatalogEntry> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = definition_id(&row.alias);
+        if !seen.insert(id) {
+            return Err(InjectError::Definition(CoreDefinitionError::DuplicateId(
+                id,
+            )));
+        }
+        entries.push(AbilityCatalogEntry {
+            id,
+            faction: faction_from_code(row.faction),
+            race: race_from_code(row.race),
+            hero_slot: row.hero_slot,
+            category: category_from_code(row.category),
+            levels: row.levels,
+            level_req: row.level_req,
+            behavior_id: definition_id(&format!("behavior:{}", row.alias)),
+        });
+    }
+    let mut definitions = AbilitySystemDefinitions::synthetic();
+    definitions.constants = constants;
+    definitions.abilities = AbilityCatalog::from_entries(&entries);
+    Ok(definitions)
 }
 
 /// 把内容层单位战斗类型码行转换成内核 `DefId -> (攻击类型码, 护甲类型码)`

@@ -653,3 +653,164 @@ fn content_hash_field_order_is_locked() {
         "reason=meta_hash_not_constant"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 方案 B：技能清单落位行（由两张必需导出表组合派生）
+// ---------------------------------------------------------------------------
+
+/// 全内联合成 fixture：不含经典技能名 / 四字符 rawcode / 导出数值。
+fn ability_catalog_tables() -> (SlkTable, SlkTable) {
+    let ability_data = slk(r#"{"recordCount":6,"records":[
+        {"alias":"ability_ultimate","race":"human","hero":"1","item":"0","levels":"1","reqLevel":"6"},
+        {"alias":"ability_basic","race":"orc","hero":"1","item":"0","levels":"3","reqLevel":"1"},
+        {"alias":"ability_unit","race":"undead","hero":"0","item":"0","levels":"1","reqLevel":"0"},
+        {"alias":"ability_item","race":"other","item":"1","hero":"0","levels":"1","reqLevel":"0"},
+        {"alias":"ability_neutral_hero","race":"creeps","hero":"1","item":"0","levels":"3","reqLevel":"1"},
+        {"alias":"ability_creep","race":"creeps","hero":"0","item":"0","levels":"1","reqLevel":"0"}
+    ]}"#);
+    let unit_abilities = slk(r#"{"recordCount":2,"records":[
+        {"unitAbilID":"unit_a","heroAbilList":"ability_basic,ability_ultimate"},
+        {"unitAbilID":"unit_b","heroAbilList":"ability_neutral_hero"}
+    ]}"#);
+    (ability_data, unit_abilities)
+}
+
+fn catalog_definitions(
+    ability_data: Option<&SlkTable>,
+    unit_abilities: Option<&SlkTable>,
+) -> FrozenDefinitions {
+    from_slk_tables(&DefinitionTables {
+        ability_data,
+        unit_abilities,
+        ..Default::default()
+    })
+    .expect("reason=valid_catalog_tables")
+}
+
+#[test]
+fn ability_catalog_rows_derive_from_export_columns() {
+    let (ability, units) = ability_catalog_tables();
+    let defs = catalog_definitions(Some(&ability), Some(&units));
+    let rows = &defs.ability_catalog;
+    assert_eq!(rows.len(), 6, "reason=all_rows_derived");
+    // 按 alias 升序，与输入行顺序无关。
+    assert_eq!(rows[0].alias, "ability_basic");
+    assert_eq!(rows[5].alias, "ability_unit");
+
+    let by_alias: BTreeMap<&str, &AbilityCatalogRow> =
+        rows.iter().map(|row| (row.alias.as_str(), row)).collect();
+    let basic = by_alias["ability_basic"];
+    assert_eq!((basic.faction, basic.race, basic.category), (2, 2, 1));
+    assert_eq!(basic.hero_slot, 1, "reason=first_hero_ability_list_slot");
+    assert_eq!((basic.levels, basic.level_req), (3, 1));
+
+    let ultimate = by_alias["ability_ultimate"];
+    assert_eq!(
+        (ultimate.faction, ultimate.race, ultimate.category),
+        (1, 1, 2)
+    );
+    assert_eq!(ultimate.hero_slot, 2);
+    assert_eq!((ultimate.levels, ultimate.level_req), (1, 6));
+
+    assert_eq!(
+        (
+            by_alias["ability_unit"].faction,
+            by_alias["ability_unit"].category
+        ),
+        (3, 3)
+    );
+    assert_eq!(by_alias["ability_unit"].hero_slot, 0);
+    assert_eq!(
+        (
+            by_alias["ability_item"].faction,
+            by_alias["ability_item"].category
+        ),
+        (5, 9)
+    );
+    assert_eq!(by_alias["ability_neutral_hero"].category, 5);
+    assert_eq!(by_alias["ability_neutral_hero"].hero_slot, 1);
+    assert_eq!(by_alias["ability_creep"].category, 7);
+}
+
+#[test]
+fn ability_catalog_empty_when_any_source_table_missing() {
+    let (ability, units) = ability_catalog_tables();
+    assert!(catalog_definitions(None, None).ability_catalog.is_empty());
+    assert!(
+        catalog_definitions(Some(&ability), None)
+            .ability_catalog
+            .is_empty()
+    );
+    assert!(
+        catalog_definitions(None, Some(&units))
+            .ability_catalog
+            .is_empty()
+    );
+}
+
+#[test]
+fn ability_catalog_does_not_change_content_hash() {
+    let (ability, units) = ability_catalog_tables();
+    let mut derived = catalog_definitions(Some(&ability), Some(&units));
+    assert!(!derived.ability_catalog.is_empty());
+    let before = derived.content_hash();
+    // 落位行不进内容层 content_hash；注入态身份由内核 defs_hash 承担。
+    derived.ability_catalog.clear();
+    assert_eq!(derived.content_hash(), before);
+    // 元断言：哈希不是恒等常数，防止上面一条断言假通过。
+    let mut changed = derived.clone();
+    changed.units.push(UnitDef::default());
+    assert_ne!(
+        changed.content_hash(),
+        before,
+        "reason=meta_hash_not_constant"
+    );
+}
+
+#[test]
+fn ability_catalog_hero_slot_follows_list_order() {
+    let (ability, units) = ability_catalog_tables();
+    let reordered = slk(r#"{"recordCount":1,"records":[
+        {"unitAbilID":"unit_a","heroAbilList":"ability_ultimate,ability_basic"}
+    ]}"#);
+    let original = parse_ability_catalog(Some(&ability), Some(&units)).expect("reason=baseline");
+    let swapped = parse_ability_catalog(Some(&ability), Some(&reordered)).expect("reason=swapped");
+    let slot = |rows: &[AbilityCatalogRow], alias: &str| {
+        rows.iter()
+            .find(|row| row.alias == alias)
+            .unwrap()
+            .hero_slot
+    };
+    assert_eq!(slot(&original, "ability_basic"), 1);
+    assert_ne!(
+        slot(&swapped, "ability_basic"),
+        slot(&original, "ability_basic"),
+        "reason=slot_must_follow_list_order"
+    );
+    assert_eq!(slot(&swapped, "ability_basic"), 2);
+    assert_eq!(slot(&swapped, "ability_ultimate"), 1);
+}
+
+#[test]
+fn ability_catalog_ultimate_boundary_is_req_level_six() {
+    let (ability, units) = ability_catalog_tables();
+    let baseline = parse_ability_catalog(Some(&ability), Some(&units)).expect("reason=baseline");
+    let downgraded = slk(r#"{"recordCount":1,"records":[
+        {"alias":"ability_ultimate","race":"human","hero":"1","item":"0","levels":"1","reqLevel":"1"}
+    ]}"#);
+    let defective =
+        parse_ability_catalog(Some(&downgraded), Some(&units)).expect("reason=defective");
+    let category = |rows: &[AbilityCatalogRow]| {
+        rows.iter()
+            .find(|row| row.alias == "ability_ultimate")
+            .unwrap()
+            .category
+    };
+    assert_eq!(category(&baseline), 2, "reason=hero_ultimate");
+    assert_ne!(
+        category(&defective),
+        category(&baseline),
+        "reason=req_level_six_boundary_would_be_caught"
+    );
+    assert_eq!(category(&defective), 1, "reason=hero_basic_after_downgrade");
+}

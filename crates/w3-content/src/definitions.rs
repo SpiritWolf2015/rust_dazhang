@@ -114,6 +114,8 @@ pub enum DefinitionKind {
     ShopShelf,
     /// 单位战斗类型码行（R5.3，仅用于错误定位，不参与四类定义的哈希域分隔）。
     UnitCombatType,
+    /// 技能清单落位行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    AbilityCatalog,
 }
 
 impl DefinitionKind {
@@ -128,6 +130,7 @@ impl DefinitionKind {
             Self::UnitRole => 6,
             Self::ShopShelf => 7,
             Self::UnitCombatType => 11,
+            Self::AbilityCatalog => 12,
         }
     }
 
@@ -142,6 +145,7 @@ impl DefinitionKind {
             Self::UnitRole => "unit_role",
             Self::ShopShelf => "shop_shelf",
             Self::UnitCombatType => "unit_combat_type",
+            Self::AbilityCatalog => "ability_catalog",
         }
     }
 }
@@ -943,6 +947,34 @@ pub struct UnitCombatTypeRow {
     pub armor_type: i64,
 }
 
+/// 技能清单落位行（方案 B：运行时由本机导出表自动派生，不入库）。
+///
+/// 由 `AbilityData` 的 `alias / race / hero / item / levels / reqLevel` 列与
+/// `UnitAbilities` 的 `heroAbilList` 列组合派生，主键 `alias` 在 app 层经
+/// `definition_id()` FNV-1a 32 转成权威 `DefId`。`faction` / `race` /
+/// `category` 是内容层稳定码，与内核 `FactionSlot::code()` /
+/// `AbilityRace::code()` / `AbilityCategory::code()` 对齐；`hero_slot` 取
+/// `heroAbilList` 逗号分隔列表中的 1-based 顺序，未登记取 0。全部字段为
+/// 结构与顺序派生，仓库提交物不含经典技能名 / 四字符 rawcode / 数值字面量
+/// （ADR 0001 路径 A / ADR 0004）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AbilityCatalogRow {
+    /// 技能稳定主键（导出表 `AbilityData.alias`，运行时内存持有）。
+    pub alias: String,
+    /// 四族席位码 1..4 / 中立 5（对齐 `FactionSlot::code()`）。
+    pub faction: u8,
+    /// 族别码 1..4 / 非四族 5（对齐 `AbilityRace::code()`）。
+    pub race: u8,
+    /// 英雄技能槽位（1-based，`heroAbilList` 顺序；0 表示未登记）。
+    pub hero_slot: u8,
+    /// 分类码 1..9（对齐 `AbilityCategory::code()`）。
+    pub category: u8,
+    /// 技能等级数，钳到单字节。
+    pub levels: u8,
+    /// 英雄等级需求，钳到单字节。
+    pub level_req: u8,
+}
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -1021,6 +1053,13 @@ pub struct FrozenDefinitions {
     /// 注入态身份由 `w3-core::compute_defs_hash` 经 `with_unit_type_codes`
     /// 消费本表保证，缺表时为空向量、内容层默认哈希基线逐字节不变。
     pub unit_combat_types: Vec<UnitCombatTypeRow>,
+    /// 技能清单落位行（按 `alias` 升序），由两张必需导出表组合派生。
+    ///
+    /// 与其余可选表同口径：不纳入内容层 [`FrozenDefinitions::content_hash`]，
+    /// 注入态身份由 `w3-core::compute_defs_hash` 经 `with_ability_system`
+    /// 消费本表保证；任一张源表缺失时为空向量、app 层不注入、既有行为
+    /// 逐字节不变。
+    pub ability_catalog: Vec<AbilityCatalogRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1127,6 +1166,7 @@ pub fn from_slk_tables(
     let unit_roles = parse_unit_roles(tables.unit_roles)?;
     let shop_shelves = parse_shop_shelves(tables.shop_shelves)?;
     let unit_combat_types = parse_unit_combat_types(tables.unit_combat_types)?;
+    let ability_catalog = parse_ability_catalog(tables.ability_data, tables.unit_abilities)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1136,6 +1176,7 @@ pub fn from_slk_tables(
         unit_roles,
         shop_shelves,
         unit_combat_types,
+        ability_catalog,
     })
 }
 
@@ -1381,6 +1422,109 @@ fn parse_unit_combat_types(
         by_id.entry(def.unit_def).or_insert(def);
     }
     Ok(by_id.into_values().collect())
+}
+
+/// 四族 `race` 列 → (席位码, 族别码, 是否四族) 的内容层稳定映射。
+///
+/// 顺序取 `human / orc / undead / nightelf`；这是内容层派生的稳定编码，
+/// 不冒充原版枚举数值（内核 `FactionSlot` / `AbilityRace` 的 `code()` 同码）。
+fn faction_codes(race: &str) -> (u8, u8, bool) {
+    match race {
+        "human" => (1, 1, true),
+        "orc" => (2, 2, true),
+        "undead" => (3, 3, true),
+        "nightelf" => (4, 4, true),
+        _ => (5, 5, false),
+    }
+}
+
+/// 由列组合派生清单分类码（对齐内核 `AbilityCategory::code()`）。
+///
+/// 优先级：英雄大招 / 英雄普通 / 道具 / 野怪 / 四族单位 / 非四族单位；
+/// 四族与非四族各走一组码，避免把中立技能混入四族席位。
+fn ability_category_code(def: &AbilityDef, four_races: bool) -> u8 {
+    if def.is_hero_ability {
+        return match (def.req_level == 6, four_races) {
+            (true, true) => 2,
+            (false, true) => 1,
+            (true, false) => 6,
+            (false, false) => 5,
+        };
+    }
+    if def.is_item_ability {
+        return if four_races { 4 } else { 9 };
+    }
+    if def.race == "creeps" {
+        return 7;
+    }
+    if four_races { 3 } else { 8 }
+}
+
+/// 方案 B：由两张必需导出表组合派生技能清单落位行，按 `alias` 升序。
+///
+/// `AbilityData` 提供 `alias / race / hero / item / levels / reqLevel`，
+/// `UnitAbilities` 的 `heroAbilList` 提供英雄技能槽位顺序（1-based，
+/// keep-first）。任一张源表缺失返回空集，app 层不注入 `with_ability_system`、
+/// 既有合成清单与 `defs_hash` 逐字节不变。空主键 / 元数据行稳定跳过，
+/// 重复 `alias` 按 keep-first 合并，不令整表加载失败。
+fn parse_ability_catalog(
+    ability_data: Option<&SlkTable>,
+    unit_abilities: Option<&SlkTable>,
+) -> Result<Vec<AbilityCatalogRow>, DefinitionError> {
+    let (Some(ability_data), Some(unit_abilities)) = (ability_data, unit_abilities) else {
+        return Ok(Vec::new());
+    };
+    ability_data
+        .validate()
+        .map_err(DefinitionError::InvalidTable)?;
+    unit_abilities
+        .validate()
+        .map_err(DefinitionError::InvalidTable)?;
+
+    let mut hero_slots: BTreeMap<String, u8> = BTreeMap::new();
+    for row in &unit_abilities.records {
+        let Some(list) = row.get("heroAbilList").and_then(Value::as_str) else {
+            continue;
+        };
+        for (index, alias) in list.split(',').enumerate() {
+            let alias = alias.trim();
+            if alias.is_empty() || alias == "_" || alias == "-" {
+                continue;
+            }
+            let slot = u8::try_from(index + 1).unwrap_or(u8::MAX);
+            hero_slots.entry(alias.to_owned()).or_insert(slot);
+        }
+    }
+
+    let mut by_alias: BTreeMap<String, AbilityCatalogRow> = BTreeMap::new();
+    for (row_index, row) in ability_data.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: AbilityDef = serde_json::from_value(Value::Object(object)).map_err(|error| {
+            DefinitionError::InvalidRow {
+                kind: DefinitionKind::AbilityCatalog,
+                row: row_index,
+                message: error.to_string(),
+            }
+        })?;
+        if def.id.is_empty() || def.id == "_" || def.id == "-" {
+            continue;
+        }
+        let (faction, race, four_races) = faction_codes(&def.race);
+        let row = AbilityCatalogRow {
+            alias: def.id.clone(),
+            faction,
+            race,
+            hero_slot: hero_slots.get(&def.id).copied().unwrap_or(0),
+            category: ability_category_code(&def, four_races),
+            levels: def.levels.clamp(0, u8::MAX as i64) as u8,
+            level_req: def.req_level.clamp(0, u8::MAX as i64) as u8,
+        };
+        by_alias.entry(def.id).or_insert(row);
+    }
+    Ok(by_alias.into_values().collect())
 }
 
 /// 把单张表转换成一类定义：校验、反序列化、主键校验、重复检测、按 ID 排序。

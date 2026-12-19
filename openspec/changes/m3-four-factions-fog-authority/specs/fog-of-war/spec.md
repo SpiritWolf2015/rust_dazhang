@@ -37,9 +37,9 @@
 
 ### Requirement: 迷雾 MUST NOT 进权威状态、状态哈希、快照与差异诊断
 
-> 本条标题为 P8.5e 历史口径，自用户 2026-12-18「对齐上游权威化迷雾」拍板起被 **supersede**（`WC3-MELEE-RULES.md` R10.5 / §0.3 T3 / §15 2026-12-18 拍板行）；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并（不追溯改写历史主 spec 文字）。
-
 迷雾网格 / 当前可见 / 已探索层 / 雾遮罩这组状态 SHALL 全部为 `w3-core` 按玩家视角分槽的权威状态，MUST 进入 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION` 定义的快照、`first_difference()` 与 `restore_snapshot()` 四处同步（R10.5 / ADR 0002 §6-8）。`w3-core` 新增权威字段 MUST 由唯一状态所有者写入、按稳定槽位顺序结算；`first_difference()` SHALL 给出分槽字段的独立诊断名（R10.5）。
+
+> 本条标题为 P8.5e 历史口径，自用户 2026-12-18「对齐上游权威化迷雾」拍板起被 **supersede**（`WC3-MELEE-RULES.md` R10.5 / §0.3 T3 / §15 2026-12-18 拍板行）；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并（不追溯改写历史主 spec 文字）。
 
 #### Scenario: 隔离回归逐字节一致（R10.5 / ADR 0002 §5 / R12.4）
 
@@ -58,9 +58,9 @@
 
 ### Requirement: 版本保持 7 不 bump、golden hash 不变、determinism 不因迷雾改动
 
-> 本条标题为 P8.5e 历史口径，自 2026-12-18 拍板起被 **supersede**；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并。
-
 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` SHALL 按 ADR 0002 全套同步 bump、旧版本明确拒绝、golden hash 按新实现连跑两次实跑重取且不沿用旧值；`Snapshot` 结构、FNV-1a 哈希字段集合、`first_difference()` 字段集合 MUST 与迷雾分槽权威态四处同步扩展（R10.5 / ADR 0002 §6-8 / ADR 0005 §3）。`cargo test -p w3-core --test determinism` 与 `cargo test --workspace` SHALL 全绿（ADR 0002 §8 / `CODEBUDDY.md §5`）。
+
+> 本条标题为 P8.5e 历史口径，自 2026-12-18 拍板起被 **supersede**；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并。
 
 #### Scenario: 版本号硬断言与 golden hash 不变（R10.5 / R12.4 / ADR 0002）
 
@@ -79,9 +79,9 @@
 
 ### Requirement: 只读派生联机两端与回放一致
 
-> 本条标题为 P8.5e 历史口径，自 2026-12-18 拍板起被 **supersede**；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并（不追溯改写历史主 spec 文字）。
-
 迷雾网格 SHALL 为权威状态分槽结算：联机两端各自按同一命令序列与冻结整数输入推进得到同一分槽权威网格、逐帧 checksum 比的是**含迷雾权威态**的状态哈希，MUST NOT 在 `CommandBatch` 中传输迷雾状态 / 游戏状态（R12.2 / R12.4 / ADR 0005 §4）。回放 SHALL 从快照 / 录像重建同一权威状态序列并按帧继续，迷雾进快照、恢复后从 N+1 继续、不重复累积（R10.5 / R12.4 / ADR 0002 §7）。
+
+> 本条标题为 P8.5e 历史口径，自 2026-12-18 拍板起被 **supersede**；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并（不追溯改写历史主 spec 文字）。
 
 #### Scenario: 两端各自派生且只传命令（R12.2 / R12.4 / ADR 0005 §4）
 
@@ -95,9 +95,9 @@
 
 ### Requirement: 只读视图扩展边界与内核零 diff
 
-> 本条标题为 P8.5e 历史口径，自 2026-12-18 拍板起被 **supersede**；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并。
-
 本 change SHALL 在 `w3-core` 内新增迷雾分槽权威状态与只读投影，但不扩展 `WorldView` / `EntityView` 权威视图字段、不新增 `sight_radius` / `is_flying` 等运行时权威字段；视野半径 / 昼夜时长 / 格子分辨率仍为合成原创编译期整数 `[待核]` 常量、MUST NOT 冻结进 `FrozenDefinitions` 或写进仓库提交物（R10.1 / R10.5 / ADR 0001 / ADR 0004 / §14）。`EntityView` 无 `def_id` 是既有已知限制，MUST NOT 借本 change 静默塞进权威状态（R13.6）。
+
+> 本条标题为 P8.5e 历史口径，自 2026-12-18 拍板起被 **supersede**；实际契约以本条正文为准，标题保留以匹配既有主 spec 的 MODIFIED 合并。
 
 #### Scenario: 不扩展视图且内核零 diff（R10.5 / R13.6 / ADR 0002 §5）
 

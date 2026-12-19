@@ -76,12 +76,7 @@ fn client_frozen_definitions_builder_chain_compiles_zero_change() {
             BTreeSet::new(),
             BTreeMap::new(),
         )
-        .with_creep_camps(
-            SYNTHETIC_CREEP_CONSTANTS,
-            BTreeMap::new(),
-            BTreeMap::new(),
-            BTreeMap::new(),
-        )
+        .with_creep_camps(SYNTHETIC_CREEP_CONSTANTS)
         .with_item_shop(synthetic_item_shop_definitions());
     assert_eq!(
         frozen.faction_mechanics(),
@@ -183,12 +178,12 @@ fn defs_hash_is_fixed_and_content_sensitive_meta_assertion() {
 
 #[test]
 fn versions_are_bumped_to_11_and_old_v7_snapshot_is_explicitly_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_20");
-    assert_eq!(SIM_VERSION, 20, "reason=sim_version_19");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_20");
+    assert_eq!(SIM_VERSION, 21, "reason=sim_version_19");
     let (sim, content) = base_match();
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 20);
-    assert_eq!(snapshot.sim_version, 20);
+    assert_eq!(snapshot.version, 21);
+    assert_eq!(snapshot.sim_version, 21);
 
     let mut old = snapshot.clone();
     old.version = 7;
@@ -202,7 +197,7 @@ fn versions_are_bumped_to_11_and_old_v7_snapshot_is_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 7,
-            expected: 20
+            expected: 21
         })
     ));
     // v11 快照自身合法（无静默拒绝、无迁移歧义）。

@@ -513,7 +513,7 @@ fn client_app_all_immovable_keeps_state_hash_and_snapshot() {
     let mut movability = MovabilityMap::new();
     movability.insert(1, false);
     movability.insert(2, false);
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_unchanged");
 
     let mut driver = FixedStepClient::new(SEED, CONTENT_HASH, StaticWorld::default());
     driver.submit_command(spawn(1, 0, 120)).unwrap();
@@ -728,12 +728,7 @@ fn degenerate_defs_with_movable_buildings() -> FrozenDefinitions {
             defs.town_hall_defs().clone(),
             defs.tier_requirements().clone(),
         )
-        .with_creep_camps(
-            *defs.creep_constants(),
-            defs.camp_scripts().clone(),
-            defs.drop_tables().clone(),
-            defs.neutral_categories().clone(),
-        )
+        .with_creep_camps(*defs.creep_constants())
         // P8.5d：同源登记商店段，避免新增冻结段稀释内容哈希反向验证。
         .with_item_shop(defs.item_shop().clone())
 }
@@ -964,7 +959,7 @@ fn human_new_buildings_all_immovable_keep_state_hash_and_snapshot() {
     let movability = derive_movability(&defs, &entity_defs);
     assert_eq!(movability.get(&1), Some(&false));
     assert_eq!(movability.get(&2), Some(&false));
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_unchanged");
 
     let mut driver = FixedStepClient::new(SEED, CONTENT_HASH, StaticWorld::default());
     driver.submit_command(spawn(1, 0, 120)).unwrap();

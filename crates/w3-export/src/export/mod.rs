@@ -110,11 +110,7 @@ pub const REQUIRED_MISC: &[&str] = &[
     "Misc/MechanismValues.yaml",
     "Misc/UnitRoles.yaml",
     "Misc/ShopShelves.yaml",
-    "Misc/CampScripts.yaml",
-    "Misc/DropTables.yaml",
-    "Misc/NeutralCategories.yaml",
     "Misc/UnitCombatTypes.yaml",
-    "Misc/DefIdAliases.yaml",
 ];
 
 /// 导出编排错误；错误文本一律英文、不含本机绝对路径（CODEBUDDY.md §3）。

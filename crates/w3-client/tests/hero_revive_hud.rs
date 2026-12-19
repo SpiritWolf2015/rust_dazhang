@@ -84,12 +84,7 @@ fn degenerate_definitions() -> FrozenDefinitions {
             full.town_hall_defs().clone(),
             full.tier_requirements().clone(),
         )
-        .with_creep_camps(
-            *full.creep_constants(),
-            full.camp_scripts().clone(),
-            full.drop_tables().clone(),
-            full.neutral_categories().clone(),
-        )
+        .with_creep_camps(*full.creep_constants())
         // P8.5d：同源登记商店段，使缺陷态仍只差复活段。
         .with_item_shop(full.item_shop().clone())
 }
@@ -325,7 +320,7 @@ fn revive_command_is_accepted_in_real_assembly() {
 
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v20");
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_18");
     let item = snapshot
         .revive
         .queue

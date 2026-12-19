@@ -249,12 +249,7 @@ fn degenerate_defs_with_mana_less_orc_hero() -> FrozenDefinitions {
         full.town_hall_defs().clone(),
         full.tier_requirements().clone(),
     )
-    .with_creep_camps(
-        *full.creep_constants(),
-        full.camp_scripts().clone(),
-        full.drop_tables().clone(),
-        full.neutral_categories().clone(),
-    )
+    .with_creep_camps(*full.creep_constants())
     // P8.5d：同源登记商店段，避免新增冻结段稀释退化装配的内容哈希比较。
     .with_item_shop(full.item_shop().clone())
 }
@@ -1248,7 +1243,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         16,
         "reason=full_match_covers_sixteen_combinations"
     );
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_unchanged");
     for (local, ai) in SEGMENT_COMBINATIONS {
         let setup = MeleeSetup::with_races(local, ai);
         assert_eq!(setup.race, local, "reason=local_race_alias local={local:?}");
@@ -1332,7 +1327,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         );
 
         // 重开无残留：`victory.resolved == false`、entities / positions /
-        // players 视图为空、结算帧清零，且 `SNAPSHOT_VERSION == 20`。
+        // players 视图为空、结算帧清零，且 `SNAPSHOT_VERSION == 21`。
         let fresh = build_driver(&setup, 300);
         assert!(
             !fresh.snapshot().gameplay.victory.resolved,
@@ -1576,7 +1571,7 @@ fn reverse_validation_ai_race_local_fallback_degenerate_fails_the_same_assertion
 /// bump 8 后 golden hash 已重取）。
 #[test]
 fn same_script_two_instances_match_frame_by_frame_with_first_difference_none() {
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_v19");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_v19");
     for (local, ai) in SEGMENT_COMBINATIONS {
         let setup = MeleeSetup::with_races(local, ai);
         let mut first = build_driver(&setup, 0);

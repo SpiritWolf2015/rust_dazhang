@@ -329,12 +329,7 @@ fn defs_without_item_shop_segment() -> FrozenDefinitions {
             full.town_hall_defs().clone(),
             full.tier_requirements().clone(),
         )
-        .with_creep_camps(
-            *full.creep_constants(),
-            full.camp_scripts().clone(),
-            full.drop_tables().clone(),
-            full.neutral_categories().clone(),
-        )
+        .with_creep_camps(*full.creep_constants())
 }
 
 /// 十一类新增事实事件拷贝，供 HUD 只读派生回归使用；`Event` 不携带 payload。
@@ -384,8 +379,8 @@ fn move_targets(commands: &[ClientCommand]) -> Vec<u64> {
 
 #[test]
 fn real_assembly_registers_item_shop_defs_and_snapshot_header() {
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 20, "reason=sim_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_18");
+    assert_eq!(SIM_VERSION, 21, "reason=sim_version_18");
     let defs = synthetic_definitions();
     assert!(
         defs.units().contains_key(&SHOP_DEF),
@@ -418,11 +413,6 @@ fn real_assembly_registers_item_shop_defs_and_snapshot_header() {
             && defs.item_shop().is_town_hall_def(TOWN_HALL_PORTAL_DEF)
             && defs.item_shop().is_town_portal_item(TOWN_PORTAL_ITEM),
         "reason=item_shop_categories_registered"
-    );
-    assert!(
-        defs.is_ground_item(ITEM_SHOP_DROP_CONSUMABLE)
-            && defs.is_ground_item(ITEM_SHOP_DROP_PERMANENT),
-        "reason=drop_categories_registered"
     );
 
     let (sim, _, _) = prepared_match(&defs);
@@ -785,8 +775,8 @@ fn item_shop_hud_derive_is_read_only_and_snapshot_stays_v11() {
         snapshot_before,
         "reason=hud_derive_does_not_change_snapshot"
     );
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 20, "reason=sim_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_18");
+    assert_eq!(SIM_VERSION, 21, "reason=sim_version_18");
     assert_eq!(
         snapshot_before.version, SNAPSHOT_VERSION,
         "reason=snapshot_header_v19"

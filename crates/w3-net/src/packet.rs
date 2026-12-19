@@ -94,7 +94,7 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// 旧 v18 及更早网络包按 `VersionMismatch` 明确拒绝、不提供迁移垫片，
 /// 玩法命令字段与 Melee 控制字段 MUST NOT 被静默当作 unknown field，
 /// 客户端与 relay 同步发布。
-pub const PROTOCOL_VERSION: u8 = 20;
+pub const PROTOCOL_VERSION: u8 = 21;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -479,7 +479,7 @@ mod tests {
             bytes[4], PROTOCOL_VERSION,
             "reason=protocol_version_bumped_for_breaking_payload_change expected=20"
         );
-        assert_eq!(PROTOCOL_VERSION, 20);
+        assert_eq!(PROTOCOL_VERSION, 21);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -714,7 +714,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 20);
+                assert_eq!(expected, 21);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -751,7 +751,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 20);
+                assert_eq!(expected, 21);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
@@ -773,7 +773,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 20);
+                assert_eq!(expected, 21);
                 assert_eq!(found, 17);
             }
             other => panic!("version=17 carrying melee descriptor must be rejected: {other:?}"),
@@ -805,7 +805,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 20);
+                assert_eq!(expected, 21);
                 assert_eq!(found, 18);
             }
             other => panic!("version=18 carrying melee control must be rejected: {other:?}"),
@@ -870,7 +870,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 20);
+                assert_eq!(expected, 21);
                 assert_eq!(found, 11);
             }
             other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),

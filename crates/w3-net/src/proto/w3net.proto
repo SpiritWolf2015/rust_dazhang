@@ -642,6 +642,10 @@ message GameplayBuybackHero {
   reserved 3 to 8;
 }
 
+// PROTOCOL_VERSION 21（M1 移除 4 张自定义结构表，仅同步 bump、无线格式变更）：
+// 删除 CampScripts / DropTables / NeutralCategories / DefIdAliases 的导出与注入通路，
+// 按 Warsmash 方案由元数据合并层与后续 JASS VM 批次承接；命令面 / tag / reserved 不变。
+
 // 一批玩法命令；集合一律 repeated + 显式顺序，禁止 map。
 message GameplayCommandBatch {
   repeated GameplayCommand commands = 1;

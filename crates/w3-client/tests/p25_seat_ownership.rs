@@ -526,7 +526,7 @@ fn welcome_seat_derives_presentation_and_repeat_welcome_does_not_rebase() {
     assert_eq!(hash_one, hash_two);
     assert_eq!(
         fx.apps[&SEAT_ONE].driver().sim().capture_snapshot().version,
-        20
+        21
     );
     // 重复 Welcome 不 rebase / 不改镜头 / 不改应用游标 / 不改权威哈希。
     let cursor = fx.apps[&SEAT_ONE]

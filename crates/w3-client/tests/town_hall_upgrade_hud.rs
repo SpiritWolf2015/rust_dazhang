@@ -92,12 +92,7 @@ fn degenerate_definitions() -> FrozenDefinitions {
             full.altar_defs().clone(),
             full.hero_defs().clone(),
         )
-        .with_creep_camps(
-            *full.creep_constants(),
-            full.camp_scripts().clone(),
-            full.drop_tables().clone(),
-            full.neutral_categories().clone(),
-        )
+        .with_creep_camps(*full.creep_constants())
         // P8.5d：同源登记商店段，使缺陷态仍只差主城升级段。
         .with_item_shop(full.item_shop().clone())
 }
@@ -642,7 +637,7 @@ fn upgrade_command_is_accepted_in_real_assembly_and_builds_state() {
 
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v20");
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_18");
     // `Some(TownHallUpgradeState)`：v11 快照携带已填充的顶层权威状态。
     let state: TownHallUpgradeState = snapshot.town_hall.clone();
     let item = state
@@ -1008,12 +1003,7 @@ fn upgrade_slot_is_definition_driven_not_name_whitelist() {
                 .into_iter()
                 .collect::<BTreeMap<DefId, TownHallTier>>(),
         )
-        .with_creep_camps(
-            *defs.creep_constants(),
-            defs.camp_scripts().clone(),
-            defs.drop_tables().clone(),
-            defs.neutral_categories().clone(),
-        )
+        .with_creep_camps(*defs.creep_constants())
         // P8.5d：同源登记商店段，使非经典主城对照只差类别集合。
         .with_item_shop(defs.item_shop().clone());
     assert!(

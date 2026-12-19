@@ -12,6 +12,7 @@
 //!   内部 AI 命令不写回命令队列，重放只注入外部命令。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use std::fmt;
 
 use crate::ability_runtime::AbilityRosterRuntimeState;
@@ -377,9 +378,9 @@ pub struct UpgradeDef {
 /// P8.5b 追加三个私有冻结字段：`town_hall` 为主城升级冻结常量段，
 /// `town_hall_defs` 为定义层登记的主城类别 DefId 集合，
 /// `tier_requirements` 为「二线单位 / 科技 DefId → 所需 tier」需求链。
-/// P8.5c 追加四个私有冻结字段：`creep` 为野怪冻结常量段，
-/// `camp_scripts` / `drop_tables` 为营地脚本与「表 → 互斥 set → 概率条目」
-/// 分层掉落表，`neutral_categories` 为中立类别 / 阵营标记登记（Q7 / Q8）。
+/// P8.5c 追加野怪冻结常量段 `creep`；营地脚本 / 掉落表 / 中立类别
+/// 三张自定义结构表已按 Warsmash 方案移除（真值由元数据合并层与
+/// JASS VM 批次承接），消费点中性回落、不进 `compute_defs_hash`。
 /// P8.5d 追加一个私有冻结字段 `item_shop`：商店货架清单 / 类别 / 价格 /
 /// 回购价 / 库存上限 / 刷新间隔 / 解锁时间 / 回城施法帧 / 次数 / 拾取半径 /
 /// 售卖比例 / 友方主城分类标记全为合成原创编译期整数常量 `[待核]`，
@@ -417,9 +418,6 @@ pub struct FrozenDefinitions {
     town_hall_defs: BTreeSet<DefId>,
     tier_requirements: BTreeMap<DefId, TownHallTier>,
     creep: CreepConstants,
-    camp_scripts: BTreeMap<u32, CampScript>,
-    drop_tables: BTreeMap<u32, DropTable>,
-    neutral_categories: BTreeMap<DefId, NeutralCategory>,
     item_shop: ItemShopDefinitions,
     faction_mechanics: FactionMechanicsConstants,
     regen_conditions: BTreeMap<DefId, RegenCondition>,
@@ -595,25 +593,9 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
         hasher.write_u32(id);
         hasher.write_u8(tier.code());
     }
-    // P8.5c：野怪冻结常量段、营地脚本、掉落表分层、中立类别登记编入
-    // 定义哈希。任一段（常量 / 脚本 / set / 概率条目 / 类别）变化都会
-    // 改变 content_hash() 并进入快照头部（Q8 / tasks 2.2 / D4）。
+    // P8.5c：野怪冻结常量段编入定义哈希（营地脚本 / 掉落表 / 中立类别
+    // 自定义结构表已按 Warsmash 方案移除，见 ADR 0002 复核记录）。
     defs.creep.hash(&mut hasher);
-    hasher.write_u64(defs.camp_scripts.len() as u64);
-    for (&script_id, script) in &defs.camp_scripts {
-        hasher.write_u32(script_id);
-        script.hash(&mut hasher);
-    }
-    hasher.write_u64(defs.drop_tables.len() as u64);
-    for (&table_id, table) in &defs.drop_tables {
-        hasher.write_u32(table_id);
-        table.hash(&mut hasher);
-    }
-    hasher.write_u64(defs.neutral_categories.len() as u64);
-    for (&def_id, &category) in &defs.neutral_categories {
-        hasher.write_u32(def_id);
-        hasher.write_u8(category.code());
-    }
     // P8.5d：商店 / 道具 / 回城冻结定义段编入定义哈希。任一段
     // （常量 / 货架 / 商店表 / 类别 / 冷却组 / 效果 / 回城卷轴登记）变化
     // 都会改变 content_hash() 并进入快照头部（Q8 / tasks 1.2 / D4）。
@@ -677,9 +659,6 @@ impl FrozenDefinitions {
             town_hall_defs: BTreeSet::new(),
             tier_requirements: BTreeMap::new(),
             creep: CreepConstants::default(),
-            camp_scripts: BTreeMap::new(),
-            drop_tables: BTreeMap::new(),
-            neutral_categories: BTreeMap::new(),
             item_shop: ItemShopDefinitions::default(),
             // P9：族特色机制冻结常量段由默认合成常量初始化，让 client
             // `synthetic_definitions()` 现有 `FrozenDefinitions::new(...)`
@@ -762,17 +741,8 @@ impl FrozenDefinitions {
     /// 判定只查定义层类别与 set 数据（数据驱动），MUST NOT 用建筑名字符串
     /// 白名单或硬编码 DefId；以非经典命名的 DefId 登记后仍可判定
     /// （R1.2 / R13.3 / D4 / tasks 2.3）。
-    pub fn with_creep_camps(
-        mut self,
-        constants: CreepConstants,
-        camp_scripts: BTreeMap<u32, CampScript>,
-        drop_tables: BTreeMap<u32, DropTable>,
-        neutral_categories: BTreeMap<DefId, NeutralCategory>,
-    ) -> Self {
+    pub fn with_creep_camps(mut self, constants: CreepConstants) -> Self {
         self.creep = constants;
-        self.camp_scripts = camp_scripts;
-        self.drop_tables = drop_tables;
-        self.neutral_categories = neutral_categories;
         self.hash = compute_defs_hash(&self);
         self
     }
@@ -1061,33 +1031,31 @@ impl FrozenDefinitions {
     }
 
     /// 冻结营地脚本登记（只读，稳定脚本 id 顺序）。
-    pub fn camp_scripts(&self) -> &BTreeMap<u32, CampScript> {
-        &self.camp_scripts
-    }
-
-    /// 按冻结脚本标识查营地脚本（Q5 `SeedCreepCamp` 命令用）。
+    ///
+    /// 按 Warsmash 方案移除自定义结构表后恒为空；真值由后续
+    /// 元数据合并层 / JASS VM 批次承接，消费点已有中性回落。
+    pub fn camp_scripts(&self) -> &'static BTreeMap<u32, CampScript> {
+        static EMPTY: OnceLock<BTreeMap<u32, CampScript>> = OnceLock::new();
+        EMPTY.get_or_init(BTreeMap::new)
+    }    /// 按冻结脚本标识查营地脚本（Q5 `SeedCreepCamp` 命令用）。
     pub fn camp_script(&self, script_id: u32) -> Option<&CampScript> {
-        self.camp_scripts.get(&script_id)
-    }
-
-    /// 冻结掉落表（只读，稳定表 id 顺序）。
-    pub fn drop_tables(&self) -> &BTreeMap<u32, DropTable> {
-        &self.drop_tables
-    }
-
-    /// 按表 id 查冻结掉落表（表 → 互斥 set → 概率条目，R7.2 / R8.6）。
+        self.camp_scripts().get(&script_id)
+    }    /// 冻结掉落表（只读，稳定表 id 顺序）。
+    pub fn drop_tables(&self) -> &'static BTreeMap<u32, DropTable> {
+        static EMPTY: OnceLock<BTreeMap<u32, DropTable>> = OnceLock::new();
+        EMPTY.get_or_init(BTreeMap::new)
+    }    /// 按表 id 查冻结掉落表（表 → 互斥 set → 概率条目，R7.2 / R8.6）。
     pub fn drop_table(&self, table_id: u32) -> Option<&DropTable> {
-        self.drop_tables.get(&table_id)
-    }
-
-    /// 定义层中立类别登记（只读，稳定 DefId 顺序，Q7）。
-    pub fn neutral_categories(&self) -> &BTreeMap<DefId, NeutralCategory> {
-        &self.neutral_categories
+        self.drop_tables().get(&table_id)
+    }    /// 定义层中立类别登记（只读，稳定 DefId 顺序，Q7）。
+    pub fn neutral_categories(&self) -> &'static BTreeMap<DefId, NeutralCategory> {
+        static EMPTY: OnceLock<BTreeMap<DefId, NeutralCategory>> = OnceLock::new();
+        EMPTY.get_or_init(BTreeMap::new)
     }
 
     /// 该 DefId 的中立类别 / 阵营标记；`None` 表示玩家阵营普通实体。
     pub fn neutral_category(&self, def_id: DefId) -> Option<NeutralCategory> {
-        self.neutral_categories.get(&def_id).copied()
+        self.neutral_categories().get(&def_id).copied()
     }
 
     /// 定义层类别驱动：该 DefId 是否被登记为中立敌对野怪（R8.1）。

@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""从本机真实 SLK 导出投射生成 8 张 `Misc/*.yaml`（16 张必需表的后半）。
+"""从本机真实 SLK 导出投射生成 4 张 `Misc/*.yaml`（12 张必需表的后半）。
 
 用法：
     python tools/scripts/gen_misc_tables.py --slk-dir <本机导出表目录>
     python tools/scripts/gen_misc_tables.py --slk-dir <路径> --out-dir <输出目录>
 
 背景（块三十八 ①）：`load_export_definitions` 把 8 张 `Units/*.yaml` 与
-8 张 `Misc/*.yaml` 列为必需，缺表即报错。本机 `local_data/tables/` 由自研
+4 张 `Misc/*.yaml` 列为必需，缺表即报错。本机 `local_data/tables/` 由自研
 导出器产出真实 SLK 表 YAML，**不含** `Misc/` 子目录 —— 这些 Misc 表是内容层
 自定义键的结构表，War3 客户端本身不导出，需要由本脚本从真实导出数据投射生成。
 
@@ -49,16 +49,12 @@ REQUIRED_UNITS = (
     "AbilityBuffData.yaml",
 )
 
-# 8 张必需 Misc 表（① 的必需表后半）。
+# 4 张必需 Misc 表（① 的必需表后半）。
 MISC_TABLES = (
     "MechanismValues.yaml",
     "UnitRoles.yaml",
     "ShopShelves.yaml",
-    "CampScripts.yaml",
-    "DropTables.yaml",
-    "NeutralCategories.yaml",
     "UnitCombatTypes.yaml",
-    "DefIdAliases.yaml",
 )
 
 DERIVED_SOURCE = (
@@ -438,7 +434,7 @@ def build_unit_combat_types(unit_weapons: dict, unit_balance: dict) -> list:
 
 
 def generate(slk_dir: Path, out_dir: Path, misc_game: Path = None) -> dict:
-    """校验输入、生成 8 张表；返回每张表的记录数（运行输出用）。
+    """校验输入、生成 4 张表；返回每张表的记录数（运行输出用）。
 
     `misc_game` 指向本机合法导出的 `Units/MiscGame.txt`；给定时把 R5.3
     已核 7x8 倍率投射进 MechanismValues.yaml，缺省回落结构空表（中性、
@@ -518,7 +514,7 @@ def main(argv=None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    print(f"generated 8 Misc tables in {out_dir}")
+    print(f"generated 4 Misc tables in {out_dir}")
     derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml", "UnitRoles.yaml")
     if misc_game is not None:
         derived += ("MechanismValues.yaml",)

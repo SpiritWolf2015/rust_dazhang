@@ -8,7 +8,7 @@
 //! 排序），`w3-core` 零改动、不新增命令面 / 权威状态 / 三版本号。
 //!
 //! 回放 v3（p26 / design D2）：与 `SNAPSHOT_VERSION` / `SIM_VERSION` /
-//! `PROTOCOL_VERSION` 19 同版发布。头部另存冻结 `seed`，与 `defs_hash` /
+//! `PROTOCOL_VERSION` 21 同版发布。头部另存冻结 `seed`，与 `defs_hash` /
 //! `content_hash` 同属重放身份，使 AI 内部决策能按同一状态合同重算。录像
 //! 只记录实际成功应用的外部命令序列（含唯一实际帧 0），定义 / 内容身份与
 //! seed 进头部；AI 决策由 `w3-core` 的 `run_ai` 在 `step()` 内确定性重算、

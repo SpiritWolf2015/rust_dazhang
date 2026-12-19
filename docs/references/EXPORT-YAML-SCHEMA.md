@@ -19,7 +19,7 @@ local_data/
 
 `config.toml` 的 7 个键（`map_dir` / `tileset_table` / `minimap_image` / `tileset_dir` / `water_texture` / `models_dir` / `slk_dir`）指向上述目录；相对路径按进程 CWD 解析，建议从仓库根运行。`cargo run -p w3-app --example inject_export` 的 `<defs-dir>` 传 `local_data/tables`。
 
-`--defs-dir` 一次导出 16 张玩法定义表、3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`）与 7 张 `Units/*MetaData.yaml` 元数据表；后两类与玩法表共用同一个自研 SYLK 解析器和 schema。元数据表把 `ureq`/`urqa`/`urqc`/`urq1..8` 等四字符字段 ID 映射成 `Requires*` 可读字段名（Warsmash `CUnitData.java:176-179` 同口径），由 `w3_content::metadata::MetaData` 作合并层输入；`w3-app::load_unit_metadata` 可选加载，不进 `load_export_definitions` 的 16 张必需表口径、不进内容哈希。供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
+`--defs-dir` 一次导出 12 张玩法定义表、3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`）与 7 张 `Units/*MetaData.yaml` 元数据表；后两类与玩法表共用同一个自研 SYLK 解析器和 schema。元数据表把 `ureq`/`urqa`/`urqc`/`urq1..8` 等四字符字段 ID 映射成 `Requires*` 可读字段名（Warsmash `CUnitData.java:176-179` 同口径），由 `w3_content::metadata::MetaData` 作合并层输入；`w3-app::load_unit_metadata` 可选加载，不进 `load_export_definitions` 的 12 张必需表口径、不进内容哈希。供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
 
 ## SlkTable YAML schema
 
@@ -65,9 +65,9 @@ records:
 - `--verify-pkware` 为本机自检：遍历归档内所有符合条件的多压缩扇区，对 `0x08` 扇区解码并核对输出长度，打印成功/失败数与内容聚合哈希，用于与独立参考实现逐字节比对；产物不入库、不含真值。
 - 错误文本英文、不含本机绝对路径；导出器不运行游戏、不调用 Windows API / DLL，Linux 上只要能读到 MPQ 文件即可运行。
 
-## B2：SLK/txt 表解析与 16 张必需表导出
+## B2：SLK/txt 表解析与 12 张必需表导出
 
-`w3-export --mpq <base> [--mpq <patch> ...] --defs-dir <dir>` 一次产出完整 16 张必需表，目录结构与 `w3-app::load_export_definitions` 的 `<defs-dir>` 契约一致。
+`w3-export --mpq <base> [--mpq <patch> ...] --defs-dir <dir>` 一次产出完整 12 张必需表，目录结构与 `w3-app::load_export_definitions` 的 `<defs-dir>` 契约一致。
 
 ### 多 MPQ 优先级
 
@@ -86,9 +86,9 @@ records:
 
 ### txt 表（本项目自定义 schema）
 
-`UI/*.txt` 等是「`[Section]` 段头 + `//` / `#` 注释 + `Key=Value`」纯文本，不是 SYLK。B2 自带解析能力、统一输出 `SlkTable` 三列 `section` / `key` / `value`（均为带引号字符串），`headers: ["section", "key", "value"]`。该 schema 是本项目自定义（参考缺口②同款处置：不臆造格式、在此登记），不进 16 张必需表，供后续批次消费；无法按 `=` 切分的非空行、空键显式报错。
+`UI/*.txt` 等是「`[Section]` 段头 + `//` / `#` 注释 + `Key=Value`」纯文本，不是 SYLK。B2 自带解析能力、统一输出 `SlkTable` 三列 `section` / `key` / `value`（均为带引号字符串），`headers: ["section", "key", "value"]`。该 schema 是本项目自定义（参考缺口②同款处置：不臆造格式、在此登记），不进 12 张必需表，供后续批次消费；无法按 `=` 切分的非空行、空键显式报错。
 
-### 16 张必需表
+### 12 张必需表
 
 | 目录 | 8 张 | 来源 |
 |---|---|---|
@@ -96,7 +96,7 @@ records:
 | `Misc/*.yaml` | `MechanismValues` / `UnitRoles` / `ShopShelves` / `CampScripts` / `DropTables` / `NeutralCategories` / `UnitCombatTypes` / `DefIdAliases` | 内容层自定义结构表，War3 客户端不导出 |
 
 - `ShopShelves.yaml` 从 `Units/ItemData.slk` 逐条派生（`itemID` / `goldcost` / `class` / `stockMax` / `uses` / `usable` / `sellable`），效果三列保持中性；`MechanismValues.yaml` 为单行空对象；其余 6 张为空结构表。`source` 明写「无对应导出源」，不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
-- 语义与 `tools/scripts/gen_misc_tables.py` 一致，但由 Rust 导出器自带，CLI 一次产出完整 16 张、不依赖外部 Python 运行时。
+- 语义与 `tools/scripts/gen_misc_tables.py` 一致，但由 Rust 导出器自带，CLI 一次产出完整 12 张、不依赖外部 Python 运行时。
 - `recordCount` 恒等于 `records` 长度，由 `SlkTable::validate()` 校验。
 
 ### 标量约定实测口径（重要）
@@ -110,7 +110,7 @@ records:
 cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3Patch.mpq> --defs-dir local_data/tables
 # 内容层读取单表
 cargo run -p w3-content --example load_export -- <map-dir> local_data/tables/Units/UnitBalance.yaml
-# app 层加载完整 16 张表并冻结定义
+# app 层加载完整 12 张表并冻结定义
 cargo run -p w3-app --example inject_export -- <map-dir> local_data/tables
 ```
 

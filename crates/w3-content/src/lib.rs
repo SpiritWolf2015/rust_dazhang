@@ -34,10 +34,9 @@ pub mod texture_array;
 pub mod textures;
 
 pub use definitions::{
-    AbilityDef, CONTENT_HASH_SCHEMA, CampScriptRow, ConstantsPatch, DefinitionError,
-    DefinitionKind, DefinitionTables, DropTableRow, FrozenDefinitions, ItemDef, ItemDefAliasRow,
-    MechanismValues, NeutralCategoryRow, ShopShelfRow, UnitCombatTypeRow, UnitDef, UnitRoleRow,
-    UpgradeDef, from_slk_tables,
+    AbilityDef, CONTENT_HASH_SCHEMA, ConstantsPatch, DefinitionError, DefinitionKind,
+    DefinitionTables, FrozenDefinitions, ItemDef, MechanismValues, ShopShelfRow,
+    UnitCombatTypeRow, UnitDef, UnitRoleRow, UpgradeDef, from_slk_tables,
 };
 pub use gltf::{
     GeosetFilter, GltfError, ModelMesh, SubMesh, Wc3Model, Wc3ModelPivot, Wc3ModelSource,

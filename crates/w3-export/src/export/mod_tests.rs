@@ -14,13 +14,13 @@ fn metadata_tables_contract_is_separate_from_required_definitions() {
         assert!(should_export(logical), "reason=should_export_{logical}");
     }
     // 元数据表不混入 16 张玩法必需表口径（load_export_definitions 契约不变）。
-    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 16);
+    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 12);
 }
 
 #[test]
 fn required_table_contract_has_eight_units_and_eight_misc() {
     assert_eq!(REQUIRED_UNITS.len(), 8, "reason=eight_real_slk_tables");
-    assert_eq!(REQUIRED_MISC.len(), 8, "reason=eight_structure_tables");
+    assert_eq!(REQUIRED_MISC.len(), 4, "reason=four_structure_tables");
     assert!(
         REQUIRED_UNITS
             .iter()
@@ -37,7 +37,6 @@ fn required_table_contract_has_eight_units_and_eight_misc() {
     assert!(REQUIRED_UNITS.contains(&"Units/UnitData.slk"));
     assert!(REQUIRED_UNITS.contains(&"Units/AbilityBuffData.slk"));
     assert!(REQUIRED_MISC.contains(&"Misc/ShopShelves.yaml"));
-    assert!(REQUIRED_MISC.contains(&"Misc/DefIdAliases.yaml"));
 }
 
 #[test]
@@ -56,7 +55,7 @@ fn presentation_tables_contract_covers_model_and_tileset_maps() {
         assert!(should_export(logical), "reason=should_export_{logical}");
     }
     // 表现层映射表不混入 16 张玩法必需表口径。
-    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 16);
+    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 12);
 }
 
 #[test]

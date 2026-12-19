@@ -156,13 +156,13 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SNAPSHOT_VERSION` 与 `SIM_VERSION` 18→19 同步，旧 v18 及更早快照按
 // `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
 // 迁移（ADR 0002 §6-8 / R12.4 / R12.7 / D1 / D2）。
-pub const SNAPSHOT_VERSION: u32 = 20;
-pub const SIM_VERSION: u32 = 20;
+pub const SNAPSHOT_VERSION: u32 = 21;
+pub const SIM_VERSION: u32 = 21;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 20）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 21）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {

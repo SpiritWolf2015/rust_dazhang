@@ -592,7 +592,7 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
     // 固定基线判据：任一权威字段（含分层派生身份）漏接哈希即令本断言变红。
     assert_eq!(
         sim.compute_state_hash(),
-        0x5416bdddbd6e1c6f,
+        0x3a3f7814c4523a0a,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

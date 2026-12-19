@@ -25,15 +25,14 @@ use std::path::Path;
 
 use w3_content::metadata::MetaData;
 use w3_content::{
-    CampScriptRow, ConstantsPatch, DefinitionTables, DropTableRow,
-    FrozenDefinitions as ContentDefinitions, HeightfieldError, ItemDefAliasRow, MechanismValues,
-    NeutralCategoryRow, ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow, UnitRoleRow,
+    ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions, HeightfieldError,
+    MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow, UnitRoleRow,
     from_slk_tables, load_table,
 };
 use w3_core::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityDef as CoreAbilityDef, AbilitySystemConstants,
-    AttackMode, BuybackConstants, CampScript, CombatConstants, Command, CommandKind,
-    CreepConstants, DefId, DefinitionError as CoreDefinitionError, DropTable, EffectDef,
+    AttackMode, BuybackConstants, CombatConstants, Command, CommandKind,
+    CreepConstants, DefId, DefinitionError as CoreDefinitionError, EffectDef,
     EffectKind, FactionMechanicsConstants, FactionSlot, FactionUnitRole, Frame,
     FrozenDefinitions as CoreDefinitions, ItemCategory, ItemDef as CoreItemDef, ItemShopConstants,
     ItemShopDefinitions, MatchConfig, MeleeMechanismsConstants, NeutralBuildingInstance,
@@ -336,17 +335,9 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             // 仍按 race 稳定映射、角色标志取显式 false、类别为空（fallback
             // 非真值、注释见 freeze_faction_roles）。
             let (roles, categories, instances) = freeze_faction_roles(defs);
-            // 块三十四：先构造两套 `DefId` 空间别名桥接表，供各整表
-            // builder 统一把整数主键解析到 FNV 权威定义空间。
-            let aliases = build_def_id_aliases(&defs.item_def_aliases);
             let core = core
                 .with_melee_mechanisms(mechanisms)
-                .with_creep_camps(
-                    creep,
-                    build_camp_scripts(&defs.camp_scripts, &aliases),
-                    build_drop_tables(&defs.drop_tables, &aliases),
-                    build_neutral_categories(&defs.neutral_categories, &aliases),
-                )
+                .with_creep_camps(creep)
                 .with_injected_constants(
                     revive,
                     town_hall,
@@ -359,24 +350,18 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                 .with_neutral_building_instances(instances)
                 // R5.3 完整按 DefId：单位战斗类型码表整表注入（缺表为空表，
                 // compute_defs_hash 逐字节不变、攻击结算回落稳定派生）。
-                .with_unit_type_codes(build_unit_type_codes(&defs.unit_combat_types, &aliases));
+                .with_unit_type_codes(build_unit_type_codes(&defs.unit_combat_types));
             // R7.3 货架清单整表注入：仅当本机导出表给出行时经既有
             // `with_item_shop` 替换商店定义；缺表时保持内核默认（空货架）
             // 逐字节不变，`defs_hash` / `content_hash` 与既有 fallback 一致。
             let core = if defs.shop_shelves.is_empty() {
                 core
             } else {
-                core.with_item_shop(build_item_shop_definitions(
-                    &defs.shop_shelves,
-                    item_shop,
-                    &aliases,
-                ))
+                core.with_item_shop(build_item_shop_definitions(&defs.shop_shelves, item_shop))
             };
             // 块三十八：SLK `abilList` 派生真值无条件覆盖 `item_effects`
             // （R7.6 独立通道，不受 `shop_shelves` 是否为空门控；空表中性）。
-            // 块三十四：别名表无条件落地（空表时 defs_hash 与既有默认一致）。
             core.with_item_effects(abil_effects.clone())
-                .with_item_def_aliases(aliases)
         })
 }
 
@@ -401,31 +386,7 @@ fn resolve_def_id(key: &str, fallback: i64) -> DefId {
     }
 }
 
-/// 块三十四：把内容层别名行转换成「整数 item_def → FNV 权威定义
-/// DefId」桥接表；非正 / 超 `u32` 值域主键与空 `def_key` 稳定跳过、
-/// 重复 keep-first（与内容层整表口径一致）。
-fn build_def_id_aliases(rows: &[ItemDefAliasRow]) -> BTreeMap<DefId, DefId> {
-    let mut out = BTreeMap::new();
-    for row in rows {
-        if row.def_id <= 0 || row.def_id > i64::from(u32::MAX) || row.def_key.is_empty() {
-            continue;
-        }
-        out.entry(row.def_id as DefId)
-            .or_insert(definition_id(&row.def_key));
-    }
-    out
-}
-
-/// 块三十四：把整数空间主键经别名表桥接到 FNV 权威定义空间；未登记
-/// （含默认空表）返回原值，既有行为逐字节不变。
-fn canonical_def_id(aliases: &BTreeMap<DefId, DefId>, def_id: DefId) -> DefId {
-    aliases.get(&def_id).copied().unwrap_or(def_id)
-}
-
-fn build_unit_type_codes(
-    rows: &[UnitCombatTypeRow],
-    aliases: &BTreeMap<DefId, DefId>,
-) -> BTreeMap<DefId, (u8, u8)> {
+fn build_unit_type_codes(rows: &[UnitCombatTypeRow]) -> BTreeMap<DefId, (u8, u8)> {
     let mut codes = BTreeMap::new();
     for row in rows {
         if row.unit_def <= 0 || row.unit_def > i64::from(u32::MAX) {
@@ -433,7 +394,7 @@ fn build_unit_type_codes(
         }
         let attack = row.attack_type.clamp(0, i64::from(u8::MAX)) as u8;
         let armor = row.armor_type.clamp(0, i64::from(u8::MAX)) as u8;
-        let unit_def = canonical_def_id(aliases, row.unit_def as DefId);
+        let unit_def = row.unit_def as DefId;
         codes.entry(unit_def).or_insert((attack, armor));
     }
     codes
@@ -483,7 +444,6 @@ fn build_abil_item_effects(
 fn build_item_shop_definitions(
     rows: &[ShopShelfRow],
     constants: ItemShopConstants,
-    aliases: &BTreeMap<DefId, DefId>,
 ) -> ItemShopDefinitions {
     let mut defs = synthetic_item_shop_definitions();
     defs.constants = constants;
@@ -499,9 +459,8 @@ fn build_item_shop_definitions(
 
     for row in rows {
         let shelf_id = row.shelf_id.clamp(0, u32::MAX as i64) as u32;
-        // 块三十四：有 `itemID` String 主键列时统一到 FNV 定义空间，
-        // 否则回落整数 `itemDef`；再经别名表桥接存量整数空间。
-        let item_def = canonical_def_id(aliases, resolve_def_id(&row.item_id, row.item_def));
+        // 有 `itemID` String 主键列时统一到 FNV 定义空间，否则回落整数 `itemDef`。
+        let item_def = resolve_def_id(&row.item_id, row.item_def);
         let shop_id = row.shop_id.clamp(0, u32::MAX as i64) as u32;
         let category = if row.category == 2 {
             ItemCategory::Permanent
@@ -580,97 +539,6 @@ fn build_item_shop_definitions(
     defs.shops = shops;
     defs.shop_defs = shop_defs;
     defs
-}
-
-/// 把内容层营地脚本行转换成内核冻结营地脚本表（R8.2 / R8.5 整表注入）。
-///
-/// `creep_defs` 用逗号分隔的十进制整数字符串表达稳定 DefId 列表；非法 /
-/// 非正 token 稳定跳过、不臆造。全部取值为合成原创整数 `[待核]`，不冒充
-/// 原版字段名 / rawcode / 数值（ADR 0001 / 0004）。
-fn build_camp_scripts(
-    rows: &[CampScriptRow],
-    aliases: &BTreeMap<DefId, DefId>,
-) -> BTreeMap<u32, CampScript> {
-    let mut out = BTreeMap::new();
-    for row in rows {
-        let mut creep_defs = Vec::new();
-        for token in row.creep_defs.split(',') {
-            let token = token.trim();
-            if token.is_empty() {
-                continue;
-            }
-            if let Ok(value) = token.parse::<i64>() {
-                if value > 0 {
-                    let def_id = value.clamp(0, u32::MAX as i64) as DefId;
-                    creep_defs.push(canonical_def_id(aliases, def_id));
-                }
-            }
-        }
-        let camp_id = row.camp_id.clamp(0, u32::MAX as i64) as u32;
-        out.insert(
-            camp_id,
-            CampScript {
-                tier: row.tier.clamp(0, u8::MAX as i64) as u8,
-                xp: row.xp,
-                gold: row.gold,
-                home_x: row.home_x,
-                home_y: row.home_y,
-                drop_table: row.drop_table.clamp(0, u32::MAX as i64) as u32,
-                creep_defs,
-            },
-        );
-    }
-    out
-}
-
-/// 把内容层掉落表条目行按 `(table_id, set_id)` 稳定分组转换成内核冻结
-/// 掉落表（R7.2 / R8.6 整表注入）。每行同时登记该道具的 `EffectDef`
-/// （效果种类码经既有 `decode_effect_kind` 还原、非法回落治疗）。
-fn build_drop_tables(
-    rows: &[DropTableRow],
-    aliases: &BTreeMap<DefId, DefId>,
-) -> BTreeMap<u32, DropTable> {
-    let mut out: BTreeMap<u32, DropTable> = BTreeMap::new();
-    for row in rows {
-        let table_id = row.table_id.clamp(0, u32::MAX as i64) as u32;
-        let set_id = row.set_id.clamp(0, u32::MAX as i64) as u32;
-        let item_def = canonical_def_id(aliases, row.item_def.clamp(0, u32::MAX as i64) as DefId);
-        let effect = EffectDef {
-            kind: decode_effect_kind(row.effect_kind.clamp(0, u8::MAX as i64) as u8)
-                .unwrap_or(EffectKind::Heal),
-            amount: row.effect_amount,
-            duration_frames: row.effect_duration.clamp(0, u32::MAX as i64) as u32,
-        };
-        let table = out.entry(table_id).or_default();
-        table
-            .sets
-            .entry(set_id)
-            .or_default()
-            .entries
-            .insert(item_def, row.weight.clamp(0, u32::MAX as i64) as u32);
-        table.effects.insert(item_def, effect);
-    }
-    out
-}
-
-/// 把内容层中立类别登记行转换成内核冻结类别表（R8.1 / R1.1 整表注入）。
-///
-/// `category` 经既有 `NeutralCategory::from_code` 还原；非法编码稳定跳过、
-/// 不臆造类别（数据驱动，MUST NOT 用名字白名单 / 硬编码 DefId）。
-fn build_neutral_categories(
-    rows: &[NeutralCategoryRow],
-    aliases: &BTreeMap<DefId, DefId>,
-) -> BTreeMap<u32, NeutralCategory> {
-    let mut out = BTreeMap::new();
-    for row in rows {
-        let def_id = canonical_def_id(aliases, row.def_id.clamp(0, u32::MAX as i64) as DefId);
-        if let Some(category) =
-            NeutralCategory::from_code(row.category.clamp(0, u8::MAX as i64) as u8)
-        {
-            out.insert(def_id, category);
-        }
-    }
-    out
 }
 
 /// 补丁数值 → 有界整数转换辅助（显式 clamp，不静默溢出；缺列回落 fallback）。
@@ -1252,19 +1120,10 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     // 可选商店货架清单表（列名为内容层自定义键、非导出真值字段名，R7.3；
     // 缺表时货架清单为空、app 层不注入 `with_item_shop`、既有行为逐字节不变）。
     let shop_shelves = required(dir, "Misc/ShopShelves.yaml")?;
-    // 可选野怪营地整表（列名为内容层自定义键、非导出真值字段名，R8.x）；
-    // 缺表时三张表为空、app 层向 `with_creep_camps` 传空 BTreeMap、
-    // 既有行为逐字节不变。
-    let camp_scripts = required(dir, "Misc/CampScripts.yaml")?;
-    let drop_tables = required(dir, "Misc/DropTables.yaml")?;
-    let neutral_categories = required(dir, "Misc/NeutralCategories.yaml")?;
     // 可选单位战斗类型码表（R5.3，列名为内容层自定义键、非导出真值字段名）；
     // 缺表时类型码表为空、app 层 `with_unit_type_codes` 传空表，攻击结算
     // 回落稳定 `EntityId` 派生、既有行为逐字节不变。
     let unit_combat_types = required(dir, "Misc/UnitCombatTypes.yaml")?;
-    // 块三十四：可选两套 DefId 空间对齐别名表（列名为内容层自定义键、
-    // 非导出真值字段名）；缺表时空清单、既有行为逐字节不变。
-    let item_def_aliases = required(dir, "Misc/DefIdAliases.yaml")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.yaml")?;
     let abilities = optional(dir, "abilities.yaml")?;
@@ -1287,11 +1146,7 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         misc: Some(&misc),
         unit_roles: Some(&unit_roles),
         shop_shelves: Some(&shop_shelves),
-        camp_scripts: Some(&camp_scripts),
-        drop_tables: Some(&drop_tables),
-        neutral_categories: Some(&neutral_categories),
         unit_combat_types: Some(&unit_combat_types),
-        item_def_aliases: Some(&item_def_aliases),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }

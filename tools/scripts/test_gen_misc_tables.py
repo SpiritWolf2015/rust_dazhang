@@ -200,7 +200,7 @@ def run() -> None:
         )
         gen.generate(slk, out)
 
-        # 5 张无导出对应源的表：结构完整空表 + 明确来源标注。
+        # 4 张表均为派生表；本轮不再产出无对应源的结构空表。
         derived = ("ShopShelves.yaml", "UnitCombatTypes.yaml", "UnitRoles.yaml")
         for name in gen.MISC_TABLES:
             if name in derived:

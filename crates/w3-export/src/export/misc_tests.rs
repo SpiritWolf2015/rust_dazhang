@@ -87,7 +87,7 @@ fn combat_rows() -> Vec<BTreeMap<String, String>> {
 }
 
 #[test]
-fn all_eight_misc_tables_are_produced_in_contract_order() {
+fn all_four_misc_tables_are_produced_in_contract_order() {
     let tables = build_misc_tables(
         &item_data(),
         &unit_weapons(),
@@ -97,7 +97,7 @@ fn all_eight_misc_tables_are_produced_in_contract_order() {
         None,
     )
     .expect("reason=misc_build_ok");
-    assert_eq!(tables.len(), 8, "reason=eight_tables");
+    assert_eq!(tables.len(), 4, "reason=four_tables");
     let produced: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
     let expected: Vec<&str> = REQUIRED_MISC
         .iter()

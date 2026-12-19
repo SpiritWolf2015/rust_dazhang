@@ -12,7 +12,7 @@
 //! `DEFAULT_UNIT_DEF` / `SOLDIER` / `BARRACKS` 等既有入口行为不变。
 //! P8.5b 主城升级需求链另用独立 `8xxx` 段真实定义，不属于两族 / 中立分段，
 //! 也不改既有命令行为。分段差异只经既有 `defs_hash` 字段天然覆盖，
-//! 不新增权威状态字段、不改 `SNAPSHOT_VERSION`（当前 20）与快照头部布局
+//! 不新增权威状态字段、不改 `SNAPSHOT_VERSION`（当前 21）与快照头部布局
 //! （ADR 0002）。
 //!
 //! P8.1 人族完整化：在人族段 `1xx` 追加远程 / 反重甲 / 人口 / 祭坛 /
@@ -123,8 +123,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{
-    AbilityDef, AbilitySystemDefinitions, CampScript, DefId, DropSet, DropTable, EffectDef,
-    EffectKind, FrozenDefinitions, ItemDef, NeutralCategory, SCALE, SYNTHETIC_CREEP_CONSTANTS,
+    AbilityDef, AbilitySystemDefinitions, DefId, EffectDef, EffectKind, FrozenDefinitions,
+    ItemDef, SCALE, SYNTHETIC_CREEP_CONSTANTS,
     SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, SimFixed, TownHallTier, UnitDef,
     UpgradeDef, synthetic_item_shop_definitions,
 };
@@ -911,7 +911,7 @@ const _: () = assert!(FOUR_RACE_ABILITY_CATALOG_LEN == w3_core::ABILITY_CATALOG_
 /// **相对大小**表达、标 `[取舍]`，是本项目在 R2 / R5 / R5.1 / R5.3
 /// `[已核]` 框架下的原创取舍，不是参考项目得来的经典事实（design D1 / D10）。
 /// 新增定义只改变 `FrozenDefinitions` 的内容哈希（`defs_hash` / `content_hash`），
-/// 不改 `SNAPSHOT_VERSION`（当前 20）、状态哈希字段集合或命令排序键（ADR 0002）。
+/// 不改 `SNAPSHOT_VERSION`（当前 21）、状态哈希字段集合或命令排序键（ADR 0002）。
 /// P8.5a 起额外经 [`FrozenDefinitions::with_hero_revive`] 登记复活冻结常量与
 /// 两族祭坛 / 英雄类别集合，使真实对局的复活命令面可达（Q3 / D2 / R1.2）。
 /// P8.5b 起再经 [`FrozenDefinitions::with_town_hall_upgrade`] 登记主城升级冻结
@@ -919,7 +919,7 @@ const _: () = assert!(FOUR_RACE_ABILITY_CATALOG_LEN == w3_core::ABILITY_CATALOG_
 /// 写进 `units` / `upgrades` 表，使 `Train` / `Research` 在 T1 被拒、T2 完成后
 /// 能生成实体 / 结算科技效果（Q3 / Q4 / D2 / R1.2）。新增定义只改变
 /// `FrozenDefinitions` 的内容哈希（`defs_hash` / `content_hash`），不改
-/// `SNAPSHOT_VERSION`（当前 20）、状态哈希字段集合或命令排序键（ADR 0002）。
+/// `SNAPSHOT_VERSION`（当前 21）、状态哈希字段集合或命令排序键（ADR 0002）。
 /// P8.5c 起再经 [`FrozenDefinitions::with_creep_camps`] 登记野怪冻结常量、
 /// 营地脚本、掉落表与中立类别；`9301` 野怪 DefId 同时写进 `units` 表，
 /// `9401` / `9402` 只作为掉落表与类别登记的道具 DefId，不新增资产 / 模型键。
@@ -959,90 +959,6 @@ pub fn synthetic_definitions() -> FrozenDefinitions {
     ]
     .into_iter()
     .collect();
-    // P8.5c：营地脚本 / 掉落表 / 中立类别全为合成原创编译期整数 `[待核]`。
-    // 营地脚本只引用已注册为真实 `UnitDef` 的野怪 DefId；掉落表走
-    // 「表 → 互斥 set → 概率条目」分层与既有 `EffectDef` 组合，MUST NOT
-    // 引入 JASS VM、本机资产或真实 glTF 模型键（R7.6 / Q8 / ADR 0001）。
-    let camp_scripts: BTreeMap<u32, CampScript> = [(
-        CREEP_CAMP_SCRIPT,
-        CampScript {
-            tier: 1,
-            xp: CREEP_XP,
-            gold: CREEP_GOLD,
-            home_x: CREEP_HOME_X,
-            home_y: CREEP_HOME_Y,
-            drop_table: CREEP_DROP_TABLE,
-            creep_defs: vec![CREEP_UNIT, CREEP_UNIT],
-        },
-    )]
-    .into_iter()
-    .collect();
-    let drop_tables: BTreeMap<u32, DropTable> = [(
-        CREEP_DROP_TABLE,
-        DropTable {
-            sets: [
-                (
-                    CREEP_DROP_SET_ALWAYS,
-                    DropSet {
-                        entries: [(CREEP_ITEM_ALWAYS, 100u32)].into_iter().collect(),
-                    },
-                ),
-                (
-                    CREEP_DROP_SET_CHOICE,
-                    DropSet {
-                        entries: [(CREEP_ITEM_ALWAYS, 60u32), (CREEP_ITEM_CHOICE, 40u32)]
-                            .into_iter()
-                            .collect(),
-                    },
-                ),
-            ]
-            .into_iter()
-            .collect(),
-            effects: [
-                (
-                    CREEP_ITEM_ALWAYS,
-                    EffectDef {
-                        kind: EffectKind::BuffStat,
-                        amount: 2,
-                        duration_frames: 10,
-                    },
-                ),
-                (
-                    CREEP_ITEM_CHOICE,
-                    EffectDef {
-                        kind: EffectKind::Heal,
-                        amount: 5,
-                        duration_frames: 0,
-                    },
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        },
-    )]
-    .into_iter()
-    .collect();
-    let neutral_categories: BTreeMap<DefId, NeutralCategory> = [
-        (CREEP_UNIT, NeutralCategory::CreepHostile),
-        (CREEP_ITEM_ALWAYS, NeutralCategory::GroundItemOwnerless),
-        (CREEP_ITEM_CHOICE, NeutralCategory::GroundItemOwnerless),
-        // P8.5d 五个道具 DefId 登记为无主地面物品类别：掉落 / 丢弃 / 拾取
-        // 判据由 `is_ground_item` 数据驱动，MUST NOT 用 DefId 硬编码白名单
-        // （R1.1 / R1.2）。商店 DefId 不复用该类别，见上方注释。
-        (ITEM_SHOP_CONSUMABLE, NeutralCategory::GroundItemOwnerless),
-        (TOWN_PORTAL_ITEM, NeutralCategory::GroundItemOwnerless),
-        (ITEM_SHOP_PERMANENT, NeutralCategory::GroundItemOwnerless),
-        (
-            ITEM_SHOP_DROP_CONSUMABLE,
-            NeutralCategory::GroundItemOwnerless,
-        ),
-        (
-            ITEM_SHOP_DROP_PERMANENT,
-            NeutralCategory::GroundItemOwnerless,
-        ),
-    ]
-    .into_iter()
-    .collect();
     FrozenDefinitions::new(units, abilities, items, upgrades)
         .expect("melee defs: reason=invalid_synthetic_definitions")
         .with_hero_revive(SYNTHETIC_REVIVE_CONSTANTS, altar_defs, hero_defs)
@@ -1051,12 +967,7 @@ pub fn synthetic_definitions() -> FrozenDefinitions {
             town_hall_defs,
             tier_requirements,
         )
-        .with_creep_camps(
-            SYNTHETIC_CREEP_CONSTANTS,
-            camp_scripts,
-            drop_tables,
-            neutral_categories,
-        )
+        .with_creep_camps(SYNTHETIC_CREEP_CONSTANTS)
         // P8.5d：第五段冻结定义登记商店货架 / 道具类别 / 回城常量，
         // 使真实装配的购买 / 使用 / 回城 / 刷新命令面可达。
         .with_item_shop(synthetic_item_shop_definitions())

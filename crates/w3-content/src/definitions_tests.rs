@@ -564,50 +564,6 @@ fn frozen_definitions_equality_distinguishes_shop_shelves() {
     assert_ne!(base, injected, "reason=shop_shelves_enter_struct_equality");
 }
 
-#[test]
-fn creep_camp_tables_are_parsed_without_changing_content_layer_hash() {
-    // 营地脚本 / 掉落表 / 中立类别三段与 shop_shelves 同口径：均不纳入
-    // 内容层 `content_hash`，注入态身份由 w3-core `compute_defs_hash` 经
-    // `with_creep_camps` 消费三段保证，缺表 / 有表的默认哈希基线逐字节
-    // 不变（块二十）。
-    let empty = from_slk_tables(&DefinitionTables::default()).unwrap();
-    let camps = slk(r#"{"records":[{"campID":71,"tier":2,"xp":17,"creepDefs":"11,12"}]}"#);
-    let drops = slk(r#"{"records":[{"tableID":81,"setID":1,"itemDef":9501,"weight":4}]}"#);
-    let cats = slk(r#"{"records":[{"defID":11,"category":1}]}"#);
-    let injected = from_slk_tables(&DefinitionTables {
-        camp_scripts: Some(&camps),
-        drop_tables: Some(&drops),
-        neutral_categories: Some(&cats),
-        ..DefinitionTables::default()
-    })
-    .unwrap();
-    assert!(empty.camp_scripts.is_empty());
-    assert_eq!(injected.camp_scripts.len(), 1);
-    assert_eq!(injected.camp_scripts[0].creep_defs, "11,12");
-    assert_eq!(injected.drop_tables.len(), 1);
-    assert_eq!(injected.neutral_categories.len(), 1);
-    assert_eq!(
-        empty.content_hash(),
-        injected.content_hash(),
-        "reason=creep_camp_tables_excluded_from_content_layer_hash"
-    );
-}
-
-#[test]
-fn frozen_definitions_equality_distinguishes_creep_camp_tables() {
-    let base = from_slk_tables(&DefinitionTables::default()).unwrap();
-    let camps = slk(r#"{"records":[{"campID":72,"xp":9}]}"#);
-    let injected = from_slk_tables(&DefinitionTables {
-        camp_scripts: Some(&camps),
-        ..DefinitionTables::default()
-    })
-    .unwrap();
-    assert_ne!(
-        base, injected,
-        "reason=creep_camp_tables_enter_struct_equality"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // B2 形态① 反向验证：导出表 YAML 标量约定与 content_hash 字段顺序
 // （tasks.md 3.6 / specs/native-asset-export「回归测试反向验证」）。

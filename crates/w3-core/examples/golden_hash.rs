@@ -958,6 +958,15 @@
 //! 其它 CPU 架构（ARM64 等）与其它 rustc 版本仍属待验证项**，不得据本
 //! 记录扩大为跨平台确定性结论或声称全平台达成（ADR 0002）。
 
+//! 复核（1.0 迭代 M1 移除 4 张自定义结构表，2026-12-18）：`FrozenDefinitions`
+//! 的营地脚本 / 掉落表 / 中立类别三段从 `compute_defs_hash` 移除，
+//! `defs_hash` → `content_hash` → `compute_state_hash` 布局变化，按新实现
+//! 连跑两次实跑重取（非沿用旧记录、不冒充可免跑）：
+//! - 41 行 / 1371 字节，`final_hash=0x64b716e1af322186`、整份文本 sha256
+//!   `6950dfad84f483417e3dd92e3a8426fdb157891067f673dd7fcc56d73ffb662a`；
+//! - 两次输出逐字节一致，输出格式未变、`GOLDEN_SCHEMA` 仍为 `golden-hash/1`；
+//! - 三版本号同步 bump 20→21、旧版本明确拒绝，记录值仅作人工比对留档。
+
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,
 };

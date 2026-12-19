@@ -226,26 +226,6 @@ fn definitions_cover_all_kinds_and_are_stable() {
         defs.units().contains_key(&TOWN_HALL_PORTAL_DEF),
         "reason=portal_town_hall_unit_registered"
     );
-    assert!(
-        defs.is_creep(CREEP_UNIT),
-        "reason=creep_category_registered"
-    );
-    assert!(
-        defs.is_ground_item(CREEP_ITEM_ALWAYS),
-        "reason=always_drop_category_registered"
-    );
-    assert!(
-        defs.is_ground_item(CREEP_ITEM_CHOICE),
-        "reason=choice_drop_category_registered"
-    );
-    assert!(
-        defs.camp_script(CREEP_CAMP_SCRIPT).is_some(),
-        "reason=camp_script_registered"
-    );
-    assert!(
-        defs.drop_table(CREEP_DROP_TABLE).is_some(),
-        "reason=drop_table_registered"
-    );
     let tier2_unit = defs
         .units()
         .get(&TIER2_UNIT)
@@ -296,11 +276,6 @@ fn definitions_cover_all_kinds_and_are_stable() {
     assert!(
         defs.item_shop().shelf(SHELF_TOWN_PORTAL).is_some(),
         "reason=town_portal_shelf_registered"
-    );
-    assert!(
-        defs.is_ground_item(ITEM_SHOP_DROP_CONSUMABLE)
-            && defs.is_ground_item(ITEM_SHOP_DROP_PERMANENT),
-        "reason=item_shop_drop_categories_registered"
     );
     assert_eq!(defs.items().len(), 6, "reason=item_definition_count");
     assert!(defs.upgrades().contains_key(&UPGRADE));
@@ -676,12 +651,7 @@ fn defs_hash_is_fixed_and_content_sensitive() {
         a.town_hall_defs().clone(),
         a.tier_requirements().clone(),
     )
-    .with_creep_camps(
-        *a.creep_constants(),
-        a.camp_scripts().clone(),
-        a.drop_tables().clone(),
-        a.neutral_categories().clone(),
-    )
+    .with_creep_camps(*a.creep_constants())
     // P8.5d：同源登记商店段，使缺陷态仍只差「少一个单位」。
     .with_item_shop(a.item_shop().clone());
     assert_ne!(a.content_hash(), smaller.content_hash());
@@ -732,12 +702,7 @@ fn rebuild_definitions(
             full.town_hall_defs().clone(),
             full.tier_requirements().clone(),
         )
-        .with_creep_camps(
-            *full.creep_constants(),
-            full.camp_scripts().clone(),
-            full.drop_tables().clone(),
-            full.neutral_categories().clone(),
-        )
+        .with_creep_camps(*full.creep_constants())
         // P8.5d：同源登记商店段，使每个反例只差被删除的条目。
         .with_item_shop(full.item_shop().clone())
 }
@@ -1362,12 +1327,7 @@ fn degenerate_defs_with_mana_less_orc_hero() -> FrozenDefinitions {
         full.town_hall_defs().clone(),
         full.tier_requirements().clone(),
     )
-    .with_creep_camps(
-        *full.creep_constants(),
-        full.camp_scripts().clone(),
-        full.drop_tables().clone(),
-        full.neutral_categories().clone(),
-    )
+    .with_creep_camps(*full.creep_constants())
     // P8.5d：同源登记商店段，避免新冻结段差异稀释 mana 缺陷态。
     .with_item_shop(full.item_shop().clone())
 }
@@ -1627,12 +1587,7 @@ fn rebuild_units_with(transform: impl FnOnce(&mut Vec<(DefId, UnitDef)>)) -> Fro
         full.town_hall_defs().clone(),
         full.tier_requirements().clone(),
     )
-    .with_creep_camps(
-        *full.creep_constants(),
-        full.camp_scripts().clone(),
-        full.drop_tables().clone(),
-        full.neutral_categories().clone(),
-    )
+    .with_creep_camps(*full.creep_constants())
     .with_item_shop(full.item_shop().clone())
 }
 

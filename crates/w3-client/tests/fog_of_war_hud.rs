@@ -455,12 +455,7 @@ fn degenerate_fog_definitions() -> FrozenDefinitions {
             full.town_hall_defs().clone(),
             full.tier_requirements().clone(),
         )
-        .with_creep_camps(
-            *full.creep_constants(),
-            full.camp_scripts().clone(),
-            full.drop_tables().clone(),
-            full.neutral_categories().clone(),
-        )
+        .with_creep_camps(*full.creep_constants())
         .with_item_shop(full.item_shop().clone())
 }
 
@@ -767,7 +762,7 @@ fn two_clients_same_script_and_8_frame_batches_match_authoritative_and_fog() {
             "reason=two_clients_explored_layer_matches"
         );
     });
-    assert_eq!(PROTOCOL_VERSION, 20, "reason=protocol_version_12");
+    assert_eq!(PROTOCOL_VERSION, 21, "reason=protocol_version_12");
 }
 
 #[test]
@@ -870,9 +865,9 @@ fn reconnect_explored_layer_degrades_from_current_frame_until_q7_is_decided() {
 
 #[test]
 fn version_numbers_and_snapshot_header_stay_at_v12() {
-    assert_eq!(SNAPSHOT_VERSION, 20, "reason=snapshot_version_18");
-    assert_eq!(SIM_VERSION, 20, "reason=sim_version_18");
-    assert_eq!(PROTOCOL_VERSION, 20, "reason=protocol_version_12");
+    assert_eq!(SNAPSHOT_VERSION, 21, "reason=snapshot_version_18");
+    assert_eq!(SIM_VERSION, 21, "reason=sim_version_18");
+    assert_eq!(PROTOCOL_VERSION, 21, "reason=protocol_version_12");
     let defs = synthetic_definitions();
     let sim = build_match(0);
     let snapshot = sim.capture_snapshot();

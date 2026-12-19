@@ -475,77 +475,6 @@ fn string_item_id_aligns_shelf_to_fnv_definition_space() {
 }
 
 #[test]
-fn def_id_alias_bridges_integer_space_to_fnv() {
-    let fnv = definition_id("I001");
-    let items = table(r#"{"records":[{"itemID":"I001","HP":25}]}"#);
-    let aliases = table(r#"{"records":[{"defID":9101,"defKey":"I001"}]}"#);
-    let defs = freeze_tables(&DefinitionTables {
-        items: Some(&items),
-        item_def_aliases: Some(&aliases),
-        ..DefinitionTables::default()
-    });
-    assert_eq!(
-        defs.item_shop().canonical_item_def(9101),
-        fnv,
-        "reason=alias_bridges_integer_to_fnv"
-    );
-    assert_eq!(
-        defs.item_shop().canonical_item_def(9999),
-        9999,
-        "reason=unregistered_alias_keeps_original"
-    );
-    // 闭环：按结算用的整数 item_def 也能查到 FNV 空间的道具定义。
-    assert!(
-        defs.item_identity(9101).is_some(),
-        "reason=item_identity_bridges_integer_settlement_key"
-    );
-    assert_eq!(
-        defs.item_identity(9101),
-        defs.item_identity(fnv),
-        "reason=both_spaces_resolve_to_same_item_def"
-    );
-}
-
-#[test]
-fn alias_bridge_applies_to_all_integer_keyed_tables() {
-    let fnv = definition_id("U001");
-    let aliases = table(r#"{"records":[{"defID":9101,"defKey":"U001"}]}"#);
-    let codes = table(r#"{"records":[{"unitDef":9101,"attackType":2,"armorType":3}]}"#);
-    let drops = table(r#"{"records":[{"tableID":1,"setID":1,"itemDef":9101,"weight":5}]}"#);
-    let camps = table(r#"{"records":[{"campID":1,"creepDefs":"9101"}]}"#);
-    let defs = freeze_tables(&DefinitionTables {
-        item_def_aliases: Some(&aliases),
-        unit_combat_types: Some(&codes),
-        drop_tables: Some(&drops),
-        camp_scripts: Some(&camps),
-        ..DefinitionTables::default()
-    });
-    // 单位类型码表：整数 9101 经别名桥接到 FNV。
-    assert_eq!(
-        defs.combat_type_codes(fnv),
-        Some((2, 3)),
-        "reason=unit_type_codes_key_bridged_to_fnv"
-    );
-    assert_eq!(
-        defs.combat_type_codes(9101),
-        None,
-        "reason=integer_key_no_longer_registered_after_bridge"
-    );
-    // 掉落表条目键也桥接。
-    let drop = defs.drop_tables().get(&1).unwrap();
-    assert!(
-        drop.sets.get(&1).unwrap().entries.contains_key(&fnv),
-        "reason=drop_table_key_bridged_to_fnv"
-    );
-    // 营地脚本 creep_defs 也桥接。
-    assert_eq!(
-        defs.camp_scripts().get(&1).unwrap().creep_defs,
-        vec![fnv],
-        "reason=camp_script_creep_defs_bridged_to_fnv"
-    );
-}
-
-#[test]
 fn missing_alignment_tables_fall_back_to_neutral() {
     // 既无 String 主键列、又无别名表：整数空间原样、行为逐字节不变。
     let shelves = table(
@@ -570,17 +499,5 @@ fn missing_alignment_tables_fall_back_to_neutral() {
     assert!(
         defs.item_shop().def_id_aliases.is_empty(),
         "reason=default_alias_table_is_empty"
-    );
-    // 内容身份对照：注入别名表后 defs_hash 改变。
-    let aliases = table(r#"{"records":[{"defID":9101,"defKey":"I001"}]}"#);
-    let aligned = freeze_tables(&DefinitionTables {
-        shop_shelves: Some(&shelves),
-        item_def_aliases: Some(&aliases),
-        ..DefinitionTables::default()
-    });
-    assert_ne!(
-        defs.content_hash(),
-        aligned.content_hash(),
-        "reason=alias_injection_changes_defs_hash"
     );
 }

@@ -42,6 +42,10 @@ records:
 
 `object-changes.yaml` 由 `war3map.w3u` 原生二进制解析产出（Warsmash `War3ObjectDataChangeset` 同口径），登记文件版本、原始/自定义表条目与四字符字段 ID、值类型，不贴原版字符串真值；官方 Melee 地图无 `war3map.w3u` 时不产出该文件。
 
+`tools/scripts/gen_ability_audit.py` 从 `Units/AbilityData.yaml` / `Units/UnitAbilities.yaml`
+汇总技能清单结构分布，产出 `AbilityAudit.yaml` 到本机 `local_data/`（git 排除、不入库），
+供 p13 逐项 SLK 人工核对；只含计数 / 分档、不进 12 张必需表契约，不含具体技能名 / rawcode / 数值。
+
 ## 标量约定（重要）
 
 - `records` 内**所有单元格一律写成带引号的字符串**：避免 YAML 隐式类型把 `yes` / `no` / `1e3` / `0x` 推成布尔或科学计数法，导致 `de_i64` / `de_fixed_raw` 解析出的权威数值漂移。内容层 `de_*` 的 String 分支与 Number 分支共用 `decimal_to_i64`，结果一致。

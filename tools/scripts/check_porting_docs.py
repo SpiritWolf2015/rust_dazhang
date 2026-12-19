@@ -67,9 +67,12 @@ INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "data:", "ftp://")
 
 # 路径:行号 形式锚；路径须含扩展名，行号支持 42 / 760-768 两种写法。
+# `docs/porting/**` 的篇目与索引文件名含中文（如 `00-索引.md`、`03-玩法层组织与算法.md`），
+# 路径段用 `\w`（Python 默认 Unicode）兼容中文文件名；若退回纯 ASCII 字符类，
+# 结论段里的中文路径锚会被误判为 anchor_missing。
 ANCHOR_RE = re.compile(
     r"(?<![\w./\\-])"
-    r"(?P<path>[A-Za-z0-9_][A-Za-z0-9_./\\-]*\.[A-Za-z0-9_-]+)"
+    r"(?P<path>[A-Za-z0-9_][\w./\\-]*\.[A-Za-z0-9_-]+)"
     r":(?P<line>\d+(?:-\d+)?)"
 )
 # UPSTREAM.md「固定参考版本」表格行：第一列项目名、第三列固定提交。

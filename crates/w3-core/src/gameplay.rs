@@ -12,8 +12,8 @@
 //!   内部 AI 命令不写回命令队列，重放只注入外部命令。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 use std::fmt;
+use std::sync::OnceLock;
 
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
@@ -1037,17 +1037,21 @@ impl FrozenDefinitions {
     pub fn camp_scripts(&self) -> &'static BTreeMap<u32, CampScript> {
         static EMPTY: OnceLock<BTreeMap<u32, CampScript>> = OnceLock::new();
         EMPTY.get_or_init(BTreeMap::new)
-    }    /// 按冻结脚本标识查营地脚本（Q5 `SeedCreepCamp` 命令用）。
+    }
+    /// 按冻结脚本标识查营地脚本（Q5 `SeedCreepCamp` 命令用）。
     pub fn camp_script(&self, script_id: u32) -> Option<&CampScript> {
         self.camp_scripts().get(&script_id)
-    }    /// 冻结掉落表（只读，稳定表 id 顺序）。
+    }
+    /// 冻结掉落表（只读，稳定表 id 顺序）。
     pub fn drop_tables(&self) -> &'static BTreeMap<u32, DropTable> {
         static EMPTY: OnceLock<BTreeMap<u32, DropTable>> = OnceLock::new();
         EMPTY.get_or_init(BTreeMap::new)
-    }    /// 按表 id 查冻结掉落表（表 → 互斥 set → 概率条目，R7.2 / R8.6）。
+    }
+    /// 按表 id 查冻结掉落表（表 → 互斥 set → 概率条目，R7.2 / R8.6）。
     pub fn drop_table(&self, table_id: u32) -> Option<&DropTable> {
         self.drop_tables().get(&table_id)
-    }    /// 定义层中立类别登记（只读，稳定 DefId 顺序，Q7）。
+    }
+    /// 定义层中立类别登记（只读，稳定 DefId 顺序，Q7）。
     pub fn neutral_categories(&self) -> &'static BTreeMap<DefId, NeutralCategory> {
         static EMPTY: OnceLock<BTreeMap<DefId, NeutralCategory>> = OnceLock::new();
         EMPTY.get_or_init(BTreeMap::new)

@@ -123,10 +123,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{
-    AbilityDef, AbilitySystemDefinitions, DefId, EffectDef, EffectKind, FrozenDefinitions,
-    ItemDef, SCALE, SYNTHETIC_CREEP_CONSTANTS,
-    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, SimFixed, TownHallTier, UnitDef,
-    UpgradeDef, synthetic_item_shop_definitions,
+    AbilityDef, AbilitySystemDefinitions, DefId, EffectDef, EffectKind, FrozenDefinitions, ItemDef,
+    SCALE, SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS,
+    SimFixed, TownHallTier, UnitDef, UpgradeDef, synthetic_item_shop_definitions,
 };
 
 // 新类别槽位编号（表现层装配查表键，**不是** `EntityId`，MUST NOT 进入

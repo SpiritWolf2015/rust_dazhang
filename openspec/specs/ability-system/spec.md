@@ -1,7 +1,7 @@
 # ability-system Specification
 
 ## Purpose
-本规范定义 P11 技能系统「系统该做什么」：四族技能清单由玩家本机合法导出表在**运行时派生并注入** `FrozenDefinitions`（方案 B 整包替换 FNV 空间，键为 `definition_id()` FNV-1a 32 派生值、仓库默认常量保持合成中性值，ADR 0001 路径 A）、英雄技能学习 / 等级 / 大招、行为原语注册表与施法命令面、道具技能经 `EffectDef` 组合，以及新增权威运行态进入 FNV-1a 状态哈希与 `SNAPSHOT_VERSION`（当前 8、本期 bump 9）快照的确定性契约；本期范围 = 四族英雄技能全量 + 各族代表性单位 / 道具技能，中立英雄 / 野怪 / 全部单位技能顺延标已知限制。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则以 `WC3-MELEE-RULES.md` 的 `R-x.y` 与 S1–S6 为需求源。
+本规范定义 P11 技能系统「系统该做什么」：四族技能清单由玩家本机合法导出表在**运行时派生并注入** `FrozenDefinitions`（方案 B 整包替换 FNV 空间，键为 `definition_id()` FNV-1a 32 派生值、仓库默认常量保持合成中性值，ADR 0001 路径 A）、英雄技能学习 / 等级 / 大招、行为原语注册表与施法命令面、道具技能经 `EffectDef` 组合，以及新增权威运行态进入 FNV-1a 状态哈希与 `SNAPSHOT_VERSION`（当前 24）定义的快照的确定性契约；2026-12-19 M4 批次 `m4-ability-effect-layer` 已按 2026-12-18 用户拍板的里程碑分布把效果组合序列 / 技能升级链 / R5 真值消费接到 `ability_effect` 顶层权威态（四处同步、三版本号 23→24、golden hash 重取），见 `ability-effect-composition` 主 spec 与本文件 MODIFIED requirement；本期范围 = 四族英雄技能全量 + 各族代表性单位 / 道具技能，中立英雄 / 野怪 / 全部单位技能顺延标已知限制。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则以 `WC3-MELEE-RULES.md` 的 `R-x.y` 与 S1–S6 为需求源。
 
 > 相关 ADR：ADR 0001（资产 / 法律，路径 A：运行时真值 / 提交物零资产）、ADR 0002（确定性契约）、ADR 0003（范围；完整 JASS VM + 触发器已于 2026-12-18 拍板纳入 1.0）、ADR 0004（冻结定义）、ADR 0005（protobuf canonical）。本 capability 为新增，`deterministic-simulation/spec.md:44` 已含「若拍板确需新增字段 MUST 四处同步并按 ADR 0002 bump 8→9 全套」转义条款，故不写 MODIFIED delta（见 `design.md` D0）。**编号复用澄清**：此处 Q1 为 **P10 规格门 Q1**（版本与权威状态处置），与 P11 Q1（技能清单来源）编号复用含义不同；P11 授权来自用户 2026-11-24 拍板 P4『四族全量 + bump 9 全套』，**不依赖该转义条款**。
 
@@ -23,21 +23,31 @@
 
 ### Requirement: 英雄技能点 / 等级 / 学习 / 升级与大招
 
-系统 SHALL 以确定性权威状态承载英雄技能点、等级与已学技能等级，6 级解锁大招；学习 / 升级 MUST 经确定性命令面结算、逐帧可重放（R6.1 / R6.4 / R12.4 / ADR 0002）。
+系统 SHALL 以确定性权威状态承载英雄技能点、等级与已学技能等级，6 级解锁大招；学习 / 升级 MUST 经确定性命令面结算、逐帧可重放，并 SHALL 接到升级链（等级阈值 / 大招解锁 / 学习上限 / 冷却递减）按稳定 `EntityId` 顺序结算（R6.1 / R6.4 / R12.4 / ADR 0002）。升级链数值真值运行时读玩家本机合法导出表、MUST NOT 冻结进权威定义或入库（ADR 0001 路径 A / ADR 0004 / §14）。
 
 #### Scenario: 技能学习逐帧确定
 
 - **WHEN** 两实例交错推进同一「升级 → 学习 → 6 级学大招」命令帧流
-- **THEN** 技能点 / 等级 / 各技能等级逐帧一致、`compute_state_hash()` 相等、`first_difference()` 返回 `None`；6 级前大招不可学、`cargo test -p w3-core --test determinism` 全绿（R6.1 / R12.4 / ADR 0002 §6-8）
+- **THEN** 技能点 / 等级 / 各技能等级逐帧一致、`compute_state_hash()` 相等、`first_difference()` 返回 `None`；6 级前大招不可学、升级链按稳定序结算、`cargo test -p w3-core --test determinism` 全绿（R6.1 / R12.4 / ADR 0002 §6-8）
+
+#### Scenario: 四族技能学习 / 升级 / 效果组合全量判据（S3 / R6.4）
+
+- **WHEN** 以注入的四族定义构造每族技能学习 / 升级 / 效果组合脚本并推进到可判定帧
+- **THEN** 升级链与技能分类按稳定 `EntityId` 顺序确定性产出、双实例逐帧哈希一致，四族技能全量 CPU 回归全绿（S3 / R6.4 / ADR 0002；验证：`cargo test -p w3-core` 四族技能全量回归 + 反向验证）
 
 ### Requirement: 行为原语注册表与 EffectKind 最小扩展
 
-系统 SHALL 扩展最小必要 `EffectKind` 原语集（持续 AOE / zone、召唤、光环受益集、被动 proc 订阅、变身 / 状态切换、点目标、buff 分类移除、链接弹射、随机消费），并经单一 `BehaviorCatalog` 注册表按行为类型分派；注册新行为 MUST 为扩展而非散落分支（R6 / R5 / R7.6 / ADR 0002 / OCP）。
+系统 SHALL 以既有 `EffectKind` 原语集（持续 AOE / zone、召唤、光环受益集、被动 proc 订阅、变身 / 状态切换、点目标、buff 分类移除、链接弹射、随机消费）承接多 `EffectDef` 组合序列，经单一 `BehaviorCatalog` 注册表按行为类型查表分派；注册新行为 MUST 为扩展而非散落分支，效果定义 → 行为目录 → 运行态分层 SHALL 只借鉴 `abilitybuilder` + `abilities` 的结构语义（R6 / R5 / R7.6 / ADR 0002 / OCP / `docs/references/UPSTREAM.md` 矩阵 T4）。MUST NOT 复制 AGPLv3 代码 / 引入 Java / LibGDX 依赖，MUST NOT 借本 capability 引入 JASS VM / 触发器（ADR 0001 / ADR 0003 / 里程碑 §8 M6 行）。
 
 #### Scenario: OCP 注册表与四处同步
 
 - **WHEN** 新增一种行为原语并在 `BehaviorCatalog` 注册后跑结算与哈希
 - **THEN** 结算入口查表分派、无散落 `if behavior == ...` 分支；每个原语对应的权威运行态进入状态哈希 / 快照 / `first_difference()` / `restore_snapshot()` 四处同步，`cargo test -p w3-core --test determinism` 反例断言全绿（R6 / R12.4 / ADR 0002 §6-8 / SRP / OCP / DIP）
+
+#### Scenario: 效果组合序列稳定序结算（R6 / R7.6）
+
+- **WHEN** 同一效果组合序列在稳定码序与不稳定顺序下分别驱动两实例推进
+- **THEN** 正式态按稳定码序与稳定 `EntityId` 序结算、双实例逐帧哈希与快照一致；不稳定顺序的退化实现令内容身份断言失败、恢复后通过，道具效果仍走 `EffectDef` 组合、无 JASS 直调（R7.6 / `CODEBUDDY.md §5` 形态①；验证：效果组合回归 + A-B 对照输出）
 
 ### Requirement: 施法命令面、目标形态与 R1 可移动性
 
@@ -132,12 +142,17 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 
 ### Requirement: 顺延项技能全量纳入
 
-系统 SHALL 把中立英雄 / 野怪 / 全部单位技能纳入技能系统全量实现，覆盖 1.0 范围 S3 / S5 / S6 与业务规则 R6 / R8 / R9 / R7.6（`WC3-MELEE-RULES.md:27-30,165-171,184,188-218`）。规则编号引用只作需求依据，MUST NOT 把「引用 `R-x.y`」冒充「该规则已实现」（附录三态判定 / §14 第 5 条）。
+系统 SHALL 把中立英雄 / 野怪 / 全部单位技能纳入技能系统全量实现，覆盖 1.0 范围 S3 / S5 / S6 与业务规则 R6 / R8 / R9 / R7.6（`WC3-MELEE-RULES.md:27-30,165-171,184,188-218`）；M4 承接的效果组合 / 升级链 / R5 真值消费 SHALL 使四族技能全量 CPU 判据可执行，MUST NOT 把「引用 `R-x.y`」冒充「该规则已实现」（附录三态判定 / §14 第 5 条）。世界内容余项归 M5、完整 JASS VM / 触发器与 AI 六类行为归 M6，不在本 capability 内（里程碑 §8 M5 / M6 行 / ADR 0003）。
 
 #### Scenario: 顺延项全量范围与规则引用核对
 
-- **WHEN** 核对 P11 归档件「已知限制」第 1 条（顺延项标已知限制）与本 change 的全量范围，并核对 `design.md` 引用的 S3 / S5 / S6 / R6 / R8 / R9 / R7.6
-- **THEN** 中立英雄 / 野怪 / 全部单位技能均在全量实现范围内、无「顺延 / 已知限制」残留于行为契约；每个规则引用可在 `WC3-MELEE-RULES.md` 打开且标注 `[已核]` / `[待核]` / `[取舍]` 核实状态；`openspec validate p13-ability-full-roster --strict` 通过（S3 / R8 / R9 / §14）
+- **WHEN** 核对 P11 归档件「已知限制」第 1 条（顺延项标已知限制）与归档 M4 change 的全量范围，并核对 `design.md` 引用的 S3 / S5 / S6 / R6 / R8 / R9 / R7.6
+- **THEN** 中立英雄 / 野怪 / 全部单位技能均在全量实现范围内、无「顺延 / 已知限制」残留于行为契约；每个规则引用可在 `WC3-MELEE-RULES.md` 打开且标注 `[已核]` / `[待核]` / `[取舍]` 核实状态；`openspec validate --all` 通过（S3 / R8 / R9 / §14）
+
+#### Scenario: 四族技能全量回归与反向验证（S3 / R6 / CODEBUDDY.md §5）
+
+- **WHEN** 分别构造四族技能学习 / 升级 / 效果组合脚本并刻意改坏分类查表顺序或让升级链漏接稳定序
+- **THEN** 正式态四族技能全量 CPU 回归全绿、双实例逐帧哈希一致；退化态对应回归必失败、恢复后必通过，并加测试内反例元断言防恒真（S3 / R6 / R12.4 / ADR 0002；验证：`cargo test -p w3-core` 四族技能全量回归 + A-B 对照输出）
 
 ### Requirement: FNV 空间派生与零资产边界
 

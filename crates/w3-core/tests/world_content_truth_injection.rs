@@ -364,21 +364,62 @@ fn zero_asset_and_no_name_whitelist_static_assertions() {
     }
 }
 
-/// R7.6 专门边界：道具 abilList / 效果继续走既有 `EffectDef` 组合与
-/// `Settlement` 单一所有者，MUST NOT 引入 JASS VM / 触发器（归 M6）。
+/// R7.6 专门边界（M6 收口）：道具 abilList / 效果继续走既有 `EffectDef`
+/// 组合与 `Settlement` 单一所有者；M6 的整数 VM 只在 `run_ai` 接缝产出
+/// 既有玩法命令值，MUST NOT 由 VM 直接执行任意 JASS 技能或反写效果层。
 #[test]
-fn r76_item_effects_stay_in_effectdef_composition_without_jass_vm() {
-    const SOURCES: &[&str] = &[
+fn r76_item_effects_stay_in_effectdef_composition_with_vm_command_plane() {
+    const EFFECT_SOURCES: &[&str] = &[
         include_str!("../src/item_shop.rs"),
         include_str!("../src/creep.rs"),
         include_str!("../src/sim_match_items_faction.rs"),
-        include_str!("../src/sim_match_world.rs"),
+        include_str!("../src/ability_effect.rs"),
+        include_str!("../src/ability_system.rs"),
     ];
-    for source in SOURCES {
-        assert!(!source.contains("JassVm"), "reason=no_jass_vm");
-        assert!(!source.contains("jass_vm"), "reason=no_jass_vm");
-        assert!(!source.contains("TriggerVm"), "reason=no_trigger_vm");
+    for source in EFFECT_SOURCES {
+        assert!(
+            !source.contains("JassVm"),
+            "reason=no_jass_vm_in_effect_layer"
+        );
+        assert!(
+            !source.contains("jass_vm"),
+            "reason=no_jass_vm_in_effect_layer"
+        );
+        assert!(
+            !source.contains("TriggerVm"),
+            "reason=no_trigger_vm_in_effect_layer"
+        );
     }
+    // VM 只产出既有命令面，不新增技能直调 / 表现层反写旁路。
+    let vm = include_str!("../src/jass_vm.rs");
+    assert!(
+        vm.contains("GameplayCommandKind"),
+        "reason=vm_uses_command_plane"
+    );
+    assert!(
+        vm.contains("EffectDef"),
+        "reason=vm_uses_effect_composition"
+    );
+    for token in [
+        "execute_jass_skill",
+        "jass_ability",
+        "use std::collections::HashMap",
+        "std::time::",
+        "f64::",
+        "f32::",
+        "DefaultHasher",
+    ] {
+        assert!(!vm.contains(token), "reason=forbidden_vm_token_{token}");
+    }
+    let world = include_str!("../src/sim_match_world.rs");
+    assert!(
+        world.contains("validate_gameplay_command"),
+        "reason=same_validation_entry"
+    );
+    assert!(
+        world.contains("apply_gameplay"),
+        "reason=same_command_entry"
+    );
     // 编译期类型证据：货架与掉落表效果字段都是既有 `EffectDef` 组合。
     let shops = synthetic_item_shop_definitions();
     let shelf_effect: w3_core::EffectDef = shops

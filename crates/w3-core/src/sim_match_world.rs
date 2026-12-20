@@ -1,5 +1,93 @@
 use super::*;
 
+/// M6 只读派生：取玩法命令涉及的全部实体，用于「玩家命令仍有效」占位复核。
+///
+/// 对 [`GameplayCommandKind`] 穷尽匹配，新增变体由编译器强制登记，
+/// MUST NOT 用通配分支静默放过携带 `EntityId` 的变体（R11.4 / ADR 0002 §5）。
+/// 这是稳定序派生而非校验闸门，真正的实体合法性仍以
+/// `validate_gameplay_entities` 穷尽匹配为准。
+fn jass_gameplay_entities(kind: &GameplayCommandKind) -> Vec<EntityId> {
+    match *kind {
+        // 多实体变体：全部 `EntityId` 字段都算作被该命令占用，
+        // MUST NOT 只取主实体而放过次实体（R11.4 / ADR 0002 §5）。
+        GameplayCommandKind::Cast { caster, target, .. } => vec![caster, target],
+        GameplayCommandKind::Gather { unit, mine, .. } => vec![unit, mine],
+        GameplayCommandKind::ReviveHero { hero, altar, .. } => vec![hero, altar],
+        GameplayCommandKind::PickupGroundItem {
+            hero, ground_item, ..
+        } => vec![hero, ground_item],
+        GameplayCommandKind::UseItem {
+            hero,
+            instance,
+            target,
+            ..
+        } => vec![hero, instance, target],
+        GameplayCommandKind::DropItem { hero, instance, .. } => vec![hero, instance],
+        GameplayCommandKind::TransferItem {
+            from_hero,
+            to_hero,
+            instance,
+            ..
+        } => vec![from_hero, to_hero, instance],
+        GameplayCommandKind::SellItem { hero, instance, .. } => vec![hero, instance],
+        GameplayCommandKind::UseTownPortal { hero, instance, .. } => vec![hero, instance],
+        GameplayCommandKind::ConsumeCorpse {
+            consumer, corpse, ..
+        } => vec![consumer, corpse],
+        GameplayCommandKind::BuybackHero { hero, tavern, .. } => vec![hero, tavern],
+        GameplayCommandKind::Train { producer, .. }
+        | GameplayCommandKind::CancelTrain { producer, .. }
+        | GameplayCommandKind::BuyItem { unit: producer, .. }
+        | GameplayCommandKind::CancelRevive { hero: producer }
+        | GameplayCommandKind::UpgradeTownHall {
+            town_hall: producer,
+            ..
+        }
+        | GameplayCommandKind::BuyFromShop { hero: producer, .. }
+        | GameplayCommandKind::CancelTownPortal { hero: producer }
+        | GameplayCommandKind::SeedBlight {
+            source: producer, ..
+        }
+        | GameplayCommandKind::RaiseCorpse {
+            corpse: producer, ..
+        }
+        | GameplayCommandKind::HauntGoldMine { mine: producer }
+        | GameplayCommandKind::EntangleGoldMine { mine: producer }
+        | GameplayCommandKind::SetAncientRoot {
+            ancient: producer, ..
+        }
+        | GameplayCommandKind::BindMoonWell { well: producer, .. }
+        | GameplayCommandKind::SetStealth { unit: producer, .. }
+        | GameplayCommandKind::RegisterDetector { unit: producer }
+        | GameplayCommandKind::SetNightCloak { unit: producer, .. }
+        | GameplayCommandKind::MarkSightBlocker {
+            blocker: producer, ..
+        }
+        | GameplayCommandKind::SetCreepSleep {
+            creep: producer, ..
+        }
+        | GameplayCommandKind::SetRegenCondition { unit: producer, .. }
+        | GameplayCommandKind::CastPoint {
+            caster: producer, ..
+        }
+        | GameplayCommandKind::CastArea {
+            caster: producer, ..
+        }
+        | GameplayCommandKind::CastDirection {
+            caster: producer, ..
+        }
+        | GameplayCommandKind::LearnAbility { hero: producer, .. }
+        | GameplayCommandKind::LevelUpHero { hero: producer } => vec![producer],
+        GameplayCommandKind::Research { .. }
+        | GameplayCommandKind::RegisterBehavior { .. }
+        | GameplayCommandKind::SpawnWave { .. }
+        | GameplayCommandKind::SetAi { .. }
+        | GameplayCommandKind::Leave { .. }
+        | GameplayCommandKind::SeedCreepCamp { .. }
+        | GameplayCommandKind::RefreshMarket { .. } => Vec::new(),
+    }
+}
+
 impl RtsMatch {
     pub(super) fn gather(&mut self, unit: EntityId, player: u8, mine: EntityId) {
         if !self.is_actionable(unit, player) {
@@ -1415,6 +1503,15 @@ impl RtsMatch {
         let period = self.gameplay.ai.decision_period.max(1) as u64;
         self.gameplay.ai.next_decision_frame = frame.value().saturating_add(period);
 
+        // M6 / D3：注入脚本时改由整数 VM 的触发器事件 / 条件 / 动作决策，
+        // 仍复用本接缝的日程、同源校验与「内部命令不入队」口径；缺源脚本
+        // 时落到下面既有中性回落路径，逐字节不变。
+        let scripts = self.defs.jass_scripts().clone();
+        if !scripts.is_empty() {
+            self.run_jass_ai(frame, target, &scripts);
+            return;
+        }
+
         let ids: Vec<EntityId> = self.units.keys().copied().collect();
         // 目标过滤同样走统一结算服务。
         let alive = Settlement::filter_targets(&ids, |id| self.is_alive(id));
@@ -1441,6 +1538,139 @@ impl RtsMatch {
                 self.apply_gameplay(command, frame);
             }
         }
+    }
+
+    /// M6 只读整数世界投影：稳定 `EntityId` 序 + 既有权威运行态。
+    ///
+    /// 三个实体表全由 `BTreeMap` 键序派生；`rng` 只读取既有 match-owned
+    /// 主 LCG 当前值，不推进、不新增第二套随机流。玩家仍有效的命令
+    /// 经同一订单执行器 / 玩法命令面保留，AI 决策 MUST NOT 覆盖。
+    fn jass_world_view(&self, frame: Frame, target: u8) -> JassWorldView {
+        let mut idle = Vec::new();
+        let mut enemies = Vec::new();
+        for (&id, unit) in &self.units {
+            if !unit.alive {
+                continue;
+            }
+            if unit.owner == target {
+                if unit.order == Order::Idle && !self.jass_entity_reserved(id) {
+                    idle.push(id.value());
+                }
+            } else {
+                enemies.push(id.value());
+            }
+        }
+        let tasks = &self.gameplay.ai.pending_tasks;
+        JassWorldView {
+            frame: frame.value(),
+            rng: self.rng,
+            target_player: target,
+            active_players: self
+                .gameplay
+                .players
+                .values()
+                .filter(|economy| economy.active)
+                .count() as u32,
+            idle,
+            enemies,
+            creeps: self
+                .creep_camps
+                .creeps
+                .keys()
+                .map(|id| id.value())
+                .collect(),
+            cursor: jass_cursor(tasks),
+            sequence: jass_sequence(tasks),
+        }
+    }
+
+    /// 只读派生：该实体是否已被仍有效的玩家命令占用（非校验闸门）。
+    fn jass_entity_reserved(&self, id: EntityId) -> bool {
+        self.commands
+            .pending()
+            .iter()
+            .any(|command| super::frame::order_executor_entity(&command.kind) == Some(id))
+            || self
+                .gameplay
+                .commands
+                .pending()
+                .iter()
+                .any(|command| jass_gameplay_entities(&command.kind).contains(&id))
+    }
+
+    /// M6 脚本决策：既有 `run_ai` 日程内按稳定触发序码只消费一个触发器。
+    ///
+    /// 事件 / 条件 / 动作三段由 `jass_evaluate_trigger` 数据驱动求值，
+    /// 非法 / 无目标 / 错配原生函数显式拒单且不落任何部分写入；合法动作
+    /// 只经 `validate_gameplay_command` + `apply_gameplay` 命令面真改权威
+    /// 状态，内部命令不写回队列、不注入重放、不进联机 `CommandBatch`。
+    /// 执行游标 / 消费序列 / 决策项登记进既有 `AiState.pending_tasks`，
+    /// 兼作幂等哨兵：快照恢复后从 N+1 继续不重复消费 / 不重复执行。
+    fn run_jass_ai(&mut self, frame: Frame, target: u8, scripts: &JassScriptDefinitions) {
+        let view = self.jass_world_view(frame, target);
+        for order in scripts.trigger_orders() {
+            let key = jass_task_key(order);
+            if order >= JASS_TASK_KEY_BASE || self.gameplay.ai.pending_tasks.contains_key(&key) {
+                continue;
+            }
+            let Ok((calls, vm)) = jass_evaluate_trigger(scripts, order, &view) else {
+                continue;
+            };
+            let mut applied = 0u32;
+            for native_code in calls {
+                let Ok(action) = jass_plan_action(scripts, native_code, order, &view) else {
+                    continue;
+                };
+                let Some(kind) = jass_action_to_command(&action) else {
+                    continue;
+                };
+                let command = GameplayCommand::new(frame, target, 0, kind);
+                if self.validate_gameplay_command(&command).is_ok() {
+                    self.apply_gameplay(command, frame);
+                    applied = applied.saturating_add(1);
+                }
+            }
+            if applied > 0 {
+                jass_record_decision(
+                    &mut self.gameplay.ai.pending_tasks,
+                    order,
+                    vm.cursor,
+                    applied,
+                );
+            }
+            break;
+        }
+    }
+
+    /// owned 只读 VM 视图（表现层 / 诊断消费，MUST NOT 反写权威状态）。
+    pub fn jass_vm_view(&self) -> JassVmView {
+        jass_vm_view(self.defs.jass_scripts(), &self.gameplay.ai.pending_tasks)
+    }
+
+    /// 只读探测一个触发序码的登记 / 条件 / 动作计划，不写权威状态。
+    ///
+    /// 非法事件 / 条件 / 指令 / 错配原生函数 / 缺目标以
+    /// `JassRejection` 显式拒单，供 CPU 判据核对「拒单不改权威状态」。
+    pub fn probe_jass_trigger(&self, order: u32) -> Result<JassActionPlan, JassRejection> {
+        let Some(target) = self.gameplay.ai.target else {
+            return Err(JassRejection::MissingTrigger);
+        };
+        let view = self.jass_world_view(self.clock.current(), target);
+        let scripts = self.defs.jass_scripts();
+        let (calls, vm) = jass_evaluate_trigger(scripts, order, &view)?;
+        let code = *calls.first().ok_or(JassRejection::NoTarget)?;
+        let action = jass_plan_action(scripts, code, order, &view)?;
+        Ok(JassActionPlan {
+            order,
+            behavior: action.behavior,
+            argument: action.argument,
+            operand: action.operand,
+            entity: action.entity,
+            target: action.target,
+            cursor: vm.cursor,
+            sequence: jass_sequence(&self.gameplay.ai.pending_tasks),
+            calls,
+        })
     }
 
     // -----------------------------------------------------------------------

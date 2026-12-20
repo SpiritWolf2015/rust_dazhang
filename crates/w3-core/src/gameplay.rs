@@ -7,7 +7,7 @@
 //! 设计要点：
 //! - 冻结定义在对局创建时校验并冻结，类别内 ID 唯一，运行期无可变 API。
 //! - 生命 / 法力 / 伤害 / 治疗 / Buff / 属性修正由 [`Settlement`] 单一所有者处理。
-//! - 技能采用「模板 / 效果组合 / 按行为 ID 注册」三层扩展，不引入脚本 VM。
+//! - 技能采用「模板 / 效果组合 / 按行为 ID 注册」三层扩展；M6 起脚本决策由独立整数 VM 模块承接。
 //! - 玩家与 AI 命令共用 [`GameplayCommand`] 的校验与执行入口，AI 每帧确定性重算，
 //!   内部 AI 命令不写回命令队列，重放只注入外部命令。
 
@@ -32,6 +32,7 @@ use crate::faction_neutral::{
 };
 use crate::frame::Frame;
 use crate::item_shop::{ItemShopConstants, ItemShopDefinitions};
+use crate::jass_vm::{JassScriptDefinitions, hash_jass_scripts};
 use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
 use crate::static_placement::{StaticPlacement, hash_static_placements};
@@ -456,6 +457,14 @@ pub struct FrozenDefinitions {
     /// MUST NOT 把本机导出的 `f64` 坐标或真实数值冻结进编译期常量表
     /// （ADR 0001 / 0004）。空表不改变 `compute_defs_hash` 的字节链。
     static_placements: BTreeMap<u32, StaticPlacement>,
+    /// M6 冻结脚本登记段（定义层内容，非每帧权威运行态）：脚本身份摘要、
+    /// 原生函数登记、触发序码 → 触发器 / 入口地址、整数指令表全为运行时
+    /// 由本机合法导出脚本派生的纯整数，条目数 `[待核]` 不冻结进编译期常量。
+    /// 非空时经 `compute_defs_hash` 追加编码段进 `defs_hash` /
+    /// `content_hash` 快照头；空段与既有四参数 `new` 字节链逐字节一致。
+    /// VM 执行游标 / 消费序列 / 决策项复用既有 `AiState.pending_tasks`，
+    /// MUST NOT 新增权威状态字段或混入 `compute_state_hash()`。
+    jass_scripts: JassScriptDefinitions,
     hash: u64,
 }
 
@@ -636,6 +645,11 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     if !defs.static_placements.is_empty() {
         hash_static_placements(&mut hasher, &defs.static_placements);
     }
+    // M6 / D1：脚本登记段只在非空时追加编码，缺源脚本时中性回落、
+    // 既有 `defs_hash` / `content_hash` 逐字节不变；注入变化即改变内容身份。
+    if !defs.jass_scripts.is_empty() {
+        hash_jass_scripts(&mut hasher, &defs.jass_scripts);
+    }
     hasher.finish()
 }
 
@@ -681,6 +695,9 @@ impl FrozenDefinitions {
             // p26 / D1：静态摆放默认空表，由可选 builder 注入；既有
             // 四参数 `new` 调用点与 `defs_hash` 逐字节不变。
             static_placements: BTreeMap::new(),
+            // M6：脚本登记段默认空，由可选 builder 注入；既有四参数
+            // `new` 调用点与 `defs_hash` 逐字节不变。
+            jass_scripts: JassScriptDefinitions::default(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -919,6 +936,23 @@ impl FrozenDefinitions {
         self.static_placements = placements;
         self.hash = compute_defs_hash(&self);
         self
+    }
+
+    /// 纯新增构造路径：注入运行时本机合法导出脚本派生的冻结登记段，重算内容哈希。
+    ///
+    /// 既有四参数 [`FrozenDefinitions::new`] 签名不变；缺源脚本不调用本
+    /// builder，空段时 `compute_defs_hash` 不追加字节、既有行为逐字节不变。
+    /// 身份 / 任一登记条目变化即改变 `defs_hash` / `content_hash` 并进入快照头，
+    /// 联机两端定义不一致按既有内容身份校验显式拒绝（ADR 0004）。
+    pub fn with_jass_scripts(mut self, scripts: JassScriptDefinitions) -> Self {
+        self.jass_scripts = scripts;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 冻结脚本登记段（只读，稳定触发序码 / 代码地址键序，M6 / D1）。
+    pub fn jass_scripts(&self) -> &JassScriptDefinitions {
+        &self.jass_scripts
     }
 
     /// 静态摆放登记段（只读，稳定索引顺序，p26 / D1）。

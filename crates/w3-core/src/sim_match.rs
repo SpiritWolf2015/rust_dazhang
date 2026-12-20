@@ -45,6 +45,11 @@ use crate::item_shop::{
     ItemBag, ItemCategory, ItemShopFact, ItemShopFactKind, ItemShopState, PurchaseCharge,
     ShopRefreshDraw, TomeBonus, TownPortalCast, shop_fixture_id,
 };
+use crate::jass_vm::{
+    JASS_TASK_KEY_BASE, JassActionPlan, JassRejection, JassScriptDefinitions, JassVmView,
+    JassWorldView, jass_action_to_command, jass_cursor, jass_evaluate_trigger, jass_plan_action,
+    jass_record_decision, jass_sequence, jass_task_key, jass_vm_view,
+};
 use crate::melee_mechanisms::{
     AttackMode, BuybackRecord, LEGACY_TYPE_DERIVE_BASE, MeleeMechanismsState, RepurchaseRecord,
     XpSettlementRecord, scale_damage_by_ratio, synthetic_damage_ratio,

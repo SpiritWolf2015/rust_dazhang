@@ -32,6 +32,7 @@ pub mod frame;
 pub mod gameplay;
 pub mod gameplay_architecture;
 pub mod item_shop;
+pub mod jass_vm;
 pub mod melee_mechanisms;
 pub mod nav;
 pub mod order_behavior;
@@ -98,6 +99,19 @@ pub use item_shop::{
     ItemShopFactKind, ItemShopState, PurchaseCharge, SHOP_FIXTURE_ID_BASE,
     SYNTHETIC_ITEM_SHOP_CONSTANTS, ShopFixture, ShopRefreshDraw, ShopShelf, TomeBonus,
     TownPortalCast, shop_fixture_id, synthetic_item_shop_definitions,
+};
+pub use jass_vm::{
+    BEHAVIOR_ATTACK, BEHAVIOR_BUILD, BEHAVIOR_CLEAR_CAMP, BEHAVIOR_COMBAT, BEHAVIOR_SETTLE,
+    BEHAVIOR_TRAIN, COND_ALWAYS, COND_CURSOR_AT_LEAST, COND_HAS_CREEP, COND_HAS_ENEMY,
+    COND_HAS_IDLE, COND_RNG_THRESHOLD, COND_SEQUENCE_AT_LEAST, EVENT_CREEP_CAMP,
+    EVENT_DECISION_FRAME, EVENT_ENEMY_VISIBLE, EVENT_IDLE_ENTITY, EVENT_PLAYERS_ACTIVE,
+    JASS_BEHAVIORS, JASS_CURSOR_KEY, JASS_REGISTER_COUNT, JASS_SCRIPT_SCHEMA, JASS_SEQUENCE_KEY,
+    JASS_STEP_BUDGET, JASS_TASK_KEY_BASE, JassAction, JassActionPlan, JassInstruction, JassNative,
+    JassRejection, JassScriptDefinitions, JassTrigger, JassVm, JassVmView, JassWorldView, OP_ADD,
+    OP_CALL, OP_CONST, OP_HALT, OP_JUMP_IF_FALSE, OP_TEST, hash_jass_scripts,
+    jass_action_to_command, jass_condition_matches, jass_consumed_orders, jass_cursor,
+    jass_evaluate_trigger, jass_event_matches, jass_plan_action, jass_record_decision,
+    jass_sequence, jass_task_key, jass_vm_view,
 };
 pub use melee_mechanisms::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AttackMode, BuybackConstants, BuybackCost, BuybackRecord,

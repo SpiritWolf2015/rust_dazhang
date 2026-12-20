@@ -40,7 +40,7 @@
 
 ## 规则文档同步
 
-- **结论（apply 收尾，2026-12-20）：需要同步，已同步。** 本 change 属玩法 change（proposal / design 引用 S4 / S5 / S6、R7 / R8 / R9 / R1 / R12.4 / R13.6），按 §14 第 5 条与 `openspec/config.yaml:72` 在 apply 收尾更新 `docs/references/WC3-MELEE-RULES.md`：附录「规则 → 实现覆盖对照」R7 / R8 / R9 三行末列追加 M5 承接结论，`:409` R9 行末列追加 M5 承接结论、状态仍「部分落地」（附录三态判定要求「有归档 change + 主 spec requirement + CPU 回归」，本 change 仍在飞、`world-content-closure` delta spec 未合并进主 specs，状态升级待归档合并后执行），§15 变更记录追加「2026-12-20（M5 世界内容 apply 文档侧收尾）」一行。
+- **结论（apply 收尾，2026-12-20）：需要同步，已同步。** 本 change 属玩法 change（proposal / design 引用 S4 / S5 / S6、R7 / R8 / R9 / R1 / R12.4 / R13.6），按 §14 第 5 条与 `openspec/config.yaml:72` 在 apply 收尾更新 `docs/references/WC3-MELEE-RULES.md`：附录「规则 → 实现覆盖对照」R7 / R8 / R9 三行末列追加 M5 承接结论，`:409` R9 行末列追加 M5 承接结论；归档后 delta spec 已合并进主 specs、change 已归档，按附录三态判定「有归档 change + 主 spec requirement + CPU 回归」就地升级为「已落地（CPU 回归）」，§15 变更记录追加「2026-12-20（M5 世界内容 apply 文档侧收尾）」一行。
 - 不改任何 `R-x.y` 规则条文正文 / 状态标记 / S1–S6 与 N1–N6 范围 / 参考项目数量（仍五个）；`rule_doc_sync_check()` 对 `status: approved` 的玩法 change 校验本小节存在且非空，语义真实性由 `critic` 复核；CPU 回归 / VM 门禁 MUST NOT 冒充「规则已完整实现 / 已人工验收」，真窗口 8.x 人工清单 / CI 双平台门禁一律「待人工 / 待 VM」、不标通过。
 
 ## 移植文档同步
@@ -68,5 +68,5 @@
 
 ## 代码门复核与 residual 订正（2026-12-20）
 
-- `critic` 只读代码门结论「有条件通过、无 blocker」，4 项 residual 已在本轮订正：① 规则文档 §15 与 R7 行的判据数由「5 项 + 4 项」订正为「6 项 + 5 项」（合计 11 项，与 `world_content_truth_injection.rs` / `world_content_closure.rs` 实跑一致）；② R9 状态由「已落地（CPU 回归）」回退为「部分落地」并注明「在飞 change 不计入已落地、升级待归档合并 delta spec 后按三态判定」，同步订正本小节结论与 §15 行措辞；③ 删除 `world_content_closure.rs` 判据中的自比较恒真子句；④ 8 类交互闭环补 `Move` 后中立建筑登记不变与无位置记录断言（R1.4 / R9.1 有可失败判据）。订正后 `cargo fmt --all` + `cargo test -p w3-core --test world_content_closure` → `5 passed`，规则文档与 decision-memo 措辞与代码现状一致；最终 `cargo fmt --all -- --check` 与 `cargo test --workspace --no-fail-fast` 在 VM 复核全绿。
+- `critic` 只读代码门结论「有条件通过、无 blocker」，4 项 residual 已在本轮订正：① 规则文档 §15 与 R7 行的判据数由「5 项 + 4 项」订正为「6 项 + 5 项」（合计 11 项，与 `world_content_truth_injection.rs` / `world_content_closure.rs` 实跑一致）；② R9 状态由「已落地（CPU 回归）」回退为「部分落地」并注明「在飞 change 不计入已落地、升级待归档合并 delta spec 后按三态判定」，同步订正本小节结论与 §15 行措辞（归档合并完成后按三态判定就地升级为「已落地（CPU 回归）」）；③ 删除 `world_content_closure.rs` 判据中的自比较恒真子句；④ 8 类交互闭环补 `Move` 后中立建筑登记不变与无位置记录断言（R1.4 / R9.1 有可失败判据）。订正后 `cargo fmt --all` + `cargo test -p w3-core --test world_content_closure` → `5 passed`，规则文档与 decision-memo 措辞与代码现状一致；最终 `cargo fmt --all -- --check` 与 `cargo test --workspace --no-fail-fast` 在 VM 复核全绿。
 - 规格门四件套指纹在订正后复核仍为 `5d7648a1238d827f01046afc488f933330766bd242f79a7931a3208d99412180`（只翻转 `tasks.md` 复选框、文档与测试改动不进指纹范围），未触发规格解锁重审。

@@ -20,6 +20,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -43,6 +44,7 @@ use crate::camera::{
 };
 use crate::client::FixedStepClient;
 use crate::faction::FactionSelection;
+use crate::fdf_layout::{FdfFallback, FdfLayout};
 use crate::fog::FogGrid;
 use crate::hud::{self, HudAssets, HudModel, HudSkinTextures, MinimapBackdrop, minimap_backdrop};
 use crate::i18n::{Texts, ZH};
@@ -332,6 +334,15 @@ pub struct ClientApp<P: StepDriver> {
     /// 房间颜色覆盖（纯表现层只读）：默认恒等，未注入时呈现逐字节不变。
     /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 §5）。
     team_palette: TeamPalette,
+    /// 可选本机合法导出字体目录（gitignored 配置提供，MUST NOT 入库）。
+    /// 缺项由 `client_fonts` 中性回落到 `default_fonts` + ASCII 文案。
+    cjk_font_dir: Option<PathBuf>,
+    /// 对局 HUD 的 FDF 布局只读投影（与前置菜单同一 `fdf_dir` 装配口径）。
+    /// 装配期由 `fdf_layout::load_layout` 产出一次，绘制期只经
+    /// `hud_fdf::HudFdfProjection` 查表，不逐帧读文件；纯表现层 owned 数据，
+    /// MUST NOT 反写权威状态 / FNV-1a 状态哈希 / v24 快照 /
+    /// `first_difference()`（ADR 0002 §5）。
+    hud_layout: FdfLayout,
 }
 
 impl<P: StepDriver + 'static> ClientApp<P> {
@@ -375,6 +386,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             clock: HostClock::new(),
             cursor: [0.0; 2],
             dragging: false,
+            cjk_font_dir: None,
+            hud_layout: FdfLayout::degraded("missing_config_key"),
             fog_grid: RefCell::new(FogGrid::new(LOCAL_PLAYER)),
             revealed_map: false,
             fog_local_player: LOCAL_PLAYER,
@@ -752,6 +765,32 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     pub fn with_hud_skin_images(mut self, images: HudSkinImages) -> Self {
         self.hud_skin_images = images;
         self
+    }
+
+    /// 注入可选的本机合法导出字体目录（表现层只读，仓库零资产）。
+    /// 缺字体时由 `client_fonts` 中性回落 `default_fonts` + ASCII 文案。
+    pub fn with_cjk_font_dir(mut self, dir: Option<PathBuf>) -> Self {
+        self.cjk_font_dir = dir;
+        self
+    }
+
+    /// 注入可选的本机 FDF 布局目录（gitignored 配置提供，MUST NOT 入库）。
+    /// 与前置菜单 `MenuSkin::load` 走同一个 `fdf_layout::load_layout` 投影；
+    /// 缺项 / 非法格式显式降级，HUD 回落既有程序化皮肤布局。
+    pub fn with_fdf_dir(mut self, dir: Option<PathBuf>) -> Self {
+        self.hud_layout = crate::fdf_layout::load_layout(dir.as_deref());
+        self
+    }
+
+    /// 注入已解析的只读 FDF 布局投影（CPU 装配与回归用，不读本机资产）。
+    pub fn with_fdf_layout(mut self, layout: FdfLayout) -> Self {
+        self.hud_layout = layout;
+        self
+    }
+
+    /// 对局 HUD 的只读布局投影（诊断 / 回归，不产出权威状态）。
+    pub fn hud_layout(&self) -> &FdfLayout {
+        &self.hud_layout
     }
 
     /// 把暂存的 PNG 逐槽上传为 egui 纹理并返回可 `Copy` 的 id 集合。
@@ -1197,6 +1236,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
         let texts = self.texts;
         let hud_assets = self.hud_assets;
+        // 同一份装配期只读 FDF 投影；绘制期只查表，不逐帧读文件 / 不写状态。
+        let hud_layout = &self.hud_layout;
         let raw_input = self
             .egui_state
             .as_mut()
@@ -1204,7 +1245,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             .take_egui_input(window.as_ref());
         let mut interaction = hud::HudInteraction::default();
         let output = self.egui_ctx.run_pass(raw_input, |ctx| {
-            interaction = hud::draw_with_minimap(ctx, &hud_model, &texts, hud_assets);
+            interaction = hud::draw_with_layout(ctx, &hud_model, &texts, hud_assets, hud_layout);
         });
         // 小地图点击只平移表现层相机，MUST NOT 生成权威命令或改变哈希。
         if let Some(click) = interaction.minimap_click {
@@ -1520,7 +1561,20 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         ));
         // 皮肤纹理只在 `egui_ctx` 可用后上传，句柄留在 `ClientApp` 防释放。
         let skin = self.upload_hud_skin_textures();
-        self.hud_assets = match HudAssets::prepare(&self.egui_ctx) {
+        // FDF 布局缺源 / 非法格式：英文结构化日志明确报告并中性回落到
+        // 既有程序化皮肤布局，逐帧身份与 30 Hz 整数帧推进不变。
+        if let FdfFallback::ProceduralSkin(reason) = self.hud_layout.fallback() {
+            log::warn!(
+                target: "w3_client",
+                "hud fdf layout unavailable: reason={} key=fdf_dir scope=presentation_only fallback=procedural_skin",
+                reason
+            );
+        }
+        // 运行时本机导出字体注入；缺源由 `font_definitions` 显式降级并保留
+        // `default_fonts` 中性回落，文案档位只影响表现层、不改命令翻译链。
+        let (fonts, outcome) = crate::client_fonts::font_definitions(self.cjk_font_dir.as_deref());
+        self.texts = *crate::i18n::texts(outcome.locale());
+        self.hud_assets = match HudAssets::from_fonts(&self.egui_ctx, fonts) {
             Ok(assets) => assets.with_skin(skin),
             Err(error) => {
                 log::warn!(target: "w3_client", "hud font unavailable: error={} element=text_labels fallback=skip_text", error);

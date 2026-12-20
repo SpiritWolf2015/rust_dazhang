@@ -39,7 +39,7 @@ use crate::melee::command_card::CommandCatalog;
 use crate::menu::map_identity::{compute_identity, verify_identity};
 use crate::menu::state::{LaunchConfig, PlayerColor};
 use crate::net_driver::NetSessionDriver;
-use crate::real_map::assemble_for_lan;
+use crate::real_map::{assemble_for_lan, load_paths};
 use crate::runtime_models::{
     DerivedPlacementSources, LAN_OPENING_SEAT_KEYS, RuntimeModelPlan,
     bind_classic_opening_entities, faction_model_keys,
@@ -423,6 +423,18 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))
         .with_hud_skin_images(real_map.hud_skin_images)
+        // CJK 字体目录由 gitignored 本机配置提供，缺源中性回落 default_fonts + ASCII。
+        .with_cjk_font_dir(
+            load_paths(Path::new("config.toml"))
+                .ok()
+                .and_then(|paths| paths.fonts_dir),
+        )
+        // FDF 布局目录与前置菜单同一配置键，缺源由 HUD 中性回落程序化皮肤。
+        .with_fdf_dir(
+            load_paths(Path::new("config.toml"))
+                .ok()
+                .and_then(|paths| paths.fdf_dir),
+        )
         .with_command_catalog(catalog)
         .with_start_locations(start_locations)
         .with_classic_binding_source(classic, parsed.units.clone(), derived)

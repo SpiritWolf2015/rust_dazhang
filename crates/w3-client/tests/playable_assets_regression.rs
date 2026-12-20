@@ -38,6 +38,8 @@ fn rooted_paths(paths: RealMapPaths, root: &Path) -> RealMapPaths {
         slk_dir: paths.slk_dir.map(|p| rooted(&p, root)),
         water_texture: paths.water_texture.map(|p| rooted(&p, root)),
         ui_texture_dir: paths.ui_texture_dir.map(|p| rooted(&p, root)),
+        fdf_dir: paths.fdf_dir.map(|p| rooted(&p, root)),
+        fonts_dir: paths.fonts_dir.map(|p| rooted(&p, root)),
     }
 }
 

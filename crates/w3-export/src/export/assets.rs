@@ -34,14 +34,14 @@ fn classify(normalized: &str) -> Option<AssetKind> {
     }
 }
 
-fn matches_include(normalized: &str, includes: &[String]) -> bool {
+pub(crate) fn matches_include(normalized: &str, includes: &[String]) -> bool {
     includes.is_empty()
         || includes
             .iter()
             .any(|include| normalized.contains(&include.replace('\\', "/").to_ascii_lowercase()))
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| ExportError::Io(format!("{}", error.kind())))?;
@@ -49,7 +49,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
     std::fs::write(path, bytes).map_err(|error| ExportError::Io(format!("{}", error.kind())))
 }
 
-fn logical_to_path(root: &Path, logical: &str) -> PathBuf {
+pub(crate) fn logical_to_path(root: &Path, logical: &str) -> PathBuf {
     root.join(logical.replace('\\', "/"))
 }
 

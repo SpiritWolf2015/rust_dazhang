@@ -3,11 +3,12 @@
 //! 全部为表现层 / 会话层状态：不持有 `RtsMatch`、不进 FNV-1a 状态哈希 /
 //! 快照、不改 `PROTOCOL_VERSION`；房间发现是独立 UDP 广播，不进 lockstep
 //! 帧流（ADR 0002 / ADR 0005）。菜单结束后把 [`state::LaunchConfig`] 交给
-//! 联机装配入口，UI 文案走 [`crate::i18n::MENU`]（ASCII、不进日志）。
+//! 联机装配入口，UI 文案走 [`crate::i18n`]（中文 / 缺源 ASCII 回落，不进日志）。
 
 pub mod discovery;
 pub mod map_identity;
 pub mod session;
+pub mod skin;
 pub mod state;
 pub mod ui;
 pub mod window;

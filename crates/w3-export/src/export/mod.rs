@@ -10,6 +10,7 @@
 
 pub mod assets;
 pub mod blp;
+pub mod fdf;
 pub mod gltf;
 mod jpeg;
 pub mod map;

@@ -79,6 +79,12 @@ pub struct RealMapPaths {
     /// 可选：`local_data/textures/UI` 目录（本机自研导出的 HUD 皮肤 PNG）。
     /// 未配置或单张解码失败时逐项降级为程序化皮肤，不阻断装配。
     pub ui_texture_dir: Option<PathBuf>,
+    /// 可选：`local_data/ui` 目录（本机合法导出的 FDF / 界面明文）。
+    /// 缺项由 `fdf_layout::load_layout` 显式降级到既有程序化皮肤布局。
+    pub fdf_dir: Option<PathBuf>,
+    /// 可选：`local_data/fonts` 目录（本机合法导出的客户端字体）。
+    /// 缺项由 `client_fonts::configure` 中性回落到 `default_fonts` + ASCII。
+    pub fonts_dir: Option<PathBuf>,
 }
 
 /// 本机自研导出的 HUD 皮肤贴图槽位与相对 `ui_texture_dir` 的路径。
@@ -404,8 +410,9 @@ impl std::fmt::Display for RealMapError {
 impl std::error::Error for RealMapError {}
 
 /// 极简解析 gitignored `config.toml` 的 `key = "value"` 行，忽略注释与未知键。
-/// 不引入 toml 依赖；只识别 map_dir / tileset_table / minimap_image /
-/// tileset_dir / models_dir / models_source / slk_dir / water_texture / ui_texture_dir。
+/// 不引入 toml 依赖；只识别地图、地表、小地图、模型、水贴图、界面贴图、
+/// FDF 明文与字体等目录键（含模型来源声明）。后两个为 M8 可选键，缺失时
+/// 以英文结构化日志明确报告降级，不静默回落合成默认（设计 D5）。
 pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
     let text = std::fs::read_to_string(config_path).map_err(|error| RealMapError::ConfigIo {
         path: config_path.to_path_buf(),
@@ -420,6 +427,8 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
     let mut slk_dir = None;
     let mut water_texture = None;
     let mut ui_texture_dir = None;
+    let mut fdf_dir = None;
+    let mut fonts_dir = None;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
@@ -452,8 +461,22 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
             "slk_dir" => slk_dir = Some(PathBuf::from(value)),
             "water_texture" => water_texture = Some(PathBuf::from(value)),
             "ui_texture_dir" => ui_texture_dir = Some(PathBuf::from(value)),
+            "fdf_dir" => fdf_dir = Some(PathBuf::from(value)),
+            "fonts_dir" => fonts_dir = Some(PathBuf::from(value)),
             _ => {}
         }
+    }
+    if fdf_dir.is_none() {
+        log::warn!(
+            target: "w3_client",
+            "fdf config key missing: key=fdf_dir scope=presentation_only fallback=procedural_skin"
+        );
+    }
+    if fonts_dir.is_none() {
+        log::warn!(
+            target: "w3_client",
+            "font config key missing: key=fonts_dir scope=presentation_only fallback=default_fonts"
+        );
     }
     let map_dir = map_dir.ok_or_else(|| RealMapError::MissingConfig {
         path: config_path.to_path_buf(),
@@ -469,6 +492,8 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
         slk_dir,
         water_texture,
         ui_texture_dir,
+        fdf_dir,
+        fonts_dir,
     })
 }
 
@@ -941,7 +966,7 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "# local export paths\nmap_dir = \"C:/maps/echoisles\"\ntileset_table = 'C:/slk/Terrain.yaml'\ntileset_dir = 'C:/converted/LordaeronSummer'\nwater_texture = 'C:/converted/Water/A_Water00.png'\nui_texture_dir = 'C:/converted/UI'\nmodels_dir = 'C:/converted'\nslk_dir = 'C:/slk'\nunknown = 1\n",
+            "# local export paths\nmap_dir = \"C:/maps/echoisles\"\ntileset_table = 'C:/slk/Terrain.yaml'\ntileset_dir = 'C:/converted/LordaeronSummer'\nwater_texture = 'C:/converted/Water/A_Water00.png'\nui_texture_dir = 'C:/converted/UI'\nfdf_dir = 'C:/converted/ui'\nfonts_dir = 'C:/converted/fonts'\nmodels_dir = 'C:/converted'\nslk_dir = 'C:/slk'\nunknown = 1\n",
         )
         .unwrap();
         let paths = load_paths(&path).unwrap();
@@ -961,6 +986,8 @@ mod tests {
         assert_eq!(paths.models_dir, Some(PathBuf::from("C:/converted")));
         assert_eq!(paths.slk_dir, Some(PathBuf::from("C:/slk")));
         assert_eq!(paths.ui_texture_dir, Some(PathBuf::from("C:/converted/UI")));
+        assert_eq!(paths.fdf_dir, Some(PathBuf::from("C:/converted/ui")));
+        assert_eq!(paths.fonts_dir, Some(PathBuf::from("C:/converted/fonts")));
         assert_eq!(paths.minimap_image, None);
         std::fs::remove_file(&path).unwrap();
     }
@@ -1008,6 +1035,8 @@ mod tests {
             slk_dir: None,
             water_texture: None,
             ui_texture_dir: None,
+            fdf_dir: None,
+            fonts_dir: None,
         };
         let with_assets = assemble_with_assets(&parsed, &paths).unwrap();
         let pure = assemble_from(&parsed).unwrap();
@@ -1078,6 +1107,8 @@ mod tests {
             slk_dir: None,
             water_texture: None,
             ui_texture_dir: Some(dir),
+            fdf_dir: None,
+            fonts_dir: None,
         };
         let map = assemble_with_assets(&parsed, &paths).unwrap();
         assert!(map.hud_skin_images.is_empty());

@@ -190,3 +190,13 @@
   - **N3 自定义地图 / N4 剧情战役仍属 1.0 不做**：本次拍板只放开 JASS VM + 触发器能力，不等于开放 RPG 自定义地图 / 剧情战役形态；两者边界是否随 VM 能力重评如实登记为**待拍板**，不静默放开（不拿沉默当授权）。
 - **流程说明**：本修订属 1.0 目标迭代内的范围变更，按用户 2026-12-18 拍板「按 1.0 迭代砍流程口径直接落盘权威层、不走规格门」执行（不建 OpenSpec change / 省略规格门与决策纪要 / 不跑多轮 critic）；按 `WC3-MELEE-RULES.md §14` 第 2 条注明日期与依据，且不冒充任何代码 / 权威状态 / 版本号 / golden hash 已变更。
 - **未变**：10 玩家 / 300 单位验证规模、零资产边界、自建 lobby / relay、P0–P6 分期状态、长期目标「像素级复刻 War3」且 1.0 为短期目标的口径、其余复核点。
+
+### 2026-12-20（第八次修订）：完整 UI 对齐纳入 1.0 范围并新增 M8（用户拍板）
+
+- **触发**：M0–M7 全部归档后，1.0 人工验收第 5 项「像素 / 视觉对齐」暴露 UI 差距（前置菜单为 egui 默认控件、对局 HUD 为 PNG 开孔 + 程序化色块 + 默认字体 ASCII 文案）。用户 2026-12-20 拍板「1.0版本添加完整 UI 对齐（FDF 布局解析、菜单皮肤、CJK 字体/i18n），新建change实现」，并经同会话 `AskUserQuestion` 在范围口径上拍板「正式扩 1.0 范围 + M8」（见 change `m8-full-ui-alignment` 的 `decision-memo.md` P3）。按 `WC3-MELEE-RULES.md §14` 第 2 条注明**日期（2026-12-20）与依据（用户拍板）**；按惯例**只追加修订记录、不改正文与既有修订记录行**。
+- **决议**：
+  - 正式把**完整 UI 对齐**（FDF 布局解析、菜单经典皮肤、CJK 字体 / i18n 上屏）纳入 **1.0 范围**并**新增 M8 里程碑**；`docs/references/WC3-MELEE-RULES.md` 的 §0 范围表述 / §13.7 现状补记 / §15 变更记录（仅追加一行）/ 附录「规则 → 实现覆盖对照」R13 行末列、`docs/roadmap/1.0-gameplay-milestones.md` 的 M8 行 / §8 进度登记与 `config.toml.example` 新增键由 `docs-owner` 同步，本 ADR 修订记录由 `spec-steward` 同步。ADR 记「为什么决定」、OpenSpec 记「系统该做什么」（`CODEBUDDY.md §8`），本修订不代替 `m8-full-ui-alignment` 的四件套与 delta spec。
+  - FDF / 界面明文与本机客户端导出字体走**运行时读玩家本机合法导出、不入库**（ADR 0001 路径 A / ADR 0004）；`WarsmashModEngine`（AGPLv3）`fdfparser/` 只借 FDF / UI 格式语义、不复制代码、不引入 Java / LibGDX / Netty 依赖；字体许可证与 GPLv3 兼容性、ADR 0001 复核结论与 `NOTICE.md` 登记属人工独占（`CODEBUDDY.md §10`），AI 不代签、不臆造结论。
+- **红线不变（承 ADR 0001 / ADR 0002）**：零资产入库，FDF 明文 / UI PNG / 字体 / 导出数据 / 录像样本一律不入库；`SimFixed` Q47.16、30 Hz 整数帧、`ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序、FNV-1a 状态哈希、`SNAPSHOT_VERSION` 快照、唯一状态所有者与 `W3N1` 25B 头 + protobuf canonical 全部不变，表现层只读派生不反写；M8 属纯表现层 / 离线导出器、零新增权威状态字段，三版本号（当前 24）与 golden hash `0x04767bcef9797bc6` 不 bump / 不重取。**N1–N6 不放开、S1–S6 与 N1–N6 既有条文编号不改、参考项目数量仍五个、不静默纳入 C 类待拍板边界**（R3.5 / R5.5 / R11.3 / R13.1 grid 布局支持程度 / R13.5 / R13.7，§14 第 2 条）；长期目标「像素级复刻 War3」且 1.0 为短期目标的口径不变（2026-11-25 第一次修订）。
+- **流程说明**：本修订由已过规格门的 change `m8-full-ui-alignment` 承接（规格门 `status: approved` + 指纹 `0a181fdb…` 已锁定），属玩法 change「正式扩 1.0 范围」的 ADR 侧同步；按 `openspec/config.yaml` rules 与 §14 第 5 条在 apply 收尾执行，不追溯改写归档件、不新建 change / 不成文四件套 / 不 archive / 不 push；`python tools/scripts/verify_all.py` 门禁不可省。真窗口「像素 / 视觉对齐」人工验收 / CI 双平台 / 双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」、不标通过，远端同步由人工执行（`CODEBUDDY.md §10`）。
+- **未变**：30 Hz 整数帧、10 玩家 / 300 单位验证规模、零资产边界、自建 lobby / relay、P0–P6 分期状态、其余复核点。

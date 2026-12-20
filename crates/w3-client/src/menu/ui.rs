@@ -1,13 +1,16 @@
 //! 前置菜单的 egui 绘制层：只读消费 [`MenuState`]，只产出 [`MenuAction`]。
 //!
-//! 不持有窗口 / GPU / 网络句柄、不改权威状态；UI 文案来自 i18n（ASCII），
-//! MUST NOT 进日志、权威状态或状态哈希（CODEBUDDY.md §3 / ADR 0002）。
+//! 不持有窗口 / GPU / 网络句柄、不改权威状态；UI 文案来自 i18n（中文 / 缺源
+//! ASCII 回落），MUST NOT 进日志、权威状态或状态哈希
+//! （CODEBUDDY.md §3 / ADR 0002）。经典皮肤只替换同一个 `Ui` 的控件外观与
+//! 背景贴图，动作产出链路逐字段不变（设计 D3）。
 
+use super::skin::MenuSkin;
 use super::state::{
     GameSpeed, Handicap, MenuAction, MenuScreen, MenuState, ObserverMode, PlayerColor,
     ResourceLevel, SlotKind,
 };
-use crate::i18n::MENU;
+use crate::i18n::{MENU, MenuTexts};
 use crate::melee::Race;
 
 const RACES: [(Race, &str); 4] = [
@@ -26,36 +29,52 @@ const TEAMS: [(u8, &str); 5] = [
 ];
 
 /// 绘制当前屏并收集本帧动作；调用方按序 `MenuState::apply`。
+///
+/// 无皮肤基线：经典皮肤由宿主经 [`draw_with_texts`] 注入，两个入口共用
+/// 同一个绘制函数与同一个动作产出链路。
 pub fn draw(ctx: &egui::Context, state: &MenuState) -> Vec<MenuAction> {
+    draw_with_texts(ctx, state, &MenuSkin::degraded(), &MENU)
+}
+
+/// 带经典皮肤与 i18n 文案档位的绘制入口（窗口宿主使用）。
+pub fn draw_with_texts(
+    ctx: &egui::Context,
+    state: &MenuState,
+    skin: &MenuSkin,
+    texts: &MenuTexts,
+) -> Vec<MenuAction> {
     let mut actions = Vec::new();
     // egui 0.37 的 CentralPanel::show 接 `&mut Ui`；菜单用铺满整窗的无标题
-    // Window 作为根容器，内容仍是普通 `Ui`，不加载字体资产（ADR 0001）。
+    // Window 作为根容器，内容仍是普通 `Ui`；皮肤只改外观、不新开呈现管线。
     egui::Window::new("w3_menu_root")
         .title_bar(false)
         .resizable(false)
         .collapsible(false)
         .fixed_rect(ctx.viewport_rect())
-        .show(ctx, |ui| match state.screen {
-            MenuScreen::Main => draw_main(ui, &mut actions),
-            MenuScreen::Lan => draw_lan(ui, state, &mut actions),
-            MenuScreen::CreateGame => draw_create(ui, state, &mut actions),
-            MenuScreen::Room => draw_room(ui, state, &mut actions),
+        .show(ctx, |ui| {
+            skin.apply(ui);
+            match state.screen {
+                MenuScreen::Main => draw_main(ui, texts, &mut actions),
+                MenuScreen::Lan => draw_lan(ui, state, texts, &mut actions),
+                MenuScreen::CreateGame => draw_create(ui, state, texts, &mut actions),
+                MenuScreen::Room => draw_room(ui, state, texts, &mut actions),
+            }
         });
     actions
 }
 
-fn draw_main(ui: &mut egui::Ui, actions: &mut Vec<MenuAction>) {
+fn draw_main(ui: &mut egui::Ui, texts: &MenuTexts, actions: &mut Vec<MenuAction>) {
     ui.vertical_centered(|ui| {
         ui.add_space(72.0);
-        ui.heading(MENU.main_title);
+        ui.heading(texts.main_title);
         ui.add_space(48.0);
-        ui.add_enabled(false, egui::Button::new(MENU.main_single_player));
-        ui.label(MENU.main_single_player_hint);
-        if ui.button(MENU.main_lan).clicked() {
+        ui.add_enabled(false, egui::Button::new(texts.main_single_player));
+        ui.label(texts.main_single_player_hint);
+        if ui.button(texts.main_lan).clicked() {
             actions.push(MenuAction::OpenLan);
         }
-        ui.add_enabled(false, egui::Button::new(MENU.main_options));
-        if ui.button(MENU.main_exit).clicked() {
+        ui.add_enabled(false, egui::Button::new(texts.main_options));
+        if ui.button(texts.main_exit).clicked() {
             actions.push(MenuAction::Quit);
         }
     });
@@ -76,27 +95,32 @@ fn named_field(
     }
 }
 
-fn draw_lan(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>) {
-    ui.heading(MENU.lan_title);
+fn draw_lan(
+    ui: &mut egui::Ui,
+    state: &MenuState,
+    texts: &MenuTexts,
+    actions: &mut Vec<MenuAction>,
+) {
+    ui.heading(texts.lan_title);
     ui.horizontal(|ui| {
         named_field(
             ui,
-            MENU.player_name,
+            texts.player_name,
             &state.player_name,
             MenuAction::SetPlayerName,
             actions,
         );
     });
     ui.separator();
-    ui.label(MENU.lan_games);
+    ui.label(texts.lan_games);
     egui::Grid::new("lan_rooms").striped(true).show(ui, |ui| {
-        ui.label(MENU.lan_column_game);
-        ui.label(MENU.lan_column_map);
-        ui.label(MENU.lan_column_host);
-        ui.label(MENU.lan_column_slots);
+        ui.label(texts.lan_column_game);
+        ui.label(texts.lan_column_map);
+        ui.label(texts.lan_column_host);
+        ui.label(texts.lan_column_slots);
         ui.end_row();
         if state.rooms.is_empty() {
-            ui.label(MENU.lan_no_games);
+            ui.label(texts.lan_no_games);
             ui.end_row();
         }
         for (index, room) in state.rooms.iter().enumerate() {
@@ -113,38 +137,43 @@ fn draw_lan(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>)
     });
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.button(MENU.lan_create).clicked() {
+        if ui.button(texts.lan_create).clicked() {
             actions.push(MenuAction::CreateGame);
         }
         let selected = state.selected_room;
         if ui
-            .add_enabled(selected.is_some(), egui::Button::new(MENU.lan_join))
+            .add_enabled(selected.is_some(), egui::Button::new(texts.lan_join))
             .clicked()
         {
             if let Some(index) = selected {
                 actions.push(MenuAction::JoinRoom(index));
             }
         }
-        if ui.button(MENU.lan_refresh).clicked() {
+        if ui.button(texts.lan_refresh).clicked() {
             actions.push(MenuAction::RefreshRooms);
         }
-        if ui.button(MENU.back).clicked() {
+        if ui.button(texts.back).clicked() {
             actions.push(MenuAction::Back);
         }
-        if ui.button(MENU.quit).clicked() {
+        if ui.button(texts.quit).clicked() {
             actions.push(MenuAction::Quit);
         }
     });
 }
 
-fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>) {
-    ui.heading(MENU.create_title);
+fn draw_create(
+    ui: &mut egui::Ui,
+    state: &MenuState,
+    texts: &MenuTexts,
+    actions: &mut Vec<MenuAction>,
+) {
+    ui.heading(texts.create_title);
     egui::Grid::new("create_fields")
         .striped(true)
         .show(ui, |ui| {
             named_field(
                 ui,
-                MENU.game_name,
+                texts.game_name,
                 &state.settings.game_name,
                 MenuAction::SetGameName,
                 actions,
@@ -152,7 +181,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
             named_field(
                 ui,
-                MENU.map,
+                texts.map,
                 &state.settings.map_name,
                 MenuAction::SetMapName,
                 actions,
@@ -160,7 +189,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
             named_field(
                 ui,
-                MENU.map_dir,
+                texts.map_dir,
                 &state.settings.map_dir,
                 MenuAction::SetMapDir,
                 actions,
@@ -168,7 +197,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
             named_field(
                 ui,
-                MENU.defs_dir,
+                texts.defs_dir,
                 &state.settings.defs_dir,
                 MenuAction::SetDefsDir,
                 actions,
@@ -176,7 +205,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
             named_field(
                 ui,
-                MENU.relay,
+                texts.relay,
                 &state.settings.relay,
                 MenuAction::SetRelay,
                 actions,
@@ -184,7 +213,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
             named_field(
                 ui,
-                MENU.bind,
+                texts.bind,
                 &state.settings.bind,
                 MenuAction::SetBind,
                 actions,
@@ -192,7 +221,7 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
             named_field(
                 ui,
-                MENU.session,
+                texts.session,
                 &state.settings.session,
                 MenuAction::SetSession,
                 actions,
@@ -200,14 +229,14 @@ fn draw_create(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuActio
             ui.end_row();
         });
     ui.separator();
-    ui.label(MENU.map_options);
-    draw_map_options(ui, state, actions, true);
+    ui.label(texts.map_options);
+    draw_map_options(ui, state, texts, actions, true);
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.button(MENU.lan_create).clicked() {
+        if ui.button(texts.lan_create).clicked() {
             actions.push(MenuAction::EnterRoom);
         }
-        if ui.button(MENU.back).clicked() {
+        if ui.button(texts.back).clicked() {
             actions.push(MenuAction::Back);
         }
     });
@@ -247,6 +276,7 @@ fn combo<T, F>(
 fn draw_map_options(
     ui: &mut egui::Ui,
     state: &MenuState,
+    texts: &MenuTexts,
     actions: &mut Vec<MenuAction>,
     editable: bool,
 ) {
@@ -257,7 +287,7 @@ fn draw_map_options(
     if ui
         .add_enabled(
             editable,
-            egui::Checkbox::new(&mut revealed, MENU.option_revealed),
+            egui::Checkbox::new(&mut revealed, texts.option_revealed),
         )
         .changed()
     {
@@ -266,7 +296,7 @@ fn draw_map_options(
     if ui
         .add_enabled(
             editable,
-            egui::Checkbox::new(&mut teams_together, MENU.option_teams_together),
+            egui::Checkbox::new(&mut teams_together, texts.option_teams_together),
         )
         .changed()
     {
@@ -275,7 +305,7 @@ fn draw_map_options(
     if ui
         .add_enabled(
             editable,
-            egui::Checkbox::new(&mut lock_teams, MENU.option_lock_teams),
+            egui::Checkbox::new(&mut lock_teams, texts.option_lock_teams),
         )
         .changed()
     {
@@ -285,7 +315,7 @@ fn draw_map_options(
     ui.add_enabled_ui(false, |ui| {
         combo(
             ui,
-            MENU.option_resources,
+            texts.option_resources,
             options.starting_resources,
             ResourceLevel::ALL
                 .iter()
@@ -296,7 +326,7 @@ fn draw_map_options(
         );
         combo(
             ui,
-            MENU.option_speed,
+            texts.option_speed,
             options.game_speed,
             GameSpeed::ALL
                 .iter()
@@ -307,7 +337,7 @@ fn draw_map_options(
         );
         combo(
             ui,
-            MENU.option_observers,
+            texts.option_observers,
             options.observers,
             ObserverMode::ALL
                 .iter()
@@ -317,17 +347,22 @@ fn draw_map_options(
             actions,
         );
     });
-    ui.label(MENU.option_not_wired);
+    ui.label(texts.option_not_wired);
 }
 
-fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>) {
-    ui.heading(MENU.room_title);
+fn draw_room(
+    ui: &mut egui::Ui,
+    state: &MenuState,
+    texts: &MenuTexts,
+    actions: &mut Vec<MenuAction>,
+) {
+    ui.heading(texts.room_title);
     ui.label(format!(
         "{}  |  {}",
         state.settings.game_name, state.settings.map_name
     ));
     ui.separator();
-    ui.label(MENU.room_slots);
+    ui.label(texts.room_slots);
     for (index, slot) in state.settings.slots.iter().enumerate() {
         // War3 房间口径：房主可改全部槽位，加入方只能改本席设置；槽位类型
         // Open / Closed / Computer 是房主专属权限。
@@ -337,7 +372,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
             ui.add_enabled_ui(editable, |ui| {
                 combo(
                     ui,
-                    MENU.slot_race,
+                    texts.slot_race,
                     slot.race,
                     RACES.to_vec(),
                     |value| MenuAction::SetSlotRace(index, value),
@@ -345,7 +380,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
                 );
                 combo(
                     ui,
-                    MENU.slot_color,
+                    texts.slot_color,
                     slot.color,
                     PlayerColor::ALL
                         .iter()
@@ -356,7 +391,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
                 );
                 combo(
                     ui,
-                    MENU.slot_team,
+                    texts.slot_team,
                     slot.team,
                     TEAMS.to_vec(),
                     |value| MenuAction::SetSlotTeam(index, value),
@@ -364,7 +399,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
                 );
                 combo(
                     ui,
-                    MENU.slot_handicap,
+                    texts.slot_handicap,
                     slot.handicap,
                     Handicap::ALL
                         .iter()
@@ -376,12 +411,12 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
                 ui.add_enabled_ui(state.host, |ui| {
                     combo(
                         ui,
-                        MENU.slot_kind,
+                        texts.slot_kind,
                         slot.kind,
                         vec![
-                            (SlotKind::Open, MENU.slot_open),
-                            (SlotKind::Closed, MENU.slot_closed),
-                            (SlotKind::Computer, MENU.slot_computer),
+                            (SlotKind::Open, texts.slot_open),
+                            (SlotKind::Closed, texts.slot_closed),
+                            (SlotKind::Computer, texts.slot_computer),
                         ],
                         |value| MenuAction::SetSlotKind(index, value),
                         actions,
@@ -398,7 +433,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
         .show(ui, |ui| {
             named_field(
                 ui,
-                MENU.map_dir,
+                texts.map_dir,
                 &state.settings.map_dir,
                 MenuAction::SetMapDir,
                 actions,
@@ -406,7 +441,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
             ui.end_row();
             named_field(
                 ui,
-                MENU.defs_dir,
+                texts.defs_dir,
                 &state.settings.defs_dir,
                 MenuAction::SetDefsDir,
                 actions,
@@ -414,7 +449,7 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
             ui.end_row();
             named_field(
                 ui,
-                MENU.bind,
+                texts.bind,
                 &state.settings.bind,
                 MenuAction::SetBind,
                 actions,
@@ -422,21 +457,21 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
             ui.end_row();
         });
     ui.separator();
-    ui.label(MENU.map_options);
-    draw_map_options(ui, state, actions, state.host);
+    ui.label(texts.map_options);
+    draw_map_options(ui, state, texts, actions, state.host);
     if state.countdown > 0 {
         ui.label(format!(
             "{} {}s  |  {} {}/{}",
-            MENU.countdown,
+            texts.countdown,
             state.countdown,
-            MENU.loading,
+            texts.loading,
             state.loaded_slots.len(),
             state.settings.slots.len(),
         ));
     }
     ui.separator();
     // 房间聊天：消息走 TCP 星型会话，房主广播后统一回写 `chat_log`。
-    ui.label(MENU.chat);
+    ui.label(texts.chat);
     egui::ScrollArea::vertical()
         .id_salt("room_chat_log")
         .max_height(140.0)
@@ -449,13 +484,13 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
         let mut draft = state.chat_draft.clone();
         let input = ui.add(
             egui::TextEdit::singleline(&mut draft)
-                .hint_text(MENU.chat_hint)
+                .hint_text(texts.chat_hint)
                 .desired_width(320.0),
         );
         if input.changed() {
             actions.push(MenuAction::SetChatDraft(draft.clone()));
         }
-        let send = ui.button(MENU.chat_send);
+        let send = ui.button(texts.chat_send);
         if send.clicked() || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
             if !draft.trim().is_empty() {
                 actions.push(MenuAction::SendChat(draft));
@@ -463,18 +498,18 @@ fn draw_room(ui: &mut egui::Ui, state: &MenuState, actions: &mut Vec<MenuAction>
         }
     });
     ui.label(if state.host {
-        MENU.host_hint
+        texts.host_hint
     } else {
-        MENU.waiting_host
+        texts.waiting_host
     });
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(state.can_start(), egui::Button::new(MENU.start_game))
+            .add_enabled(state.can_start(), egui::Button::new(texts.start_game))
             .clicked()
         {
             actions.push(MenuAction::StartGame);
         }
-        if ui.button(MENU.back).clicked() {
+        if ui.button(texts.back).clicked() {
             actions.push(MenuAction::Back);
         }
     });

@@ -8,8 +8,9 @@
 //!   `HudModel` 读取；
 //! - 实体类型标签由装配层注入，是表现层数据，MUST NOT 进入权威状态或哈希；
 //! - UI 文案来自 [`crate::i18n`]，MUST NOT 进入日志、权威状态或状态哈希；
-//! - 字体使用 egui 内置开源默认字体（`default_fonts`），不加载字体资产
-//!   文件（ADR 0001）；内置字体无 CJK 字形，故文案为 ASCII；
+//! - CJK 字形由 [`crate::client_fonts`] 在运行时读玩家本机合法导出字体提供；
+//!   缺字体时中性回落 egui `default_fonts` 内置开源字体与 ASCII 文案，
+//!   仓库零字体资产（ADR 0001）；
 //! - HUD 皮肤 PNG 由装配层从玩家本机 `local_data/` 运行时读取并上传成
 //!   egui 纹理，仓库零资产；[`HudSkinTextures`] 为空时完全退化为程序化
 //!   色块皮肤，MUST NOT 触碰权威状态 / 哈希 / 快照；
@@ -34,7 +35,9 @@ pub use skin::{
 
 use crate::ability_hud::AbilityHudModel;
 use crate::faction::FactionSelection;
+use crate::fdf_layout::FdfLayout;
 use crate::fog::{FogCounts, FogGrid, FogNeutralCategory, FogNeutralMarker, overlay_opacity};
+use crate::hud_fdf::{HudFdfProjection, HudFdfRects};
 use crate::i18n::Texts;
 use crate::input::ScreenMapper;
 use crate::melee::EntityKind;
@@ -159,9 +162,11 @@ impl std::fmt::Display for HudAssetError {
 impl HudAssets {
     /// 用给定的字体定义准备 HUD。字体数据为空即视为资源不可用，显式报错。
     ///
-    /// 字体数据来自 crate 内编译的定义（`FontDefinitions`），不读取任何文件、
-    /// 不引入仓库资产；本 change 启用 `egui/default_fonts` 内置开源字体，
-    /// 故默认定义非空、文字元素正常绘制。
+    /// 字体定义由 [`crate::client_fonts`] 在运行时读玩家本机合法导出字体
+    /// 装配：有源则注入 CJK 字形，缺源中性回落 `default_fonts` 内置开源
+    /// 字体与 ASCII 文案；仓库零字体资产（ADR 0001）。字体字节只进本
+    /// 表现层的 `FontDefinitions`，MUST NOT 进日志、权威状态、FNV-1a
+    /// 状态哈希或快照。
     pub fn from_fonts(
         ctx: &egui::Context,
         fonts: egui::FontDefinitions,
@@ -1536,11 +1541,49 @@ pub fn draw(ctx: &egui::Context, model: &HudModel, texts: &Texts, assets: HudAss
 }
 
 /// 绘制一帧 HUD 并返回交互结果（小地图点击 / 命令卡动作）。
+///
+/// 不注入 FDF 布局的程序化皮肤入口；真实装配用 [`draw_with_layout`] 把
+/// 同一份只读 `FdfLayout` 投影接进 HUD，二者共用 [`draw_impl`]。
 pub fn draw_with_minimap(
     ctx: &egui::Context,
     model: &HudModel,
     texts: &Texts,
     assets: HudAssets,
+) -> HudInteraction {
+    draw_with_layout(
+        ctx,
+        model,
+        texts,
+        assets,
+        &FdfLayout::degraded("procedural_skin"),
+    )
+}
+
+/// 绘制一帧 HUD 并只读消费装配层注入的 FDF 布局投影。
+///
+/// [`HudFdfProjection::derive`] 只经 `rect_for` / `slots()` 查表，
+/// `project` 把归一化整数矩形换算成视口逻辑像素；投影为空时
+/// [`ConsoleLayout`](skin::ConsoleLayout) 逐项回落既有程序化皮肤布局。
+/// 纯表现层，MUST NOT 反写模拟状态 / 状态哈希 / 快照。
+pub fn draw_with_layout(
+    ctx: &egui::Context,
+    model: &HudModel,
+    texts: &Texts,
+    assets: HudAssets,
+    layout: &FdfLayout,
+) -> HudInteraction {
+    let viewport = ctx.viewport_rect();
+    let rects = HudFdfProjection::derive(layout).project(viewport);
+    draw_impl(ctx, model, texts, assets, &rects)
+}
+
+/// 单一 HUD 绘制真值源：几何层、文字层、交互层共用同一份只读投影矩形表。
+fn draw_impl(
+    ctx: &egui::Context,
+    model: &HudModel,
+    texts: &Texts,
+    assets: HudAssets,
+    rects: &HudFdfRects,
 ) -> HudInteraction {
     let viewport = ctx.viewport_rect();
     let layout = ViewportLayout::new(viewport.width(), viewport.height());
@@ -1603,25 +1646,23 @@ pub fn draw_with_minimap(
     // `TopBottomPanel` 语义，二者都是不可拖动的固定区域；布局尺寸由
     // `ViewportLayout` 单一真值源给出，与 3D 内容区视区同源。
     ctx.root_ui(|ui| {
+        // 顶栏矩形只从只读布局表查；缺项回落 `ViewportLayout` 既有口径。
+        let top_rect = rects.rect("ResourceBar").unwrap_or(layout.top_rect());
         egui::Panel::top("w3_client_resource_bar")
             .exact_size(layout.top_bar_height())
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                skin::draw_resource_strip(
-                    ui.painter(),
-                    layout.top_rect(),
-                    model,
-                    texts,
-                    assets.skin,
-                );
+                skin::draw_resource_strip(ui.painter(), top_rect, model, texts, assets.skin);
             });
         egui::Panel::bottom("w3_client_bottom_hud")
             .exact_size(layout.bottom_panel_height())
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                let console = skin::ConsoleLayout::new(layout.bottom_rect());
+                // 底栏分区 / 小地图开孔 / 12 格命令卡格位与皮肤槽位全部
+                // 从同一份只读投影表查；缺项逐项回落程序化皮肤。
+                let console = skin::ConsoleLayout::with_projection(layout.bottom_rect(), rects);
                 skin::draw_console(ui.painter(), &console, assets.skin);
                 skin::draw_minimap_region(ui, model, &mut interaction, &console);
                 skin::draw_selection_region(ui, model, texts, &console, assets.skin);

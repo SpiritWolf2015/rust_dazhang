@@ -21,8 +21,10 @@ use super::discovery::{
 };
 use super::map_identity::{MapIdentity, compute_identity, verify_identity};
 use super::session::{RejectReason, RoomEvent, RoomGuest, RoomHost, RoomMessage};
+use super::skin::MenuSkin;
 use super::state::{ChatLine, LaunchConfig, MenuAction, MenuOutcome, MenuScreen, MenuState};
-use crate::i18n::MENU;
+use crate::i18n::{MenuTexts, menu_texts};
+use crate::real_map::{RealMapPaths, load_paths};
 use w3_render::GpuContext;
 
 /// 房主广播间隔（呈现帧数；墙钟不驱动模拟，纯会话层节流）。
@@ -54,16 +56,31 @@ struct MenuHost {
     countdown_deadline: Option<Instant>,
     /// 本机导出目录变更后待重算的权威摘要（开始倒计时前刷新一次）。
     identity_stale: bool,
+    /// 经典皮肤（表现层只读派生，缺源时中性回落）。
+    skin: MenuSkin,
+    /// i18n 文案档位：字体可用走中文，缺源中性回落 ASCII。
+    texts: &'static MenuTexts,
 }
 
 impl MenuHost {
-    fn new() -> Self {
+    fn new(paths: Option<&RealMapPaths>) -> Self {
+        // 字体注入点：运行时读本机合法导出字体，缺源中性回落 default_fonts + ASCII。
+        let egui_ctx = egui::Context::default();
+        let texts = menu_texts(
+            crate::client_fonts::configure(
+                &egui_ctx,
+                paths.and_then(|paths| paths.fonts_dir.as_deref()),
+            )
+            .locale(),
+        );
+        let mut skin = MenuSkin::load(paths);
+        skin.upload(&egui_ctx);
         Self {
             state: MenuState::default(),
             outcome: None,
             window: None,
             gpu: None,
-            egui_ctx: egui::Context::default(),
+            egui_ctx,
             egui_state: None,
             egui_renderer: None,
             announcer: None,
@@ -77,6 +94,8 @@ impl MenuHost {
             frames: 0,
             countdown_deadline: None,
             identity_stale: false,
+            skin,
+            texts,
         }
     }
 
@@ -97,10 +116,11 @@ impl MenuHost {
 
     /// 把预检失败以英文结构化日志留痕，并在房间聊天落一行 ASCII 提示。
     fn report_preflight_failure(&mut self, error: &str) {
+        let texts = self.texts;
         log::warn!(target: "w3_client", "room preflight failed: error={}", error);
         self.state.apply(MenuAction::AppendChat(ChatLine {
             sender: "System".into(),
-            text: MENU.chat_preflight_failed.into(),
+            text: texts.chat_preflight_failed.into(),
         }));
     }
 
@@ -230,6 +250,7 @@ impl MenuHost {
 
     /// 每帧非阻塞驱动发现层与 TCP 会话，产出的动作统一回写状态机。
     fn tick_sessions(&mut self) {
+        let texts = self.texts;
         let mut actions = Vec::new();
         if self.state.host {
             let beacon = self.room_beacon();
@@ -245,7 +266,7 @@ impl MenuHost {
             if let Some(session) = self.host_session.as_mut() {
                 match session.poll() {
                     Ok(events) => {
-                        handle_host_events(&mut self.state, session, events, &mut actions)
+                        handle_host_events(&mut self.state, session, events, texts, &mut actions)
                     }
                     Err(error) => {
                         log::warn!(target: "w3_client", "room host poll failed: error={}", error);
@@ -271,14 +292,14 @@ impl MenuHost {
                 match guest.poll() {
                     Ok(messages) => {
                         for message in messages {
-                            collect_guest_actions(message, &mut actions);
+                            collect_guest_actions(message, texts, &mut actions);
                         }
                     }
                     Err(error) => {
                         log::warn!(target: "w3_client", "room guest poll failed: error={}", error);
                         actions.push(MenuAction::AppendChat(ChatLine {
                             sender: "System".into(),
-                            text: MENU.chat_disconnected.into(),
+                            text: texts.chat_disconnected.into(),
                         }));
                         actions.push(MenuAction::Back);
                     }
@@ -410,6 +431,7 @@ impl MenuHost {
 
     /// 每帧推进会话层倒计时；归零后由房主裁决是否广播 `StartGame`。
     fn tick_countdown(&mut self) {
+        let texts = self.texts;
         let Some(deadline) = self.countdown_deadline else {
             return;
         };
@@ -446,14 +468,14 @@ impl MenuHost {
             self.state.apply(MenuAction::CancelCountdown);
             self.state.apply(MenuAction::AppendChat(ChatLine {
                 sender: "System".into(),
-                text: MENU.chat_load_incomplete.into(),
+                text: texts.chat_load_incomplete.into(),
             }));
         } else {
             // 加入方未等到房主 StartGame：取消倒计时留在房间，不擅自启动。
             self.state.apply(MenuAction::CancelCountdown);
             self.state.apply(MenuAction::AppendChat(ChatLine {
                 sender: "System".into(),
-                text: MENU.chat_load_incomplete.into(),
+                text: texts.chat_load_incomplete.into(),
             }));
         }
     }
@@ -555,7 +577,7 @@ impl MenuHost {
         let snapshot = self.state.clone();
         let mut actions = Vec::new();
         let output = self.egui_ctx.run_pass(raw_input, |ctx| {
-            actions = super::ui::draw(ctx, &snapshot);
+            actions = super::ui::draw_with_texts(ctx, &snapshot, &self.skin, self.texts);
         });
         let egui::FullOutput {
             platform_output,
@@ -627,6 +649,7 @@ fn handle_host_events(
     state: &mut MenuState,
     session: &mut RoomHost,
     events: Vec<RoomEvent>,
+    texts: &'static MenuTexts,
     actions: &mut Vec<MenuAction>,
 ) {
     for event in events {
@@ -666,7 +689,7 @@ fn handle_host_events(
                 }
                 actions.push(MenuAction::AppendChat(ChatLine {
                     sender: "System".into(),
-                    text: format!("{} {}", name, MENU.chat_joined),
+                    text: format!("{} {}", name, texts.chat_joined),
                 }));
             }
             RoomEvent::SlotRequest {
@@ -713,7 +736,7 @@ fn handle_host_events(
                     let _ = session.broadcast(&RoomMessage::Leave { slot });
                     actions.push(MenuAction::AppendChat(ChatLine {
                         sender: "System".into(),
-                        text: format!("P{} {}", slot, MENU.chat_left),
+                        text: format!("P{} {}", slot, texts.chat_left),
                     }));
                 }
             }
@@ -734,7 +757,11 @@ fn ok_or_warn<T>(result: Result<T, String>, context: &str) -> Option<T> {
 }
 
 /// 加入方会话消息 → 状态机动作。
-fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
+fn collect_guest_actions(
+    message: RoomMessage,
+    texts: &'static MenuTexts,
+    actions: &mut Vec<MenuAction>,
+) {
     match message {
         RoomMessage::JoinAccept {
             slot,
@@ -772,7 +799,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             actions.push(MenuAction::BeginCountdown(seconds));
             actions.push(MenuAction::AppendChat(ChatLine {
                 sender: "System".into(),
-                text: MENU.chat_starting.into(),
+                text: texts.chat_starting.into(),
             }));
         }
         RoomMessage::StartGame => actions.push(MenuAction::HostStarted),
@@ -780,7 +807,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             log::debug!(target: "w3_client", "room join rejected: reason={:?}", reason);
             actions.push(MenuAction::AppendChat(ChatLine {
                 sender: "System".into(),
-                text: MENU.chat_rejected.into(),
+                text: texts.chat_rejected.into(),
             }));
             actions.push(MenuAction::Back);
         }
@@ -788,7 +815,7 @@ fn collect_guest_actions(message: RoomMessage, actions: &mut Vec<MenuAction>) {
             // 槽位回 Open 由房主权威广播决定，这里只留系统行。
             actions.push(MenuAction::AppendChat(ChatLine {
                 sender: "System".into(),
-                text: format!("P{} {}", slot, MENU.chat_left),
+                text: format!("P{} {}", slot, texts.chat_left),
             }));
         }
         _ => {
@@ -804,7 +831,7 @@ impl ApplicationHandler<()> for MenuHost {
         }
         let window = match event_loop.create_window(
             Window::default_attributes()
-                .with_title(MENU.window_title)
+                .with_title(self.texts.window_title)
                 .with_inner_size(winit::dpi::LogicalSize::new(1024.0, 768.0)),
         ) {
             Ok(window) => Arc::new(window),
@@ -886,7 +913,19 @@ pub fn run_menu() -> Result<Option<LaunchConfig>, String> {
     let event_loop = EventLoop::builder()
         .build()
         .map_err(|error| format!("menu: reason=event_loop_failed error={error}"))?;
-    let mut host = MenuHost::new();
+    // 可选本机导出配置：缺配置 / 缺键由字体与皮肤装配点显式降级，不静默合成默认。
+    let paths = match load_paths(Path::new("config.toml")) {
+        Ok(paths) => Some(paths),
+        Err(error) => {
+            log::warn!(
+                target: "w3_client",
+                "menu presentation config unavailable: error={} scope=presentation_only fallback=default_widgets",
+                error
+            );
+            None
+        }
+    };
+    let mut host = MenuHost::new(paths.as_ref());
     event_loop
         .run_app(&mut host)
         .map_err(|error| format!("menu: reason=run_app_failed error={error}"))?;

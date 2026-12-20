@@ -32,7 +32,9 @@
 //! 命令携带由冻结帧号推导的 `ExecuteFrame` / `PlayerId` / `Sequence`；键鼠
 //! 坐标到 `SimFixed` 只经 `w3_app::freeze_f64` 冻结边界（ADR 0004），
 //! 不新增浮点到权威状态的路径。UI 中文文案走 [`i18n`]，不进日志、权威状态
-//! 或状态哈希；字体用 egui 内置默认字体，不加载任何资产文件（ADR 0001）。
+//! 或状态哈希；字体由玩家本机合法导出的运行时字体提供 CJK 字形，路径由
+//! gitignored 配置提供、MUST NOT 入库 / 冻结进编译期常量，缺源中性回落到
+//! egui `default_fonts` 内置开源字体与 ASCII 文案（ADR 0001 / ADR 0004）。
 //!
 //! P8.4 / Q1：[`faction::FactionSelection`] 是开局前窗口内 egui overlay 的
 //! 表现层本地只读状态；装配期把它交给既有 `MeleeSetup::with_races`，
@@ -45,9 +47,12 @@ pub mod accumulator;
 pub mod app;
 pub mod camera;
 pub mod client;
+pub mod client_fonts;
 pub mod faction;
+pub mod fdf_layout;
 pub mod fog;
 pub mod hud;
+pub mod hud_fdf;
 pub mod i18n;
 pub mod input;
 pub mod melee;
@@ -86,7 +91,7 @@ pub use hud::{
     ItemShopHudModel, MinimapFog, MinimapModel, MinimapPoint, MinimapPointCategory, ReviveHudModel,
     TownHallUpgradeHudModel, draw,
 };
-pub use i18n::{Texts, ZH};
+pub use i18n::{ASCII, MENU, MENU_ASCII, MenuTexts, Texts, UiLocale, ZH, menu_texts, texts};
 pub use input::{
     AimState, ClientCommand, InputAction, InputError, InputState, LEAD_FRAMES, LOCAL_PLAYER,
     MovabilityMap, PendingPlacement, ScreenMapper, derive_movability, effective_movability,

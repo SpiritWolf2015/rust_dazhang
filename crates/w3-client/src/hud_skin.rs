@@ -12,6 +12,7 @@ use super::{
     GRID_HEIGHT, GRID_WIDTH, HudInteraction, HudModel, HudSkinTextures, MinimapBackdrop,
     MinimapFog, MinimapIconKind, ViewportLayout, compat_action, slot, to_color,
 };
+use crate::hud_fdf::HudFdfRects;
 use crate::i18n::Texts;
 use crate::melee::command_card::{ButtonDef, CardCommand};
 use crate::melee::{EntityKind, Race};
@@ -127,15 +128,39 @@ const RIGHT_START: f32 = 1024.0;
 pub(super) struct ConsoleLayout {
     bottom: Rect,
     edge_scale: f32,
+    /// FDF 只读投影命中的三分区矩形；`None` 时逐项回落程序化皮肤。
+    projected_regions: Option<[Rect; 3]>,
+    /// FDF 只读投影命中的小地图开孔。
+    projected_minimap: Option<Rect>,
+    /// FDF 只读投影槽位（稳定序），供底栏贴图逐槽绘制。
+    projected_slots: Vec<(&'static str, Rect)>,
 }
 
 impl ConsoleLayout {
     pub(super) fn new(bottom: Rect) -> Self {
         Self {
             bottom,
-            edge_scale: (bottom.height() / (TILE_HEIGHT - BOTTOM_START))
-                .min(bottom.width() / CONSOLE_WIDTH),
+            edge_scale: Self::edge_scale(bottom),
+            projected_regions: None,
+            projected_minimap: None,
+            projected_slots: Vec::new(),
         }
+    }
+
+    /// 从同一份只读 FDF 投影表装配布局；空投影与 `new` 逐字节等价。
+    /// 只查表、不写回投影，也不改 12 格命令卡与既有交互矩形数量。
+    pub(super) fn with_projection(bottom: Rect, rects: &HudFdfRects) -> Self {
+        Self {
+            bottom,
+            edge_scale: Self::edge_scale(bottom),
+            projected_regions: rects.regions(),
+            projected_minimap: rects.rect("Minimap"),
+            projected_slots: rects.slots().to_vec(),
+        }
+    }
+
+    fn edge_scale(bottom: Rect) -> f32 {
+        (bottom.height() / (TILE_HEIGHT - BOTTOM_START)).min(bottom.width() / CONSOLE_WIDTH)
     }
 
     fn x(&self, x: f32) -> f32 {
@@ -159,6 +184,9 @@ impl ConsoleLayout {
     }
 
     fn regions(&self) -> [Rect; 3] {
+        if let Some(regions) = self.projected_regions {
+            return regions;
+        }
         let band = |x0, x1| self.rect(x0, BOTTOM_START, x1, TILE_HEIGHT);
         [
             band(0.0, 405.0),
@@ -168,10 +196,24 @@ impl ConsoleLayout {
     }
 
     fn minimap(&self) -> Rect {
-        self.rect(18.0, 220.0, 297.0, 498.0)
+        self.projected_minimap
+            .unwrap_or_else(|| self.rect(18.0, 220.0, 297.0, 498.0))
     }
 
     fn command_cell(&self, column: usize, row: usize) -> Rect {
+        if let Some(regions) = self.projected_regions {
+            // 命令卡分区等分成既有 4×3 网格，12 格与格位索引不变。
+            let card = regions[2];
+            let cell_w = card.width() / HUD_CARD_COLUMNS as f32;
+            let cell_h = card.height() / HUD_CARD_ROWS as f32;
+            return Rect::from_min_size(
+                pos2(
+                    card.min.x + column as f32 * cell_w,
+                    card.min.y + row as f32 * cell_h,
+                ),
+                vec2(cell_w, cell_h),
+            );
+        }
         let x = RIGHT_START + 208.0 + 87.0 * column as f32;
         let y = 244.0 + 87.0 * row as f32;
         self.rect(x, y, x + 82.0, y + 82.0)
@@ -205,6 +247,21 @@ pub(super) fn draw_console(painter: &egui::Painter, layout: &ConsoleLayout, skin
             painter.line_segment(
                 [rect.left_top(), rect.right_top()],
                 Stroke::new(1.0, SKIN_GOLD),
+            );
+        }
+    }
+    // FDF 只读投影槽位逐槽绘制（与前置菜单 `MenuSkin::apply` 同一口径）：
+    // 缺纹理 id 的槽只描边、不伪造贴图；投影为空时本循环不执行，
+    // 既有程序化皮肤输出逐字节不变。纯表现层，不触碰权威状态。
+    for (slot, rect) in &layout.projected_slots {
+        if let Some(id) = skin.get(slot) {
+            painter.image(id, *rect, full_uv(), Color32::WHITE);
+        } else {
+            painter.rect_stroke(
+                *rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, SKIN_BEVEL_LIGHT),
+                StrokeKind::Inside,
             );
         }
     }

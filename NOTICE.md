@@ -82,14 +82,14 @@ P6 `p6-playable-client` change 新增 `crates/w3-client`（可玩客户端集成
 
 ## 内置开源字体（playable-window-smoke）
 
-`w3-client` 启用 `egui/default_fonts` 后，`epaint_default_fonts` 在编译期把开源字体内嵌进二进制，用于 HUD 文字渲染；运行时不读取本机字体文件、不加载仓库资产（ADR 0001）：
+`w3-client` 启用 `egui/default_fonts` 后，`epaint_default_fonts` 在编译期把开源字体内嵌进二进制，用于 HUD 文字渲染；M8 起**可选**运行时读取玩家本机合法客户端导出字体（路径由 gitignored 本机 `config.toml` 的 `fonts_dir` 提供、不入库、不随发行物分发、不复制字体文件进仓库），`egui/default_fonts` 编译期内嵌的开源字体仍启用为缺字体时的中性回落；资产边界（ADR 0001）不变：
 
 | 字体 / crate | 许可证 | 版权 |
 |---|---|---|
 | `epaint_default_fonts`（Ubuntu Font 与若干 emoji 字体集合） | `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0` | 字体作者与 Canonical Ltd.（Ubuntu Font Licence 1.0）、各 OFL 字体作者 |
 
 - 兼容性结论：crate 代码为 MIT OR Apache-2.0，字体数据为 OFL-1.1 / Ubuntu-font-1.0；OFL-1.1 与 GPLv3 兼容，Ubuntu Font Licence 1.0 允许随应用分发且不要求应用改用同许可证，故与本项目 GPLv3 组合可接受。许可证变更已由程序员本人拍板（`CODEBUDDY.md` 第 10 节人工独占）。
-- 内置字体不含 CJK 字形，故 `w3-client` 的 HUD 文案为 ASCII；中文上屏需另内嵌 CJK 字体，留后续独立 change。
+- 内置 `epaint_default_fonts` 不含 CJK 字形；M8 已把 i18n 文案由 ASCII 扩为中文，CJK 字形由玩家本机合法客户端导出字体运行时提供，`default_fonts` + ASCII 为缺字体中性回落；本机导出字体的许可证与 GPLv3 兼容性、ADR 0001 复核结论**由程序员本人核对并拍板登记**（`CODEBUDDY.md §10` 人工独占），在此如实登记「待人工核对」、不写「已核对通过」、不臆造许可证结论。
 - 字体数据由 crates.io 依赖在构建期内嵌，**未复制任何字体文件进仓库**；`Cargo.lock` 为依赖图权威清单。
 
 ## 第三方 crate 依赖（真实地图视觉 / PNG 解码）

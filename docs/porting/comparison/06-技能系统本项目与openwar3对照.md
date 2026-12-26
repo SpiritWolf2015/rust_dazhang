@@ -1,5 +1,5 @@
 ---
-status: 在写
+status: 已核
 owner: port-doc-syncer
 token: comparison
 updated: 2026-12-26
@@ -45,12 +45,12 @@ updated: 2026-12-26
 | 字段语义 | `AbilityMetaData.slk` `useSpecific`（`:1850`） | C3 结构特征 7 位派生（`crates/w3-core/src/gameplay.rs:47`） | `[取舍]` 未接 MetaData |
 | 等级 | `levelData[rank-1]`（`openwar3/src/data/abilities.ts:278`） | `def.levels.first()`（`crates/w3-core/src/ability_semantics.rs:212`） | `[取舍]` 取首级 |
 | 数值槽位 | 各 handler 指定 `d(lvl, i)` | 统一 `value_slot=0`（DataA） | `[取舍]` 未细分 |
-| 条件逻辑 | 半额 / 反向 / 多波 / 衰减写在 handler | 尚未接 | `[待核]` 后续批次 |
+| 条件逻辑 | 半额 / 反向 / 多波 / 衰减写在 handler（`openwar3/src/sim/spells.ts:938,1133,1229,1824,1845`） | 尚未接 | `[取舍]` 后续独立 change 承接 |
 | 召唤单位 | `summonMany(..., lvl.summon, ...)`（`openwar3/src/sim/spells.ts:1316`） | `SummonUnit` 按 `UnitID` 派生键查 `FrozenDefinitions.units()`（`crates/w3-core/src/sim_match_combat.rs:829`） | `[取舍]` |
 | 确定性 | 浮点 `number` / 无状态哈希 | Q47.16 / 30 Hz / FNV-1a / 快照（ADR 0002） | `[取舍]` |
 | 合规 | 只排除暴雪资产文件（`openwar3/README.md:48`） | ADR 0001 2026-12-26 同口径 | `[已核]` |
 
-`[待核]` 逐 code 条件逻辑与真窗口人工验收未执行，不冒充规则已完整实现（`docs/references/WC3-MELEE-RULES.md` §14 第 5 条 / 附录三态判定；`crates/w3-core/src/ability_semantics.rs:42`）。
+`[已核]` 上游逐 code 条件逻辑的源码语义已由 01 篇逐锚核实（`openwar3/src/sim/spells.ts:938,1133,1229,1824,1845`）；`[取舍]` 本项目尚未接线、归后续独立 change（`crates/w3-core/src/ability_semantics.rs:42`）。真窗口人工验收按 `CODEBUDDY.md §10` 归人工 8.x 清单，CPU 回归不冒充规则已完整实现（`docs/references/WC3-MELEE-RULES.md` §14 第 5 条 / 附录三态判定）。
 
 ### 5.1 分层链推导示意（带锚）
 

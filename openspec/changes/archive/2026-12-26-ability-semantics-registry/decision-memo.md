@@ -44,7 +44,7 @@
 
 ## 移植文档同步
 
-- token `openwar3`：新增 `docs/porting/openwar3/00-索引.md` 与 `details/01-技能语义注册表与分派.md`（九段结构、front matter、`openwar3/...:行号` 锚、`[已核]` / `[取舍]` / `[待核]` 标记）；本项目侧对照落 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md`；最近索引 `openwar3/00-索引.md` / `comparison/00-索引.md` / `reports/00-索引.md` 第 13 条与总入口 `00-索引.md` 已登记，`docs/INDEX.md` 分层索引逐文件表同步。
+- token `openwar3`：新增 `docs/porting/openwar3/00-索引.md` 与 `details/01-技能语义注册表与分派.md`（九段结构、front matter、`openwar3/...:行号` 实测锚、`[已核]` / `[取舍]` 标记；源码可核项一律自查升 `[已核]`，不挂待核）；本项目侧对照落 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md`；最近索引 `openwar3/00-索引.md` / `comparison/00-索引.md` / `reports/00-索引.md` 第 13 条与总入口 `00-索引.md` 已登记，`docs/INDEX.md` 分层索引逐文件表同步。
 
 ## 规格门
 

@@ -62,6 +62,7 @@
 - 文档类别：details / comparison / 索引 / reports；front matter `status` / `owner` / `token=openwar3` / `updated: 2026-12-26`；登记位置 `docs/porting/00-索引.md` 最近条目与 `docs/porting/reports/00-索引.md`；就地更新、编号不重排；`python tools/scripts/check_porting_docs.py` `violations=0` 结论与「## 移植文档同步」执行结论在 apply 收尾回填本小节。本轮只做四件套成文，不写 `docs/porting/**`、不拿沉默当已同步、不把推导层结论写成权威事实。
 
 - **apply 收尾已执行**：`port-doc-syncer` 按 token `openwar3` 就地更新 6 文件（01 篇 §1–§9 含新增 §5.9 与 §7「alias 覆盖细分需后续」就地订正为已收口、06 篇 §1–§7 订正 C15→C16、四份索引与 `docs/porting/reports/00-索引.md` 第 22 条），把 D1 alias 派生键 / D2 `SHARED_HANDLER_SHAPES` / D3 专项结论与上游 / 本项目锚同步进知识库；`docs/INDEX.md` 分层索引篇目数不变；两层标记与 critic 三条 residual 归口如实登记、不新造待核。VM `python3 tools/scripts/check_porting_docs.py` → `files=24 violations=0 selftest=ok`。
+- **代码门 residual ① 锚漂移归口**：`decision-memo.md` C1 / `design.md`「## 参考项目对照」复用 06 篇 `:141,145`（design 另 `:100`）作 §7 坑点锚，属**成文时锚**；C16 `port-doc-syncer` 就地更新后坑点登记现位于**`docs/porting/comparison/06-技能系统本项目与openwar3对照.md:169`**，就地更新后见 `:169`。按 C11–C15 归档先例**不改四件套正文、不追溯改写归档快照**，四件套指纹保持 `4f4df057…938f437f`；权威矩阵 / `docs/porting/**` 本轮不因该归口再改，锚刷新由 `docs-owner` 后续核定。
 ## 规格门
 
 - status: approved

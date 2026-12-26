@@ -2786,6 +2786,7 @@ pub fn resolve_effects(
     defs: &FrozenDefinitions,
     world: &WorldGameplayState,
     ability: DefId,
+    caster: EntityId,
 ) -> Vec<EffectDef> {
     let Some(def) = defs.abilities.get(&ability) else {
         return Vec::new();
@@ -2808,7 +2809,13 @@ pub fn resolve_effects(
     }
     // 用户 2026-12-26 拍板：按 `openwar3` 语义注册表用 Rust 重写，
     // 消费 C1 注入的多等级真值，让效果链携带真实数值与语义槽位。
-    effects.extend(crate::ability_semantics::semantic_effects(def));
+    // 已学等级换算索引并钳到 `def.levels` 范围；未学 / 无 caster 回落首级。
+    let level_index = world
+        .abilities
+        .ability_levels
+        .get(&(caster, ability))
+        .map_or(0, |level| level.saturating_sub(1) as usize);
+    effects.extend(crate::ability_semantics::semantic_effects(def, level_index));
     if def.behavior != 0 {
         // P11：先在单一行为目录查表追加原语，再保留既有注册行为的扩展效果。
         if let Some(entry) = defs.ability_system().behaviors.entry_by_id(def.behavior) {

@@ -13,7 +13,7 @@ use w3_content::{DefinitionTables, FrozenDefinitions as ContentDefs, SlkTable, f
 use w3_core::{
     ABILITY_BEHAVIOR_BITS, AbilityCatalog, AbilityCategory, AbilityRace, EffectKind, FactionSlot,
     FrozenDefinitions, MatchConfig, RtsMatch, SimFixed, StaticWorld, WorldGameplayState,
-    resolve_effects,
+    resolve_effects, EntityId,
 };
 
 /// 六条合成技能行：覆盖四族英雄普通 / 大招 / 单位、中立英雄、野怪、道具。
@@ -303,7 +303,7 @@ fn ability_behavior_registry_is_injected_and_dispatched() {
         "reason=bit_table_matches_content_constants"
     );
     let ability = definition_id("ability_alpha");
-    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability);
+    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability, EntityId::NONE);
     let kinds: Vec<EffectKind> = effects.iter().map(|effect| effect.kind).collect();
     for (_, kind) in ABILITY_BEHAVIOR_BITS {
         assert!(kinds.contains(&kind), "reason=primitive_appended kind={kind:?}");

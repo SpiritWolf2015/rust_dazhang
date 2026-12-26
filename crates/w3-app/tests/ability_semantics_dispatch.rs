@@ -6,7 +6,7 @@
 use w3_app::{definition_id, freeze_definitions};
 use w3_core::{
     AbilityDef, AbilityLevelDef, EffectKind, FrozenDefinitions, WorldGameplayState,
-    ability_semantics, resolve_effects,
+    ability_semantics, resolve_effects, EntityId,
 };
 
 fn level(data_a: i64, duration: u32, unit_id: u32) -> AbilityLevelDef {
@@ -75,7 +75,7 @@ fn semantic_registry_carries_real_level_values() {
     let ability = 9001;
     let semantic = definition_id("code:AHhb");
     let defs = defs_with(ability, semantic, vec![level(200, 12, 0)]);
-    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability);
+    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability, EntityId::NONE);
     assert!(!effects.is_empty(), "reason=semantics_append_effects");
     assert!(
         effects.iter().any(|effect| effect.amount == 200),
@@ -90,7 +90,7 @@ fn semantic_registry_carries_real_level_values() {
     assert!(effects.iter().any(|effect| effect.kind == EffectKind::Heal));
     // 元断言：语义码未登记时不追加效果，防止上一条恒真。
     let bare = defs_with(ability, 0, vec![level(200, 12, 0)]);
-    assert!(resolve_effects(&bare, &WorldGameplayState::default(), ability).is_empty());
+    assert!(resolve_effects(&bare, &WorldGameplayState::default(), ability, EntityId::NONE).is_empty());
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn summon_semantics_carry_unit_id_key() {
     let semantic = definition_id("code:AHwe");
     let unit_key = 4242;
     let defs = defs_with(ability, semantic, vec![level(3, 60, unit_key)]);
-    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability);
+    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability, EntityId::NONE);
     let summon = effects
         .iter()
         .find(|effect| effect.kind == EffectKind::SummonUnit)
@@ -115,4 +115,65 @@ fn injected_definitions_keep_semantic_identity() {
     let defs = freeze_definitions(&ContentDefs::default()).expect("reason=freeze_ok");
     assert!(defs.abilities().values().all(|def| def.semantic_code == 0));
     assert!(defs.abilities().values().all(|def| def.levels.is_empty()));
+}
+
+#[test]
+fn semantic_table_covers_all_handler_codes_and_slots() {
+    use std::collections::BTreeSet;
+    let table = ability_semantics::ABILITY_SEMANTICS;
+    assert_eq!(table.len(), 216, "reason=full_handler_code_coverage");
+    let codes: BTreeSet<u32> = table.iter().map(|entry| entry.code).collect();
+    assert_eq!(codes.len(), 216, "reason=code_keys_unique");
+    let nonzero = table.iter().filter(|entry| entry.value_slot != 0).count();
+    assert_eq!(nonzero, 40, "reason=slot_distribution_from_upstream_d_lvl_i");
+    assert!(table.iter().all(|entry| entry.value_slot <= 5));
+    assert!(table.iter().all(|entry| !entry.kinds.is_empty()));
+    // 元断言：槽位分布不是全 0，防止上一条恒真。
+    assert!(nonzero > 0, "reason=meta_slots_not_constant");
+}
+
+#[test]
+fn semantic_effects_consume_learned_level_values() {
+    let ability = 9010;
+    let semantic = definition_id("code:AHhb");
+    let mut first = level(200, 10, 0);
+    let mut second = level(400, 20, 0);
+    second.data[0] = 400;
+    first.data[0] = 200;
+    let defs = defs_with(ability, semantic, vec![first, second]);
+    let caster = w3_core::EntityId::new(77).expect("reason=test_entity");
+    let mut world = WorldGameplayState::default();
+    world.abilities.ability_levels.insert((caster, ability), 2);
+
+    let learned = resolve_effects(&defs, &world, ability, caster);
+    assert!(learned.iter().any(|effect| effect.amount == 400), "reason=rank2_data_a");
+    assert!(learned.iter().any(|effect| effect.duration_frames == 20), "reason=rank2_duration");
+    let unlearned = resolve_effects(&defs, &WorldGameplayState::default(), ability, EntityId::NONE);
+    assert!(unlearned.iter().any(|effect| effect.amount == 200), "reason=rank1_fallback");
+    // 元断言：两级数值确实不同，防止上一条恒真。
+    assert_ne!(
+        learned.iter().map(|e| e.amount).sum::<i64>(),
+        unlearned.iter().map(|e| e.amount).sum::<i64>(),
+        "reason=meta_levels_distinct"
+    );
+}
+
+#[test]
+fn semantic_value_slot_selects_data_column() {
+    let ability = 9011;
+    let semantic = definition_id("code:AAns");
+    let entry = ability_semantics::semantics_by_code(semantic).expect("reason=slot_entry");
+    assert_eq!(entry.value_slot, 5, "reason=upstream_d_lvl_5");
+    let mut lv = level(0, 0, 0);
+    lv.data[5] = 777;
+    let defs = defs_with(ability, semantic, vec![lv]);
+    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability, EntityId::NONE);
+    assert!(effects.iter().any(|effect| effect.amount == 777), "reason=slot5_value_is_used");
+    // 形态①：把槽位改回 0 的缺陷态不应再取到 777。
+    let mut lv0 = level(0, 0, 0);
+    lv0.data[0] = 1;
+    let bare = defs_with(ability, semantic, vec![lv0]);
+    let defective = resolve_effects(&bare, &WorldGameplayState::default(), ability, EntityId::NONE);
+    assert!(!defective.iter().any(|effect| effect.amount == 777), "reason=slot_defect_would_be_caught");
+    assert_ne!(effects, defective, "reason=meta_defect_is_real");
 }

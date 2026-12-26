@@ -980,7 +980,7 @@ impl RtsMatch {
     /// 技能效果链：顺序执行；目标中途死亡后由 `Settlement` 自然返回 `NoEffect`，
     /// 已提交的效果不回滚、不重复扣费。
     pub(super) fn apply_ability_effects(&mut self, context: AbilityEffectContext) {
-        let effects = resolve_effects(&self.defs, &self.gameplay, context.ability);
+        let effects = resolve_effects(&self.defs, &self.gameplay, context.ability, context.caster);
         let target = context.target.entity_or(context.caster);
         // M4：效果组合序列先按稳定码序经既有 `BehaviorCatalog` 分派并登记
         // 权威组合身份 / 分派计数 / R5 真值消费后的伤害 / 升级链快照，

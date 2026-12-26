@@ -40,17 +40,17 @@ updated: 2026-12-26
 | 维度 | 上游 | 本项目 | 状态 |
 |---|---|---|---|
 | 分派键 | 四字符 `code` 字面量（`openwar3/src/sim/spells.ts:1814`） | `code_id("XXXX")` 编译期 FNV → `DefId`（`crates/w3-core/src/ability_semantics.rs:10`） | `[取舍]` |
-| 行为表 | 216 个 TS handler | `ABILITY_SEMANTICS` 157 条 Rust 常量（`crates/w3-core/src/ability_semantics.rs:42`） | `[取舍]` 未全量 |
+| 行为表 | 216 个 TS handler（`openwar3/src/sim/spells.ts:1814`） | `ABILITY_SEMANTICS` 216 条 Rust 常量（`crates/w3-core/src/ability_semantics.rs:42`） | `[已核]` 全量 |
 | 数值来源 | 运行时 `AbilityData.slk`（`openwar3/src/data/abilities.ts:1657`） | 本机导出 YAML → `AbilityLevelDef`（`crates/w3-content/src/definitions.rs:1669`） | `[已核]` |
 | 字段语义 | `AbilityMetaData.slk` `useSpecific`（`:1850`） | C3 结构特征 7 位派生（`crates/w3-core/src/gameplay.rs:47`） | `[取舍]` 未接 MetaData |
-| 等级 | `levelData[rank-1]`（`openwar3/src/data/abilities.ts:278`） | `def.levels.first()`（`crates/w3-core/src/ability_semantics.rs:212`） | `[取舍]` 取首级 |
-| 数值槽位 | 各 handler 指定 `d(lvl, i)` | 统一 `value_slot=0`（DataA） | `[取舍]` 未细分 |
+| 等级 | `levelData[rank-1]`（`openwar3/src/data/abilities.ts:278`） | `resolve_effects` 按已学等级取 `levels[rank-1]`（`crates/w3-core/src/gameplay.rs:2785`） | `[已核]` 逐等级 |
+| 数值槽位 | 各 handler 指定 `d(lvl, i)`（`openwar3/src/sim/spells.ts:943`） | `value_slot` 按首次索引细分、40 个非 0（`crates/w3-core/src/ability_semantics.rs:42`） | `[已核]` 已细分 |
 | 条件逻辑 | 半额 / 反向 / 多波 / 衰减写在 handler（`openwar3/src/sim/spells.ts:938,1133,1229,1824,1845`） | 尚未接 | `[取舍]` 后续独立 change 承接 |
 | 召唤单位 | `summonMany(..., lvl.summon, ...)`（`openwar3/src/sim/spells.ts:1316`） | `SummonUnit` 按 `UnitID` 派生键查 `FrozenDefinitions.units()`（`crates/w3-core/src/sim_match_combat.rs:829`） | `[取舍]` |
 | 确定性 | 浮点 `number` / 无状态哈希 | Q47.16 / 30 Hz / FNV-1a / 快照（ADR 0002） | `[取舍]` |
 | 合规 | 只排除暴雪资产文件（`openwar3/README.md:48`） | ADR 0001 2026-12-26 同口径 | `[已核]` |
 
-`[已核]` 上游逐 code 条件逻辑的源码语义已由 01 篇逐锚核实（`openwar3/src/sim/spells.ts:938,1133,1229,1824,1845`）；`[取舍]` 本项目尚未接线、归后续独立 change（`crates/w3-core/src/ability_semantics.rs:42`）。真窗口人工验收按 `CODEBUDDY.md §10` 归人工 8.x 清单，CPU 回归不冒充规则已完整实现（`docs/references/WC3-MELEE-RULES.md` §14 第 5 条 / 附录三态判定）。
+`[已核]` 上游逐 code 条件逻辑、数值槽位与逐等级消费的源码语义已由 01 篇逐锚核实（`openwar3/src/sim/spells.ts:938,1133,1229,1824,1845`）；`[取舍]` 本项目尚未接线、归后续独立 change（`crates/w3-core/src/ability_semantics.rs:42`）。真窗口人工验收按 `CODEBUDDY.md §10` 归人工 8.x 清单，CPU 回归不冒充规则已完整实现（`docs/references/WC3-MELEE-RULES.md` §14 第 5 条 / 附录三态判定）。
 
 ### 5.1 分层链推导示意（带锚）
 

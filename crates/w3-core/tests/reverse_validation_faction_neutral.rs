@@ -37,6 +37,7 @@ fn defs_with_blight(requires: bool) -> FrozenDefinitions {
             requires_blight: requires,
             uprootable: false,
             is_worker: false,
+            is_undead: false,
         },
     );
     FrozenDefinitions::new(vec![(1u32, unit_def(100, 0))], vec![], vec![], vec![])

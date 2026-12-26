@@ -38,6 +38,7 @@ fn defs_with(combat: CombatConstants) -> FrozenDefinitions {
                 requires_blight: false,
                 uprootable: true,
                 is_worker: false,
+                is_undead: false,
             },
         )]))
         .with_melee_mechanisms(constants)

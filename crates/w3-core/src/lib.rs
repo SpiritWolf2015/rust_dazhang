@@ -17,6 +17,7 @@
 //! `drain_events`、`capture_snapshot`、`restore_snapshot`、
 //! `compute_state_hash`、`first_difference`。
 
+pub mod ability_conditional;
 pub mod ability_effect;
 pub mod ability_runtime;
 pub mod ability_semantics;
@@ -44,6 +45,9 @@ pub mod state_hash;
 pub mod static_placement;
 pub mod world;
 
+pub use ability_conditional::{
+    CONDITIONAL_RULES, CastPolarity, ConditionalRule, conditional_effects, conditional_rule,
+};
 pub use ability_effect::{
     EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,
     UpgradeChainRecord,
@@ -82,15 +86,14 @@ pub use fog_of_war::{
 pub use frame::{Frame, FrameClock};
 pub use gameplay::{
     ABILITY_BEHAVIOR_BITS, AbilityDef, AbilityLevelDef, AiState, AuraState, BehaviorSpec,
-    BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime,
-    DefId, DefinitionError, EffectDef, EffectKind, EffectOutcome, FrozenDefinitions,
-    GameplayCommand, GameplayCommandError, GameplayCommandKind, GameplayCommandQueue,
-    HeroDeathRecord, HeroReviveState, HeroState, ItemDef, PlayerEconomy, PlayerId, ProductionItem,
-    ReviveCharge, ReviveConstants, ReviveCost, ReviveQueueItem, SYNTHETIC_REVIVE_CONSTANTS,
-    SYNTHETIC_TOWN_HALL_CONSTANTS, StatMods, TownHallConstants, TownHallCost, TownHallTier,
-    TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState, UnitDef, UnitGameplayState,
-    UpgradeDef, VictoryState, WaveState, WorldGameplayState, decode_effect_kind, effect_kind_code,
-    resolve_effects, restore_by_percent,
+    BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime, DefId, DefinitionError, EffectDef, EffectKind,
+    EffectOutcome, FrozenDefinitions, GameplayCommand, GameplayCommandError, GameplayCommandKind,
+    GameplayCommandQueue, HeroDeathRecord, HeroReviveState, HeroState, ItemDef, PlayerEconomy,
+    PlayerId, ProductionItem, ReviveCharge, ReviveConstants, ReviveCost, ReviveQueueItem,
+    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, StatMods, TownHallConstants,
+    TownHallCost, TownHallTier, TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState,
+    UnitDef, UnitGameplayState, UpgradeDef, VictoryState, WaveState, WorldGameplayState,
+    decode_effect_kind, effect_kind_code, resolve_effects, restore_by_percent,
 };
 pub use gameplay_architecture::{
     DefinitionLayerCounts, DefinitionTables, LAYER_FORMATION_OFFSETS, LAYERED_HASHED_FIELDS,

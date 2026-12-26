@@ -21,6 +21,7 @@ fn level(data_a: i64, duration: u32, unit_id: u32) -> AbilityLevelDef {
         area_raw: 0,
         range_raw: 0,
         data,
+        data_fixed: [0i64; 9],
         targs_mask: 0,
         unit_id,
         buff_id: 0,

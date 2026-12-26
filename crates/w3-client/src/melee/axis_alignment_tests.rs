@@ -91,6 +91,7 @@ fn defs() -> FrozenDefinitions {
             requires_blight: false,
             uprootable: false,
             is_worker: false,
+            is_undead: false,
         },
     )]);
     base.with_faction_unit_roles(roles)

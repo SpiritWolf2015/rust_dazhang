@@ -68,6 +68,7 @@ fn role(
         requires_blight: false,
         uprootable,
         is_worker,
+        is_undead: false,
     }
 }
 

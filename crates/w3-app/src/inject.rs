@@ -25,16 +25,15 @@ use std::path::Path;
 
 use w3_content::metadata::MetaData;
 use w3_content::{
-    AbilityCatalogRow, ConstantsPatch, DefinitionTables,
-    FrozenDefinitions as ContentDefinitions,
-    HeightfieldError, MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow,
-    UnitRoleRow, from_slk_tables, load_table,
+    AbilityCatalogRow, AbilityMetaSlotRow, ConstantsPatch, DefinitionTables,
+    FrozenDefinitions as ContentDefinitions, HeightfieldError, MechanismValues, ParsedMap,
+    ShopShelfRow, SlkTable, UnitCombatTypeRow, UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityCatalog, AbilityCatalogEntry, AbilityCategory,
     AbilityDef as CoreAbilityDef, AbilityLevelDef as CoreAbilityLevelDef, AbilityRace,
-    AbilitySystemConstants, AbilitySystemDefinitions,
-    AttackMode, BuybackConstants, CombatConstants, Command, CommandKind, CreepConstants, DefId,
+    AbilitySystemConstants, AbilitySystemDefinitions, AttackMode, BuybackConstants,
+    CombatConstants, Command, CommandKind, CreepConstants, DefId,
     DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
     FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions, ItemCategory,
     ItemDef as CoreItemDef, ItemShopConstants, ItemShopDefinitions, MatchConfig,
@@ -215,9 +214,7 @@ fn ability_semantic_code(base_code: &str) -> DefId {
 }
 
 /// C1：把内容层逐等级真值行按别名分组成内核等级真值（定宽整数 + 派生键）。
-fn build_ability_levels(
-    defs: &ContentDefinitions,
-) -> BTreeMap<String, Vec<CoreAbilityLevelDef>> {
+fn build_ability_levels(defs: &ContentDefinitions) -> BTreeMap<String, Vec<CoreAbilityLevelDef>> {
     let mut out: BTreeMap<String, Vec<CoreAbilityLevelDef>> = BTreeMap::new();
     for row in &defs.ability_levels {
         out.entry(row.alias.clone())
@@ -231,6 +228,7 @@ fn build_ability_levels(
                 area_raw: row.area,
                 range_raw: row.range,
                 data: row.data,
+                data_fixed: row.data_fixed,
                 targs_mask: row.targs_mask,
                 unit_id: stable_def_id(&row.unit_id),
                 buff_id: stable_def_id(&row.buff_id),
@@ -259,6 +257,22 @@ fn build_ability_behaviors(defs: &ContentDefinitions) -> BTreeMap<DefId, u64> {
         if let Some(&code) = semantic.get(&row.alias) {
             out.insert(code, row.behavior_mask);
         }
+    }
+    out
+}
+
+/// C10：把 `useSpecific` 槽位规格注入内核定义层。
+///
+/// code 由 `definition_id("code:<code>")` 派生（与 C1 `ability_semantic_code`
+/// / `ability_semantics::code_id` 同口径），slot 为 0–8，tag 为本地化键
+/// FNV 标签；空表不调用 builder，既有 `defs_hash` 逐字节不变（ADR 0004）。
+fn build_ability_meta_slots(rows: &[AbilityMetaSlotRow]) -> BTreeMap<(DefId, u8), u64> {
+    let mut out = BTreeMap::new();
+    for row in rows {
+        out.insert(
+            (definition_id(&format!("code:{}", row.code)), row.slot),
+            row.tag,
+        );
     }
     out
 }
@@ -449,10 +463,18 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             // C3：仅当结构特征派生出行为组合行时注入语义码注册表，
             // 缺表 / 空表不注入、既有 `defs_hash` 逐字节不变。
             let behaviors = build_ability_behaviors(defs);
-            Ok(if behaviors.is_empty() {
+            let core = if behaviors.is_empty() {
                 core
             } else {
                 core.with_ability_behaviors(behaviors)
+            };
+            // C10：MetaData 槽位规格只在非空时注入并追加定义哈希段，
+            // 缺表时条件逻辑不激活、既有字节链逐字节不变。
+            let meta_slots = build_ability_meta_slots(&defs.ability_meta_slots);
+            Ok(if meta_slots.is_empty() {
+                core
+            } else {
+                core.with_ability_meta_slots(meta_slots)
             })
         })
 }
@@ -1181,6 +1203,7 @@ fn freeze_faction_roles(
                 requires_blight: row.is_some_and(|r| r.requires_blight),
                 uprootable: row.is_some_and(|r| r.uprootable),
                 is_worker: row.is_some_and(|r| r.is_worker),
+                is_undead: row.is_some_and(|r| r.is_undead),
             },
         );
         if let Some(kind) =
@@ -1290,6 +1313,9 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     // 缺表时类型码表为空、app 层 `with_unit_type_codes` 传空表，攻击结算
     // 回落稳定 `EntityId` 派生、既有行为逐字节不变。
     let unit_combat_types = required(dir, "Misc/UnitCombatTypes.yaml")?;
+    // C10 可选元数据表：`useSpecific` 字段语义输入；缺表时槽位规格为空、
+    // app 层不注入、条件逻辑不激活（ADR 0001 路径 A / ADR 0004）。
+    let ability_meta = optional(dir, "Units/AbilityMetaData.yaml")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.yaml")?;
     let abilities = optional(dir, "abilities.yaml")?;
@@ -1313,6 +1339,7 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         unit_roles: Some(&unit_roles),
         shop_shelves: Some(&shop_shelves),
         unit_combat_types: Some(&unit_combat_types),
+        ability_meta: ability_meta.as_ref(),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }

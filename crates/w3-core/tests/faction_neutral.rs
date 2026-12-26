@@ -72,6 +72,7 @@ fn injected_defs() -> FrozenDefinitions {
                 requires_blight: false,
                 uprootable: false,
                 is_worker: false,
+                is_undead: false,
             },
         );
     }
@@ -85,6 +86,7 @@ fn injected_defs() -> FrozenDefinitions {
                 requires_blight: false,
                 uprootable: false,
                 is_worker: true,
+                is_undead: false,
             },
         );
     }
@@ -97,6 +99,7 @@ fn injected_defs() -> FrozenDefinitions {
             requires_blight: true,
             uprootable: false,
             is_worker: false,
+            is_undead: false,
         },
     );
     FrozenDefinitions::new(units, vec![], vec![], vec![])
@@ -197,6 +200,7 @@ fn injected_definitions_change_defs_hash_and_project_eight_neutral_buildings() {
             requires_blight: true,
             uprootable: false,
             is_worker: false,
+            is_undead: false,
         },
     )]));
     assert_ne!(base.content_hash(), roles_only.content_hash());

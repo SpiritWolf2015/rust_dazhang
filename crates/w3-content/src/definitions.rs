@@ -832,6 +832,9 @@ pub struct UnitRoleRow {
     /// 是否工人（采集 / 建造主体）。
     #[serde(default, rename = "isWorker", deserialize_with = "de_bool")]
     pub is_worker: bool,
+    /// 是否亡灵分类（`UnitBalance.type` 含 `undead` 分类词，非 race）。
+    #[serde(default, rename = "isUndead", deserialize_with = "de_bool")]
+    pub is_undead: bool,
     /// 中立建筑实例索引（0 时由 app 层按行序派生稳定序号）。
     #[serde(default, rename = "instance", deserialize_with = "de_i64")]
     pub instance: i64,
@@ -1007,6 +1010,8 @@ pub struct AbilityLevelRow {
     pub range: i64,
     /// `DataA{N}..DataI{N}`：九个等级数值列（整数列）。
     pub data: [i64; 9],
+    /// `DataA{N}..DataI{N}`：同九列的 Q47.16 raw，供小数衰减 / 倍率消费。
+    pub data_fixed: [i64; 9],
     /// `targs{N}` 拆词后按稳定词表派生的目标允许位掩码；不保留明文。
     pub targs_mask: u64,
     /// `UnitID{N}`（运行时本机数据，app 层派生键）。
@@ -1028,6 +1033,24 @@ pub struct AbilityBehaviorRow {
     pub alias: String,
     /// 行为组合位掩码。
     pub behavior_mask: u64,
+}
+
+/// C10：由 `Units/AbilityMetaData.yaml` 的 `useSpecific` 组派生的
+/// Data 槽位规格（按 code / slot 升序）。
+///
+/// 只携带 base code 与本地化键的 FNV 标签，不携带可读明文 / 数值真值；
+/// 本行不纳入内容层 `content_hash`，注入态身份由 `w3-core::compute_defs_hash`
+/// 保证（ADR 0001 路径 A / ADR 0004）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AbilityMetaSlotRow {
+    /// base code（保留原大小写，运行时内存持有，app 层派生键后不进内核）。
+    pub code: String,
+    /// 0–8 槽位（对应 `DataA..DataI`）。
+    pub slot: u8,
+    /// `displayName` 的 FNV-1a 64 标签。
+    pub tag: u64,
+    /// 字段类型码（由 `type` 列稳定映射，非明文）。
+    pub type_code: u8,
 }
 
 /// C3 行为组合位（内容层与内核位表逐位一致，由回归断言守住）。
@@ -1078,6 +1101,9 @@ pub struct DefinitionTables<'a> {
     /// 字段名）。缺表时类型码表为空、app 层不注入 `with_unit_type_codes`，
     /// 攻击结算回落稳定 `EntityId` 派生、既有行为逐字节不变。
     pub unit_combat_types: Option<&'a SlkTable>,
+    /// 真实导出 `AbilityMetaData`（可选；`useSpecific` 字段语义输入）。
+    /// 缺表时槽位规格为空、app 层不注入、条件逻辑不激活。
+    pub ability_meta: Option<&'a SlkTable>,
 }
 
 impl DefinitionTables<'_> {
@@ -1136,6 +1162,11 @@ pub struct FrozenDefinitions {
     /// `content_hash`，注入态身份由 `w3-core::compute_defs_hash` 消费本表
     /// 保证；缺表时为空向量、app 层不注入、既有行为逐字节不变。
     pub ability_behaviors: Vec<AbilityBehaviorRow>,
+    /// C10：`useSpecific` 组派生的 Data 槽位规格（按 code / slot 升序）。
+    /// 与其余可选表同口径：不纳入内容层 `content_hash`，注入态身份由
+    /// `w3-core::compute_defs_hash` 消费保证；缺表时为空向量、app 层不注入、
+    /// 条件逻辑不激活、既有行为逐字节不变。
+    pub ability_meta_slots: Vec<AbilityMetaSlotRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1245,6 +1276,7 @@ pub fn from_slk_tables(
     let ability_catalog = parse_ability_catalog(tables.ability_data, tables.unit_abilities)?;
     let ability_levels = parse_ability_levels(tables.ability_data)?;
     let ability_behaviors = parse_ability_behaviors(&ability_levels);
+    let ability_meta_slots = parse_ability_meta_slots(tables.ability_meta)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1257,6 +1289,7 @@ pub fn from_slk_tables(
         ability_catalog,
         ability_levels,
         ability_behaviors,
+        ability_meta_slots,
     })
 }
 
@@ -1688,8 +1721,11 @@ fn parse_ability_levels(
             let suffix = level.to_string();
             let key = |prefix: &str| format!("{prefix}{suffix}");
             let mut data = [0i64; 9];
+            let mut data_fixed = [0i64; 9];
             for (index, prefix) in DATA_KEYS.iter().enumerate() {
-                data[index] = level_int_field(row, &key(prefix));
+                let column = key(prefix);
+                data[index] = level_int_field(row, &column);
+                data_fixed[index] = level_fixed_field(row, &column);
             }
             let entry = AbilityLevelRow {
                 alias: alias.clone(),
@@ -1702,6 +1738,7 @@ fn parse_ability_levels(
                 area: level_fixed_field(row, &key("Area")),
                 range: level_fixed_field(row, &key("Rng")),
                 data,
+                data_fixed,
                 targs_mask: targs_mask(&level_str_field(row, &key("targs"))),
                 unit_id: level_str_field(row, &key("UnitID")),
                 buff_id: level_str_field(row, &key("BuffID")),
@@ -1717,6 +1754,7 @@ fn parse_ability_levels(
                 || entry.area != 0
                 || entry.range != 0
                 || entry.data.iter().any(|value| *value != 0)
+                || entry.data_fixed.iter().any(|value| *value != 0)
                 || entry.targs_mask != 0
                 || !entry.unit_id.is_empty()
                 || !entry.buff_id.is_empty()
@@ -1776,6 +1814,43 @@ fn parse_ability_behaviors(levels: &[AbilityLevelRow]) -> Vec<AbilityBehaviorRow
             behavior_mask,
         })
         .collect()
+}
+
+/// C10：从可选 `Units/AbilityMetaData.yaml` 派生 `useSpecific` 槽位规格。
+///
+/// 走 `MetaData::from_table` 的字段映射 + `field_belongs_to` / `data_slots`
+/// 归属判定（上游 `fieldBelongsTo` 的 Rust 承接），只输出 code / 槽位 /
+/// 本地化键 FNV 标签 / 合成字段类型码；缺表返回空集、解析失败显式上报，
+/// 不让可选元数据表把整张定义加载失败（ADR 0001 路径 A / ADR 0004）。
+fn parse_ability_meta_slots(
+    table: Option<&SlkTable>,
+) -> Result<Vec<AbilityMetaSlotRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    let meta = crate::metadata::MetaData::from_table(table).map_err(|error| {
+        DefinitionError::InvalidRow {
+            kind: DefinitionKind::Ability,
+            row: 0,
+            message: error,
+        }
+    })?;
+    Ok(meta
+        .data_slots()
+        .into_iter()
+        .map(|slot| AbilityMetaSlotRow {
+            code: slot.code,
+            slot: slot.slot,
+            tag: slot.tag,
+            type_code: match slot.type_name.as_str() {
+                "int" => 1,
+                "unreal" => 2,
+                "bool" => 3,
+                "unitCode" => 4,
+                _ => 0,
+            },
+        })
+        .collect())
 }
 
 /// 把单张表转换成一类定义：校验、反序列化、主键校验、重复检测、按 ID 排序。
@@ -2215,6 +2290,7 @@ fn hash_unit_roles(hasher: &mut ContentHasher, rows: &[UnitRoleRow]) {
         hasher.write_bool(row.requires_blight);
         hasher.write_bool(row.uprootable);
         hasher.write_bool(row.is_worker);
+        hasher.write_bool(row.is_undead);
         hasher.write_i64(row.instance);
         hasher.write_i64(row.x);
         hasher.write_i64(row.y);

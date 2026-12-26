@@ -86,6 +86,7 @@ fn role(is_building: bool, uprootable: bool) -> FactionUnitRole {
         requires_blight: false,
         uprootable,
         is_worker: false,
+        is_undead: false,
     }
 }
 

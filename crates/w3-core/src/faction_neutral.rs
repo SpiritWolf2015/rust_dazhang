@@ -232,6 +232,8 @@ pub struct FactionUnitRole {
     pub uprootable: bool,
     /// 是否工人（采集 / 建造主体）。
     pub is_worker: bool,
+    /// 是否亡灵分类（`UnitBalance.type` 分类词派生，非 race；C10 极性用）。
+    pub is_undead: bool,
 }
 
 /// 定义层哈希：四族角色登记按稳定 `DefId` 顺序显式小端编码。
@@ -245,6 +247,7 @@ pub fn hash_faction_unit_roles(hasher: &mut StateHasher, table: &BTreeMap<DefId,
         hasher.write_u8(u8::from(role.requires_blight));
         hasher.write_u8(u8::from(role.uprootable));
         hasher.write_u8(u8::from(role.is_worker));
+        hasher.write_u8(u8::from(role.is_undead));
     }
 }
 
@@ -724,6 +727,7 @@ mod tests {
                 requires_blight: true,
                 uprootable: false,
                 is_worker: false,
+                is_undead: false,
             },
         );
         let mut h1 = StateHasher::new();

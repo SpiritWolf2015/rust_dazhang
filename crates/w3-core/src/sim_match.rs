@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ability_effect::EffectCompositionState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
-    AbilityRngDraw, AbilitySystemState, AbilityTargetKind, AuraBeneficiarySet,
-    BehaviorKind, BuffCategory, ChainState, PassiveProcState, PendingAbilityCast, PointTargetState,
-    SummonState, TransformState, ZoneState,
+    AbilityRngDraw, AbilitySystemState, AbilityTargetKind, AuraBeneficiarySet, BehaviorKind,
+    BuffCategory, ChainState, PassiveProcState, PendingAbilityCast, PointTargetState, SummonState,
+    TransformState, ZoneState,
 };
 use crate::angle::{Angle, slope_speed_scale};
 use crate::command::{Command, CommandError, CommandKind, CommandQueue};
@@ -38,8 +38,8 @@ use crate::gameplay::{
     FrozenDefinitions, GameplayCommand, GameplayCommandError, GameplayCommandKind, HeroDeathRecord,
     HeroReviveState, HeroState, ProductionItem, ReviveCharge, ReviveQueueItem, Settlement,
     TownHallTier, TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState,
-    UnitGameplayState, VictoryState, Vitals, WaveState, WorldGameplayState, resolve_effects,
-    restore_by_percent, validate_gameplay_entities,
+    UnitGameplayState, VictoryState, Vitals, WaveState, WorldGameplayState, restore_by_percent,
+    validate_gameplay_entities,
 };
 use crate::item_shop::{
     ItemBag, ItemCategory, ItemShopFact, ItemShopFactKind, ItemShopState, PurchaseCharge,
@@ -856,6 +856,9 @@ mod items_faction;
 
 #[path = "sim_match_world.rs"]
 mod world;
+
+#[path = "sim_match_ai_casting.rs"]
+mod ai_casting;
 
 #[path = "sim_match_state.rs"]
 mod state;

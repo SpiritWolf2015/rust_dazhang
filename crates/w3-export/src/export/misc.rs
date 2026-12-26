@@ -135,7 +135,7 @@ const DAMAGE_BONUS_KEYS: [&str; 7] = [
 ];
 const DAMAGE_COLUMNS: usize = 8;
 const MECHANISM_DERIVED_SOURCE: &str = "derived from Units/MiscGame.txt DamageBonus* (R5.3 7x8 truth); damage_matrix as percentage integers (ADR 0001 / 0004)";
-const ROLES_DERIVED_SOURCE: &str = "derived from Units/UnitBalance.slk type (Peon) + Units/UnitAbilities.slk abilList via AbilityData alias->code (Aroo); remaining flags neutral (ADR 0001 / 0004)";
+const ROLES_DERIVED_SOURCE: &str = "derived from Units/UnitBalance.slk type (Peon, undead) + Units/UnitAbilities.slk abilList via AbilityData alias->code (Aroo); remaining flags neutral (ADR 0001 / 0004)";
 
 /// 按已核固定序把枚举名映射为合成整数码；未知枚举返回 `None`，不臆造编号。
 fn enum_code(order: &[&str], value: &str) -> Option<u8> {
@@ -284,7 +284,8 @@ fn build_unit_combat_types(
 
 /// 从真实 SLK 列派生 `UnitRoles.yaml` 的两个无歧义标志（M1 第三块）。
 ///
-/// `isWorker` 取 `UnitBalance.type` 分类含 Peon；`uprootable` 取
+/// `isWorker` 取 `UnitBalance.type` 分类含 Peon；`isUndead` 取同列分类词
+/// 含 `undead`（分类而非 race，供 C10 极性半额判定）；`uprootable` 取
 /// `UnitAbilities.abilList` 经 `AbilityData.alias → code` 映射含 Aroo
 /// （与 `crates/w3-app/src/real_melee.rs:90-91,119-133` 既有口径一致）。
 /// `requiresBlight` / `category` 无对应导出列，保持中性、不臆造。
@@ -304,6 +305,7 @@ fn build_unit_roles(
     }
     let mut workers = BTreeSet::new();
     let mut rooted = BTreeSet::new();
+    let mut undead = BTreeSet::new();
     for row in &unit_balance.records {
         let Some(id) = row.get("unitBalanceID") else {
             continue;
@@ -319,6 +321,14 @@ fn build_unit_roles(
         });
         if is_peon {
             workers.insert(id.to_string());
+        }
+        let is_undead = row.get("type").is_some_and(|types| {
+            types
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("undead"))
+        });
+        if is_undead {
+            undead.insert(id.to_string());
         }
     }
     for row in &unit_abilities.records {
@@ -344,7 +354,12 @@ fn build_unit_roles(
         }
     }
     let mut rows = Vec::new();
-    for id in workers.iter().chain(rooted.iter()).collect::<BTreeSet<_>>() {
+    for id in workers
+        .iter()
+        .chain(rooted.iter())
+        .chain(undead.iter())
+        .collect::<BTreeSet<_>>()
+    {
         let mut row = BTreeMap::new();
         row.insert("unitID".to_string(), id.clone());
         row.insert(
@@ -354,6 +369,10 @@ fn build_unit_roles(
         row.insert(
             "uprootable".to_string(),
             u8::from(rooted.contains(id.as_str())).to_string(),
+        );
+        row.insert(
+            "isUndead".to_string(),
+            u8::from(undead.contains(id.as_str())).to_string(),
         );
         rows.push(row);
     }

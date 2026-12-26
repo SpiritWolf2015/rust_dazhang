@@ -19,6 +19,7 @@ fn role(slot: FactionSlot) -> FactionUnitRole {
         requires_blight: false,
         uprootable: false,
         is_worker: false,
+        is_undead: false,
     }
 }
 

@@ -72,7 +72,7 @@ MECHANISM_DERIVED_SOURCE = (
     "damage_matrix as percentage integers (ADR 0001 / 0004)"
 )
 ROLES_DERIVED_SOURCE = (
-    "derived from Units/UnitBalance.yaml type (Peon) + Units/UnitAbilities.yaml "
+    "derived from Units/UnitBalance.yaml type (Peon, undead) + Units/UnitAbilities.yaml "
     "abilList via AbilityData alias->code (Aroo); remaining flags neutral "
     "(ADR 0001 / 0004)"
 )
@@ -363,9 +363,10 @@ def enum_code(order: tuple, value: str):
 
 
 def build_unit_roles(unit_balance: dict, unit_abilities: dict, ability_data: dict) -> list:
-    """从真实 SLK 列派生 UnitRoles 的两个无歧义标志（M1 第三块）。
+    """从真实 SLK 列派生 UnitRoles 的三个无歧义标志（M1 第三块 / C10）。
 
-    `isWorker` 取 `UnitBalance.type` 分类含 Peon；`uprootable` 取
+    `isWorker` 取 `UnitBalance.type` 分类含 Peon；`isUndead` 取同列分类词
+    含 undead（分类而非 race，供极性半额判定）；`uprootable` 取
     `UnitAbilities.abilList` 经 `AbilityData.alias -> code` 映射含 Aroo
     （与 `crates/w3-app/src/real_melee.rs:90-91,119-133` 既有口径一致）。
     `requiresBlight` / `category` 无对应导出列，保持中性、不臆造。
@@ -375,11 +376,14 @@ def build_unit_roles(unit_balance: dict, unit_abilities: dict, ability_data: dic
         alias, code = str(row.get("alias", "")).strip(), str(row.get("code", "")).strip()
         if alias and code and alias not in alias_code:
             alias_code[alias] = code
-    workers, rooted = set(), set()
+    workers, rooted, undead = set(), set(), set()
     for row in unit_balance["records"]:
         unit_id = str(row.get("unitBalanceID", "")).strip()
-        if unit_id and any(t.strip().lower() == "peon" for t in str(row.get("type", "")).split(",")):
+        types = [t.strip().lower() for t in str(row.get("type", "")).split(",")]
+        if unit_id and "peon" in types:
             workers.add(unit_id)
+        if unit_id and "undead" in types:
+            undead.add(unit_id)
     for row in unit_abilities["records"]:
         unit_id = str(row.get("unitAbilID", "")).strip()
         if not unit_id:
@@ -393,8 +397,9 @@ def build_unit_roles(unit_balance: dict, unit_abilities: dict, ability_data: dic
             "unitID": unit_id,
             "isWorker": "1" if unit_id in workers else "0",
             "uprootable": "1" if unit_id in rooted else "0",
+            "isUndead": "1" if unit_id in undead else "0",
         }
-        for unit_id in sorted(workers | rooted)
+        for unit_id in sorted(workers | rooted | undead)
     ]
 
 

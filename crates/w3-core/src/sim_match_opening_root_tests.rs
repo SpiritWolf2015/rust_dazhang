@@ -25,6 +25,7 @@ fn fixture(enabled: bool) -> FrozenDefinitions {
         uprootable,
         requires_blight: false,
         is_worker: !is_building,
+        is_undead: false,
     };
     let roles = BTreeMap::from([
         (ANCIENT_DEF, role(true, true)),

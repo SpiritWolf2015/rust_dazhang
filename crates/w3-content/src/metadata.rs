@@ -28,12 +28,60 @@ pub struct MetaDataField {
     pub category: String,
     /// 字段类型（如 `techList`）。
     pub type_name: String,
+    /// `useSpecific` 白名单（稳定序；空表示适用全部技能）。
+    pub use_specific: Vec<String>,
+    /// `notSpecific` 黑名单（稳定序；空表示不排除）。
+    pub not_specific: Vec<String>,
+    /// `data` 列：1–9 对应 `DataA..DataI` 槽位；0 / 负表示非数据槽位。
+    pub data_slot: i64,
+    /// 字段可读名的本地化键（如 `WESTRING_AEVAL_HBZ1`）。
+    pub display_name: String,
+}
+
+/// 字段本地化键的 FNV-1a 64 标签，供定义层内容身份校验使用。
+///
+/// 只编码键文本、不解析明文、不冻结任何数值真值（ADR 0001 / 0004）。
+pub fn field_tag(display_name: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET;
+    for byte in display_name.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+/// 逗号分隔的 code / alias 列表：去空白、滤空与 `_`，保留原大小写供
+/// `data_slots()` 派生键（归属判定时按 ASCII 大小写不敏感比对）。
+fn id_list(value: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = text(value)
+        .split(',')
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty() && item != "_")
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// 元数据表：按字段 ID 稳定序索引。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MetaData {
     pub fields: BTreeMap<String, MetaDataField>,
+}
+
+/// 由 `useSpecific` 组派生的一条 Data 槽位规格。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MetaDataSlot {
+    /// base code（与 `useSpecific` 列表同口径、保留原大小写）。
+    pub code: String,
+    /// 0–8 槽位（`data` 列 1–9 减 1，对应 `DataA..DataI`）。
+    pub slot: u8,
+    /// `displayName` 的 FNV-1a 64 标签。
+    pub tag: u64,
+    /// 字段类型（如 `int` / `unreal`）。
+    pub type_name: String,
 }
 
 fn text(value: Option<&Value>) -> String {
@@ -74,6 +122,10 @@ impl MetaData {
                 index: index(row.get("index")),
                 category: text(row.get("category")),
                 type_name: text(row.get("type")),
+                use_specific: id_list(row.get("useSpecific")),
+                not_specific: id_list(row.get("notSpecific")),
+                data_slot: index(row.get("data")),
+                display_name: text(row.get("displayName")),
             });
         }
         Ok(Self { fields })
@@ -82,6 +134,49 @@ impl MetaData {
     /// 四字符字段 ID → 可读字段名；未登记返回 `None`。
     pub fn field(&self, id: &str) -> Option<&str> {
         self.fields.get(id).map(|entry| entry.field.as_str())
+    }
+
+    /// `useSpecific` / `notSpecific` 归属判定：与上游 `fieldBelongsTo` 同口径。
+    ///
+    /// 白名单非空且不含本技能 / 别名 → 不归属；黑名单命中 → 不归属；
+    /// 两列皆空 → 适用全部技能。参数按小写归一后比对。
+    pub fn field_belongs_to(&self, code_or_alias: &str, field_id: &str) -> bool {
+        let Some(entry) = self.fields.get(field_id) else {
+            return false;
+        };
+        let mine = code_or_alias.trim();
+        let has = |ids: &[String]| ids.iter().any(|id| id.eq_ignore_ascii_case(mine));
+        if !entry.use_specific.is_empty() && !has(&entry.use_specific) {
+            return false;
+        }
+        !has(&entry.not_specific)
+    }
+
+    /// 按 `useSpecific` 组派生 `Data` 槽位规格（按 code、槽位稳定序）。
+    ///
+    /// 只取 `field == "Data"` 且 `data` 在 1–9 的行；`tag` 为
+    /// `displayName` 的 FNV-1a 64 标签，供定义层内容身份校验；
+    /// 不解析本地化明文、不冻结任何数值真值（ADR 0001 / 0004）。
+    pub fn data_slots(&self) -> Vec<MetaDataSlot> {
+        let mut out: Vec<MetaDataSlot> = Vec::new();
+        for entry in self.fields.values() {
+            if entry.field != "Data" || !(1..=9).contains(&entry.data_slot) {
+                continue;
+            }
+            let slot = (entry.data_slot - 1) as u8;
+            let tag = field_tag(&entry.display_name);
+            for code in &entry.use_specific {
+                out.push(MetaDataSlot {
+                    code: code.clone(),
+                    slot,
+                    tag,
+                    type_name: entry.type_name.clone(),
+                });
+            }
+        }
+        out.sort_by(|a, b| (&a.code, a.slot).cmp(&(&b.code, b.slot)));
+        out.dedup_by(|a, b| a.code == b.code && a.slot == b.slot);
+        out
     }
 
     /// 合并层：把基础表的列名按元数据映射成可读字段名（未登记列原样保留）。

@@ -340,6 +340,7 @@ fn frozen_command_flow_replays_victory_by_destroying_the_last_building() {
         uprootable: false,
         requires_blight: false,
         is_worker: false,
+        is_undead: false,
     };
     let defs = FrozenDefinitions::new(vec![(HALL, hall)], vec![], vec![], vec![])
         .unwrap()

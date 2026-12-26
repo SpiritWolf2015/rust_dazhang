@@ -1538,6 +1538,7 @@ impl RtsMatch {
                 self.apply_gameplay(command, frame);
             }
         }
+        self.run_ai_casting(frame, target);
     }
 
     /// M6 只读整数世界投影：稳定 `EntityId` 序 + 既有权威运行态。

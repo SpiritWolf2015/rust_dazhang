@@ -856,6 +856,7 @@ fn race_definitions() -> FrozenDefinitions {
                 requires_blight: false,
                 uprootable: false,
                 is_worker: false,
+                is_undead: false,
             },
         );
         roles.insert(
@@ -866,6 +867,7 @@ fn race_definitions() -> FrozenDefinitions {
                 requires_blight: false,
                 uprootable: false,
                 is_worker: true,
+                is_undead: false,
             },
         );
         halls.insert(hall);

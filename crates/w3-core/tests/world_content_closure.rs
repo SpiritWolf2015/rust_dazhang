@@ -60,6 +60,7 @@ fn neutral_defs() -> FrozenDefinitions {
                 requires_blight: false,
                 uprootable: false,
                 is_worker: false,
+                is_undead: false,
             },
         );
     }

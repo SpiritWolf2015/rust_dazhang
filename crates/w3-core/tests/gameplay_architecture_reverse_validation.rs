@@ -96,6 +96,7 @@ fn defs() -> FrozenDefinitions {
             requires_blight: false,
             uprootable: false,
             is_worker: true,
+            is_undead: false,
         },
     );
     roles.insert(
@@ -106,6 +107,7 @@ fn defs() -> FrozenDefinitions {
             requires_blight: false,
             uprootable: false,
             is_worker: false,
+            is_undead: false,
         },
     );
     let mut categories = BTreeMap::new();
@@ -594,7 +596,10 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
         sim.compute_state_hash(),
         // M4 v24：新增效果组合分派权威状态进入 FNV-1a 链尾，基线按新实现
         // 重取，不沿用 v23 值；漏接任一字段本断言仍必变红。
-        0xe1fc542133544883,
+        // C10：`hash_faction_unit_roles` 追加 `is_undead` 定义层字节，
+        // 该夹具的 `config.content_hash` 随之变化，按新实现两次实跑重取
+        // （0x4cc355ac5ed4d2a8）；golden hash 不变、三版本号仍 24。
+        0x4cc355ac5ed4d2a8,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

@@ -110,6 +110,7 @@ fn fnv_fixture() -> FnvHudFixture {
             requires_blight: false,
             uprootable: false,
             is_worker: true,
+            is_undead: false,
         },
     );
     let defs = FrozenDefinitions::new(units, Vec::new(), Vec::new(), Vec::new())

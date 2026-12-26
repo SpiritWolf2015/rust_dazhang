@@ -643,7 +643,12 @@ impl RtsMatch {
                 .ability_system()
                 .behaviors
                 .dispatch_by_effect(effect.kind)
-                .or_else(|| self.defs.ability_system().behaviors.dispatch_by_id(behavior_id))
+                .or_else(|| {
+                    self.defs
+                        .ability_system()
+                        .behaviors
+                        .dispatch_by_id(behavior_id)
+                })
             else {
                 return EffectOutcome::NoEffect;
             };
@@ -915,8 +920,7 @@ impl RtsMatch {
                 let summoned_def = self.defs.units().get(&unit_def).copied();
                 let id = self.entities.spawn();
                 summoned.owner = context.player;
-                summoned.hp = summoned_def
-                    .map_or(constants.summon_hp.max(1), |def| def.hp.max(1));
+                summoned.hp = summoned_def.map_or(constants.summon_hp.max(1), |def| def.hp.max(1));
                 summoned.max_hp = summoned.hp;
                 summoned.alive = true;
                 if let Some(def) = summoned_def {
@@ -980,8 +984,30 @@ impl RtsMatch {
     /// 技能效果链：顺序执行；目标中途死亡后由 `Settlement` 自然返回 `NoEffect`，
     /// 已提交的效果不回滚、不重复扣费。
     pub(super) fn apply_ability_effects(&mut self, context: AbilityEffectContext) {
-        let effects = resolve_effects(&self.defs, &self.gameplay, context.ability, context.caster);
         let target = context.target.entity_or(context.caster);
+        // C10：目标极性只由既有权威单位的 owner 与定义层分类表派生，
+        // 不新增权威运行态字段；条件规则未激活时逐字节回落 C9 基础链。
+        let caster_owner = self.units.get(&context.caster).map(|unit| unit.owner);
+        let target_unit = self.units.get(&target);
+        let ally = match (caster_owner, target_unit) {
+            (Some(caster), Some(target)) => caster == target.owner,
+            _ => false,
+        };
+        let hostile = caster_owner.is_some() && target_unit.is_some() && !ally;
+        let undead = target_unit
+            .and_then(|unit| self.defs.faction_unit_roles().get(&unit.def_id))
+            .is_some_and(|role| role.is_undead);
+        let effects = crate::ability_conditional::conditional_effects(
+            &self.defs,
+            &self.gameplay,
+            context.ability,
+            context.caster,
+            crate::ability_conditional::CastPolarity {
+                ally,
+                hostile,
+                undead,
+            },
+        );
         // M4：效果组合序列先按稳定码序经既有 `BehaviorCatalog` 分派并登记
         // 权威组合身份 / 分派计数 / R5 真值消费后的伤害 / 升级链快照，
         // 再由既有 `apply_effect()` 消费同一序列（唯一状态所有者写入）。

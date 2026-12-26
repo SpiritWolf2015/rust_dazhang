@@ -11,6 +11,9 @@
 //! - 玩家与 AI 命令共用 [`GameplayCommand`] 的校验与执行入口，AI 每帧确定性重算，
 //!   内部 AI 命令不写回命令队列，重放只注入外部命令。
 
+#[path = "gameplay_meta_slots.rs"]
+mod meta_slots;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::OnceLock;
@@ -22,6 +25,7 @@ use crate::ability_system::{
 use crate::creep::{
     CampScript, CreepConstants, DropTable, NeutralCategory, SYNTHETIC_CREEP_CONSTANTS,
 };
+pub use crate::effect_kind::{EffectKind, decode_effect_kind, effect_kind_code};
 use crate::entity::EntityId;
 use crate::faction_mechanics::{
     FactionMechanicsConstants, RegenCondition, SYNTHETIC_FACTION_MECHANICS, hash_regen_conditions,
@@ -36,7 +40,6 @@ use crate::jass_vm::{JassScriptDefinitions, hash_jass_scripts};
 use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
 use crate::static_placement::{StaticPlacement, hash_static_placements};
-pub use crate::effect_kind::{decode_effect_kind, effect_kind_code, EffectKind};
 
 /// 冻结定义内容哈希的版本域分隔；编码变化时递增。
 pub const CONTENT_HASH_SCHEMA: u64 = 1;
@@ -311,7 +314,6 @@ impl Default for TownHallConstants {
 // 冻结内容定义
 // ---------------------------------------------------------------------------
 
-
 /// 效果定义：效果组合的基本单元。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct EffectDef {
@@ -357,6 +359,8 @@ pub struct AbilityLevelDef {
     pub area_raw: i64,
     pub range_raw: i64,
     pub data: [i64; 9],
+    /// `DataA..I` 同九列的 Q47.16 raw（C10 弹射衰减等小数真值）。
+    pub data_fixed: [i64; 9],
     pub targs_mask: u64,
     pub unit_id: DefId,
     pub buff_id: DefId,
@@ -479,6 +483,10 @@ pub struct FrozenDefinitions {
     /// 非空时经 `compute_defs_hash` 追加编码段进 `defs_hash` /
     /// `content_hash` 快照头，空表与既有四参数 `new` 字节链逐字节一致。
     ability_behaviors: BTreeMap<DefId, u64>,
+    /// C10：`(语义码, Data 槽位) → displayName` FNV 标签（定义层内容）。
+    /// 由本机导出 `AbilityMetaData` 的 `useSpecific` 组运行时派生，
+    /// 非空时追加进 `compute_defs_hash`；条件规则只在本表声明所需槽位时激活。
+    ability_meta_slots: BTreeMap<(DefId, u8), u64>,
     hash: u64,
 }
 
@@ -508,7 +516,6 @@ fn insert_unique<T>(
     }
     Ok(())
 }
-
 
 fn hash_effects(hasher: &mut StateHasher, effects: &[EffectDef]) {
     hasher.write_u64(effects.len() as u64);
@@ -554,7 +561,7 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
                 hasher.write_u32(level.hero_duration_frames);
                 hasher.write_i64(level.area_raw);
                 hasher.write_i64(level.range_raw);
-                for value in &level.data {
+                for value in level.data.iter().chain(level.data_fixed.iter()) {
                     hasher.write_i64(*value);
                 }
                 hasher.write_u64(level.targs_mask);
@@ -648,15 +655,14 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     if !defs.jass_scripts.is_empty() {
         hash_jass_scripts(&mut hasher, &defs.jass_scripts);
     }
-    // C3：行为组合注册表只在非空时追加编码段，空表路径逐字节不变；
-    // 注入态变化即改变内容身份（ADR 0004），联机两端不一致显式拒绝。
-    if !defs.ability_behaviors.is_empty() {
-        hasher.write_u64(defs.ability_behaviors.len() as u64);
-        for (&semantic_code, &mask) in &defs.ability_behaviors {
-            hasher.write_u32(semantic_code);
-            hasher.write_u64(mask);
-        }
-    }
+    // C3 行为组合注册表与 C10 `useSpecific` 槽位规格：两张定义层表都只在
+    // 非空时追加编码段，空表路径逐字节不变；注入态变化即改变内容身份
+    // （ADR 0004），联机两端不一致显式拒绝。两段外置到子模块守代码预算。
+    meta_slots::hash_defs_tail(
+        &mut hasher,
+        &defs.ability_behaviors,
+        &defs.ability_meta_slots,
+    );
     hasher.finish()
 }
 
@@ -708,6 +714,9 @@ impl FrozenDefinitions {
             // C3：注册表默认空表，由可选 builder 注入；既有四参数
             // `new` 调用点与 `defs_hash` 逐字节不变。
             ability_behaviors: BTreeMap::new(),
+            // C10：MetaData 槽位规格默认空表，由可选 builder 注入；
+            // 既有四参数 `new` 调用点与 `defs_hash` 逐字节不变。
+            ability_meta_slots: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;

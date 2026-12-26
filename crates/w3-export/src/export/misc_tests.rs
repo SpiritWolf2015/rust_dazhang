@@ -517,3 +517,43 @@ fn unit_roles_derived_from_real_columns() {
     );
     assert_eq!(roles.records[0].get("unitID").unwrap(), "hpea");
 }
+
+#[test]
+fn unit_roles_undead_flag_comes_from_type_classification() {
+    let mut balance = unit_balance();
+    balance.records[2].insert("type".to_string(), "undead,hero".to_string());
+    let tables = build_misc_tables(
+        &item_data(),
+        &unit_weapons(),
+        &balance,
+        &unit_abilities(),
+        &ability_data(),
+        None,
+    )
+    .expect("reason=misc_build_ok");
+    let roles = &tables
+        .iter()
+        .find(|(name, _)| name == "UnitRoles.yaml")
+        .expect("reason=roles_table_present")
+        .1;
+    let by_id: BTreeMap<&str, &BTreeMap<String, String>> = roles
+        .records
+        .iter()
+        .map(|row| (row.get("unitID").unwrap().as_str(), row))
+        .collect();
+    assert_eq!(
+        by_id["hkni"].get("isUndead").unwrap(),
+        "1",
+        "reason=undead_word"
+    );
+    assert_eq!(
+        by_id["hpea"].get("isUndead").unwrap(),
+        "0",
+        "reason=peon_not_undead"
+    );
+    // 元断言：分类词大小写不敏感且按逗号切分，不是整串等值比较。
+    assert!(
+        roles.source.contains("undead"),
+        "reason=derived_source_marker"
+    );
+}

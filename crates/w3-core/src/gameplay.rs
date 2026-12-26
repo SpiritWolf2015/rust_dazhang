@@ -36,6 +36,7 @@ use crate::jass_vm::{JassScriptDefinitions, hash_jass_scripts};
 use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
 use crate::static_placement::{StaticPlacement, hash_static_placements};
+pub use crate::effect_kind::{decode_effect_kind, effect_kind_code, EffectKind};
 
 /// 冻结定义内容哈希的版本域分隔；编码变化时递增。
 pub const CONTENT_HASH_SCHEMA: u64 = 1;
@@ -297,32 +298,6 @@ impl Default for TownHallConstants {
 // 冻结内容定义
 // ---------------------------------------------------------------------------
 
-/// 效果种类；旧码 0–3 逐字节不动，P11 原语只追加唯一码。
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum EffectKind {
-    Damage,
-    Heal,
-    BuffStat,
-    Stun,
-    /// 持续 AOE / zone。
-    Zone,
-    /// 召唤实体。
-    Summon,
-    /// 光环受益集。
-    AuraBeneficiaries,
-    /// 被动 proc 订阅。
-    PassiveProc,
-    /// 变身 / 状态切换。
-    Transform,
-    /// 点目标。
-    PointTarget,
-    /// Buff 分类移除。
-    RemoveBuffCategory,
-    /// 链接弹射。
-    ChainBounce,
-    /// 随机消费。
-    RandomDraw,
-}
 
 /// 效果定义：效果组合的基本单元。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -516,44 +491,6 @@ fn insert_unique<T>(
     Ok(())
 }
 
-/// 效果种类的稳定字节编码。
-pub fn effect_kind_code(kind: EffectKind) -> u8 {
-    match kind {
-        EffectKind::Damage => 0,
-        EffectKind::Heal => 1,
-        EffectKind::BuffStat => 2,
-        EffectKind::Stun => 3,
-        EffectKind::Zone => 4,
-        EffectKind::Summon => 5,
-        EffectKind::AuraBeneficiaries => 6,
-        EffectKind::PassiveProc => 7,
-        EffectKind::Transform => 8,
-        EffectKind::PointTarget => 9,
-        EffectKind::RemoveBuffCategory => 10,
-        EffectKind::ChainBounce => 11,
-        EffectKind::RandomDraw => 12,
-    }
-}
-
-/// 由稳定字节编码解码效果种类；未知码显式拒绝，不静默回落。
-pub fn decode_effect_kind(code: u8) -> Option<EffectKind> {
-    Some(match code {
-        0 => EffectKind::Damage,
-        1 => EffectKind::Heal,
-        2 => EffectKind::BuffStat,
-        3 => EffectKind::Stun,
-        4 => EffectKind::Zone,
-        5 => EffectKind::Summon,
-        6 => EffectKind::AuraBeneficiaries,
-        7 => EffectKind::PassiveProc,
-        8 => EffectKind::Transform,
-        9 => EffectKind::PointTarget,
-        10 => EffectKind::RemoveBuffCategory,
-        11 => EffectKind::ChainBounce,
-        12 => EffectKind::RandomDraw,
-        _ => return None,
-    })
-}
 
 fn hash_effects(hasher: &mut StateHasher, effects: &[EffectDef]) {
     hasher.write_u64(effects.len() as u64);

@@ -23,6 +23,7 @@ pub mod ability_system;
 pub mod angle;
 pub mod command;
 pub mod creep;
+pub mod effect_kind;
 pub mod entity;
 pub mod faction_mechanics;
 pub mod faction_neutral;

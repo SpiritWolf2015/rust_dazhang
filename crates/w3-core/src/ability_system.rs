@@ -40,7 +40,7 @@ pub const ABILITY_ZONE_ID_BASE: u64 = 30_000;
 /// 链接弹射表的稳定标识起始 ID 段。
 pub const ABILITY_CHAIN_ID_BASE: u64 = 40_000;
 /// 行为目录种类数量；新增原语时只扩展注册表，不改既有码。
-pub const BEHAVIOR_KIND_COUNT: usize = 9;
+pub const BEHAVIOR_KIND_COUNT: usize = 17;
 
 // ---------------------------------------------------------------------------
 // P13 顺延项全量：按分类分段的合成结构席位（结构席位、非精确条目数、
@@ -504,6 +504,14 @@ pub enum BehaviorKind {
     RemoveBuffCategory,
     ChainBounce,
     RandomDraw,
+    Dispel,
+    AreaDamage,
+    Wave,
+    Reveal,
+    SummonUnit,
+    Resurrect,
+    Autocast,
+    Channel,
 }
 
 impl BehaviorKind {
@@ -518,6 +526,14 @@ impl BehaviorKind {
         Self::RemoveBuffCategory,
         Self::ChainBounce,
         Self::RandomDraw,
+        Self::Dispel,
+        Self::AreaDamage,
+        Self::Wave,
+        Self::Reveal,
+        Self::SummonUnit,
+        Self::Resurrect,
+        Self::Autocast,
+        Self::Channel,
     ];
 
     /// 行为目录哈希使用的稳定字节编码。
@@ -532,6 +548,14 @@ impl BehaviorKind {
             Self::RemoveBuffCategory => 6,
             Self::ChainBounce => 7,
             Self::RandomDraw => 8,
+            Self::Dispel => 9,
+            Self::AreaDamage => 10,
+            Self::Wave => 11,
+            Self::Reveal => 12,
+            Self::SummonUnit => 13,
+            Self::Resurrect => 14,
+            Self::Autocast => 15,
+            Self::Channel => 16,
         }
     }
 
@@ -547,6 +571,14 @@ impl BehaviorKind {
             6 => Self::RemoveBuffCategory,
             7 => Self::ChainBounce,
             8 => Self::RandomDraw,
+            9 => Self::Dispel,
+            10 => Self::AreaDamage,
+            11 => Self::Wave,
+            12 => Self::Reveal,
+            13 => Self::SummonUnit,
+            14 => Self::Resurrect,
+            15 => Self::Autocast,
+            16 => Self::Channel,
             _ => return None,
         })
     }
@@ -563,6 +595,14 @@ impl BehaviorKind {
             Self::RemoveBuffCategory => EffectKind::RemoveBuffCategory,
             Self::ChainBounce => EffectKind::ChainBounce,
             Self::RandomDraw => EffectKind::RandomDraw,
+            Self::Dispel => EffectKind::Dispel,
+            Self::AreaDamage => EffectKind::AreaDamage,
+            Self::Wave => EffectKind::Wave,
+            Self::Reveal => EffectKind::Reveal,
+            Self::SummonUnit => EffectKind::SummonUnit,
+            Self::Resurrect => EffectKind::Resurrect,
+            Self::Autocast => EffectKind::Autocast,
+            Self::Channel => EffectKind::Channel,
         }
     }
 }
@@ -879,6 +919,14 @@ impl BuffCategory {
             EffectKind::RemoveBuffCategory => Self::Magic,
             EffectKind::ChainBounce => Self::Physical,
             EffectKind::RandomDraw => Self::Physical,
+            EffectKind::Dispel => Self::Magic,
+            EffectKind::AreaDamage => Self::Physical,
+            EffectKind::Wave => Self::Physical,
+            EffectKind::Reveal => Self::Magic,
+            EffectKind::SummonUnit => Self::Summon,
+            EffectKind::Resurrect => Self::Summon,
+            EffectKind::Autocast => Self::Physical,
+            EffectKind::Channel => Self::Magic,
         }
     }
 }

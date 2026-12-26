@@ -1023,7 +1023,7 @@ fn all_twenty_three_gameplay_kinds_roundtrip() {
 
 #[test]
 fn all_effect_kind_codes_roundtrip_and_unknown_is_rejected() {
-    // 旧码 0–3 与 P11 追加码 4–12 全部穷尽覆盖；线格式稳定码 MUST
+    // 旧码 0–3 / P11 追加码 4–12 / C2 追加码 13–20 全部穷尽覆盖；线格式稳定码 MUST
     // 与 w3-core 状态哈希用的 `effect_kind_code` 逐码一致（ADR 0002）。
     for kind in [
         EffectKind::Damage,
@@ -1039,6 +1039,14 @@ fn all_effect_kind_codes_roundtrip_and_unknown_is_rejected() {
         EffectKind::RemoveBuffCategory,
         EffectKind::ChainBounce,
         EffectKind::RandomDraw,
+        EffectKind::Dispel,
+        EffectKind::AreaDamage,
+        EffectKind::Wave,
+        EffectKind::Reveal,
+        EffectKind::SummonUnit,
+        EffectKind::Resurrect,
+        EffectKind::Autocast,
+        EffectKind::Channel,
     ] {
         assert_eq!(
             to_effect_kind_code(kind),
@@ -1060,9 +1068,9 @@ fn all_effect_kind_codes_roundtrip_and_unknown_is_rejected() {
         let (_, decoded) = decode_commands(&bytes).unwrap();
         assert_eq!(decoded[0].kind, command.kind);
     }
-    // 13 是 P11 之后第一个空闲码；任何未知码一律显式拒绝，不静默降级。
+    // 21 是 C2 之后第一个空闲码；任何未知码一律显式拒绝，不静默降级。
     assert!(matches!(
-        from_effect_kind_code(13),
+        from_effect_kind_code(21),
         Err(NetError::Malformed(_))
     ));
     assert!(matches!(

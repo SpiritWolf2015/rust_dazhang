@@ -102,6 +102,14 @@ fn check_batch_len(commands: usize, gameplay: usize) -> Result<(), NetError> {
 //  10 -> EffectKind::RemoveBuffCategory
 //  11 -> EffectKind::ChainBounce
 //  12 -> EffectKind::RandomDraw
+//  13 -> EffectKind::Dispel
+//  14 -> EffectKind::AreaDamage
+//  15 -> EffectKind::Wave
+//  16 -> EffectKind::Reveal
+//  17 -> EffectKind::SummonUnit
+//  18 -> EffectKind::Resurrect
+//  19 -> EffectKind::Autocast
+//  20 -> EffectKind::Channel
 // 线格式继续用 `EffectDef.effect_kind` 的 uint32 承载（字段编号与
 // `reserved 4 to 8` 保持不动）；任何未知码一律返回 NetError::Malformed，
 // 不猜测、不静默降级、不按枚举索引隐式转换。
@@ -119,6 +127,14 @@ const EFFECT_KIND_POINT_TARGET: u32 = 9;
 const EFFECT_KIND_REMOVE_BUFF_CATEGORY: u32 = 10;
 const EFFECT_KIND_CHAIN_BOUNCE: u32 = 11;
 const EFFECT_KIND_RANDOM_DRAW: u32 = 12;
+const EFFECT_KIND_DISPEL: u32 = 13;
+const EFFECT_KIND_AREA_DAMAGE: u32 = 14;
+const EFFECT_KIND_WAVE: u32 = 15;
+const EFFECT_KIND_REVEAL: u32 = 16;
+const EFFECT_KIND_SUMMON_UNIT: u32 = 17;
+const EFFECT_KIND_RESURRECT: u32 = 18;
+const EFFECT_KIND_AUTOCAST: u32 = 19;
+const EFFECT_KIND_CHANNEL: u32 = 20;
 
 fn to_effect_kind_code(kind: EffectKind) -> u32 {
     match kind {
@@ -137,6 +153,14 @@ fn to_effect_kind_code(kind: EffectKind) -> u32 {
         EffectKind::RemoveBuffCategory => EFFECT_KIND_REMOVE_BUFF_CATEGORY,
         EffectKind::ChainBounce => EFFECT_KIND_CHAIN_BOUNCE,
         EffectKind::RandomDraw => EFFECT_KIND_RANDOM_DRAW,
+        EffectKind::Dispel => EFFECT_KIND_DISPEL,
+        EffectKind::AreaDamage => EFFECT_KIND_AREA_DAMAGE,
+        EffectKind::Wave => EFFECT_KIND_WAVE,
+        EffectKind::Reveal => EFFECT_KIND_REVEAL,
+        EffectKind::SummonUnit => EFFECT_KIND_SUMMON_UNIT,
+        EffectKind::Resurrect => EFFECT_KIND_RESURRECT,
+        EffectKind::Autocast => EFFECT_KIND_AUTOCAST,
+        EffectKind::Channel => EFFECT_KIND_CHANNEL,
     }
 }
 
@@ -155,6 +179,14 @@ fn from_effect_kind_code(code: u32) -> Result<EffectKind, NetError> {
         EFFECT_KIND_REMOVE_BUFF_CATEGORY => Ok(EffectKind::RemoveBuffCategory),
         EFFECT_KIND_CHAIN_BOUNCE => Ok(EffectKind::ChainBounce),
         EFFECT_KIND_RANDOM_DRAW => Ok(EffectKind::RandomDraw),
+        EFFECT_KIND_DISPEL => Ok(EffectKind::Dispel),
+        EFFECT_KIND_AREA_DAMAGE => Ok(EffectKind::AreaDamage),
+        EFFECT_KIND_WAVE => Ok(EffectKind::Wave),
+        EFFECT_KIND_REVEAL => Ok(EffectKind::Reveal),
+        EFFECT_KIND_SUMMON_UNIT => Ok(EffectKind::SummonUnit),
+        EFFECT_KIND_RESURRECT => Ok(EffectKind::Resurrect),
+        EFFECT_KIND_AUTOCAST => Ok(EffectKind::Autocast),
+        EFFECT_KIND_CHANNEL => Ok(EffectKind::Channel),
         _ => Err(NetError::Malformed(format!(
             "unknown effect kind: code={code}"
         ))),

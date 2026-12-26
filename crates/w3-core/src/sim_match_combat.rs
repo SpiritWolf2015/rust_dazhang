@@ -607,6 +607,21 @@ impl RtsMatch {
         outcome
     }
 
+    /// C2：新增的八种扩展原语，转交独立消费点以保持既有九分支逐字不变。
+    fn is_extended_behavior(behavior: BehaviorKind) -> bool {
+        matches!(
+            behavior,
+            BehaviorKind::Dispel
+                | BehaviorKind::AreaDamage
+                | BehaviorKind::Wave
+                | BehaviorKind::Reveal
+                | BehaviorKind::SummonUnit
+                | BehaviorKind::Resurrect
+                | BehaviorKind::Autocast
+                | BehaviorKind::Channel
+        )
+    }
+
     /// P11 技能效果原语：按单一行为目录查表分派，只写技能权威运行态；
     /// 生命 / Buff 改写仍经 `Settlement`，不新增独立随机流。
     pub(super) fn apply_ability_effect(
@@ -615,6 +630,28 @@ impl RtsMatch {
         effect: &EffectDef,
         context: AbilityEffectContext,
     ) -> EffectOutcome {
+        // C2：先按目录查表得到行为种类，扩展原语转交独立消费点，
+        // 避免本函数体超出单函数代码预算且保持既有九分支逐字不变。
+        let behavior = {
+            let behavior_id = self
+                .defs
+                .abilities()
+                .get(&context.ability)
+                .map_or(0, |def| def.behavior);
+            let Some(behavior) = self
+                .defs
+                .ability_system()
+                .behaviors
+                .dispatch_by_effect(effect.kind)
+                .or_else(|| self.defs.ability_system().behaviors.dispatch_by_id(behavior_id))
+            else {
+                return EffectOutcome::NoEffect;
+            };
+            behavior
+        };
+        if Self::is_extended_behavior(behavior) {
+            return self.apply_extended_ability_effect(target, effect, context, behavior);
+        }
         let Self {
             units,
             gameplay,
@@ -622,18 +659,6 @@ impl RtsMatch {
             entities,
             ..
         } = self;
-        let behavior_id = defs
-            .abilities()
-            .get(&context.ability)
-            .map_or(0, |def| def.behavior);
-        let Some(behavior) = defs
-            .ability_system()
-            .behaviors
-            .dispatch_by_effect(effect.kind)
-            .or_else(|| defs.ability_system().behaviors.dispatch_by_id(behavior_id))
-        else {
-            return EffectOutcome::NoEffect;
-        };
         let constants = defs.ability_system().constants;
         let runtime = &mut gameplay.abilities;
         let beneficiary_ids: BTreeSet<EntityId> = units
@@ -795,7 +820,145 @@ impl RtsMatch {
                 );
                 EffectOutcome::Applied
             }
-            BehaviorKind::Summon => EffectOutcome::NoEffect,
+            _ => EffectOutcome::NoEffect,
+        }
+    }
+
+    /// C2 扩展原语的统一消费点：复用既有技能权威态字段与 `Settlement`，
+    /// 零新增权威运行态字段、不改四处同步（ADR 0002 §5-8）。
+    pub(super) fn apply_extended_ability_effect(
+        &mut self,
+        target: EntityId,
+        effect: &EffectDef,
+        context: AbilityEffectContext,
+        behavior: BehaviorKind,
+    ) -> EffectOutcome {
+        let constants = self.defs.ability_system().constants;
+        let ability = context.ability;
+        let frame = context.frame;
+        let runtime = &mut self.gameplay.abilities;
+        match behavior {
+            BehaviorKind::Dispel => {
+                let Some(unit) = self.units.get_mut(&target) else {
+                    return EffectOutcome::NoEffect;
+                };
+                let mut vitals = Self::make_vitals(unit);
+                runtime.buff_categories.remove(&target);
+                Settlement::remove_buff_category(&mut vitals, BuffCategory::Magic)
+            }
+            BehaviorKind::AreaDamage => {
+                let id = EntityId::new(runtime.next_zone_id).unwrap_or(EntityId::NONE);
+                runtime.next_zone_id = runtime.next_zone_id.saturating_add(1);
+                if id == EntityId::NONE {
+                    return EffectOutcome::NoEffect;
+                }
+                let (x, y) = context.target.point();
+                runtime.zones.insert(
+                    id,
+                    ZoneState {
+                        id,
+                        source: context.caster,
+                        ability,
+                        owner: context.player,
+                        x,
+                        y,
+                        radius_raw: context.target.radius_raw(constants.point_radius_raw),
+                        remaining: constants.zone_frames.max(1),
+                        beneficiaries: BTreeSet::new(),
+                    },
+                );
+                let Some(unit) = self.units.get_mut(&target) else {
+                    return EffectOutcome::Applied;
+                };
+                Settlement::damage(&mut Self::make_vitals(unit), effect.amount.max(0))
+            }
+            BehaviorKind::Wave => {
+                let id = EntityId::new(runtime.next_chain_id).unwrap_or(EntityId::NONE);
+                runtime.next_chain_id = runtime.next_chain_id.saturating_add(1);
+                if id == EntityId::NONE {
+                    return EffectOutcome::NoEffect;
+                }
+                runtime.chains.insert(
+                    id,
+                    ChainState {
+                        id,
+                        source: context.caster,
+                        target: context.target.entity_or(target),
+                        ability,
+                        bounces: constants.chain_bounces.max(1),
+                        remaining: constants.zone_frames.max(1),
+                    },
+                );
+                let Some(unit) = self.units.get_mut(&target) else {
+                    return EffectOutcome::Applied;
+                };
+                Settlement::damage(&mut Self::make_vitals(unit), constants.chain_damage)
+            }
+            BehaviorKind::Reveal => {
+                runtime.point_targets.insert(
+                    context.caster,
+                    PointTargetState {
+                        caster: context.caster,
+                        ability,
+                        target: context.target,
+                        frame,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::SummonUnit | BehaviorKind::Resurrect => {
+                let Some(mut summoned) = self.units.get(&context.caster).cloned() else {
+                    return EffectOutcome::NoEffect;
+                };
+                let id = self.entities.spawn();
+                summoned.owner = context.player;
+                summoned.hp = constants.summon_hp.max(1);
+                summoned.max_hp = summoned.hp;
+                summoned.alive = true;
+                summoned.order = Order::Idle;
+                summoned.pending.clear();
+                summoned.goal = None;
+                summoned.path.clear();
+                summoned.path_index = 0;
+                summoned.blocked_frames = 0;
+                summoned.group = 0;
+                summoned.gameplay = UnitGameplayState::default();
+                self.units.insert(id, summoned);
+                runtime.summons.insert(
+                    id,
+                    SummonState {
+                        summon: id,
+                        owner: context.caster,
+                        player: context.player,
+                        ability,
+                        remaining: constants.summon_frames.max(1),
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::Autocast => {
+                runtime.passive_procs.insert(
+                    (target, ability),
+                    PassiveProcState {
+                        subscribed_frame: frame,
+                        remaining: u32::MAX,
+                        random: false,
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            BehaviorKind::Channel => {
+                runtime.transformations.insert(
+                    target,
+                    TransformState {
+                        ability,
+                        state_code: effect.duration_frames as u8,
+                        remaining: constants.transform_frames.max(1),
+                    },
+                );
+                EffectOutcome::Applied
+            }
+            _ => EffectOutcome::NoEffect,
         }
     }
 

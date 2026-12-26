@@ -237,7 +237,8 @@ pub fn command_stream(faction: FactionSlot) -> Vec<GameplayCommand> {
     ));
     let mut frame = 9u64;
     let mut sequence = 300u32;
-    for behavior in BehaviorKind::ALL {
+    // C2 新增原语由专项回归覆盖，既有确定性帧流保持九原语口径。
+    for behavior in BehaviorKind::ALL.iter().copied().take(9) {
         let ability = ability_for_behavior(faction, behavior);
         let kind = match behavior.code() % 4 {
             0 => GameplayCommandKind::CastPoint {

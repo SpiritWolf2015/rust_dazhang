@@ -310,7 +310,7 @@ mod tests {
         );
         assert_eq!(state.first_difference(&state), None);
         assert_eq!(EFFECT_COMPOSITION_HASHED_FIELDS.len(), 3);
-        assert_eq!(BehaviorKind::ALL.len(), 9);
+        assert_eq!(BehaviorKind::ALL.len(), 17);
     }
 
     impl EffectCompositionState {

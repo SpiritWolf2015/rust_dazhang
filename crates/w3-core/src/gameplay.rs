@@ -2806,6 +2806,9 @@ pub fn resolve_effects(
             }
         }
     }
+    // 用户 2026-12-26 拍板：按 `openwar3` 语义注册表用 Rust 重写，
+    // 消费 C1 注入的多等级真值，让效果链携带真实数值与语义槽位。
+    effects.extend(crate::ability_semantics::semantic_effects(def));
     if def.behavior != 0 {
         // P11：先在单一行为目录查表追加原语，再保留既有注册行为的扩展效果。
         if let Some(entry) = defs.ability_system().behaviors.entry_by_id(def.behavior) {

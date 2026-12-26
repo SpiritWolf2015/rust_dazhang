@@ -19,6 +19,7 @@
 
 pub mod ability_effect;
 pub mod ability_runtime;
+pub mod ability_semantics;
 pub mod ability_system;
 pub mod angle;
 pub mod command;

@@ -910,11 +910,18 @@ impl RtsMatch {
                 let Some(mut summoned) = self.units.get(&context.caster).cloned() else {
                     return EffectOutcome::NoEffect;
                 };
+                // C7：`UnitID` 派生键指定召唤单位定义，未登记时回落合成常量。
+                let unit_def = effect.amount.clamp(0, i64::from(u32::MAX)) as DefId;
+                let summoned_def = self.defs.units().get(&unit_def).copied();
                 let id = self.entities.spawn();
                 summoned.owner = context.player;
-                summoned.hp = constants.summon_hp.max(1);
+                summoned.hp = summoned_def
+                    .map_or(constants.summon_hp.max(1), |def| def.hp.max(1));
                 summoned.max_hp = summoned.hp;
                 summoned.alive = true;
+                if let Some(def) = summoned_def {
+                    summoned.attack_damage = def.damage;
+                }
                 summoned.order = Order::Idle;
                 summoned.pending.clear();
                 summoned.goal = None;

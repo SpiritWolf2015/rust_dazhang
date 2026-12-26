@@ -23,6 +23,7 @@ pub mod ability_effect;
 pub mod ability_runtime;
 pub mod ability_semantics;
 pub mod ability_system;
+pub mod ability_targeting;
 pub mod angle;
 pub mod command;
 pub mod creep;
@@ -61,6 +62,12 @@ pub use ability_runtime::{
     ABILITY_ROSTER_HASHED_FIELDS, AbilityCastRecord, AbilityRosterRuntimeState,
 };
 pub use ability_system::*;
+pub use ability_targeting::{
+    AREA_WAVE_RULES, AreaWaveRule, RuleTruthShape, SHARED_HANDLER_FROST_ARMOR, SHARED_HANDLER_NONE,
+    SHARED_HANDLER_STORM_BOLT, SHARED_HANDLER_THUNDER_CLAP, TARGS_WORD_BITS, TargetWord, admits,
+    allows, area_radius_raw, area_wave_rule, declared_area_raw, has_targs_word, learned_level_at,
+    rule_active, rule_truth_shape, target_admitted, targs_word_bit, wave_schedule, zone_radius_raw,
+};
 pub use angle::{ANGLE_SCALE, Angle, slope_speed_scale};
 pub use command::{Command, CommandError, CommandKind, CommandQueue};
 pub use creep::{

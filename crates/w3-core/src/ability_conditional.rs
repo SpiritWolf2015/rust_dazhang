@@ -17,7 +17,7 @@ use crate::gameplay::{
 };
 
 /// 波次 / 弹射的效果链长度上限（引擎预算，不是 WC3 数值真值）。
-const MAX_CHAIN_LENGTH: usize = 16;
+pub const MAX_CHAIN_LENGTH: usize = 16;
 
 /// 目标侧极性：由既有权威单位的 owner 与定义层 `FactionUnitRole.is_undead` 派生。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,9 +135,11 @@ fn rule_effects(
             }
         }
         ConditionalRule::Wave => {
-            let waves = level.data[0].clamp(0, MAX_CHAIN_LENGTH as i64) as usize;
+            // C13：改用 `wave_schedule()` 口径（波数取 data[0]、间隔取
+            // cast_frames.max(1)），与区域 / 多波字段调度的单一出口一致；
+            // `d(lvl,0,6)` 保底只在 data[0] == 0 时启用并登记 [取舍]。
+            let (waves, interval) = crate::ability_targeting::wave_schedule(&level);
             let damage = level.data[1];
-            let interval = level.cast_frames.max(1);
             for _ in 0..waves {
                 out.push(EffectDef {
                     kind: EffectKind::Wave,

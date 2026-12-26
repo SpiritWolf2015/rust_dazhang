@@ -1,4 +1,100 @@
 use super::*;
+use crate::ability_targeting::zone_radius_raw;
+use crate::gameplay::AbilityLevelDef;
+
+/// C13：取已学等级真值（与 C10 `level_at` 同口径，越界钳到 `levels` 范围）。
+///
+/// 只由既有 `defs.abilities()` 与 `gameplay.abilities.ability_levels` 派生，
+/// 零新增权威运行态字段；返回值只借用冻结定义（ADR 0002）。
+fn cast_level<'a>(
+    defs: &'a FrozenDefinitions,
+    gameplay: &WorldGameplayState,
+    ability: DefId,
+    caster: EntityId,
+) -> Option<&'a AbilityLevelDef> {
+    let learned = gameplay
+        .abilities
+        .ability_levels
+        .get(&(caster, ability))
+        .copied()
+        .unwrap_or(0);
+    defs.abilities()
+        .get(&ability)
+        .and_then(|def| crate::ability_targeting::learned_level_at(def, learned))
+}
+
+/// C13：施法掩码（无等级真值 / 缺表为 0，中性夹具恒放行）。
+fn cast_targs_mask(
+    defs: &FrozenDefinitions,
+    gameplay: &WorldGameplayState,
+    ability: DefId,
+    caster: EntityId,
+) -> u64 {
+    cast_level(defs, gameplay, ability, caster).map_or(0, |level| level.targs_mask)
+}
+
+/// C13：两消费点共用的目标允许判据（纯派生，零新增权威运行态字段）。
+///
+/// 参数全部取自既有权威单位状态与冻结定义层分类；`mask == 0` 时恒放行，
+/// 中性夹具逐字节回落 C12 链。只影响技能目标池 / beneficiaries，
+/// MUST NOT 改 `Move` 命令可移动性过滤（R1.4）。
+fn admitted_target(
+    defs: &FrozenDefinitions,
+    units: &BTreeMap<EntityId, UnitState>,
+    caster: EntityId,
+    candidate: EntityId,
+    mask: u64,
+) -> bool {
+    if mask == 0 {
+        return true;
+    }
+    let Some(caster_unit) = units.get(&caster) else {
+        return true;
+    };
+    let Some(unit) = units.get(&candidate) else {
+        return true;
+    };
+    let ally = caster_unit.owner == unit.owner;
+    let hostile = !ally;
+    let role = defs.faction_unit_roles().get(&unit.def_id);
+    let is_hero = unit.gameplay.hero.is_some();
+    // [取舍] 权威单位结构无 `is_flying` 字段，用定义层攻击类型码派生的
+    // 飞行分类作最近判据，与 `unit_combat_codes` 同口径、不凭空造字段。
+    let attack_code = defs.combat_type_codes(unit.def_id).map_or(
+        (candidate.value() % LEGACY_TYPE_DERIVE_BASE as u64) as usize,
+        |(attack, _)| attack as usize,
+    );
+    let is_flying = defs.melee_mechanisms().combat.is_flying(attack_code);
+    crate::ability_targeting::target_admitted(
+        mask,
+        role,
+        is_hero,
+        is_flying,
+        ally,
+        hostile,
+        candidate == caster,
+    )
+}
+
+/// C13：由冻结定义、权威等级与单位状态派生已学等级和目标允许受益者集合。
+///
+/// 纯只读派生、零新增权威运行态字段；`mask == 0` 时 `admitted_target`
+/// 恒放行，中性夹具逐字节回落 C12 链，与另两个 C13 消费点同源。
+fn cast_truth<'a>(
+    defs: &'a FrozenDefinitions,
+    gameplay: &WorldGameplayState,
+    units: &BTreeMap<EntityId, UnitState>,
+    context: AbilityEffectContext,
+) -> (Option<&'a AbilityLevelDef>, BTreeSet<EntityId>) {
+    let level = cast_level(defs, gameplay, context.ability, context.caster);
+    let mask = level.map_or(0, |level| level.targs_mask);
+    let beneficiaries: BTreeSet<EntityId> = units
+        .iter()
+        .filter_map(|(&id, unit)| unit.alive.then_some(id))
+        .filter(|&id| admitted_target(defs, units, context.caster, id, mask))
+        .collect();
+    (level, beneficiaries)
+}
 
 impl RtsMatch {
     /// R6.4 / 块三十三：按敏捷（等级派生 `hero_attributes` + 属性书永久
@@ -665,15 +761,13 @@ impl RtsMatch {
             ..
         } = self;
         let constants = defs.ability_system().constants;
+        // C13：等级真值与目标允许掩码只由既有定义层 / 权威状态派生；
+        // 无真值（mask == 0）时恒放行，中性夹具逐字节回落 C12 链。
+        let (level, beneficiary_ids) = cast_truth(defs, gameplay, units, context);
         let runtime = &mut gameplay.abilities;
-        let beneficiary_ids: BTreeSet<EntityId> = units
-            .iter()
-            .filter_map(|(&id, unit)| unit.alive.then_some(id))
-            .collect();
-        let caster_state = units.get(&context.caster).cloned();
 
         if behavior == BehaviorKind::Summon {
-            let Some(mut summoned) = caster_state else {
+            let Some(mut summoned) = units.get(&context.caster).cloned() else {
                 return EffectOutcome::NoEffect;
             };
             let id = entities.spawn();
@@ -715,7 +809,10 @@ impl RtsMatch {
                     return EffectOutcome::NoEffect;
                 }
                 let (x, y) = context.target.point();
-                let radius_raw = context.target.radius_raw(constants.point_radius_raw);
+                // C13：点目标自带半径优先，等级 `area_raw` / `range_raw` 真值
+                // 只在点目标未给半径时写入既有 `ZoneState.radius_raw`；
+                // `remaining` 与 `beneficiaries` 结构逐字节不动。
+                let radius_raw = zone_radius_raw(context.target, level, constants.point_radius_raw);
                 let beneficiaries = beneficiary_ids.iter().copied().take(8).collect();
                 runtime.zones.insert(
                     id,
@@ -843,6 +940,10 @@ impl RtsMatch {
         let constants = self.defs.ability_system().constants;
         let ability = context.ability;
         let frame = context.frame;
+        // C13：等级真值与目标允许掩码与 Zone 消费点同源；mask == 0 时恒放行，
+        // 中性夹具逐字节回落 C12 链。
+        let level = cast_level(&self.defs, &self.gameplay, ability, context.caster);
+        let mask = level.map_or(0, |level| level.targs_mask);
         let runtime = &mut self.gameplay.abilities;
         match behavior {
             BehaviorKind::Dispel => {
@@ -854,6 +955,14 @@ impl RtsMatch {
                 Settlement::remove_buff_category(&mut vitals, BuffCategory::Magic)
             }
             BehaviorKind::AreaDamage => {
+                // C13：技能目标池判据与链入口同源；未命中不允许时不生成
+                // Zone、不结算伤害（mask == 0 时恒放行）。非实体目标由
+                // beneficiaries 侧承担，不把回落目标误当实体目标剔除。
+                if matches!(context.target, AbilityTargetKind::Entity(_))
+                    && !admitted_target(&self.defs, &self.units, context.caster, target, mask)
+                {
+                    return EffectOutcome::NoEffect;
+                }
                 let id = EntityId::new(runtime.next_zone_id).unwrap_or(EntityId::NONE);
                 runtime.next_zone_id = runtime.next_zone_id.saturating_add(1);
                 if id == EntityId::NONE {
@@ -869,7 +978,12 @@ impl RtsMatch {
                         owner: context.player,
                         x,
                         y,
-                        radius_raw: context.target.radius_raw(constants.point_radius_raw),
+                        // C13：与 Zone 构造点同一区域半径真值合成口径。
+                        radius_raw: crate::ability_targeting::zone_radius_raw(
+                            context.target,
+                            level,
+                            constants.point_radius_raw,
+                        ),
                         remaining: constants.zone_frames.max(1),
                         beneficiaries: BTreeSet::new(),
                     },
@@ -880,6 +994,13 @@ impl RtsMatch {
                 Settlement::damage(&mut Self::make_vitals(unit), effect.amount.max(0))
             }
             BehaviorKind::Wave => {
+                // C13：与链入口 / AreaDamage 同一判据，只过滤技能目标池，
+                // 不改 `Wave` 结算的 `effect.amount.max(0)`（C11 口径）。
+                if matches!(context.target, AbilityTargetKind::Entity(_))
+                    && !admitted_target(&self.defs, &self.units, context.caster, target, mask)
+                {
+                    return EffectOutcome::NoEffect;
+                }
                 let id = EntityId::new(runtime.next_chain_id).unwrap_or(EntityId::NONE);
                 runtime.next_chain_id = runtime.next_chain_id.saturating_add(1);
                 if id == EntityId::NONE {
@@ -989,6 +1110,16 @@ impl RtsMatch {
     /// 已提交的效果不回滚、不重复扣费。
     pub(super) fn apply_ability_effects(&mut self, context: AbilityEffectContext) {
         let target = context.target.entity_or(context.caster);
+        // C13：目标允许判据在链入口与 beneficiaries 过滤处共用同一纯函数；
+        // mask == 0 时恒放行，中性夹具逐字节回落 C12 链。点 / 范围 / 方向
+        // 施法的目标池由 beneficiaries 侧承担（上游 `areaEffectAffects` 形状），
+        // MUST NOT 把非实体目标的回落目标（施法者自身）误当实体目标剔除。
+        let mask = cast_targs_mask(&self.defs, &self.gameplay, context.ability, context.caster);
+        if matches!(context.target, AbilityTargetKind::Entity(_))
+            && !admitted_target(&self.defs, &self.units, context.caster, target, mask)
+        {
+            return;
+        }
         // C10：目标极性只由既有权威单位的 owner 与定义层分类表派生，
         // 不新增权威运行态字段；条件规则未激活时逐字节回落 C9 基础链。
         let caster_owner = self.units.get(&context.caster).map(|unit| unit.owner);

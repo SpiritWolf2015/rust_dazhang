@@ -286,11 +286,15 @@ pub fn conditional_effects(
     let Some(level) = level_at(def, level_index) else {
         return effects;
     };
-    // C10 六条精确规则优先级最高，逐字节不回退。
-    let conditional = conditional_rule(def.semantic_code)
-        .filter(|rule| rule.active(defs, def.semantic_code))
-        .map(|rule| rule_effects(rule, level, polarity))
-        .or_else(|| code_slot_effects(defs, def.semantic_code, level));
+    // C10 六条精确规则优先级最高，逐字节不回退：规则存在但 MetaData 槽位
+    // 声明不全时 MUST 回落 C9 基础链，不得经 `.or_else` 落到 C11 全量表
+    // （C11 代码门 residual R2）。
+    let conditional = match conditional_rule(def.semantic_code) {
+        Some(rule) => rule
+            .active(defs, def.semantic_code)
+            .then(|| rule_effects(rule, level, polarity)),
+        None => code_slot_effects(defs, def.semantic_code, level),
+    };
     let Some(conditional) = conditional else {
         return effects;
     };

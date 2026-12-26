@@ -266,3 +266,51 @@ fn unregistered_code_falls_back_to_c9_chain() {
         )
     );
 }
+
+#[test]
+fn c10_rule_with_partial_slots_does_not_fall_through_to_full_table() {
+    // 代码门 residual R2：AOcl 命中 C10 Chain 规则（需槽位 0/1/2），
+    // 只声明槽位 0 时规则不激活，MUST 回落 C9 基础链而非落到全量表。
+    let code = definition_id("code:AOcl");
+    let mut data = [0i64; 9];
+    data[0] = 85;
+    data[1] = 4;
+    let (defs0, ability) = defs_with("AOcl", &[(code, 0)]);
+    let defs = FrozenDefinitions::new(
+        Vec::new(),
+        vec![(
+            ability,
+            AbilityDef {
+                mana_cost: 0,
+                cooldown_frames: 0,
+                cast_frames: 0,
+                behavior: 0,
+                effects: Vec::new(),
+                semantic_code: code,
+                levels: vec![level(data)],
+            },
+        )],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("reason=definitions_valid")
+    .with_ability_meta_slots(defs0.ability_meta_slots().clone());
+    let effects = conditional_effects(
+        &defs,
+        &WorldGameplayState::default(),
+        ability,
+        EntityId::NONE,
+        hostile(),
+    );
+    let c9 = resolve_effects(
+        &defs,
+        &WorldGameplayState::default(),
+        ability,
+        EntityId::NONE,
+    );
+    assert_eq!(effects, c9, "reason=c9_base_chain_bytewise");
+    // 元断言：全量表若被误用会给出单条 Damage(85)，证明回落断言非恒真。
+    assert_eq!(c9.len(), 2, "reason=c9_pair_not_single_slot_table_effect");
+    assert!(c9.iter().all(|effect| effect.amount == 4));
+    assert_eq!(action_slots_by_code(code).unwrap().actions.len(), 3);
+}

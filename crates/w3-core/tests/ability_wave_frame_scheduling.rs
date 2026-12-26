@@ -809,10 +809,14 @@ fn budget_arithmetic_saturates_at_u32_max() {
     assert_eq!(wave_chain_frames(&field, u32::MAX), (4, u32::MAX));
     assert_eq!(chain_hop_frames(4, u32::MAX), (4, u32::MAX));
     assert_eq!(chain_hop_frames(0, 0), (1, 1));
-    // 饱和后的整除判定仍为纯整数、不产生除零。
-    assert_eq!(
+    // C18 D1：饱和触顶 `u32::MAX` 由显式首帧条件承保（residual ④ 消解），
+    // 常规整除判定仍为纯整数、不产生除零；按新实现复核该边界断言。
+    assert!(
         is_wave_frame(&chain(10, 2, 4, u32::MAX)),
-        u64::from(u32::MAX) % 4 == 0,
-        "reason=integer_only"
+        "reason=saturated_first_frame_hit"
+    );
+    assert!(
+        !is_wave_frame(&chain(10, 2, 0, u32::MAX)),
+        "reason=no_zero_bounces_no_division_by_zero"
     );
 }

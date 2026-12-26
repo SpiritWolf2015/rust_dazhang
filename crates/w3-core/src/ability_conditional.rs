@@ -247,6 +247,18 @@ pub fn resolve_effects_with_semantics(
             effects.push(spec.extra_effect);
         }
     }
+    // C18 D2：按 `def.semantic_code` 查逐 code `SpellApi` 原语规则组，
+    // 只经 `spellapi_effects()` 单一出口追加既有 `EffectDef`；缺表 /
+    // 未登记 code / 合成 fixture 返回空、逐字节回落 C17 链。
+    // `ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先不变、
+    // 无 `.or_else` 绕过；静态表按 C9 先例不进 `compute_defs_hash`，
+    // 登记为已知限制。不改既有消费点签名、不新增权威运行态字段。
+    if let Some(level) = level_at(def, level_index) {
+        effects.extend(crate::ability_spellapi_rules::spellapi_effects(
+            def.semantic_code,
+            level,
+        ));
+    }
     effects
 }
 
@@ -262,18 +274,28 @@ pub fn resolve_effects(
     resolve_effects_with_semantics(defs, world, ability, caster, true)
 }
 
-/// C17 D3：槽位金额单一派生源（**DataB 优先 [取舍]**）。
+/// C17 D3 / C18 D1：槽位金额单一派生源（**DataB 优先 [取舍]**）。
 ///
-/// 槽位声明只决定动作类型与段数；`EffectKind::Wave` 的金额 MUST 与
-/// 激活态 `wave_field()` 的 `damage_per_wave`（DataB / `data[1]`）同源，
-/// 不得让 `CODE_ACTION_SLOTS` 的 `ActionSlot.slot` 与 `wave_field()`
-/// 两处各读不同槽位造成静默分叉。`chainFrom` 的 DataC（`data[2]`）
-/// 是另一 code 的链式衰减语义，MUST NOT 与 Wave 类混用（上游
+/// 槽位声明只决定动作类型与段数；运行态链（declared 门控激活）的
+/// `EffectKind::Wave` 金额 MUST 与 `wave_field()` 的 `damage_per_wave`
+/// （DataB / `data[1]`）同源，不得让 `CODE_ACTION_SLOTS` 的
+/// `ActionSlot.slot` 与 `wave_field()` 两处各读不同槽位造成静默分叉。
+/// [取舍] **declared 门控回落**：`wave_chain_field()` 的 declared 门控
+/// （`data[0]` / `data[1]` / `cast_frames` 任一非 0）未激活时属定义层
+/// 夹具 / 缺列，金额逐字节回落 C16 的 `level.data[slot.min(8)]` 口径，
+/// 令 `data[2]≠0` 且前三者为 0 的定义层夹具 Wave 段金额不再静默变 0；
+/// 激活时仍取 C17 DataB 优先单一金额源，不新增第二套口径。定义层 /
+/// 运行态边界只经 `wave_chain_field()` 单一出口判定，与 C17 波次预算
+/// 同源（SRP / CARP）。`chainFrom` 的 DataC（`data[2]`）是另一 code
+/// 的链式衰减语义，MUST NOT 与运行态 Wave 类混用（上游
 /// `spells.ts:1150-1172` 与 `:1067-1097` 的 `waveField` 不同 code）。
 /// 数值真值运行时读本机合法导出表、不冻结进编译期默认常量（ADR 0004）。
 fn wave_slot_amount(kind: EffectKind, level: AbilityLevelDef, slot: u8) -> i64 {
     if kind == EffectKind::Wave {
-        return crate::ability_wave_field::wave_field(&level, 0).damage_per_wave;
+        if let Some(field) = crate::ability_wave_field::wave_chain_field(Some(&level), 0) {
+            return field.damage_per_wave;
+        }
+        return level.data[slot.min(8) as usize];
     }
     level.data[slot.min(8) as usize]
 }
@@ -283,7 +305,8 @@ fn wave_slot_amount(kind: EffectKind, level: AbilityLevelDef, slot: u8) -> i64 {
 /// 声明集合由 `defs.ability_meta_slots()` 的稳定键序给出，逐槽 `kind` 优先取
 /// C11 静态表 `ActionSlot.kind`，无静态配对时按 C9 `ABILITY_SEMANTICS.kinds`
 /// 顺序分配（缺失回落 `BuffStat`）；金额经 `wave_slot_amount()` 取
-/// `level.data[slot]` 真值（Wave 类改由 DataB 单一同源），
+/// `level.data[slot]` 真值（C18 D1：Wave 类只在 declared 门控激活时
+/// 改由 DataB 单一同源，未激活逐字节回落槽位口径），
 /// MUST NOT 全链共用一个 `value_slot`。声明为空 / 未登记 code 返回 `None`。
 fn code_slot_effects(
     defs: &FrozenDefinitions,

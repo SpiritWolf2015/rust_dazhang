@@ -22,6 +22,7 @@ pub mod ability_conditional;
 pub mod ability_effect;
 pub mod ability_runtime;
 pub mod ability_semantics;
+pub mod ability_spellapi_rules;
 pub mod ability_system;
 pub mod ability_targeting;
 pub mod ability_wave_field;
@@ -61,6 +62,10 @@ pub use ability_effect::{
 };
 pub use ability_runtime::{
     ABILITY_ROSTER_HASHED_FIELDS, AbilityCastRecord, AbilityRosterRuntimeState,
+};
+pub use ability_spellapi_rules::{
+    SPELLAPI_PRIMITIVE_RULES, SpellApiAction, SpellApiPrimitiveRule, spellapi_effects,
+    spellapi_rule, spellapi_rules_by_code,
 };
 pub use ability_system::*;
 pub use ability_targeting::{

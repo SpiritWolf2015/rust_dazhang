@@ -186,15 +186,34 @@ pub fn chain_hop_frames(hops: u32, duration_frames: u32) -> (u32, u32) {
     )
 }
 
-/// C17 D2：该帧是否为一波 / 一跳（30 Hz 整数帧整除判定）。
+/// C17 D2 / C18 D1：该帧是否为一波 / 一跳（30 Hz 整数帧整除判定）。
 ///
 /// 以既有 `ChainState.remaining` 递减作唯一帧钟，在本帧递减前取值：
-/// `bounces > 0 && remaining > 0 && remaining % bounces == 0`。预算
+/// `bounces > 0 && remaining > 0` 且常规预算满足整除关系。预算
 /// `bounces` 被均匀映射到帧窗口 `remaining` 上，逐帧波次 ≤ 预算、无
 /// `f64` 除法 / 独立随机源 / `tick(dt)` 秒制 / 新增权威字段。
 /// `bounces == 0` / `remaining == 0` 恒不命中，不产生除零。
+/// [取舍] **饱和触顶首帧承保**：`wave_chain_frames()` 的
+/// `saturating_mul` 令 `remaining` 触顶 `u32::MAX` 时整除关系被截断，
+/// 首帧（预算尚未递减）MUST 仍命中一波；用纯 `u64` 整除等价式与
+/// 显式首帧条件，无浮点 / 除零 / 新权威字段。中性夹具 / 常规预算
+/// 的既有字节链逐字节回落 C17 链（ADR 0002），饱和边界已知限制消解。
 pub fn is_wave_frame(chain: &ChainState) -> bool {
-    let bounces = u64::from(chain.bounces);
-    let remaining = u64::from(chain.remaining);
-    bounces > 0 && remaining > 0 && remaining % bounces == 0
+    wave_frame_hit(u64::from(chain.bounces), u64::from(chain.remaining))
+}
+
+/// C18 D1：帧钟判定的文件级单一出口（纯 `u64` 整数、无 `f64` / 除零）。
+///
+/// 常规态以 `remaining / bounces` 的 `u64` 整除等价式
+/// （`remaining / bounces * bounces == remaining`）保留 C17 的
+/// `remaining % bounces == 0` 判据；饱和触顶态追加
+/// `remaining == u64::from(u32::MAX)` 的显式首帧条件。`bounces == 0`
+/// / `remaining == 0` 先短路返回 false，两分支都不产生除零。
+/// 新增逻辑放文件级 helper 守 `check_code_budget.py` 单函数 200 行，
+/// 不改 `ChainState` / 四处同步 / 三版本号 / `compute_defs_hash` 布局。
+fn wave_frame_hit(bounces: u64, remaining: u64) -> bool {
+    if bounces == 0 || remaining == 0 {
+        return false;
+    }
+    remaining == (remaining / bounces) * bounces || remaining == u64::from(u32::MAX)
 }

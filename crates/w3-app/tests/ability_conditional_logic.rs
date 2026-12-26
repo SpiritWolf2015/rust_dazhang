@@ -10,9 +10,9 @@ use w3_app::{definition_id, freeze_definitions};
 use w3_content::metadata::{MetaData, field_tag};
 use w3_content::{AbilityMetaSlotRow, DefinitionTables, SlkTable, from_slk_tables};
 use w3_core::{
-    AbilityDef, AbilityLevelDef, CONDITIONAL_RULES, CastPolarity, EffectKind, EntityId,
-    FrozenDefinitions, SCALE, WorldGameplayState, ability_semantics, conditional_effects,
-    conditional_rule,
+    AbilityDef, AbilityLevelDef, BehaviorSpec, CONDITIONAL_RULES, CastPolarity, EffectDef,
+    EffectKind, EntityId, FrozenDefinitions, SCALE, WorldGameplayState, ability_semantics,
+    conditional_effects, conditional_rule, resolve_effects,
 };
 
 type DefId = u32;
@@ -456,4 +456,70 @@ fn chain_rule_decays_each_hop_with_fixed_point_math() {
         "reason=no_decay_is_flat"
     );
     assert_ne!(amounts, flat_amounts, "reason=decay_is_real");
+}
+
+#[test]
+fn conditional_chain_keeps_behavior_tail_effects() {
+    // 代码门 residual 4：`def.behavior != 0` 时行为尾段在语义段之后追加，
+    // 条件效果链 MUST NOT 按「语义段在链尾」的位置假设把尾段截断掉。
+    let ability = 9105;
+    let code = definition_id("code:AHhb");
+    let mut data = [0i64; 9];
+    data[0] = 200;
+    let mut slots = BTreeMap::new();
+    slots.insert((code, 0), field_tag("tag"));
+    let defs = FrozenDefinitions::new(
+        Vec::new(),
+        vec![(
+            ability,
+            AbilityDef {
+                mana_cost: 0,
+                cooldown_frames: 0,
+                cast_frames: 0,
+                behavior: 999,
+                effects: Vec::new(),
+                semantic_code: code,
+                levels: vec![level(data, [0; 9], 0)],
+            },
+        )],
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("reason=definitions_valid")
+    .with_ability_meta_slots(slots);
+    let mut world = WorldGameplayState::default();
+    world.behaviors.insert(
+        999,
+        BehaviorSpec {
+            id: 999,
+            extra_effect: EffectDef {
+                kind: EffectKind::Stun,
+                amount: 7,
+                duration_frames: 3,
+            },
+        },
+    );
+    let effects = conditional_effects(
+        &defs,
+        &world,
+        ability,
+        EntityId::NONE,
+        polarity(true, false, false),
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| effect.kind == EffectKind::Heal && effect.amount == 200),
+        "reason=conditional_segment_present"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| effect.kind == EffectKind::Stun && effect.amount == 7),
+        "reason=behavior_tail_preserved"
+    );
+    // 元断言：基础链确实带行为尾段，证明上一条不是恒真。
+    let base = resolve_effects(&defs, &world, ability, EntityId::NONE);
+    assert!(base.iter().any(|effect| effect.kind == EffectKind::Stun));
+    assert_eq!(base.len(), 3, "reason=semantic_pair_plus_behavior_tail");
 }

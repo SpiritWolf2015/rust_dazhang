@@ -2788,59 +2788,6 @@ impl WorldGameplayState {
     }
 }
 
-/// 技能三层扩展：模板流程 + 效果组合 + 按行为 ID 注册。
-///
-/// 返回本次施法要执行的效果链；行为由 ID 与显式数据决定，不含闭包。
-pub fn resolve_effects(
-    defs: &FrozenDefinitions,
-    world: &WorldGameplayState,
-    ability: DefId,
-    caster: EntityId,
-) -> Vec<EffectDef> {
-    let Some(def) = defs.abilities.get(&ability) else {
-        return Vec::new();
-    };
-    let mut effects = def.effects.clone();
-    // C3：按语义码查行为组合注册表，按稳定位序追加原语到既有效果链。
-    // 注册表为定义层内容、空表不追加，既有行为逐字节不变。
-    if def.semantic_code != 0 {
-        if let Some(&mask) = defs.ability_behaviors.get(&def.semantic_code) {
-            for (bit, kind) in ABILITY_BEHAVIOR_BITS {
-                if mask & bit != 0 {
-                    effects.push(EffectDef {
-                        kind,
-                        amount: 0,
-                        duration_frames: 0,
-                    });
-                }
-            }
-        }
-    }
-    // 用户 2026-12-26 拍板：按 `openwar3` 语义注册表用 Rust 重写，
-    // 消费 C1 注入的多等级真值，让效果链携带真实数值与语义槽位。
-    // 已学等级换算索引并钳到 `def.levels` 范围；未学 / 无 caster 回落首级。
-    let level_index = world
-        .abilities
-        .ability_levels
-        .get(&(caster, ability))
-        .map_or(0, |level| level.saturating_sub(1) as usize);
-    effects.extend(crate::ability_semantics::semantic_effects(def, level_index));
-    if def.behavior != 0 {
-        // P11：先在单一行为目录查表追加原语，再保留既有注册行为的扩展效果。
-        if let Some(entry) = defs.ability_system().behaviors.entry_by_id(def.behavior) {
-            effects.push(EffectDef {
-                kind: entry.effect_kind,
-                amount: i64::from(def.behavior),
-                duration_frames: def.cooldown_frames,
-            });
-        }
-        if let Some(spec) = world.behaviors.get(&def.behavior) {
-            effects.push(spec.extra_effect);
-        }
-    }
-    effects
-}
-
 #[cfg(test)]
 #[path = "gameplay_tests.rs"]
 mod tests;

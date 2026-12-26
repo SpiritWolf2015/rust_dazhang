@@ -237,6 +237,7 @@ fn r7_6_boundary_has_no_jass_or_trigger_vm() {
     let combat_src = include_str!("../src/sim_match_combat.rs");
     let effect_src = include_str!("../src/ability_effect.rs");
     let gameplay_src = include_str!("../src/gameplay.rs");
+    let conditional_src = include_str!("../src/ability_conditional.rs");
     for src in [combat_src, effect_src, gameplay_src] {
         assert!(!src.contains("war3map.j"), "reason=jass_script_present");
         assert!(!src.contains("JassVm"), "reason=jass_vm_present");
@@ -247,7 +248,7 @@ fn r7_6_boundary_has_no_jass_or_trigger_vm() {
         "reason=effect_composition_wired"
     );
     assert!(
-        gameplay_src.contains("pub fn resolve_effects"),
+        conditional_src.contains("pub fn resolve_effects"),
         "reason=effect_def_composition"
     );
 }

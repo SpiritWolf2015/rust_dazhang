@@ -47,6 +47,7 @@ pub mod world;
 
 pub use ability_conditional::{
     CONDITIONAL_RULES, CastPolarity, ConditionalRule, conditional_effects, conditional_rule,
+    resolve_effects, resolve_effects_with_semantics,
 };
 pub use ability_effect::{
     EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,
@@ -93,7 +94,7 @@ pub use gameplay::{
     SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, StatMods, TownHallConstants,
     TownHallCost, TownHallTier, TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState,
     UnitDef, UnitGameplayState, UpgradeDef, VictoryState, WaveState, WorldGameplayState,
-    decode_effect_kind, effect_kind_code, resolve_effects, restore_by_percent,
+    decode_effect_kind, effect_kind_code, restore_by_percent,
 };
 pub use gameplay_architecture::{
     DefinitionLayerCounts, DefinitionTables, LAYER_FORMATION_OFFSETS, LAYERED_HASHED_FIELDS,

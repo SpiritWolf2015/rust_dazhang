@@ -8,12 +8,12 @@
 //! 逐字节回落 C9 语义效果链。结算全部为 `i64` / `SimFixed` Q47.16 整数
 //! 运算，不引入 `f64` / 墙钟 / 独立随机源（ADR 0002）。
 
-use crate::ability_semantics::{code_id, semantics_by_code};
+use crate::ability_semantics::{code_id, semantic_effects};
 use crate::entity::EntityId;
 use crate::fixed::{SCALE, SimFixed};
 use crate::gameplay::{
-    AbilityLevelDef, DefId, EffectDef, EffectKind, FrozenDefinitions, WorldGameplayState,
-    resolve_effects,
+    ABILITY_BEHAVIOR_BITS, AbilityLevelDef, DefId, EffectDef, EffectKind, FrozenDefinitions,
+    WorldGameplayState,
 };
 
 /// 波次 / 弹射的效果链长度上限（引擎预算，不是 WC3 数值真值）。
@@ -170,7 +170,77 @@ fn rule_effects(
     out
 }
 
-/// 效果链单一出口：先取 C9 基础链，再按条件规则替换语义段。
+/// 技能效果链基础构造（C9/C10 单一出口，从 `gameplay.rs` 外置以守单文件代码预算）。
+///
+/// `include_semantics` 决定是否追加 C9 语义段；条件效果链用 `false`
+/// 取不含语义段的基础链，避免按「语义段在链尾」的位置假设做截断
+/// （`def.behavior != 0` 时 `resolve_effects()` 会在语义段之后继续追加）。
+pub fn resolve_effects_with_semantics(
+    defs: &FrozenDefinitions,
+    world: &WorldGameplayState,
+    ability: DefId,
+    caster: EntityId,
+    include_semantics: bool,
+) -> Vec<EffectDef> {
+    let Some(def) = defs.abilities().get(&ability) else {
+        return Vec::new();
+    };
+    let mut effects = def.effects.clone();
+    // C3：按语义码查行为组合注册表，按稳定位序追加原语到既有效果链。
+    // 注册表为定义层内容、空表不追加，既有行为逐字节不变。
+    if def.semantic_code != 0 {
+        if let Some(&mask) = defs.ability_behaviors().get(&def.semantic_code) {
+            for (bit, kind) in ABILITY_BEHAVIOR_BITS {
+                if mask & bit != 0 {
+                    effects.push(EffectDef {
+                        kind,
+                        amount: 0,
+                        duration_frames: 0,
+                    });
+                }
+            }
+        }
+    }
+    // 用户 2026-12-26 拍板：按 `openwar3` 语义注册表用 Rust 重写，
+    // 消费 C1 注入的多等级真值，让效果链携带真实数值与语义槽位。
+    // 已学等级换算索引并钳到 `def.levels` 范围；未学 / 无 caster 回落首级。
+    let level_index = world
+        .abilities
+        .ability_levels
+        .get(&(caster, ability))
+        .map_or(0, |level| level.saturating_sub(1) as usize);
+    if include_semantics {
+        effects.extend(semantic_effects(def, level_index));
+    }
+    if def.behavior != 0 {
+        // P11：先在单一行为目录查表追加原语，再保留既有注册行为的扩展效果。
+        if let Some(entry) = defs.ability_system().behaviors.entry_by_id(def.behavior) {
+            effects.push(EffectDef {
+                kind: entry.effect_kind,
+                amount: i64::from(def.behavior),
+                duration_frames: def.cooldown_frames,
+            });
+        }
+        if let Some(spec) = world.behaviors.get(&def.behavior) {
+            effects.push(spec.extra_effect);
+        }
+    }
+    effects
+}
+
+/// 技能三层扩展：模板流程 + 效果组合 + 按行为 ID 注册。
+///
+/// 返回本次施法要执行的效果链；行为由 ID 与显式数据决定，不含闭包。
+pub fn resolve_effects(
+    defs: &FrozenDefinitions,
+    world: &WorldGameplayState,
+    ability: DefId,
+    caster: EntityId,
+) -> Vec<EffectDef> {
+    resolve_effects_with_semantics(defs, world, ability, caster, true)
+}
+
+/// 效果链单一出口：先取不含语义段的 C9 基础链，再按条件规则追加条件段。
 ///
 /// `polarity` 只由既有权威单位状态与定义层分类表派生；规则未激活时
 /// 返回与 `resolve_effects()` 逐字节相同的基础链。
@@ -181,7 +251,7 @@ pub fn conditional_effects(
     caster: EntityId,
     polarity: CastPolarity,
 ) -> Vec<EffectDef> {
-    let mut effects = resolve_effects(defs, world, ability, caster);
+    let effects = resolve_effects_with_semantics(defs, world, ability, caster, true);
     let Some(def) = defs.abilities().get(&ability) else {
         return effects;
     };
@@ -199,11 +269,9 @@ pub fn conditional_effects(
     let Some(level) = level_at(def, level_index) else {
         return effects;
     };
-    let semantic_len =
-        semantics_by_code(def.semantic_code).map_or(0, |semantic| semantic.kinds.len());
-    let base = effects.len().saturating_sub(semantic_len);
-    let conditional = rule_effects(rule, level, polarity);
-    effects.truncate(base);
-    effects.extend(conditional);
+    // 只在规则激活时切换到「不含语义段」的基础链；行为目录 / 运行态
+    // 注册行为等后续追加一律保留，不按语义段在链尾的位置假设截断。
+    let mut effects = resolve_effects_with_semantics(defs, world, ability, caster, false);
+    effects.extend(rule_effects(rule, level, polarity));
     effects
 }

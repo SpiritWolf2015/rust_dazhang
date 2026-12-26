@@ -1,4 +1,5 @@
 use super::*;
+use crate::targs_words::{TARGS_ALIASES, TARGS_CANON_WORDS, TARGS_WORD_COUNT, canon_targs_word};
 
 /// 从合成 JSON 构造一张 SLK 表；所有 fixture 均为内联合成数据。
 fn slk(json: &str) -> SlkTable {
@@ -823,11 +824,11 @@ fn ability_level_table(levels: &str, swap: bool) -> SlkTable {
         "Cost1":"10","Cool1":"1.5","Cast1":"0.5","Dur1":"2","HeroDur1":"3","Area1":"4","Rng1":"5",
         "DataA1":"{a1}","DataB1":"11","DataC1":"12","DataD1":"13","DataE1":"14",
         "DataF1":"15","DataG1":"16","DataH1":"17","DataI1":"18",
-        "targs1":"alpha,beta","UnitID1":"unit_syn","BuffID1":"buff_syn","EfctID1":"effect_syn",
+        "targs1":"AIR,ground","UnitID1":"unit_syn","BuffID1":"buff_syn","EfctID1":"effect_syn",
         "Cost2":"20","Cool2":"2.5","Cast2":"1.5","Dur2":"4","HeroDur2":"5","Area2":"6","Rng2":"7",
         "DataA2":"{a2}","DataB2":"21","DataC2":"22","DataD2":"23","DataE2":"24",
         "DataF2":"25","DataG2":"26","DataH2":"27","DataI2":"28",
-        "targs2":"beta","UnitID2":"unit_syn2","BuffID2":"buff_syn2","EfctID2":"effect_syn2",
+        "targs2":"ground","UnitID2":"unit_syn2","BuffID2":"buff_syn2","EfctID2":"effect_syn2",
         "Cost3":"30","DataA3":"99"}}]}}"#
     );
     slk(&json)
@@ -857,26 +858,34 @@ fn ability_levels_derive_per_level_columns() {
 
 #[test]
 fn ability_levels_cap_missing_columns_and_empty_table() {
-    let capped = parse_ability_levels(Some(&ability_level_table("99", false)))
-        .expect("reason=capped");
+    let capped =
+        parse_ability_levels(Some(&ability_level_table("99", false))).expect("reason=capped");
     assert!(
         capped.len() <= ABILITY_LEVEL_CAP,
         "reason=structural_cap_not_export_truth"
     );
-    assert_eq!(capped.len(), 3, "reason=only_levels_with_truth_columns_are_rows");
-    assert_eq!(parse_ability_levels(None).expect("reason=no_table").len(), 0);
-    let sparse = slk(
-        r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1","DataA1":"5"}]}"#,
+    assert_eq!(
+        capped.len(),
+        3,
+        "reason=only_levels_with_truth_columns_are_rows"
     );
+    assert_eq!(
+        parse_ability_levels(None).expect("reason=no_table").len(),
+        0
+    );
+    let sparse =
+        slk(r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1","DataA1":"5"}]}"#);
     let rows = parse_ability_levels(Some(&sparse)).expect("reason=sparse");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].data[0], 5);
-    assert_eq!(rows[0].mana_cost, 0, "reason=missing_column_is_explicit_zero");
+    assert_eq!(
+        rows[0].mana_cost, 0,
+        "reason=missing_column_is_explicit_zero"
+    );
     assert_eq!(rows[0].targs_mask, 0);
     assert!(rows[0].unit_id.is_empty());
     // 无任何真值列时不产生定义层段，合成夹具字节链不变。
-    let truthless =
-        slk(r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1"}]}"#);
+    let truthless = slk(r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1"}]}"#);
     assert_eq!(
         parse_ability_levels(Some(&truthless))
             .expect("reason=truthless")
@@ -887,17 +896,16 @@ fn ability_levels_cap_missing_columns_and_empty_table() {
 
 #[test]
 fn ability_levels_targs_mask_is_stable_and_ids_are_local_only() {
-    let rows = parse_ability_levels(Some(&ability_level_table("2", false)))
-        .expect("reason=derive");
+    let rows = parse_ability_levels(Some(&ability_level_table("2", false))).expect("reason=derive");
     assert_ne!(rows[0].targs_mask, 0, "reason=targs_words_are_encoded");
     assert_ne!(
         rows[0].targs_mask, rows[1].targs_mask,
         "reason=different_targs_produce_different_masks"
     );
     assert_eq!(
-        targs_mask("alpha,beta"),
-        targs_mask(" beta , alpha "),
-        "reason=word_order_and_whitespace_are_normalized"
+        targs_mask("AIR,ground"),
+        targs_mask(" GROUND , Air "),
+        "reason=word_order_case_and_whitespace_are_normalized"
     );
     // 字符串列只在运行时本机数据内存持有，由 app 层 FNV 派生键。
     assert_eq!(rows[0].unit_id, "unit_syn");
@@ -929,16 +937,16 @@ fn ability_levels_do_not_change_content_hash() {
 
 #[test]
 fn ability_levels_reorder_defect_is_detected() {
-    let baseline = parse_ability_levels(Some(&ability_level_table("2", false)))
-        .expect("reason=baseline");
-    let swapped = parse_ability_levels(Some(&ability_level_table("2", true)))
-        .expect("reason=swapped");
+    let baseline =
+        parse_ability_levels(Some(&ability_level_table("2", false))).expect("reason=baseline");
+    let swapped =
+        parse_ability_levels(Some(&ability_level_table("2", true))).expect("reason=swapped");
     assert_ne!(
         baseline[0].data[0], swapped[0].data[0],
         "reason=level_column_order_defect_would_be_caught"
     );
-    let shortened = parse_ability_levels(Some(&ability_level_table("1", false)))
-        .expect("reason=shortened");
+    let shortened =
+        parse_ability_levels(Some(&ability_level_table("1", false))).expect("reason=shortened");
     assert_ne!(
         baseline.len(),
         shortened.len(),
@@ -950,7 +958,11 @@ fn ability_levels_reorder_defect_is_detected() {
 }
 
 /// C3：构造一条指定等级与结构特征的逐等级真值行。
-fn behavior_level(alias: &str, level: u8, patch: impl FnOnce(&mut AbilityLevelRow)) -> AbilityLevelRow {
+fn behavior_level(
+    alias: &str,
+    level: u8,
+    patch: impl FnOnce(&mut AbilityLevelRow),
+) -> AbilityLevelRow {
     let mut row = AbilityLevelRow {
         alias: alias.to_string(),
         level,
@@ -988,7 +1000,10 @@ fn ability_behaviors_bits_are_independent() {
     assert_eq!(mask("f"), BEHAVIOR_BIT_POINT_TARGET);
     assert_eq!(mask("g"), BEHAVIOR_BIT_CHANNEL);
     // 元断言：七个位互不相同，防止逐位断言恒真。
-    let mut all = derived.iter().map(|row| row.behavior_mask).collect::<Vec<_>>();
+    let mut all = derived
+        .iter()
+        .map(|row| row.behavior_mask)
+        .collect::<Vec<_>>();
     all.sort_unstable();
     all.dedup();
     assert_eq!(all.len(), 7, "reason=meta_bits_are_distinct");
@@ -1017,7 +1032,11 @@ fn ability_behaviors_use_min_level_and_alias_order() {
 #[test]
 fn ability_behaviors_are_truthless_neutral_and_not_hashed() {
     let rows = vec![behavior_level("a", 1, |_| {})];
-    assert_eq!(parse_ability_behaviors(&rows).len(), 0, "reason=no_features_no_row");
+    assert_eq!(
+        parse_ability_behaviors(&rows).len(),
+        0,
+        "reason=no_features_no_row"
+    );
     let table = ability_level_table("2", false);
     let tables = DefinitionTables {
         ability_data: Some(&table),
@@ -1027,11 +1046,19 @@ fn ability_behaviors_are_truthless_neutral_and_not_hashed() {
     assert!(!derived.ability_behaviors.is_empty());
     let before = derived.content_hash();
     derived.ability_behaviors.clear();
-    assert_eq!(derived.content_hash(), before, "reason=behaviors_not_in_content_hash");
+    assert_eq!(
+        derived.content_hash(),
+        before,
+        "reason=behaviors_not_in_content_hash"
+    );
     // 元断言：哈希不是恒等常数。
     let mut changed = derived.clone();
     changed.units.push(UnitDef::default());
-    assert_ne!(changed.content_hash(), before, "reason=meta_hash_not_constant");
+    assert_ne!(
+        changed.content_hash(),
+        before,
+        "reason=meta_hash_not_constant"
+    );
 }
 
 #[test]
@@ -1041,10 +1068,312 @@ fn ability_behaviors_missing_column_defect_is_detected() {
         r.data[0] = 1;
     })]);
     let defective = parse_ability_behaviors(&[behavior_level("a", 1, |r| r.data[0] = 1)]);
-    assert_eq!(baseline[0].behavior_mask, BEHAVIOR_BIT_DAMAGE | BEHAVIOR_BIT_SUMMON_UNIT);
+    assert_eq!(
+        baseline[0].behavior_mask,
+        BEHAVIOR_BIT_DAMAGE | BEHAVIOR_BIT_SUMMON_UNIT
+    );
     assert_ne!(
         baseline[0].behavior_mask, defective[0].behavior_mask,
         "reason=missing_column_would_be_caught"
     );
     assert_ne!(baseline, defective, "reason=meta_defect_is_real");
+}
+
+/// C14 D1：本机合法导出 `targs1..4` 列只读统计的 27 个不同词面（合成对照锚）。
+/// 其中 `ally` 是别名 key，归一到 `allies`、不占规范词位。
+const LOCAL_TARGS_WORDS: &[&str] = &[
+    "air",
+    "alive",
+    "ally",
+    "ancient",
+    "bridge",
+    "dead",
+    "debris",
+    "enemy",
+    "friend",
+    "ground",
+    "hero",
+    "invu",
+    "item",
+    "mechanical",
+    "neutral",
+    "nonancient",
+    "nonhero",
+    "nonsapper",
+    "notself",
+    "organic",
+    "player",
+    "self",
+    "structure",
+    "tree",
+    "vuln",
+    "wall",
+    "ward",
+];
+
+/// C14 D1 形态①：旧 FNV 词哈希折叠的缺陷态对照，仅测试内用于反例元断言，
+/// 产品实现零 FNV、零明文词表保留。
+fn legacy_fnv_mask(text: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut mask = 0u64;
+    for word in text.split(',') {
+        let word = word.trim();
+        if word.is_empty() || word == "-" || word == "_" {
+            continue;
+        }
+        let mut hash = OFFSET;
+        for byte in word.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        mask |= 1u64 << (hash % 64);
+    }
+    mask
+}
+
+/// 规范词按词表索引的期望稳定位。
+fn canon_bit(word: &str) -> u64 {
+    let index = TARGS_CANON_WORDS
+        .iter()
+        .position(|known| *known == word)
+        .expect("reason=canon_word_present");
+    1u64 << index
+}
+
+#[test]
+fn targs_canon_words_are_alphabetical_unique_and_within_64_bits() {
+    assert_eq!(
+        TARGS_WORD_COUNT,
+        TARGS_CANON_WORDS.len(),
+        "reason=count_is_table_len"
+    );
+    assert_eq!(TARGS_WORD_COUNT, 29, "reason=canon_word_count");
+    assert!(TARGS_WORD_COUNT <= 64, "reason=word_index_fits_u64");
+    assert!(
+        TARGS_CANON_WORDS.windows(2).all(|pair| pair[0] < pair[1]),
+        "reason=table_is_alphabetical"
+    );
+    let unique: BTreeSet<&str> = TARGS_CANON_WORDS.iter().copied().collect();
+    assert_eq!(unique.len(), TARGS_WORD_COUNT, "reason=no_duplicate_words");
+    let bits: Vec<u64> = (0..TARGS_WORD_COUNT).map(|index| 1u64 << index).collect();
+    let distinct: BTreeSet<u64> = bits.iter().copied().collect();
+    assert_eq!(distinct.len(), bits.len(), "reason=no_bit_collision");
+    for (index, word) in TARGS_CANON_WORDS.iter().enumerate() {
+        assert_eq!(targs_mask(word), 1u64 << index, "reason=bit_is_index");
+        assert_eq!(canon_bit(word), 1u64 << index, "reason=word_is_reversible");
+    }
+}
+
+#[test]
+fn targs_mask_maps_every_local_word_to_its_stable_bit() {
+    assert_eq!(
+        LOCAL_TARGS_WORDS.len(),
+        27,
+        "reason=local_export_word_count"
+    );
+    assert!(
+        !TARGS_CANON_WORDS.contains(&"ally"),
+        "reason=alias_key_is_not_canon_word"
+    );
+    assert_eq!(
+        targs_mask("allies"),
+        canon_bit("allies"),
+        "reason=allies_bit_is_reversible"
+    );
+    assert_eq!(
+        targs_mask("ally"),
+        canon_bit("allies"),
+        "reason=ally_normalizes_to_allies"
+    );
+    let mut bits: Vec<u64> = Vec::new();
+    for word in LOCAL_TARGS_WORDS {
+        let bit = targs_mask(word);
+        assert_eq!(bit.count_ones(), 1, "reason=one_bit_per_word");
+        if TARGS_CANON_WORDS.contains(word) {
+            assert_eq!(bit, canon_bit(word), "reason=local_word_uses_index_bit");
+            bits.push(bit);
+        } else {
+            assert_eq!(*word, "ally", "reason=only_alias_key_among_local_words");
+            assert_eq!(bit, canon_bit("allies"), "reason=alias_key_uses_canon_bit");
+        }
+    }
+    assert_eq!(bits.len(), 26, "reason=local_canon_word_count");
+    let distinct: BTreeSet<u64> = bits.iter().copied().collect();
+    assert_eq!(
+        distinct.len(),
+        bits.len(),
+        "reason=local_canon_words_have_distinct_bits"
+    );
+}
+
+#[test]
+fn targs_aliases_point_to_canon_words_and_normalize() {
+    assert_eq!(TARGS_ALIASES.len(), 19, "reason=alias_group_count");
+    assert!(
+        TARGS_ALIASES.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "reason=aliases_are_alphabetical"
+    );
+    for &(key, canon) in TARGS_ALIASES {
+        assert!(
+            TARGS_CANON_WORDS.contains(&canon),
+            "reason=right_side_is_canon_word"
+        );
+        assert_eq!(canon_targs_word(key), canon, "reason=alias_lookup");
+        assert_eq!(
+            targs_mask(key),
+            targs_mask(canon),
+            "reason=alias_normalizes_to_canon"
+        );
+    }
+    assert_eq!(
+        targs_mask("INVULNERABLE, VULNERABLE"),
+        canon_bit("invu") | canon_bit("vuln"),
+        "reason=long_aliases"
+    );
+    assert_eq!(
+        targs_mask("PLAYERUNITS"),
+        canon_bit("player"),
+        "reason=long_alias_player"
+    );
+    assert_eq!(
+        targs_mask("ENEMIES"),
+        canon_bit("enemy"),
+        "reason=long_alias_enemy"
+    );
+    assert_eq!(
+        targs_mask("alli, ally, ALLIES"),
+        canon_bit("allies"),
+        "reason=short_aliases_and_dedup"
+    );
+    for (alias, canon) in [
+        ("enem", "enemy"),
+        ("grou", "ground"),
+        ("mech", "mechanical"),
+        ("neut", "neutral"),
+        ("nonh", "nonhero"),
+        ("nots", "notself"),
+        ("orga", "organic"),
+        ("play", "player"),
+        ("stru", "structure"),
+        ("aliv", "alive"),
+        ("debr", "debris"),
+        ("terr", "terrain"),
+    ] {
+        assert_eq!(
+            targs_mask(alias),
+            canon_bit(canon),
+            "reason=short_alias_normalizes"
+        );
+    }
+    assert_eq!(
+        canon_targs_word("ward"),
+        "ward",
+        "reason=unknown_alias_keeps_word"
+    );
+}
+
+#[test]
+fn targs_mask_lowercase_skip_and_dedup() {
+    assert_eq!(
+        targs_mask("AIR"),
+        targs_mask("air"),
+        "reason=lowercase_normalization"
+    );
+    assert_eq!(
+        targs_mask("_, -, air, AIR, air"),
+        targs_mask("air"),
+        "reason=placeholders_skipped_and_dedup"
+    );
+    assert_eq!(
+        targs_mask("ground,air"),
+        targs_mask("air,ground"),
+        "reason=stable_table_order"
+    );
+    assert_eq!(targs_mask("alpha,beta"), 0, "reason=unknown_words_skipped");
+    assert_eq!(
+        targs_mask("air,alpha"),
+        targs_mask("air"),
+        "reason=unknown_word_does_not_leak"
+    );
+    // 元断言：旧 FNV 折叠必失败、新实现必通过。
+    assert_ne!(
+        legacy_fnv_mask("alpha,beta"),
+        0,
+        "reason=legacy_fnv_would_encode_unknown_words"
+    );
+    assert_ne!(
+        legacy_fnv_mask("alpha,beta"),
+        targs_mask("alpha,beta"),
+        "reason=meta_legacy_defect_is_real"
+    );
+}
+
+#[test]
+fn targs_mask_legacy_collision_groups_have_distinct_bits() {
+    // C13 代码门实测的 5 组 FNV 跨类别碰撞：组内旧口径同位、新口径不同位。
+    const GROUPS: &[&[&str]] = &[
+        &["air", "self"],
+        &["allies", "stru"],
+        &["mech", "nonhero", "notself"],
+        &["friend", "neut"],
+        &["nonancient", "player"],
+    ];
+    for group in GROUPS {
+        let legacy: BTreeSet<u64> = group.iter().map(|word| legacy_fnv_mask(word)).collect();
+        assert_eq!(legacy.len(), 1, "reason=legacy_fnv_really_collides");
+        let canonical: BTreeSet<u64> = group.iter().map(|word| targs_mask(word)).collect();
+        assert_eq!(
+            canonical.len(),
+            group.len(),
+            "reason=no_cross_category_collision"
+        );
+    }
+}
+
+#[test]
+fn targs_mask_combines_words_by_bit_or() {
+    assert_eq!(
+        targs_mask("air,ground,friend"),
+        canon_bit("air") | canon_bit("ground") | canon_bit("friend"),
+        "reason=words_or_into_mask"
+    );
+    let rows = parse_ability_levels(Some(&ability_level_table("2", false))).expect("reason=derive");
+    assert_eq!(
+        rows[0].targs_mask,
+        canon_bit("air") | canon_bit("ground"),
+        "reason=targs1_column_or"
+    );
+    assert_eq!(
+        rows[1].targs_mask,
+        canon_bit("ground"),
+        "reason=targs2_column_single"
+    );
+    let behaviors = parse_ability_behaviors(&rows);
+    assert!(
+        behaviors
+            .iter()
+            .any(|row| row.behavior_mask & BEHAVIOR_BIT_POINT_TARGET != 0),
+        "reason=point_target_bit_unchanged"
+    );
+}
+
+#[test]
+fn targs_mask_empty_and_neutral_fixture_is_zero() {
+    assert_eq!(targs_mask(""), 0, "reason=empty_text_is_zero");
+    assert_eq!(
+        targs_mask(" , _ , - ,,"),
+        0,
+        "reason=placeholders_only_is_zero"
+    );
+    let sparse = slk(
+        r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1","DataA1":"5","targs1":""}]}"#,
+    );
+    let rows = parse_ability_levels(Some(&sparse)).expect("reason=sparse");
+    assert_eq!(rows[0].targs_mask, 0, "reason=empty_targs_column_is_zero");
+    assert_eq!(
+        parse_ability_levels(None).expect("reason=no_table").len(),
+        0,
+        "reason=neutral_fixture"
+    );
 }

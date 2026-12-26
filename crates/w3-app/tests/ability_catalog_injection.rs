@@ -11,9 +11,9 @@
 use w3_app::{definition_id, freeze_definitions};
 use w3_content::{DefinitionTables, FrozenDefinitions as ContentDefs, SlkTable, from_slk_tables};
 use w3_core::{
-    ABILITY_BEHAVIOR_BITS, AbilityCatalog, AbilityCategory, AbilityRace, EffectKind, FactionSlot,
-    FrozenDefinitions, MatchConfig, RtsMatch, SimFixed, StaticWorld, WorldGameplayState,
-    resolve_effects, EntityId,
+    ABILITY_BEHAVIOR_BITS, AbilityCatalog, AbilityCategory, AbilityRace, EffectKind, EntityId,
+    FactionSlot, FrozenDefinitions, MatchConfig, RtsMatch, SimFixed, StaticWorld,
+    WorldGameplayState, resolve_effects,
 };
 
 /// 六条合成技能行：覆盖四族英雄普通 / 大招 / 单位、中立英雄、野怪、道具。
@@ -196,9 +196,9 @@ const ABILITY_LEVELS_JSON: &str = r#"{
   "records": [
     {"alias":"ability_alpha","code":"SYN1","levels":"2",
      "Cost1":"10","Cool1":"1.5","Cast1":"0.5","Dur1":"2","HeroDur1":"3","Area1":"4","Rng1":"5",
-     "DataA1":"3","DataB1":"11","DataI1":"18","targs1":"alpha,beta",
+     "DataA1":"3","DataB1":"11","DataI1":"18","targs1":"air,ground",
      "UnitID1":"unit_syn","BuffID1":"buff_syn","EfctID1":"effect_syn",
-     "Cost2":"20","DataA2":"7","targs2":"beta"}
+     "Cost2":"20","DataA2":"7","targs2":"ground"}
   ]
 }"#;
 
@@ -220,7 +220,10 @@ fn ability_semantic_code_and_levels_are_injected() {
     assert_eq!(ability.levels[0].data[0], 3);
     assert_eq!(ability.levels[1].data[0], 7);
     assert_eq!(ability.levels[0].data[8], 18);
-    assert_eq!(ability.levels[0].cooldown_frames, 2, "reason=fixed_to_frames_rounds_half_away_from_zero");
+    assert_eq!(
+        ability.levels[0].cooldown_frames, 2,
+        "reason=fixed_to_frames_rounds_half_away_from_zero"
+    );
     assert_ne!(ability.levels[0].targs_mask, 0);
     assert_eq!(
         ability.levels[0].unit_id,
@@ -229,7 +232,10 @@ fn ability_semantic_code_and_levels_are_injected() {
     );
     assert_eq!(ability.levels[0].buff_id, definition_id("buff_syn"));
     assert_eq!(ability.levels[0].effect_id, definition_id("effect_syn"));
-    assert_eq!(ability.levels[1].unit_id, 0, "reason=missing_column_is_zero");
+    assert_eq!(
+        ability.levels[1].unit_id, 0,
+        "reason=missing_column_is_zero"
+    );
 }
 
 #[test]
@@ -303,10 +309,18 @@ fn ability_behavior_registry_is_injected_and_dispatched() {
         "reason=bit_table_matches_content_constants"
     );
     let ability = definition_id("ability_alpha");
-    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability, EntityId::NONE);
+    let effects = resolve_effects(
+        &defs,
+        &WorldGameplayState::default(),
+        ability,
+        EntityId::NONE,
+    );
     let kinds: Vec<EffectKind> = effects.iter().map(|effect| effect.kind).collect();
     for (_, kind) in ABILITY_BEHAVIOR_BITS {
-        assert!(kinds.contains(&kind), "reason=primitive_appended kind={kind:?}");
+        assert!(
+            kinds.contains(&kind),
+            "reason=primitive_appended kind={kind:?}"
+        );
     }
 }
 
@@ -314,7 +328,10 @@ fn ability_behavior_registry_is_injected_and_dispatched() {
 fn ability_behavior_registry_enters_defs_hash() {
     let injected = freeze(Some(&table(ABILITY_LEVELS_JSON)), None);
     let mut stripped = content(Some(&table(ABILITY_LEVELS_JSON)), None);
-    assert!(!stripped.ability_behaviors.is_empty(), "reason=meta_defect_is_real");
+    assert!(
+        !stripped.ability_behaviors.is_empty(),
+        "reason=meta_defect_is_real"
+    );
     stripped.ability_behaviors.clear();
     let bare = freeze_definitions(&stripped).expect("reason=stripped_freeze");
     assert_ne!(

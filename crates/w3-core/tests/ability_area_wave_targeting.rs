@@ -47,24 +47,105 @@ fn level() -> AbilityLevelDef {
     }
 }
 
-/// 与 `w3-content::definitions.rs::targs_mask` 同口径的测试内期望实现。
+/// C14：与 `w3-content::TARGS_CANON_WORDS` 逐字一致的 29 个规范词（字母序稳定序）。
+///
+/// 测试内独立真值，逐词比对 `TARGS_WORD_BITS` 的位序；`w3-core` 不依赖
+/// `w3-content`（ADR 0002），两侧各自定义编译期常量、由专项回归比对。
+const EXPECTED_CANON_WORDS: [&str; 29] = [
+    "air",
+    "alive",
+    "allies",
+    "ancient",
+    "bridge",
+    "dead",
+    "debris",
+    "enemy",
+    "friend",
+    "ground",
+    "hero",
+    "invu",
+    "item",
+    "mechanical",
+    "neutral",
+    "nonancient",
+    "nonhero",
+    "nonsapper",
+    "notself",
+    "organic",
+    "player",
+    "sapper",
+    "self",
+    "structure",
+    "terrain",
+    "tree",
+    "vuln",
+    "wall",
+    "ward",
+];
+
+/// C14：与 `w3-content::TARGS_ALIASES` 逐组一致的别名表（key 字母序稳定序）。
+const EXPECTED_ALIASES: [(&str, &str); 19] = [
+    ("aliv", "alive"),
+    ("alli", "allies"),
+    ("allies", "allies"),
+    ("ally", "allies"),
+    ("debr", "debris"),
+    ("enem", "enemy"),
+    ("enemies", "enemy"),
+    ("grou", "ground"),
+    ("invulnerable", "invu"),
+    ("mech", "mechanical"),
+    ("neut", "neutral"),
+    ("nonh", "nonhero"),
+    ("nots", "notself"),
+    ("orga", "organic"),
+    ("play", "player"),
+    ("playerunits", "player"),
+    ("stru", "structure"),
+    ("terr", "terrain"),
+    ("vulnerable", "vuln"),
+];
+
+/// 与 `w3-content::definitions.rs::targs_mask` 同口径的测试内期望实现：
+/// lowercase → 丢空 / `_` / `-` → 别名归一 → 规范词表序去重 → `1 << index`，
+/// 零 FNV、未知词显式跳过；索引即 29 规范词的稳定位。
 fn content_targs_mask(text: &str) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut mask = 0u64;
-    for word in text.split(',') {
-        let word = word.trim();
+    let mut present = [false; EXPECTED_CANON_WORDS.len()];
+    for raw in text.split(',') {
+        let word = raw.trim().to_ascii_lowercase();
         if word.is_empty() || word == "-" || word == "_" {
             continue;
         }
-        let mut hash = OFFSET;
-        for byte in word.as_bytes() {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(PRIME);
+        let canon = EXPECTED_ALIASES
+            .iter()
+            .find(|(key, _)| *key == word.as_str())
+            .map_or(word.as_str(), |(_, canon)| *canon);
+        if let Some(index) = EXPECTED_CANON_WORDS
+            .iter()
+            .position(|known| *known == canon)
+        {
+            present[index] = true;
         }
-        mask |= 1u64 << (hash % 64);
+    }
+    let mut mask = 0u64;
+    for (index, hit) in present.iter().enumerate() {
+        if *hit {
+            mask |= 1u64 << index;
+        }
     }
     mask
+}
+
+/// C13 旧 FNV 折叠口径，仅供形态①反例元断言：证明 5 组历史碰撞位已消除。
+fn legacy_fnv_bit(word: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET;
+    for byte in word.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    1u64 << (hash % 64)
 }
 
 /// 由词面组装掩码（与 content 拆词折叠同一位或口径）。
@@ -416,20 +497,28 @@ fn wave_effects_carry_data_slot_and_interval() {
     );
 }
 
-/// 编译期词面位表与 `w3-content` 拆词折叠口径逐词一致。
+/// C14：编译期词面位表与 29 规范词稳定位（content 同表同序）逐词一致。
 #[test]
 fn targs_word_bits_match_content_folding() {
+    assert_eq!(
+        TARGS_WORD_BITS.len(),
+        EXPECTED_CANON_WORDS.len(),
+        "reason=canon_word_count"
+    );
     let mut previous = "";
     let mut seen = BTreeSet::new();
-    for (word, _) in TARGS_WORD_BITS {
+    for (index, (word, kind)) in TARGS_WORD_BITS.iter().enumerate() {
+        let bit = 1u64 << index;
         assert_eq!(
-            targs_word_bit(word),
-            content_targs_mask(word),
-            "reason=word_bit_matches"
+            *word, EXPECTED_CANON_WORDS[index],
+            "reason=canon_word_order"
         );
+        assert_eq!(targs_word_bit(word), bit, "reason=stable_position_bit");
+        assert_eq!(content_targs_mask(word), bit, "reason=content_stable_bit");
+        assert!(has_targs_word(bit, *kind), "reason=kind_has_unique_bit");
         assert_ne!(targs_word_bit(word), 0, "reason=bit_is_not_zero");
         assert!(previous < *word, "reason=word_table_is_sorted");
-        assert!(seen.insert(*word), "reason=word_table_has_no_duplicates");
+        assert!(seen.insert(bit), "reason=word_table_has_no_duplicate_bits");
         previous = *word;
     }
     let text = "air,ground,enemy";
@@ -446,12 +535,37 @@ fn targs_word_bits_match_content_folding() {
         !has_targs_word(mask, TargetWord::Structure),
         "reason=undeclared_word_absent"
     );
-    // 元断言：不同词面位不同、中性掩码恒放行，防位表恒 1 / 判据恒真。
-    assert_ne!(
-        targs_word_bit("air"),
-        targs_word_bit("ground"),
-        "reason=bits_are_distinct"
-    );
+    // 形态①反例元断言：旧 FNV 折叠在 5 组历史碰撞上确实同位，
+    // 新稳定位必须两两不同（旧实现必失败、新实现必通过）。
+    for (a, b) in [
+        ("air", "self"),
+        ("allies", "stru"),
+        ("mech", "nonhero"),
+        ("mech", "notself"),
+        ("friend", "neut"),
+        ("nonancient", "player"),
+    ] {
+        assert_eq!(
+            legacy_fnv_bit(a),
+            legacy_fnv_bit(b),
+            "reason=legacy_collision"
+        );
+    }
+    for (a, b) in [
+        ("air", "self"),
+        ("allies", "structure"),
+        ("mechanical", "nonhero"),
+        ("nonhero", "notself"),
+        ("friend", "neutral"),
+        ("nonancient", "player"),
+    ] {
+        assert_ne!(
+            targs_word_bit(a),
+            targs_word_bit(b),
+            "reason=collision_removed"
+        );
+    }
+    // 元断言：中性掩码恒放行，防位表恒 1 / 判据恒真。
     assert!(admits(0, None, false, false), "reason=neutral_mask_admits");
     assert!(allows(0, true, false, false), "reason=neutral_mask_allows");
 }
@@ -553,9 +667,18 @@ fn allegiance_words_allow_or_refute_relations() {
     );
     let allies = mask_of(&["allies"]);
     assert!(allows(allies, true, false, false), "reason=allies_admitted");
+    // C14：caster 特判对齐 `allegianceAdmits`，`allies` 单独只覆盖友方玩家。
     assert!(
-        allows(allies, true, false, true),
-        "reason=allies_keeps_caster"
+        !allows(allies, true, false, true),
+        "reason=allies_alone_spares_caster"
+    );
+    assert!(
+        allows(mask_of(&["friend"]), true, false, true),
+        "reason=friend_keeps_caster"
+    );
+    assert!(
+        allows(mask_of(&["player"]), true, false, true),
+        "reason=player_keeps_caster"
     );
     let self_only = mask_of(&["self"]);
     assert!(allows(self_only, true, false, true), "reason=self_admitted");

@@ -1,19 +1,28 @@
-//! C13：区域 / 多波真值调度、目标允许判据与 `def.code` 静态规则组。
+//! C13 / C14：区域 / 多波真值调度、目标允许判据与 `def.code` 静态规则组。
 //!
 //! 本模块只提供纯函数与编译期静态表：零文件 IO、零新增权威运行态字段、
 //! 零新增定义层表，不触碰 `compute_state_hash` / 快照 / `first_difference()`
 //! / 恢复四处同步，也不改 `compute_defs_hash` 布局与三版本号（ADR 0002）。
 //! 承接 `openwar3`（MIT，固定提交 `f66d2830`）`src/sim/spells.ts` 的
-//! `waveSchedule` / `waveField` / `SPELL_HANDLERS` 与 `src/sim/world.ts` 的
-//! `targsAdmit` / `allegianceAdmits` 形状，按 ADR 0001 2026-12-26 复核记录
-//! 用 Rust 重写等价逻辑、不复制 TypeScript 源文件、不引入依赖。
+//! `waveSchedule` / `waveField` / `SPELL_HANDLERS`、`src/sim/targeting.ts` 的
+//! `targsKindError` 与 `src/sim/world.ts` 的 `targetAllowedAfterKind` /
+//! `allegianceAdmits` 形状，按 ADR 0001 2026-12-26 复核记录用 Rust 重写
+//! 等价逻辑、不复制 TypeScript 源文件、不引入依赖。
 //!
-//! [取舍] 词面到 `TargetWord` 的映射、`d(lvl,0,6)` 的 6 保底、
-//! `targs_mask` 碰撞不可按词反查、权威单位无 `is_flying` 字段时的最近判据、
-//! 静态表按 C9 先例不进 `compute_defs_hash`、以及「同 base code 多 alias
-//! 覆盖需后续按 alias 细分」均如实登记；不冒充 213 个 code 已逐项对齐，
-//! 不冒充规则已完整实现或已人工验收。数值真值仍运行时由玩家本机合法
-//! 导出表注入，不冻结进编译期默认常量（ADR 0004）。
+//! C14 起词面位表与 `w3-content::TARGS_CANON_WORDS` 同表同序（29 个规范词、
+//! 索引即稳定位 `1u64 << index`、零 FNV、无跨类别碰撞、可按位反查），由
+//! 专项回归逐词比对一致；两侧词表各自定义为编译期常量，`w3-core` 不反向
+//! 依赖上层（ADR 0002）。
+//!
+//! [取舍] 词面到 `TargetWord` 的映射、`d(lvl,0,6)` 的 6 保底、权威单位无
+//! `is_flying` / `resistant` / `ancient` / `sapper` / `neutralPassive` 字段时
+//! 的最近判据（`is_flying` 由攻击类型码派生、`ancient` 由 `uprootable` 近似、
+//! `resistant` 并入 `is_hero`、`sapper` 与中立被动无对应分类故不新造字段）、
+//! 稳定词表 / 别名表按 C9 先例不进 `compute_defs_hash`、「同 base code 多
+//! alias 覆盖需后续按 alias 细分」、以及 `defs_hash` / golden hash 按新实现
+//! 如实重取不沿用 C13 的 `0xaf2ac97d2437a5dc` 均如实登记；不冒充 213 个
+//! code 已逐项对齐，不冒充规则已完整实现或已人工验收。数值真值仍运行时
+//! 由玩家本机合法导出表注入，不冻结进编译期默认常量（ADR 0004）。
 
 use crate::ability_conditional::MAX_CHAIN_LENGTH;
 use crate::ability_semantics::code_id;
@@ -21,98 +30,127 @@ use crate::ability_system::AbilityTargetKind;
 use crate::faction_neutral::FactionUnitRole;
 use crate::gameplay::{AbilityDef, AbilityLevelDef, DefId};
 
-/// FNV-1a 64 位折叠参数（与 `w3-content` 的 `targs_mask` 同口径）。
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
 /// 目标格式语义词类别（词面是格式语义词，不是数值真值、不是资产文件）。
+///
+/// C14：29 个变体与 29 个规范词一一对应，声明顺序与 [`TARGS_WORD_BITS`]
+/// 的字母序稳定位同序；`SelfWord` 避开 Rust 关键字 `self`。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TargetWord {
     Air,
-    Ground,
-    Structure,
-    Hero,
-    Nonhero,
-    Organic,
-    Mechanical,
+    Alive,
+    Allies,
     Ancient,
+    Bridge,
+    Dead,
+    Debris,
+    Enemy,
+    Friend,
+    Ground,
+    Hero,
+    Invu,
+    Item,
+    Mechanical,
+    Neutral,
     Nonancient,
+    Nonhero,
+    Nonsapper,
+    Notself,
+    Organic,
+    Player,
+    Sapper,
     /// 对应词面 `self`。
     SelfWord,
-    Friend,
-    Player,
-    Allies,
-    Enemy,
-    Neutral,
-    Notself,
+    Structure,
+    Terrain,
+    Tree,
+    Vuln,
+    Wall,
+    Ward,
 }
 
-/// 编译期词面稳定位表：按词面字面量升序，原始词与 SLK 缩写别名并列登记。
+/// 编译期规范词位表：与 `w3-content::TARGS_CANON_WORDS` 同表同序（29 词、
+/// 按字母序稳定序），索引即稳定位 `1u64 << index`，无碰撞、可按位反查。
 ///
-/// [取舍] 词面到位名的映射属格式语义判断，回到人拍板；`targs_mask` 是 FNV
-/// 词哈希折叠、有碰撞且不可按词反查，本表只做「该掩码是否含某词面对应位」
-/// 的正向成员测试，不做反向解码，也不保留运行时明文词表。
+/// [取舍] 词面到位名的映射属格式语义判断，回到人拍板；两侧词表各自定义为
+/// 编译期静态常量、`w3-core` 不依赖 `w3-content`（ADR 0002），同表同序由
+/// 专项回归逐词比对。别名 key 与运行时明文词表不占位、不保留；静态表按
+/// C9 先例不进 `compute_defs_hash`，登记为已知限制。
 pub const TARGS_WORD_BITS: &[(&str, TargetWord)] = &[
     ("air", TargetWord::Air),
-    ("alli", TargetWord::Allies),
+    ("alive", TargetWord::Alive),
     ("allies", TargetWord::Allies),
-    ("ally", TargetWord::Allies),
     ("ancient", TargetWord::Ancient),
-    ("enem", TargetWord::Enemy),
-    ("enemies", TargetWord::Enemy),
+    ("bridge", TargetWord::Bridge),
+    ("dead", TargetWord::Dead),
+    ("debris", TargetWord::Debris),
     ("enemy", TargetWord::Enemy),
     ("friend", TargetWord::Friend),
-    ("grou", TargetWord::Ground),
     ("ground", TargetWord::Ground),
     ("hero", TargetWord::Hero),
-    ("mech", TargetWord::Mechanical),
+    ("invu", TargetWord::Invu),
+    ("item", TargetWord::Item),
     ("mechanical", TargetWord::Mechanical),
-    ("neut", TargetWord::Neutral),
     ("neutral", TargetWord::Neutral),
     ("nonancient", TargetWord::Nonancient),
-    ("nonh", TargetWord::Nonhero),
     ("nonhero", TargetWord::Nonhero),
-    ("nots", TargetWord::Notself),
+    ("nonsapper", TargetWord::Nonsapper),
     ("notself", TargetWord::Notself),
-    ("orga", TargetWord::Organic),
     ("organic", TargetWord::Organic),
-    ("play", TargetWord::Player),
     ("player", TargetWord::Player),
-    ("playerunits", TargetWord::Player),
+    ("sapper", TargetWord::Sapper),
     ("self", TargetWord::SelfWord),
-    ("stru", TargetWord::Structure),
     ("structure", TargetWord::Structure),
+    ("terrain", TargetWord::Terrain),
+    ("tree", TargetWord::Tree),
+    ("vuln", TargetWord::Vuln),
+    ("wall", TargetWord::Wall),
+    ("ward", TargetWord::Ward),
 ];
 
-/// 与 `w3-content::definitions.rs::targs_mask` 逐词同口径的编译期折叠位。
+/// 查编译期规范词位表返回稳定位 `1u64 << index`；未知词面返回 0。
 ///
-/// 显式小端无关的整数运算：`hash ^= byte; hash = hash * PRIME`（wrapping），
-/// 最后取 `1 << (hash % 64)`；词面常量无空白、无需 `trim`。
+/// 纯整数查表、零 FNV、零 IO，`const fn` 只做字节逐项比较、不保留运行时
+/// 明文词表反查。别名归一与 lowercase 由 `w3-content` 的单一折叠点完成，
+/// 内核只消费已折叠的 `targs_mask`（ADR 0002 / ADR 0004）。
 pub const fn targs_word_bit(word: &str) -> u64 {
-    let mut hash = FNV_OFFSET;
     let bytes = word.as_bytes();
     let mut index = 0;
-    while index < bytes.len() {
-        hash ^= bytes[index] as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
+    while index < TARGS_WORD_BITS.len() {
+        let candidate = TARGS_WORD_BITS[index].0.as_bytes();
+        if bytes.len() == candidate.len() {
+            let mut same = true;
+            let mut at = 0;
+            while at < bytes.len() {
+                if bytes[at] != candidate[at] {
+                    same = false;
+                    break;
+                }
+                at += 1;
+            }
+            if same {
+                return 1u64 << index;
+            }
+        }
         index += 1;
     }
-    1u64 << (hash % 64)
+    0
 }
 
-/// 掩码是否声明了某类格式语义词（别名按同一类别的任一位命中即成立）。
+/// 掩码是否声明了该规范词的唯一稳定位（逐词成员测试，无类别模糊命中）。
 pub fn has_targs_word(mask: u64, word: TargetWord) -> bool {
     TARGS_WORD_BITS
         .iter()
-        .any(|(text, kind)| *kind == word && mask & targs_word_bit(text) != 0)
+        .enumerate()
+        .any(|(index, (_, kind))| *kind == word && mask & (1u64 << index) != 0)
 }
 
-/// KIND 目标允许判据（上游 `targsKindError` / `targsAdmit` 形状）。
+/// KIND 目标允许判据（上游 `targsKindError` 的成对词 / 排除词 / ALLOW-list 形状）。
 ///
 /// 只用既有 `FactionUnitRole` 分类、`is_hero` 与可取得的 `is_flying` 派生值；
-/// [取舍] 权威单位结构没有 `flying` / `resistant` / `ancient` 字段，调用方
-/// 用定义层攻击类型码派生的飞行分类、`uprootable` 近似的古树分类与
-/// `is_building` 近似的无机分类作最近判据，不凭空造权威字段。
+/// [取舍] 权威单位结构没有 `flying` / `resistant` / `ancient` / `sapper` 字段：
+/// 调用方用定义层攻击类型码派生的飞行分类、`uprootable` 近似的古树分类与
+/// `is_building` 近似的无机分类作最近判据，`resistant` 并入 `is_hero`，
+/// `sapper` 无对应分类故不排除现有实体、不凭空造权威字段。
 /// 无 KIND 位（`mask == 0` 或只含 allegiance 位）时恒放行，中性夹具逐字节回落。
 pub fn admits(mask: u64, role: Option<&FactionUnitRole>, is_hero: bool, is_flying: bool) -> bool {
     if mask == 0 {
@@ -120,12 +158,17 @@ pub fn admits(mask: u64, role: Option<&FactionUnitRole>, is_hero: bool, is_flyin
     }
     let building = role.is_some_and(|role| role.is_building);
     let ancient = role.is_some_and(|role| role.uprootable);
-    let both_hero =
-        has_targs_word(mask, TargetWord::Hero) && has_targs_word(mask, TargetWord::Nonhero);
-    if !both_hero && has_targs_word(mask, TargetWord::Nonhero) && is_hero {
+    // [取舍] 无 `resistant` 字段，英雄侧最近判据即 `is_hero`；无 `sapper`
+    // 字段，排除词 `nonsapper` 找不到对应实体、只保留成对词抵消结构。
+    let hero_like = is_hero;
+    let sapper_like = false;
+    let hero = has_targs_word(mask, TargetWord::Hero);
+    let nonhero = has_targs_word(mask, TargetWord::Nonhero);
+    let both_hero = hero && nonhero;
+    if !both_hero && nonhero && hero_like {
         return false;
     }
-    if !both_hero && has_targs_word(mask, TargetWord::Hero) && !is_hero {
+    if !both_hero && hero && !hero_like {
         return false;
     }
     // `organic` 与 `mechanical` 成对时不限制；无机侧以建筑分类近似。
@@ -143,9 +186,16 @@ pub fn admits(mask: u64, role: Option<&FactionUnitRole>, is_hero: bool, is_flyin
     {
         return false;
     }
+    // `nonancient` / `nonsapper` 是排除词：对应正词出现时该问题不限制。
     if has_targs_word(mask, TargetWord::Nonancient)
         && !has_targs_word(mask, TargetWord::Ancient)
         && ancient
+    {
+        return false;
+    }
+    if has_targs_word(mask, TargetWord::Nonsapper)
+        && !has_targs_word(mask, TargetWord::Sapper)
+        && sapper_like
     {
         return false;
     }
@@ -170,9 +220,11 @@ pub fn admits(mask: u64, role: Option<&FactionUnitRole>, is_hero: bool, is_flyin
 
 /// ALLEGIANCE 目标允许判据（上游 `targetAllowedAfterKind` / `allegianceAdmits`）。
 ///
-/// [取舍] 上游「无 allegiance 词时命中除 caster 外所有」在区域侧由
-/// `allegianceAdmits` 单独处理；本项目为守 C12 中性逐字节回落，只在掩码
-/// 声明了 allegiance 位时激活过滤，未声明时恒放行（不剔除原本命中的目标）。
+/// `friend = friend | player | allies`；无 allegiance 词时恒放行（守 C12 中性
+/// 逐字节回落，不剔除原本命中的目标）。[取舍] 上游「无 allegiance 词时命中
+/// 除 caster 外所有」在区域侧由 `allegianceAdmits` 单独处理，本项目只在掩码
+/// 声明了 allegiance 位时激活过滤；权威单位无「中立被动」分类，声明
+/// `neutral` 位时对非敌对目标放行，不新造字段。
 pub fn allows(mask: u64, ally: bool, hostile: bool, is_self: bool) -> bool {
     if mask == 0 {
         return true;
@@ -187,8 +239,12 @@ pub fn allows(mask: u64, ally: bool, hostile: bool, is_self: bool) -> bool {
     if !(enemy || friend || self_word || neutral || notself) {
         return true;
     }
+    // caster 特判：`self` 或 `friend` / `player` 才命中 caster，`allies` 单独
+    // 只覆盖友方玩家（上游 `allegianceAdmits` 的 `named` 口径）。
     if is_self {
-        return self_word || friend;
+        return self_word
+            || has_targs_word(mask, TargetWord::Friend)
+            || has_targs_word(mask, TargetWord::Player);
     }
     if notself {
         return true;
@@ -196,12 +252,11 @@ pub fn allows(mask: u64, ally: bool, hostile: bool, is_self: bool) -> bool {
     if hostile {
         return enemy;
     }
-    // [取舍] 权威单位结构无「中立被动」分类，声明 `neutral` 位时对非敌对
-    // 目标放行；上游按 `target.neutralPassive` 收窄，本项目不新造字段。
     if neutral {
         return true;
     }
-    // `player` 单独出现限本家单位；本判据把同 owner 视为 `ally`。
+    // `player` 单独出现限本家单位；本项目 `ally` 即同 owner、`hostile` 为
+    // 其否定，敌对分支已先行返回，此处保留上游 `Targetowned` 的同 owner 口径。
     if has_targs_word(mask, TargetWord::Player)
         && !has_targs_word(mask, TargetWord::Friend)
         && !has_targs_word(mask, TargetWord::Allies)

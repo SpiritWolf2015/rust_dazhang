@@ -83,6 +83,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
 use crate::table::{SlkTable, TableError};
+use crate::targs_words::{TARGS_CANON_WORDS, TARGS_WORD_COUNT, canon_targs_word};
 
 /// FNV-1a 64 位 offset basis，与 `w3-core::StateHasher` 一致。
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1672,22 +1673,32 @@ fn level_str_field(row: &BTreeMap<String, Value>, key: &str) -> String {
     }
 }
 
-/// `targs` 拆词后折叠成稳定位掩码；纯整数、零词表、不保留明文。
+/// `targs` 拆词后按编译期规范词表折叠成稳定位掩码。
+///
+/// lowercase → 丢空 / `_` / `-` → `TARGS_ALIASES` 别名归一 → 按词表序去重
+/// → `1 << index` 按位或；不在 [`TARGS_CANON_WORDS`] 内的词显式跳过，
+/// 不静默折叠、不引入 FNV、不保留运行时明文词表。纯整数 / bool、零 IO。
+/// [取舍] 词表与别名表是编译期格式语义常量、不是 WC3 数值真值或资产文件；
+/// 静态表按 C9 先例不进 `compute_defs_hash`，其 `write_u64(level.targs_mask)`
+/// 布局不变但取值变化，`defs_hash` / golden hash 按新实现如实重取；内核侧
+/// 同口径词表由 sim-owner 落地并由专项回归逐词比对（ADR 0002 / ADR 0004）。
 fn targs_mask(text: &str) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut mask = 0u64;
-    for word in text.split(',') {
-        let word = word.trim();
+    let mut present = [false; TARGS_WORD_COUNT];
+    for raw in text.split(',') {
+        let word = raw.trim().to_ascii_lowercase();
         if word.is_empty() || word == "-" || word == "_" {
             continue;
         }
-        let mut hash = OFFSET;
-        for byte in word.as_bytes() {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(PRIME);
+        let canon = canon_targs_word(&word);
+        if let Some(index) = TARGS_CANON_WORDS.iter().position(|known| *known == canon) {
+            present[index] = true;
         }
-        mask |= 1u64 << (hash % 64);
+    }
+    let mut mask = 0u64;
+    for (index, hit) in present.iter().enumerate() {
+        if *hit {
+            mask |= 1u64 << index;
+        }
     }
     mask
 }

@@ -30,6 +30,7 @@ pub mod metadata;
 pub mod model_index;
 pub mod placements;
 pub mod table;
+pub mod targs_words;
 pub mod texture_array;
 pub mod textures;
 
@@ -52,6 +53,7 @@ pub use placements::{
     DoodadPlacement, DoodadsFile, PlacementError, Position3, UnitPlacement, UnitsFile,
 };
 pub use table::{SlkTable, TableError};
+pub use targs_words::{TARGS_ALIASES, TARGS_CANON_WORDS, TARGS_WORD_COUNT};
 pub use texture_array::{
     MAX_TEXTURE_LAYERS, TEXTURE_LAYER_SIZE, TextureArray, TextureArrayBuilder, push_path,
     resize_nearest,

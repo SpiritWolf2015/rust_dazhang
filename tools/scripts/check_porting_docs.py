@@ -38,9 +38,14 @@ DOCS_INDEX_REL = "docs/INDEX.md"
 UPSTREAM_REL = "docs/references/UPSTREAM.md"
 ENTRY_NAME = "00-索引.md"
 
-# 五类目录（拍板的知识库分层）与考古文档前缀（相对 docs/porting/）。
-CLASSES = ("warsmash", "vera20k", "comparison", "phases", "reports")
-ARCHAEOLOGY_PREFIXES = ("warsmash/details/", "vera20k/details/", "comparison/")
+# 六类目录（2026-12-26 新增 openwar3 token）与考古文档前缀（相对 docs/porting/）。
+CLASSES = ("warsmash", "vera20k", "openwar3", "comparison", "phases", "reports")
+ARCHAEOLOGY_PREFIXES = (
+    "warsmash/details/",
+    "vera20k/details/",
+    "openwar3/details/",
+    "comparison/",
+)
 
 FM_REQUIRED = ("status", "owner", "token", "updated")
 # front matter 的 status 三态见 docs/porting/00-索引.md「写作约定」；

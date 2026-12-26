@@ -67,6 +67,8 @@ pub fn ability_def(entry_behavior: DefId, kind: EffectKind) -> AbilityDef {
         0
     };
     AbilityDef {
+        semantic_code: 0,
+        levels: Vec::new(),
         mana_cost: 0,
         cooldown_frames: 0,
         cast_frames: 0,

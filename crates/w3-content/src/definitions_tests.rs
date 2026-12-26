@@ -814,3 +814,137 @@ fn ability_catalog_ultimate_boundary_is_req_level_six() {
     );
     assert_eq!(category(&defective), 1, "reason=hero_basic_after_downgrade");
 }
+
+/// C1：合成 `AbilityData` 表，含两个等级的数值列与字符串列。
+fn ability_level_table(levels: &str, swap: bool) -> SlkTable {
+    let (a1, a2) = if swap { ("7", "3") } else { ("3", "7") };
+    let json = format!(
+        r#"{{"recordCount":1,"records":[{{"alias":"ability_alpha","code":"SYN1","levels":"{levels}",
+        "Cost1":"10","Cool1":"1.5","Cast1":"0.5","Dur1":"2","HeroDur1":"3","Area1":"4","Rng1":"5",
+        "DataA1":"{a1}","DataB1":"11","DataC1":"12","DataD1":"13","DataE1":"14",
+        "DataF1":"15","DataG1":"16","DataH1":"17","DataI1":"18",
+        "targs1":"alpha,beta","UnitID1":"unit_syn","BuffID1":"buff_syn","EfctID1":"effect_syn",
+        "Cost2":"20","Cool2":"2.5","Cast2":"1.5","Dur2":"4","HeroDur2":"5","Area2":"6","Rng2":"7",
+        "DataA2":"{a2}","DataB2":"21","DataC2":"22","DataD2":"23","DataE2":"24",
+        "DataF2":"25","DataG2":"26","DataH2":"27","DataI2":"28",
+        "targs2":"beta","UnitID2":"unit_syn2","BuffID2":"buff_syn2","EfctID2":"effect_syn2",
+        "Cost3":"30","DataA3":"99"}}]}}"#
+    );
+    slk(&json)
+}
+
+#[test]
+fn ability_levels_derive_per_level_columns() {
+    let table = ability_level_table("3", false);
+    let rows = parse_ability_levels(Some(&table)).expect("reason=derive");
+    assert_eq!(rows.len(), 3, "reason=levels_column_clamps_row_count");
+    assert_eq!(rows[0].level, 1);
+    assert_eq!(rows[2].level, 3);
+    assert_eq!(rows[0].mana_cost, 10);
+    assert_eq!(rows[1].mana_cost, 20);
+    assert_eq!(rows[0].data[0], 3);
+    assert_eq!(rows[1].data[0], 7);
+    assert_eq!(rows[2].data[0], 99);
+    assert_eq!(rows[0].data[8], 18);
+    // 定点列按 Q47.16 raw 口径，不落浮点。
+    assert_eq!(rows[0].cooldown, 98_304);
+    assert_eq!(rows[0].cast, 32_768);
+    assert_eq!(rows[0].duration, 131_072);
+    assert_eq!(rows[0].hero_duration, 196_608);
+    assert_eq!(rows[0].area, 262_144);
+    assert_eq!(rows[0].range, 327_680);
+}
+
+#[test]
+fn ability_levels_cap_missing_columns_and_empty_table() {
+    let capped = parse_ability_levels(Some(&ability_level_table("99", false)))
+        .expect("reason=capped");
+    assert!(
+        capped.len() <= ABILITY_LEVEL_CAP,
+        "reason=structural_cap_not_export_truth"
+    );
+    assert_eq!(capped.len(), 3, "reason=only_levels_with_truth_columns_are_rows");
+    assert_eq!(parse_ability_levels(None).expect("reason=no_table").len(), 0);
+    let sparse = slk(
+        r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1","DataA1":"5"}]}"#,
+    );
+    let rows = parse_ability_levels(Some(&sparse)).expect("reason=sparse");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].data[0], 5);
+    assert_eq!(rows[0].mana_cost, 0, "reason=missing_column_is_explicit_zero");
+    assert_eq!(rows[0].targs_mask, 0);
+    assert!(rows[0].unit_id.is_empty());
+    // 无任何真值列时不产生定义层段，合成夹具字节链不变。
+    let truthless =
+        slk(r#"{"recordCount":1,"records":[{"alias":"ability_beta","levels":"1"}]}"#);
+    assert_eq!(
+        parse_ability_levels(Some(&truthless))
+            .expect("reason=truthless")
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn ability_levels_targs_mask_is_stable_and_ids_are_local_only() {
+    let rows = parse_ability_levels(Some(&ability_level_table("2", false)))
+        .expect("reason=derive");
+    assert_ne!(rows[0].targs_mask, 0, "reason=targs_words_are_encoded");
+    assert_ne!(
+        rows[0].targs_mask, rows[1].targs_mask,
+        "reason=different_targs_produce_different_masks"
+    );
+    assert_eq!(
+        targs_mask("alpha,beta"),
+        targs_mask(" beta , alpha "),
+        "reason=word_order_and_whitespace_are_normalized"
+    );
+    // 字符串列只在运行时本机数据内存持有，由 app 层 FNV 派生键。
+    assert_eq!(rows[0].unit_id, "unit_syn");
+    assert_eq!(rows[0].buff_id, "buff_syn");
+    assert_eq!(rows[0].effect_id, "effect_syn");
+}
+
+#[test]
+fn ability_levels_do_not_change_content_hash() {
+    let table = ability_level_table("2", false);
+    let tables = DefinitionTables {
+        ability_data: Some(&table),
+        ..Default::default()
+    };
+    let mut derived = from_slk_tables(&tables).expect("reason=derive");
+    assert_eq!(derived.ability_levels.len(), 2);
+    let before = derived.content_hash();
+    derived.ability_levels.clear();
+    assert_eq!(derived.content_hash(), before);
+    // 元断言：哈希不是恒等常数，防止上面一条断言假通过。
+    let mut changed = derived.clone();
+    changed.units.push(UnitDef::default());
+    assert_ne!(
+        changed.content_hash(),
+        before,
+        "reason=meta_hash_not_constant"
+    );
+}
+
+#[test]
+fn ability_levels_reorder_defect_is_detected() {
+    let baseline = parse_ability_levels(Some(&ability_level_table("2", false)))
+        .expect("reason=baseline");
+    let swapped = parse_ability_levels(Some(&ability_level_table("2", true)))
+        .expect("reason=swapped");
+    assert_ne!(
+        baseline[0].data[0], swapped[0].data[0],
+        "reason=level_column_order_defect_would_be_caught"
+    );
+    let shortened = parse_ability_levels(Some(&ability_level_table("1", false)))
+        .expect("reason=shortened");
+    assert_ne!(
+        baseline.len(),
+        shortened.len(),
+        "reason=levels_column_defect_would_be_caught"
+    );
+    // 元断言：两处缺陷态确实不同，防止恒真比较。
+    assert_ne!(baseline, swapped, "reason=meta_swapped_not_baseline");
+    assert_ne!(baseline, shortened, "reason=meta_shortened_not_baseline");
+}

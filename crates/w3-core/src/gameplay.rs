@@ -344,7 +344,7 @@ pub struct UnitDef {
     pub train_frames: u32,
 }
 
-/// 技能定义：模板参数 + 效果组合 + 注册行为 ID。
+/// 技能定义：模板参数 + 效果组合 + 注册行为 ID + 逐等级真值与语义码（C1）。
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AbilityDef {
     pub mana_cost: i64,
@@ -352,6 +352,27 @@ pub struct AbilityDef {
     pub cast_frames: u32,
     pub behavior: DefId,
     pub effects: Vec<EffectDef>,
+    /// 由本机导出 `code` 列 FNV 派生的语义码（稳定分派键，C3 消费）。
+    pub semantic_code: DefId,
+    /// 逐等级真值；缺表 / 合成夹具时为空向量，既有字节链逐字节不变。
+    pub levels: Vec<AbilityLevelDef>,
+}
+
+/// 单等级技能真值（C1）：定宽整数与派生键，不携带任何明文字符串。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AbilityLevelDef {
+    pub mana_cost: i64,
+    pub cooldown_frames: u32,
+    pub cast_frames: u32,
+    pub duration_frames: u32,
+    pub hero_duration_frames: u32,
+    pub area_raw: i64,
+    pub range_raw: i64,
+    pub data: [i64; 9],
+    pub targs_mask: u64,
+    pub unit_id: DefId,
+    pub buff_id: DefId,
+    pub effect_id: DefId,
 }
 
 /// 物品定义（属性修正）。
@@ -565,6 +586,28 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
         hasher.write_u32(def.cast_frames);
         hasher.write_u32(def.behavior);
         hash_effects(&mut hasher, &def.effects);
+        // C1：逐等级真值与语义码只在非空时追加编码段，缺表 / 合成夹具
+        // 的既有字节链逐字节不变；注入态变化即改变内容身份（ADR 0004）。
+        if def.semantic_code != 0 || !def.levels.is_empty() {
+            hasher.write_u32(def.semantic_code);
+            hasher.write_u64(def.levels.len() as u64);
+            for level in &def.levels {
+                hasher.write_i64(level.mana_cost);
+                hasher.write_u32(level.cooldown_frames);
+                hasher.write_u32(level.cast_frames);
+                hasher.write_u32(level.duration_frames);
+                hasher.write_u32(level.hero_duration_frames);
+                hasher.write_i64(level.area_raw);
+                hasher.write_i64(level.range_raw);
+                for value in &level.data {
+                    hasher.write_i64(*value);
+                }
+                hasher.write_u64(level.targs_mask);
+                hasher.write_u32(level.unit_id);
+                hasher.write_u32(level.buff_id);
+                hasher.write_u32(level.effect_id);
+            }
+        }
     }
     hasher.write_u64(defs.items.len() as u64);
     for (&id, def) in &defs.items {

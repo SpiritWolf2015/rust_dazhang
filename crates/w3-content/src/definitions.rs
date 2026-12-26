@@ -975,6 +975,48 @@ pub struct AbilityCatalogRow {
     pub level_req: u8,
 }
 
+/// 技能逐等级真值行（C1：运行时由本机导出 `AbilityData` 派生，不入库）。
+///
+/// `AbilityData` 的数值列按等级编号（`DataA1..DataI{N}` / `Cost{N}` /
+/// `Cool{N}` / `Cast{N}` / `Dur{N}` / `HeroDur{N}` / `Area{N}` / `Rng{N}`），
+/// 由 `levels` 列钳制等级数逐列派生。定点列沿用既有 Q47.16 raw 口径；
+/// 缺列 / `"-"` 哨兵 / 承载 rawcode 的非数字字符串按显式 0 表达，不用
+/// 编译期常量冒充真值。`targs` 与三个 ID 列是运行时本机数据，app 层经
+/// FNV 派生稳定键后注入内核，MUST NOT 以明文进内核冻结定义或仓库提交物
+/// （ADR 0001 路径 A / ADR 0004）。本行不纳入内容层 `content_hash`，
+/// 注入态身份由 `w3-core::compute_defs_hash` 保证。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AbilityLevelRow {
+    /// 技能稳定主键（导出表 `AbilityData.alias`，运行时内存持有）。
+    pub alias: String,
+    /// 1-based 等级序号，不超过 `levels` 列。
+    pub level: u8,
+    /// `Cost{N}`：法力消耗（整数列）。
+    pub mana_cost: i64,
+    /// `Cool{N}`：冷却（Q47.16 raw）。
+    pub cooldown: i64,
+    /// `Cast{N}`：施法时间（Q47.16 raw）。
+    pub cast: i64,
+    /// `Dur{N}`：普通单位持续（Q47.16 raw）。
+    pub duration: i64,
+    /// `HeroDur{N}`：英雄单位持续（Q47.16 raw）。
+    pub hero_duration: i64,
+    /// `Area{N}`：作用范围（Q47.16 raw）。
+    pub area: i64,
+    /// `Rng{N}`：施法距离（Q47.16 raw）。
+    pub range: i64,
+    /// `DataA{N}..DataI{N}`：九个等级数值列（整数列）。
+    pub data: [i64; 9],
+    /// `targs{N}` 拆词后按稳定词表派生的目标允许位掩码；不保留明文。
+    pub targs_mask: u64,
+    /// `UnitID{N}`（运行时本机数据，app 层派生键）。
+    pub unit_id: String,
+    /// `BuffID{N}`（运行时本机数据，app 层派生键）。
+    pub buff_id: String,
+    /// `EfctID{N}`（运行时本机数据，app 层派生键）。
+    pub effect_id: String,
+}
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -1060,6 +1102,12 @@ pub struct FrozenDefinitions {
     /// 消费本表保证；任一张源表缺失时为空向量、app 层不注入、既有行为
     /// 逐字节不变。
     pub ability_catalog: Vec<AbilityCatalogRow>,
+    /// 技能逐等级真值行（按 `alias`、`level` 升序），由 `AbilityData` 派生。
+    ///
+    /// 与 `ability_catalog` 同口径：不纳入内容层 `content_hash`，注入态身份
+    /// 由 `w3-core::compute_defs_hash` 消费本表保证；缺表时为空向量、
+    /// app 层不注入、既有行为逐字节不变（C1 / ADR 0004）。
+    pub ability_levels: Vec<AbilityLevelRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1167,6 +1215,7 @@ pub fn from_slk_tables(
     let shop_shelves = parse_shop_shelves(tables.shop_shelves)?;
     let unit_combat_types = parse_unit_combat_types(tables.unit_combat_types)?;
     let ability_catalog = parse_ability_catalog(tables.ability_data, tables.unit_abilities)?;
+    let ability_levels = parse_ability_levels(tables.ability_data)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1177,6 +1226,7 @@ pub fn from_slk_tables(
         shop_shelves,
         unit_combat_types,
         ability_catalog,
+        ability_levels,
     })
 }
 
@@ -1525,6 +1575,128 @@ fn parse_ability_catalog(
         by_alias.entry(def.id).or_insert(row);
     }
     Ok(by_alias.into_values().collect())
+}
+
+/// 逐等级真值行的结构上限（非导出真值、不臆造精确等级数）。
+const ABILITY_LEVEL_CAP: usize = 16;
+
+/// 按等级后缀读整数列；缺列 / `"-"` / 承载 rawcode 的非数字串取显式 0。
+fn level_int_field(row: &BTreeMap<String, Value>, key: &str) -> i64 {
+    match row.get(key) {
+        Some(Value::Number(number)) => decimal_to_i64(&number.to_string(), 1).unwrap_or(0),
+        Some(Value::String(text)) => decimal_to_i64(text, 1).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// 按等级后缀读定点列；口径与 `de_fixed_raw` 一致（Q47.16 raw）。
+fn level_fixed_field(row: &BTreeMap<String, Value>, key: &str) -> i64 {
+    match row.get(key) {
+        Some(Value::Number(number)) => {
+            decimal_to_i64(&number.to_string(), FIXED_SCALE).unwrap_or(0)
+        }
+        Some(Value::String(text)) => decimal_to_i64(text, FIXED_SCALE).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// 按等级后缀读字符串列；非字符串取显式空串。
+fn level_str_field(row: &BTreeMap<String, Value>, key: &str) -> String {
+    match row.get(key) {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// `targs` 拆词后折叠成稳定位掩码；纯整数、零词表、不保留明文。
+fn targs_mask(text: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut mask = 0u64;
+    for word in text.split(',') {
+        let word = word.trim();
+        if word.is_empty() || word == "-" || word == "_" {
+            continue;
+        }
+        let mut hash = OFFSET;
+        for byte in word.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(PRIME);
+        }
+        mask |= 1u64 << (hash % 64);
+    }
+    mask
+}
+
+/// 由真实导出 `AbilityData` 派生逐等级真值行（C1）。
+///
+/// 每行按 `levels` 列钳制等级数，逐等级读 `DataA{N}..DataI{N}` 与
+/// `Cost{N}` / `Cool{N}` / `Cast{N}` / `Dur{N}` / `HeroDur{N}` / `Area{N}` /
+/// `Rng{N}` / `targs{N}` / `UnitID{N}` / `BuffID{N}` / `EfctID{N}`，按
+/// `(alias, level)` 升序输出、keep-first 去重；缺表返回空集，缺列按显式 0 /
+/// 空表达，不让整张表加载失败（ADR 0001 路径 A / ADR 0004）。
+fn parse_ability_levels(
+    ability_data: Option<&SlkTable>,
+) -> Result<Vec<AbilityLevelRow>, DefinitionError> {
+    let Some(table) = ability_data else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+
+    const DATA_KEYS: [&str; 9] = [
+        "DataA", "DataB", "DataC", "DataD", "DataE", "DataF", "DataG", "DataH", "DataI",
+    ];
+    let mut by_key: BTreeMap<(String, u8), AbilityLevelRow> = BTreeMap::new();
+    for row in &table.records {
+        let alias = level_str_field(row, "alias");
+        if alias.is_empty() || alias == "_" || alias == "-" {
+            continue;
+        }
+        let levels = level_int_field(row, "levels").clamp(0, ABILITY_LEVEL_CAP as i64) as usize;
+        for level in 1..=levels {
+            let suffix = level.to_string();
+            let key = |prefix: &str| format!("{prefix}{suffix}");
+            let mut data = [0i64; 9];
+            for (index, prefix) in DATA_KEYS.iter().enumerate() {
+                data[index] = level_int_field(row, &key(prefix));
+            }
+            let entry = AbilityLevelRow {
+                alias: alias.clone(),
+                level: level as u8,
+                mana_cost: level_int_field(row, &key("Cost")),
+                cooldown: level_fixed_field(row, &key("Cool")),
+                cast: level_fixed_field(row, &key("Cast")),
+                duration: level_fixed_field(row, &key("Dur")),
+                hero_duration: level_fixed_field(row, &key("HeroDur")),
+                area: level_fixed_field(row, &key("Area")),
+                range: level_fixed_field(row, &key("Rng")),
+                data,
+                targs_mask: targs_mask(&level_str_field(row, &key("targs"))),
+                unit_id: level_str_field(row, &key("UnitID")),
+                buff_id: level_str_field(row, &key("BuffID")),
+                effect_id: level_str_field(row, &key("EfctID")),
+            };
+            // 无任何真值列的等级不产生定义层段，保证合成夹具 / 无导出
+            // 数值列的表与既有 `defs_hash` 逐字节一致（ADR 0004）。
+            let has_truth = entry.mana_cost != 0
+                || entry.cooldown != 0
+                || entry.cast != 0
+                || entry.duration != 0
+                || entry.hero_duration != 0
+                || entry.area != 0
+                || entry.range != 0
+                || entry.data.iter().any(|value| *value != 0)
+                || entry.targs_mask != 0
+                || !entry.unit_id.is_empty()
+                || !entry.buff_id.is_empty()
+                || !entry.effect_id.is_empty();
+            if has_truth {
+                by_key.entry((alias.clone(), level as u8)).or_insert(entry);
+            }
+        }
+    }
+    Ok(by_key.into_values().collect())
 }
 
 /// 把单张表转换成一类定义：校验、反序列化、主键校验、重复检测、按 ID 排序。

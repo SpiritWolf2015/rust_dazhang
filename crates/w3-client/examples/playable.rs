@@ -87,6 +87,8 @@ fn synthetic_defs() -> FrozenDefinitions {
         train_frames: 30,
     };
     let ability = AbilityDef {
+        semantic_code: 0,
+        levels: Vec::new(),
         mana_cost: 10,
         cooldown_frames: 5,
         cast_frames: 3,

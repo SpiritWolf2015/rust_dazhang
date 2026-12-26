@@ -25,13 +25,15 @@ use std::path::Path;
 
 use w3_content::metadata::MetaData;
 use w3_content::{
-    AbilityCatalogRow, ConstantsPatch, DefinitionTables, FrozenDefinitions as ContentDefinitions,
+    AbilityCatalogRow, ConstantsPatch, DefinitionTables,
+    FrozenDefinitions as ContentDefinitions,
     HeightfieldError, MechanismValues, ParsedMap, ShopShelfRow, SlkTable, UnitCombatTypeRow,
     UnitRoleRow, from_slk_tables, load_table,
 };
 use w3_core::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AbilityCatalog, AbilityCatalogEntry, AbilityCategory,
-    AbilityDef as CoreAbilityDef, AbilityRace, AbilitySystemConstants, AbilitySystemDefinitions,
+    AbilityDef as CoreAbilityDef, AbilityLevelDef as CoreAbilityLevelDef, AbilityRace,
+    AbilitySystemConstants, AbilitySystemDefinitions,
     AttackMode, BuybackConstants, CombatConstants, Command, CommandKind, CreepConstants, DefId,
     DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
     FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions, ItemCategory,
@@ -194,6 +196,50 @@ fn fixed_to_frames(raw: i64) -> u32 {
     fixed_to_int(raw).clamp(0, u32::MAX as i64) as u32
 }
 
+/// C1：字符串列 → 稳定定义键；空值 / `"-"` 哨兵取 0，避免合成夹具产生中性键。
+fn stable_def_id(key: &str) -> DefId {
+    if key.is_empty() || key == "-" || key == "_" {
+        0
+    } else {
+        definition_id(key)
+    }
+}
+
+/// C1：由 `code` 列派生语义码；空列取 0，保证合成夹具字节链不变。
+fn ability_semantic_code(base_code: &str) -> DefId {
+    if base_code.is_empty() || base_code == "-" || base_code == "_" {
+        0
+    } else {
+        definition_id(&format!("code:{base_code}"))
+    }
+}
+
+/// C1：把内容层逐等级真值行按别名分组成内核等级真值（定宽整数 + 派生键）。
+fn build_ability_levels(
+    defs: &ContentDefinitions,
+) -> BTreeMap<String, Vec<CoreAbilityLevelDef>> {
+    let mut out: BTreeMap<String, Vec<CoreAbilityLevelDef>> = BTreeMap::new();
+    for row in &defs.ability_levels {
+        out.entry(row.alias.clone())
+            .or_default()
+            .push(CoreAbilityLevelDef {
+                mana_cost: row.mana_cost,
+                cooldown_frames: fixed_to_frames(row.cooldown),
+                cast_frames: fixed_to_frames(row.cast),
+                duration_frames: fixed_to_frames(row.duration),
+                hero_duration_frames: fixed_to_frames(row.hero_duration),
+                area_raw: row.area,
+                range_raw: row.range,
+                data: row.data,
+                targs_mask: row.targs_mask,
+                unit_id: stable_def_id(&row.unit_id),
+                buff_id: stable_def_id(&row.buff_id),
+                effect_id: stable_def_id(&row.effect_id),
+            });
+    }
+    out
+}
+
 /// 把内容层中立冻结定义转换成内核冻结定义（真值注入边界）。
 ///
 /// 字段映射（内容层真实导出列 → 内核冻结字段）：
@@ -214,6 +260,7 @@ fn fixed_to_frames(raw: i64) -> u32 {
 /// 上面的 `DEFAULT_*` 冻结常量已全部移除：内核有对应字段的取值一律来自
 /// 注入定义；缺列时由内容层的显式 0 / 空默认表达，不再用编译期常量冒充真值。
 pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, InjectError> {
+    let ability_levels = build_ability_levels(defs);
     let units: Vec<(DefId, CoreUnitDef)> = defs
         .units
         .iter()
@@ -284,6 +331,10 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
                     cast_frames: fixed_to_frames(def.cast),
                     behavior: 0,
                     effects,
+                    // C1：语义码与逐等级真值由本机导出表派生，缺表 / 合成
+                    // 夹具取 0 / 空向量，`defs_hash` 逐字节不变。
+                    semantic_code: ability_semantic_code(&def.base_code),
+                    levels: ability_levels.get(&def.id).cloned().unwrap_or_default(),
                 },
             )
         })

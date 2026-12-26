@@ -73,7 +73,7 @@ fn main() {
     let origin = injection.world.origin();
     // 只输出聚合计数与哈希，绝不打印任何导出真值 / 具体条目。
     println!(
-        "injected=1 cells={}x{} origin={},{} cell_size={} spawns={} definitions={} ability_catalog={} content_hash={:#x} defs_hash={:#x} state_hash={:#x}",
+        "injected=1 cells={}x{} origin={},{} cell_size={} spawns={} definitions={} ability_catalog={} ability_levels={} ability_semantic_codes={} content_hash={:#x} defs_hash={:#x} state_hash={:#x}",
         injection.world.width(),
         injection.world.height(),
         origin.0.raw(),
@@ -90,6 +90,18 @@ fn main() {
             .abilities
             .entries()
             .len(),
+        injection
+            .definitions
+            .abilities()
+            .values()
+            .map(|def| def.levels.len())
+            .sum::<usize>(),
+        injection
+            .definitions
+            .abilities()
+            .values()
+            .filter(|def| def.semantic_code != 0)
+            .count(),
         injection.content_hash,
         injection.definitions.content_hash(),
         sim.compute_state_hash()

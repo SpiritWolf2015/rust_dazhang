@@ -189,3 +189,87 @@ fn derived_catalog_creates_match_with_matching_content_identity() {
         "reason=config_uses_defs_hash"
     );
 }
+
+/// C1：含 `code` 列与两个等级数值列的合成技能表（零 rawcode / 零经典技能名）。
+const ABILITY_LEVELS_JSON: &str = r#"{
+  "records": [
+    {"alias":"ability_alpha","code":"SYN1","levels":"2",
+     "Cost1":"10","Cool1":"1.5","Cast1":"0.5","Dur1":"2","HeroDur1":"3","Area1":"4","Rng1":"5",
+     "DataA1":"3","DataB1":"11","DataI1":"18","targs1":"alpha,beta",
+     "UnitID1":"unit_syn","BuffID1":"buff_syn","EfctID1":"effect_syn",
+     "Cost2":"20","DataA2":"7","targs2":"beta"}
+  ]
+}"#;
+
+#[test]
+fn ability_semantic_code_and_levels_are_injected() {
+    let defs = freeze(Some(&table(ABILITY_LEVELS_JSON)), None);
+    let ability = defs
+        .abilities()
+        .get(&definition_id("ability_alpha"))
+        .expect("reason=alias_key");
+    assert_eq!(
+        ability.semantic_code,
+        definition_id("code:SYN1"),
+        "reason=code_column_fnv_derived_semantic_code"
+    );
+    assert_eq!(ability.levels.len(), 2, "reason=two_derived_levels");
+    assert_eq!(ability.levels[0].mana_cost, 10);
+    assert_eq!(ability.levels[1].mana_cost, 20);
+    assert_eq!(ability.levels[0].data[0], 3);
+    assert_eq!(ability.levels[1].data[0], 7);
+    assert_eq!(ability.levels[0].data[8], 18);
+    assert_eq!(ability.levels[0].cooldown_frames, 2, "reason=fixed_to_frames_rounds_half_away_from_zero");
+    assert_ne!(ability.levels[0].targs_mask, 0);
+    assert_eq!(
+        ability.levels[0].unit_id,
+        definition_id("unit_syn"),
+        "reason=string_columns_are_fnv_keys_not_plaintext"
+    );
+    assert_eq!(ability.levels[0].buff_id, definition_id("buff_syn"));
+    assert_eq!(ability.levels[0].effect_id, definition_id("effect_syn"));
+    assert_eq!(ability.levels[1].unit_id, 0, "reason=missing_column_is_zero");
+}
+
+#[test]
+fn ability_level_truth_enters_defs_hash() {
+    let baseline = freeze(Some(&table(ABILITY_JSON)), None);
+    let injected = freeze(Some(&table(ABILITY_LEVELS_JSON)), None);
+    assert_ne!(
+        injected.content_hash(),
+        baseline.content_hash(),
+        "reason=level_truth_and_semantic_code_change_content_identity"
+    );
+    // 形态①：抹掉内容层逐等级真值行后，内核定义身份必须变化。
+    let mut stripped_content = content(Some(&table(ABILITY_LEVELS_JSON)), None);
+    let before = stripped_content.ability_levels.len();
+    stripped_content.ability_levels.clear();
+    assert_ne!(before, 0, "reason=meta_defect_is_real");
+    let stripped = freeze_definitions(&stripped_content).expect("reason=stripped_freeze");
+    assert_ne!(
+        stripped.content_hash(),
+        injected.content_hash(),
+        "reason=defs_hash_is_sensitive_to_level_truth"
+    );
+}
+
+#[test]
+fn synthetic_fixture_has_neutral_truth_channel() {
+    let defs = freeze(Some(&table(ABILITY_JSON)), None);
+    assert!(
+        defs.abilities()
+            .values()
+            .all(|ability| ability.semantic_code == 0 && ability.levels.is_empty()),
+        "reason=no_source_columns_means_no_injected_definition_segment"
+    );
+    assert_ne!(
+        definition_id("code:SYN1"),
+        definition_id("SYN1"),
+        "reason=semantic_code_prefix_is_distinct_from_alias"
+    );
+    assert_ne!(
+        definition_id("code:SYN1"),
+        definition_id("behavior:ability_alpha"),
+        "reason=semantic_code_prefix_is_distinct_from_behavior_key"
+    );
+}

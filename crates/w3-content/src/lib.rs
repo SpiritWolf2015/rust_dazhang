@@ -34,7 +34,8 @@ pub mod texture_array;
 pub mod textures;
 
 pub use definitions::{
-    AbilityCatalogRow, AbilityDef, CONTENT_HASH_SCHEMA, ConstantsPatch, DefinitionError,
+    AbilityCatalogRow, AbilityDef, AbilityLevelRow, CONTENT_HASH_SCHEMA, ConstantsPatch,
+    DefinitionError,
     DefinitionKind, DefinitionTables, FrozenDefinitions, ItemDef, MechanismValues, ShopShelfRow,
     UnitCombatTypeRow, UnitDef, UnitRoleRow, UpgradeDef, from_slk_tables,
 };

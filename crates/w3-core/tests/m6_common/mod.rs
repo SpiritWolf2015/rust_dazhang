@@ -100,6 +100,8 @@ pub fn base_defs() -> FrozenDefinitions {
         train_frames: 3,
     };
     let ability = AbilityDef {
+        semantic_code: 0,
+        levels: Vec::new(),
         mana_cost: 0,
         cooldown_frames: 0,
         cast_frames: 0,

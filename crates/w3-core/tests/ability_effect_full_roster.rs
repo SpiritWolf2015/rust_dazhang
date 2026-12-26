@@ -160,6 +160,8 @@ fn r5_consumption_and_upgrade_chain_are_authoritative() {
         vec![(
             ability,
             w3_core::AbilityDef {
+                semantic_code: 0,
+                levels: Vec::new(),
                 mana_cost: 0,
                 cooldown_frames: 0,
                 cast_frames: 0,

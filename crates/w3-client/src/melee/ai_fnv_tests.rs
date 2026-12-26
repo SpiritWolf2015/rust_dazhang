@@ -59,6 +59,8 @@ fn immovable_unit() -> UnitDef {
 
 fn ability() -> AbilityDef {
     AbilityDef {
+        semantic_code: 0,
+        levels: Vec::new(),
         mana_cost: 10,
         cooldown_frames: 60,
         cast_frames: 5,

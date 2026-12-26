@@ -857,6 +857,8 @@ fn frozen_definitions_make_train_and_cast_effective() {
         train_frames: 30,
     };
     let ability = AbilityDef {
+        semantic_code: 0,
+        levels: Vec::new(),
         mana_cost: 10,
         cooldown_frames: 5,
         cast_frames: 3,

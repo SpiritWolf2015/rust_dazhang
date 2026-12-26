@@ -1080,6 +1080,8 @@ fn synthetic_abilities() -> Vec<(DefId, AbilityDef)> {
         (
             ABILITY,
             AbilityDef {
+                semantic_code: 0,
+                levels: Vec::new(),
                 mana_cost: 0,
                 cooldown_frames: 5,
                 cast_frames: 3,
@@ -1099,6 +1101,8 @@ fn synthetic_abilities() -> Vec<(DefId, AbilityDef)> {
         (
             HERO_ABILITY,
             AbilityDef {
+                semantic_code: 0,
+                levels: Vec::new(),
                 mana_cost: 20,
                 cooldown_frames: 30,
                 cast_frames: 3,
@@ -1134,6 +1138,8 @@ fn synthetic_abilities() -> Vec<(DefId, AbilityDef)> {
         (
             ORC_HERO_ABILITY,
             AbilityDef {
+                semantic_code: 0,
+                levels: Vec::new(),
                 mana_cost: 24,
                 cooldown_frames: 34,
                 cast_frames: 3,
@@ -1165,6 +1171,8 @@ fn synthetic_abilities() -> Vec<(DefId, AbilityDef)> {
         (
             UNDEAD_HERO_ABILITY,
             AbilityDef {
+                semantic_code: 0,
+                levels: Vec::new(),
                 mana_cost: 22,
                 cooldown_frames: 32,
                 cast_frames: 3,
@@ -1197,6 +1205,8 @@ fn synthetic_abilities() -> Vec<(DefId, AbilityDef)> {
         (
             NIGHT_ELF_HERO_ABILITY,
             AbilityDef {
+                semantic_code: 0,
+                levels: Vec::new(),
                 mana_cost: 21,
                 cooldown_frames: 30,
                 cast_frames: 3,

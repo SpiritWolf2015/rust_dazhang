@@ -137,6 +137,8 @@ fn fnv_definitions() -> FrozenDefinitions {
             (
                 w3_app::definition_id(key),
                 AbilityDef {
+                    semantic_code: 0,
+                    levels: Vec::new(),
                     mana_cost: 10,
                     cooldown_frames: 60,
                     cast_frames: 5,

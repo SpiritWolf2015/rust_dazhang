@@ -537,6 +537,8 @@ fn gameplay_defs() -> FrozenDefinitions {
             (
                 10,
                 AbilityDef {
+                    semantic_code: 0,
+                    levels: Vec::new(),
                     mana_cost: 10,
                     cooldown_frames: 5,
                     cast_frames: 3,
@@ -558,6 +560,8 @@ fn gameplay_defs() -> FrozenDefinitions {
             (
                 11,
                 AbilityDef {
+                    semantic_code: 0,
+                    levels: Vec::new(),
                     mana_cost: 5,
                     cooldown_frames: 0,
                     cast_frames: 0,
@@ -572,6 +576,8 @@ fn gameplay_defs() -> FrozenDefinitions {
             (
                 12,
                 AbilityDef {
+                    semantic_code: 0,
+                    levels: Vec::new(),
                     mana_cost: 0,
                     cooldown_frames: 0,
                     cast_frames: 0,
@@ -593,6 +599,8 @@ fn gameplay_defs() -> FrozenDefinitions {
             (
                 13,
                 AbilityDef {
+                    semantic_code: 0,
+                    levels: Vec::new(),
                     mana_cost: 0,
                     cooldown_frames: 0,
                     cast_frames: 0,

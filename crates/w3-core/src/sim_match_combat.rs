@@ -1043,7 +1043,9 @@ impl RtsMatch {
         else {
             return;
         };
-        if entry.category == AbilityCategory::HeroUltimate && level < 6 {
+        // C5：按冻结清单的 `level_req` 数据驱动校验大招 / 普通技能等级需求，
+        // 覆盖四族英雄大招与顺延项中立英雄大招，不引入分类白名单。
+        if level < u32::from(entry.level_req) {
             return;
         }
         let key = (hero, ability);

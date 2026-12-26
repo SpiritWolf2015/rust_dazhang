@@ -52,8 +52,8 @@ pub use ability_code_semantics::{
     ActionSlot, CODE_ACTION_SLOTS, CodeActionSlots, action_slots_by_code,
 };
 pub use ability_conditional::{
-    CONDITIONAL_RULES, CastPolarity, ConditionalRule, conditional_effects, conditional_rule,
-    resolve_effects, resolve_effects_with_semantics,
+    CONDITIONAL_RULES, CastPolarity, ConditionalRule, behavior_mask, conditional_effects,
+    conditional_rule, resolve_effects, resolve_effects_with_semantics,
 };
 pub use ability_effect::{
     EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,
@@ -65,9 +65,11 @@ pub use ability_runtime::{
 pub use ability_system::*;
 pub use ability_targeting::{
     AREA_WAVE_RULES, AreaWaveRule, RuleTruthShape, SHARED_HANDLER_FROST_ARMOR, SHARED_HANDLER_NONE,
-    SHARED_HANDLER_STORM_BOLT, SHARED_HANDLER_THUNDER_CLAP, TARGS_WORD_BITS, TargetWord, admits,
-    allows, area_radius_raw, area_wave_rule, declared_area_raw, has_targs_word, learned_level_at,
-    rule_active, rule_truth_shape, target_admitted, targs_word_bit, wave_schedule, zone_radius_raw,
+    SHARED_HANDLER_SHAPES, SHARED_HANDLER_STORM_BOLT, SHARED_HANDLER_THUNDER_CLAP,
+    SharedHandlerShape, TARGS_WORD_BITS, TargetWord, admits, allows, area_radius_raw,
+    area_wave_rule, declared_area_raw, has_targs_word, learned_level_at, rule_active,
+    rule_truth_shape, shared_handler_shape, shared_handler_shape_active, shared_rule_shape,
+    target_admitted, targs_word_bit, wave_schedule, zone_radius_raw,
 };
 pub use ability_wave_field::{
     WaveField, settled_wave_amount, settled_wave_damage, wave_field, wave_radius_fallback,

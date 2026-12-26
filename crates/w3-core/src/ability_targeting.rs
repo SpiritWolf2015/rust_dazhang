@@ -18,11 +18,12 @@
 //! `is_flying` / `resistant` / `ancient` / `sapper` / `neutralPassive` 字段时
 //! 的最近判据（`is_flying` 由攻击类型码派生、`ancient` 由 `uprootable` 近似、
 //! `resistant` 并入 `is_hero`、`sapper` 与中立被动无对应分类故不新造字段）、
-//! 稳定词表 / 别名表按 C9 先例不进 `compute_defs_hash`、「同 base code 多
-//! alias 覆盖需后续按 alias 细分」、以及 `defs_hash` / golden hash 按新实现
-//! 两次实跑复核（固定脚本为中性夹具时可能同值）均如实登记；不冒充 213 个
-//! code 已逐项对齐，不冒充规则已完整实现或已人工验收。数值真值仍运行时
-//! 由玩家本机合法导出表注入，不冻结进编译期默认常量（ADR 0004）。
+//! 稳定词表 / 别名表按 C9 先例不进 `compute_defs_hash`、C16 / D1 已把
+//! 「同 base code 多 alias 覆盖」按 alias 派生键细分（本模块只承接共享
+//! handler 组形状）、以及 `defs_hash` / golden hash 按新实现两次实跑复核
+//! （固定脚本为中性夹具时可能同值）均如实登记；不冒充 213 个 code 已逐项
+//! 对齐，不冒充规则已完整实现或已人工验收。数值真值仍运行时由玩家本机
+//! 合法导出表注入，不冻结进编译期默认常量（ADR 0004）。
 
 use crate::ability_conditional::MAX_CHAIN_LENGTH;
 use crate::ability_semantics::code_id;
@@ -354,8 +355,9 @@ pub const SHARED_HANDLER_FROST_ARMOR: u8 = 3;
 /// 复用 `CODE_ACTION_SLOTS` / `ABILITY_SEMANTICS` / `CONDITIONAL_RULES` 的
 /// 真值可表达部分，只承接 `WAVE_FIELDS={AHbz,ANrf}`、`SPELL_HANDLERS` 共享
 /// 绑定与 `def.code` 二次分派形状。静态表按 C9 先例不进 `compute_defs_hash`
-/// / 状态哈希 / 快照，登记为已知限制；[取舍] 同 base code 多 alias 覆盖需
-/// 后续按 alias 细分，本表不冒充 213 个 code 逐项对齐。
+/// / 状态哈希 / 快照，登记为已知限制；同 base code 多 alias 覆盖已由
+/// C16 / D1 按 alias 派生键细分，本表只承接共享 handler 组形状、不冒充
+/// 213 个 code 逐项对齐。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AreaWaveRule {
     pub code: DefId,
@@ -483,4 +485,111 @@ pub fn rule_active(rule: &AreaWaveRule, level: Option<&AbilityLevelDef>) -> bool
     (rule.area && declared_area_raw(Some(level)).is_some())
         || (rule.targeting && level.targs_mask != 0)
         || (rule.wave_field && (level.data[0] != 0 || level.cast_frames != 0))
+}
+
+/// C16 / D2：共享 handler 组 → 行为组合形状（编译期静态表，按 `code_id` 稳定序）。
+///
+/// 只承接 `SPELL_HANDLERS` 共享绑定与 `ALIAS_TARGETS` / `LATER_CODE_TWINS`
+/// 「按 alias 决定 aim」的**形状**：一行对应 `AREA_WAVE_RULES` 中一个
+/// 共享组语义码，全部由 `code_id` 派生、按数值升序登记；`aim_from_targs`
+/// / `aim_from_area` / `wave_field` 只标记既有定义层真值可表达的结构，
+/// `group_size` 是同组按稳定序聚合的规模，MUST NOT 携带 alias 明文词表 /
+/// 数值真值 / 语义取值（ADR 0001 / ADR 0004）。静态表按 C9 先例不进
+/// `compute_defs_hash` / 状态哈希 / 快照，登记为已知限制。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SharedHandlerShape {
+    pub code: DefId,
+    /// 共享 handler 组编号（恒非 0）。
+    pub group: u8,
+    /// 同组按 `code_id` 稳定序的语义码个数。
+    pub group_size: usize,
+    /// aim 可由 `targs_mask` 真值表达（按 alias 决定的形状）。
+    pub aim_from_targs: bool,
+    /// 区域 aim 可由 `area_raw` / `range_raw` 真值表达。
+    pub aim_from_area: bool,
+    /// 可由 `waveField` 真值激活的多波区域形状。
+    pub wave_field: bool,
+}
+
+/// 共享 handler 组形状表（按 `code_id` 数值升序，与 `AREA_WAVE_RULES` 同源）。
+///
+/// 三组共享绑定各两个语义码；表内不出现任何 alias 明文词表真值，
+/// 只登记结构规模与真值可表达标志。按 C9 先例不进内容身份。
+pub const SHARED_HANDLER_SHAPES: &[SharedHandlerShape] = &[
+    SharedHandlerShape {
+        code: code_id("ACtb"),
+        group: SHARED_HANDLER_STORM_BOLT,
+        group_size: 2,
+        aim_from_targs: true,
+        aim_from_area: true,
+        wave_field: false,
+    },
+    SharedHandlerShape {
+        code: code_id("ACtc"),
+        group: SHARED_HANDLER_THUNDER_CLAP,
+        group_size: 2,
+        aim_from_targs: true,
+        aim_from_area: true,
+        wave_field: false,
+    },
+    SharedHandlerShape {
+        code: code_id("AUfu"),
+        group: SHARED_HANDLER_FROST_ARMOR,
+        group_size: 2,
+        aim_from_targs: true,
+        aim_from_area: false,
+        wave_field: false,
+    },
+    SharedHandlerShape {
+        code: code_id("AHtc"),
+        group: SHARED_HANDLER_THUNDER_CLAP,
+        group_size: 2,
+        aim_from_targs: true,
+        aim_from_area: true,
+        wave_field: false,
+    },
+    SharedHandlerShape {
+        code: code_id("AHtb"),
+        group: SHARED_HANDLER_STORM_BOLT,
+        group_size: 2,
+        aim_from_targs: true,
+        aim_from_area: false,
+        wave_field: false,
+    },
+    SharedHandlerShape {
+        code: code_id("AUfa"),
+        group: SHARED_HANDLER_FROST_ARMOR,
+        group_size: 2,
+        aim_from_targs: true,
+        aim_from_area: false,
+        wave_field: false,
+    },
+];
+
+/// 按语义码查共享 handler 组形状（线性查表，表长固定、无运行时 IO）。
+pub fn shared_handler_shape(code: DefId) -> Option<&'static SharedHandlerShape> {
+    SHARED_HANDLER_SHAPES
+        .iter()
+        .find(|shape| shape.code == code)
+}
+
+/// 共享 handler 组形状与既有规则真值形状的组合（只读派生、不新增定义层表）。
+pub fn shared_rule_shape(code: DefId) -> Option<(SharedHandlerShape, RuleTruthShape)> {
+    Some((*shared_handler_shape(code)?, rule_truth_shape(code)?))
+}
+
+/// 只在既有定义层真值可用时激活；缺表 / 无等级真值 / 无真值字段时
+/// 返回 false，由既有定义层真值消费点逐字节回落 C15 链。
+///
+/// 门控口径与 [`rule_active`] 同源，纯整数比较、不触碰权威运行态。
+pub fn shared_handler_shape_active(
+    shape: &SharedHandlerShape,
+    level: Option<&AbilityLevelDef>,
+) -> bool {
+    let Some(level) = level else {
+        return false;
+    };
+    (shape.aim_from_area && declared_area_raw(Some(level)).is_some())
+        || (shape.aim_from_targs && level.targs_mask != 0)
+        || (shape.wave_field && (level.data[0] != 0 || level.cast_frames != 0))
 }

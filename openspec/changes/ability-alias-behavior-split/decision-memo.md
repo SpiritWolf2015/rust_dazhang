@@ -39,7 +39,7 @@
 - **D1–D3 的详细方案取舍**（alias 派生键 + FNV 碰撞显式拒绝、code 键回落取「稳定序首个非空掩码」、单一查表 helper 落点、共享 handler 组静态表按 `code_id` 稳定序与「只在既有定义层真值可表达时激活」、w3-app ≥6 / w3-core ≥4 专项用例形态）属本会话调研归纳，**无独立用户逐项拍板记载**；待 `critic` 规格门报告复核四件套一致性后回到用户拍板，不拿沉默当授权。
 - **参考缺口**：五参考项目无 ADR 0002 同口径「定义层 alias 行为表守内容身份 / 四处同步」答案，按 ADR 0002 由本项目既有契约决定（C4 / C5 / C6 / C8 先例）；用户本会话已放行连续批次、中间不再停下来问，故本批不臆造补法；如需改变「静态表不进 `compute_defs_hash`」先例，回到人拍板。
 - `UPSTREAM.md:15` 本机路径为 `.lnk` 快捷方式（真实 checkout 在 E 盘）、工作树 HEAD `2c779812` 与固定提交 `f66d2830` 口径差：沿用既有 `[待核]` 登记、归 `docs-owner` 核定，本 change 不改权威矩阵；固定提交锚以该 checkout 的 `git show f66d2830:<path>` 实测。
-- `defs_hash` / golden hash 新取值需 Debian13 VM 按新实现两次实跑重取并回填「## 验证记录（apply 收尾占位）」；成文阶段不预填数值、不沿用旧值、不冒充逐字节不变。
+- `defs_hash` / golden hash 新取值需 Debian13 VM 按新实现两次实跑重取并回填「## 验证记录（apply 收尾）」；成文阶段不预填数值、不沿用旧值、不冒充逐字节不变。
 - 真窗口人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；不拿沉默当授权。
 - 实现状态仍按 `WC3-MELEE-RULES.md` 附录三态判定「部分落地」、不升级；不冒充 213 个 code 逐项对齐或「规则已完整实现 / 已人工验收」；`SpellApi` 运行时 `ctx` / `WaveImpact` 对象展开 / art / `api.rng()` 与「静态表不进 `compute_defs_hash`」属固有盲区、如实登记已知限制。
 
@@ -55,11 +55,13 @@
 - 内容口径：如实登记「行为组合按 alias 派生键注入 + code 键回落、单一查表 helper、共享 handler 组静态表形状承接、专项回归与形态①双证据」「零新增权威运行态字段、三版本号仍 24、`compute_defs_hash` 布局按既有 `ability_behaviors` 段、`defs_hash` 随键变化如实重取」；实现状态仍按三态判定为「部分落地」、不升级；CPU 回归 / 代码接线 MUST NOT 冒充「规则已完整实现 / 已人工验收」。不改任何 `R-x.y` 条文正文 / 状态标记 / S1–S6 与 N1–N6 范围 / 参考项目数量（仍五个）。
 - 结构门禁：`tools/scripts/verify_all.py::rule_doc_sync_check()` 只校验本小节存在且非空（仅对过规格门的玩法 change 生效），结论语义真实性由 `critic` 清单第 13 项复核。
 
+- **apply 收尾已执行**：`WC3-MELEE-RULES.md` §15 追加 C16 行、附录 R6 技能独立行末列就地追加结论，`docs/decisions/0002-determinism.md` 追加 C16 复核记录，`docs/roadmap/1.0-gameplay-milestones.md` §8 追加 C16 进度行；内容含三项实现、零新增权威运行态字段、三版本号仍 24、golden hash 两次实跑同为 `0xaf2ac97d2437a5dc`（中性夹具、按新实现复核同值）、专项 13 项与三次 A-B 验红、固有盲区 / 静态表不进 `compute_defs_hash` 等已知限制、三态仍「部分落地」不升级、真窗口 / CI 双平台一律「待人工 / 待 VM」不标通过。
 ## 移植文档同步
 
 - 触及 `docs/porting/**`，token `openwar3`：归档前（tasks 全勾之后）由 `port-doc-syncer` 按 token 就地刷新 `docs/porting/openwar3/details/01-技能语义注册表与分派.md` 与 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md` 的锚（`SPELL_HANDLERS` / `ALIAS_TARGETS` / `LATER_CODE_TWINS` / `AbilityRegistry` / w3a 按 alias REPLACE）与结论（06 篇 §7「同 base code 多 alias 覆盖」坑点消解、alias 键优先 / code 键回落、共享 handler 组形状、形态①双证据），四份索引 `updated` 同步、`docs/porting/reports/00-索引.md` 顺延 C14 第 20 条 / C15 第 21 条追加下一条（实际编号由 `port-doc-syncer` 顺延核定）；`docs/INDEX.md` 分层索引篇目数不变。
 - 文档类别：details / comparison / 索引 / reports；front matter `status` / `owner` / `token=openwar3` / `updated: 2026-12-26`；登记位置 `docs/porting/00-索引.md` 最近条目与 `docs/porting/reports/00-索引.md`；就地更新、编号不重排；`python tools/scripts/check_porting_docs.py` `violations=0` 结论与「## 移植文档同步」执行结论在 apply 收尾回填本小节。本轮只做四件套成文，不写 `docs/porting/**`、不拿沉默当已同步、不把推导层结论写成权威事实。
 
+- **apply 收尾已执行**：`port-doc-syncer` 按 token `openwar3` 就地更新 6 文件（01 篇 §1–§9 含新增 §5.9 与 §7「alias 覆盖细分需后续」就地订正为已收口、06 篇 §1–§7 订正 C15→C16、四份索引与 `docs/porting/reports/00-索引.md` 第 22 条），把 D1 alias 派生键 / D2 `SHARED_HANDLER_SHAPES` / D3 专项结论与上游 / 本项目锚同步进知识库；`docs/INDEX.md` 分层索引篇目数不变；两层标记与 critic 三条 residual 归口如实登记、不新造待核。VM `python3 tools/scripts/check_porting_docs.py` → `files=24 violations=0 selftest=ok`。
 ## 规格门
 
 - status: approved
@@ -68,9 +70,11 @@
 - date: 2026-12-26
 - reason: 按 C8–C15 先例已回填，critic 规格门报告复核四件套一致性
 
-## 验证记录（apply 收尾占位）
+## 验证记录（apply 收尾）
 
 - **规格门结论（critic）**：按 C8–C15 先例回填 `status: approved` 与 `python tools/scripts/verify_all.py --fingerprint ability-alias-behavior-split` 实算四件套指纹 `4f4df057…938f437f`；`decision-memo.md` 不在 `spec_artifact_fingerprint` 路径集内，就地订正不触发规格解锁。四件套一致性（proposal ↔ specs ADDED requirement 与 Scenario ↔ design D1–D4 ↔ tasks 1–6）与参考对照 / 规则文档同步由 `critic` 规格门报告复核，结论回填本小节。
-- **形态①双证据占位**：① 测试内构造反例 + 元断言防退化（同 code 多 alias 各自掩码不互相覆盖、alias 键优先 / code 键回落、稳定序首个非空、旧 `out.insert(code, mask)` 与恒按 `semantic_code` 查表必失败），② 在 Debian13 VM 刻意改坏被测代码（把 `build_ability_behaviors` 改回 code 键覆盖、把查表 helper 改成恒回落 `semantic_code`、把回落取首个非空改成取末个）跑 4.x / 5.x 专项得 `FAILED` 后恢复全绿；命令输出与 `CODEBUDDY.md §5` 形态①结论回填本小节，由 `critic` 清单第 11 项③复核。
-- **VM 全量验收占位**：`cargo test --workspace --no-fail-fast`、`cargo test -p w3-core --test determinism -- --nocapture`（涉及确定性代码 MUST 重跑）、`cargo fmt --all` 后 `cargo fmt --all -- --check`、`check_encoding.py` / `check_source_conventions.py` / `check_code_budget.py` / `check_porting_docs.py`、`openspec validate --specs`；三版本号仍 24、四处同步不变、`EffectKind` 码表逐字节不动，`defs_hash` / golden hash 按新实现两次实跑如实重取、中性夹具逐字节回落 C15 链、双实例逐帧哈希 / 快照一致、`first_difference()` 为 `None`。
-- **如实登记**：编译期共享 handler 组静态表按 C9 先例不进 `compute_defs_hash`（已知限制）、`SpellApi` 运行时 `ctx` / `WaveImpact` 对象展开 / art / `api.rng()` 属固有盲区 [取舍]、真窗口人工验收 / CI 双平台归人工或 VM 不代签、三态仍「部分落地」不升级。
+- **规格门结论（critic）**：`0 blocker / 3 residual、可放行`；四件套指纹 `4f4df057…938f437f` 不变（decision-memo 不在 `spec_artifact_fingerprint` 路径集内）。3 条 residual 归口：① **规格门措辞与放行口径冲突** —— `decision-memo.md:39,69` / `design.md:28,44` 仍写「复核后回到用户拍板」，而用户本会话明确「不要再停下来问我」放行连续批次、`status: approved` 已回填，登记为「已由本会话明确授权一次性放行」、保留「不拿沉默当授权」，不改四件套正文以免规格解锁；② **C8 锚行号不精确** —— `decision-memo.md:17` 记 `verify_all.py:203-248`，实际 `spec_gate_check()` 在 207-253（`gate_field` 198-204），归口登记、不改权威文件；③ **规则编号「全集」漏 `R1.4`** —— `decision-memo.md:54` / `proposal.md:5` / `tasks.md:3` 枚举 6 个 `R-x.y`，而 `spec.md:22` / `design.md:15` 已落 R1.4 特别校验，归口登记为「特别校验编号」、不改四件套正文。
+- **Debian13 VM 全量验收**：`cargo test --workspace --no-fail-fast` `TEST_EXIT=0` / `FAILED_COUNT=0`；`cargo test -p w3-core --test determinism -- --nocapture` 35 passed；`cargo fmt --all` 后 `cargo fmt --all -- --check` `FMT_CHECK_EXIT=0`；`python3 tools/scripts/check_code_budget.py` `Code budget OK: files=372 over_limit_files=0 over_limit_functions=0`；`python3 tools/scripts/check_porting_docs.py` `files=24 violations=0 selftest=ok`；`cargo run -p w3-core --example golden_hash` 两次实跑同为 `final_hash=0xaf2ac97d2437a5dc schema=golden-hash/1`（固定脚本中性夹具、沿用 C14/C15「按新实现两次实跑复核同值」口径，不冒充逐字节不变也不冒充已换值）；三版本号仍 24（`crates/w3-core/src/snapshot.rs:205-206`、`crates/w3-net/src/packet.rs:105`），不 bump、四处同步不变。本机只读 `check_encoding.py` 1146 文件 / `check_source_conventions.py` / `openspec validate --specs` 59 passed / 三个结构校验 True / `openspec validate ability-alias-behavior-split --strict` valid；统一聚合 `verify_all.py` 含 cargo 项按 VM 纪律不重跑，由分项门禁（VM）与三个结构校验（本机只读）覆盖。
+- **专项回归 13 项**：`crates/w3-app/tests/ability_alias_behavior_split.rs` 7 项（同 code 多 alias 各自掩码不互相覆盖、`defs_hash` 随键空间变化且布局不变、alias 键优先 / code 回落首个非空、稳定序跳过空掩码与 keep-first、FNV 派生碰撞显式拒绝、中性 / 缺表回落）与 `crates/w3-core/tests/ability_alias_behavior_split.rs` 6 项（`behavior_mask` alias 优先 / code 回落、效果链单一 helper 与稳定位序、`EffectKind` 码表 / 三版本号 / golden 两次、共享 handler 形状稳定序与真值门控、中性回落、双实例逐帧哈希 / 快照一致），含形态①测试内反例元断言。
+- **形态① A-B 改坏验红**（VM，刻意改坏被测代码、非只换夹具）：① 把 `build_ability_behaviors` 的 alias 派生键改回 code 键，`w3-app` 专项 6 项报 `FAILED`（`1 passed; 6 failed`）；② 把 `behavior_mask()` 的 alias 键查表改成恒查 code 键，`w3-core` 专项 2 项报 `FAILED`（`4 passed; 2 failed`）；③ 把 `shared_handler_shape()` 查表改成恒空，`shared_handler_shapes_are_ordered_grouped_and_truth_gated` 报 `FAILED`（`5 passed; 1 failed`）。三次恢复后 `6 passed; 0 failed`、`inject.rs` / `ability_conditional.rs` / `ability_targeting.rs` md5 与备份一致。输出留档 VM `/tmp/c16_ab1b.log` / `c16_ab2.log` / `c16_ab3b.log` / `c16_ab_final.log` / `c16_test.log` / `c16_det.log` 与本纪要；按 VM 纪律不入库、本机只读无法打开核验，清单 10① 采信纪要转述，如实登记不作 blocker。
+- **如实登记**：编译期共享 handler 组静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；`SpellApi` 运行时 `ctx` / `WaveImpact` 对象展开 / art / `api.rng()` 属固有盲区 [取舍]；不引入 alias 明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / `EffectKind` 或 proto 变体；不冒充 213 个 code 逐项对齐或「规则已完整实现 / 已人工验收」；实现状态仍按附录三态判定「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过。代码门 `critic` 全清单复核结论待回填。

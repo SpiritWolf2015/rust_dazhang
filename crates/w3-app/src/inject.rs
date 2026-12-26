@@ -25,7 +25,7 @@ use std::path::Path;
 
 use w3_content::metadata::MetaData;
 use w3_content::{
-    AbilityCatalogRow, AbilityMetaSlotRow, ConstantsPatch, DefinitionTables,
+    AbilityBehaviorRow, AbilityCatalogRow, AbilityMetaSlotRow, ConstantsPatch, DefinitionTables,
     FrozenDefinitions as ContentDefinitions, HeightfieldError, MechanismValues, ParsedMap,
     ShopShelfRow, SlkTable, UnitCombatTypeRow, UnitRoleRow, from_slk_tables, load_table,
 };
@@ -113,6 +113,10 @@ pub enum InjectError {
         def_id: DefId,
         hp: i64,
     },
+    /// 行为组合表的 alias 派生键与语义码回落键 / 另一 alias 键 FNV 冲突（C16 / D1）。
+    AbilityBehaviorKeyCollision {
+        key: DefId,
+    },
 }
 
 impl From<FrozenError> for InjectError {
@@ -136,6 +140,9 @@ impl fmt::Display for InjectError {
                 f,
                 "static placement invalid hp: index={index} def_id={def_id} hp={hp}"
             ),
+            Self::AbilityBehaviorKeyCollision { key } => {
+                write!(f, "ability behavior key collision: key={key}")
+            }
         }
     }
 }
@@ -238,27 +245,76 @@ fn build_ability_levels(defs: &ContentDefinitions) -> BTreeMap<String, Vec<CoreA
     out
 }
 
-/// C3：把内容层结构特征派生的行为组合行注入语义码注册表。
+/// C3 / C16 D1：把内容层结构特征派生的行为组合行注入内核定义层。
 ///
-/// 语义码由 `definition_id("code:<code>")` 派生（与 C1 的
-/// `ability_semantic_code` 同口径），键与位掩码都由运行时本机导出数据
-/// 决定，仓库不含任何四字符 rawcode / 技能名 / 数值字面量（ADR 0001
-/// 路径 A / ADR 0004）。
-fn build_ability_behaviors(defs: &ContentDefinitions) -> BTreeMap<DefId, u64> {
-    let mut semantic: BTreeMap<String, DefId> = BTreeMap::new();
+/// 键语义为「优先 alias 键、回落 code 键」：每个 `AbilityBehaviorRow` 以
+/// `definition_id(row.alias)` 为键注入自己的 `behavior_mask`（与
+/// `CoreAbilityDef` 主键同口径），消除同 base code 多 alias 时
+/// `out.insert(code, mask)` 的互相覆盖；每个语义码另按 alias 稳定序取该
+/// code 下首个非空掩码写入 `definition_id("code:<code>")` 回落键，保证既有
+/// 按语义码查表的回落链不断裂（[取舍]，登记于四件套与决策纪要）。
+/// 键与位掩码都由运行时本机导出数据决定，仓库不含任何四字符 rawcode /
+/// 技能名 / 数值字面量（ADR 0001 路径 A / ADR 0004）。
+/// 不同来源落到同一 `DefId` 的 FNV 派生碰撞 MUST 显式拒绝、不静默降级；
+/// 同一 alias 的重复行按稳定序 keep-first。空表不追加任何段、
+/// `defs_hash` 逐字节不变（ADR 0002 / ADR 0004）。
+fn build_ability_behaviors(defs: &ContentDefinitions) -> Result<BTreeMap<DefId, u64>, InjectError> {
+    let mut semantic: BTreeMap<&str, DefId> = BTreeMap::new();
     for def in &defs.abilities {
         let code = ability_semantic_code(&def.base_code);
         if code != 0 {
-            semantic.insert(def.id.clone(), code);
+            semantic.insert(def.id.as_str(), code);
         }
     }
-    let mut out = BTreeMap::new();
-    for row in &defs.ability_behaviors {
-        if let Some(&code) = semantic.get(&row.alias) {
-            out.insert(code, row.behavior_mask);
+    // 内容层已按 alias 升序，本地再显式稳定排序：稳定序不依赖上层实现，
+    // 相同 alias 的重复行保持原有先后（keep-first）。
+    let mut rows: Vec<&AbilityBehaviorRow> = defs.ability_behaviors.iter().collect();
+    rows.sort_by(|left, right| left.alias.cmp(&right.alias));
+    let mut out: BTreeMap<DefId, u64> = BTreeMap::new();
+    let mut origin: BTreeMap<DefId, String> = BTreeMap::new();
+    let mut fallback: BTreeMap<DefId, u64> = BTreeMap::new();
+    for row in rows {
+        insert_behavior_key(
+            &mut out,
+            &mut origin,
+            definition_id(&row.alias),
+            row.behavior_mask,
+            &format!("alias:{}", row.alias),
+        )?;
+        if row.behavior_mask == 0 {
+            continue;
+        }
+        if let Some(&code) = semantic.get(row.alias.as_str()) {
+            fallback.entry(code).or_insert(row.behavior_mask);
         }
     }
-    out
+    for (&code, &mask) in &fallback {
+        insert_behavior_key(&mut out, &mut origin, code, mask, &format!("code:{code}"))?;
+    }
+    Ok(out)
+}
+
+/// C16 / D1：行为组合键的稳定插入（FNV 派生碰撞显式拒绝、同源重复 keep-first）。
+///
+/// `origin` 记录每个键的来源标签，用于区分「同一 alias 的重复行」与
+/// 「不同 alias / alias 与 code 回落键的派生碰撞」；纯整数与字符串比较、
+/// 不引入新随机源或迭代顺序依赖（ADR 0002）。
+fn insert_behavior_key(
+    out: &mut BTreeMap<DefId, u64>,
+    origin: &mut BTreeMap<DefId, String>,
+    key: DefId,
+    mask: u64,
+    label: &str,
+) -> Result<(), InjectError> {
+    if let Some(existing) = origin.get(&key) {
+        if existing == label {
+            return Ok(());
+        }
+        return Err(InjectError::AbilityBehaviorKeyCollision { key });
+    }
+    origin.insert(key, label.to_string());
+    out.insert(key, mask);
+    Ok(())
 }
 
 /// C10：把 `useSpecific` 槽位规格注入内核定义层。
@@ -460,9 +516,10 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             // 块三十八：SLK `abilList` 派生真值无条件覆盖 `item_effects`
             // （R7.6 独立通道，不受 `shop_shelves` 是否为空门控；空表中性）。
             let core = core.with_item_effects(abil_effects.clone());
-            // C3：仅当结构特征派生出行为组合行时注入语义码注册表，
-            // 缺表 / 空表不注入、既有 `defs_hash` 逐字节不变。
-            let behaviors = build_ability_behaviors(defs);
+            // C3 / C16 D1：仅当结构特征派生出行为组合行时注入注册表，
+            // 缺表 / 空表不注入、既有 `defs_hash` 逐字节不变；派生键
+            // 碰撞由 builder 显式拒绝、不静默降级。
+            let behaviors = build_ability_behaviors(defs)?;
             let core = if behaviors.is_empty() {
                 core
             } else {

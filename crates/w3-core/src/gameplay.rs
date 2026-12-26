@@ -478,7 +478,10 @@ pub struct FrozenDefinitions {
     /// VM 执行游标 / 消费序列 / 决策项复用既有 `AiState.pending_tasks`，
     /// MUST NOT 新增权威状态字段或混入 `compute_state_hash()`。
     jass_scripts: JassScriptDefinitions,
-    /// C3 语义码 → 行为组合位掩码注册表（定义层内容，非每帧权威运行态）。
+    /// C3 / C16 D1 行为组合位掩码注册表（定义层内容，非每帧权威运行态）。
+    /// 键语义为「优先 alias 键、回落 code 键」：alias 键与 `AbilityDef`
+    /// 主键同口径，code 回落键为 `definition_id("code:<code>")`，两处查表
+    /// 由 `ability_conditional::behavior_mask()` 单一 helper 收口。
     /// 由本机导出 `AbilityData` 的列结构特征运行时派生，按 `DefId` 稳定序；
     /// 非空时经 `compute_defs_hash` 追加编码段进 `defs_hash` /
     /// `content_hash` 快照头，空表与既有四参数 `new` 字节链逐字节一致。
@@ -974,16 +977,22 @@ impl FrozenDefinitions {
         &self.jass_scripts
     }
 
-    /// C3 纯新增构造路径：注入运行时由本机导出表结构特征派生的行为组合
-    /// 注册表，重算内容哈希。缺源表不调用本 builder，空表时
-    /// `compute_defs_hash` 不追加字节、既有行为逐字节不变（ADR 0004）。
+    /// C3 / C16 D1 纯新增构造路径：注入运行时由本机导出表结构特征派生的
+    /// 行为组合注册表，重算内容哈希。键语义为「优先 alias 键、回落 code
+    /// 键」，布局沿用 `compute_defs_hash` 既有段、键变化即如实改变内容身份。
+    /// 缺源表不调用本 builder，空表时 `compute_defs_hash` 不追加字节、
+    /// 既有行为逐字节不变（ADR 0004）。
     pub fn with_ability_behaviors(mut self, behaviors: BTreeMap<DefId, u64>) -> Self {
         self.ability_behaviors = behaviors;
         self.hash = compute_defs_hash(&self);
         self
     }
 
-    /// C3 行为组合注册表（只读，稳定 `DefId` 键序）。
+    /// C3 / C16 D1 行为组合注册表（只读，稳定 `DefId` 键序）。
+    ///
+    /// 键语义为「优先 alias 键、回落 code 键」：消费点 MUST 经
+    /// `ability_conditional::behavior_mask()` 单一 helper 查表，不得另立
+    /// 第二套 alias / code 判定口径（ADR 0002）。
     pub fn ability_behaviors(&self) -> &BTreeMap<DefId, u64> {
         &self.ability_behaviors
     }

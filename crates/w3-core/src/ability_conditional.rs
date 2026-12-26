@@ -172,6 +172,27 @@ fn rule_effects(
     out
 }
 
+/// C16 / D1：行为组合掩码的单一查表口径（alias 键优先、code 键回落）。
+///
+/// `ability` 是 `AbilityDef` 主键（与 `w3-app::definition_id(alias)` 同
+/// 口径的 alias 派生键），`semantic_code` 是 `definition_id("code:<code>")`
+/// 回落键。两处查表共用本 helper，MUST NOT 出现第二套判定口径；空表 /
+/// 缺表返回 `None`，消费点不追加原语、逐字节回落 C15 链（ADR 0002 /
+/// ADR 0004）。纯 `BTreeMap` 按 `DefId` 稳定序查表，无 IO / 无随机源。
+pub fn behavior_mask(
+    defs: &FrozenDefinitions,
+    ability: DefId,
+    semantic_code: DefId,
+) -> Option<u64> {
+    if let Some(&mask) = defs.ability_behaviors().get(&ability) {
+        return Some(mask);
+    }
+    if semantic_code == 0 {
+        return None;
+    }
+    defs.ability_behaviors().get(&semantic_code).copied()
+}
+
 /// 技能效果链基础构造（C9/C10 单一出口，从 `gameplay.rs` 外置以守单文件代码预算）。
 ///
 /// `include_semantics` 决定是否追加 C9 语义段；条件效果链用 `false`
@@ -188,18 +209,17 @@ pub fn resolve_effects_with_semantics(
         return Vec::new();
     };
     let mut effects = def.effects.clone();
-    // C3：按语义码查行为组合注册表，按稳定位序追加原语到既有效果链。
-    // 注册表为定义层内容、空表不追加，既有行为逐字节不变。
-    if def.semantic_code != 0 {
-        if let Some(&mask) = defs.ability_behaviors().get(&def.semantic_code) {
-            for (bit, kind) in ABILITY_BEHAVIOR_BITS {
-                if mask & bit != 0 {
-                    effects.push(EffectDef {
-                        kind,
-                        amount: 0,
-                        duration_frames: 0,
-                    });
-                }
+    // C3 / C16 D1：经 [`behavior_mask`] 单一 helper 先按 alias 键查、未命中
+    // 按语义码回落键查，命中后按 `ABILITY_BEHAVIOR_BITS` 稳定位序追加原语。
+    // 注册表为定义层内容、空表 / 缺表不追加，既有行为逐字节回落 C15 链。
+    if let Some(mask) = behavior_mask(defs, ability, def.semantic_code) {
+        for (bit, kind) in ABILITY_BEHAVIOR_BITS {
+            if mask & bit != 0 {
+                effects.push(EffectDef {
+                    kind,
+                    amount: 0,
+                    duration_frames: 0,
+                });
             }
         }
     }

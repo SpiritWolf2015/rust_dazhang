@@ -17,6 +17,7 @@
 //! `drain_events`、`capture_snapshot`、`restore_snapshot`、
 //! `compute_state_hash`、`first_difference`。
 
+pub mod ability_code_semantics;
 pub mod ability_conditional;
 pub mod ability_effect;
 pub mod ability_runtime;
@@ -45,6 +46,9 @@ pub mod state_hash;
 pub mod static_placement;
 pub mod world;
 
+pub use ability_code_semantics::{
+    ActionSlot, CODE_ACTION_SLOTS, CodeActionSlots, action_slots_by_code,
+};
 pub use ability_conditional::{
     CONDITIONAL_RULES, CastPolarity, ConditionalRule, conditional_effects, conditional_rule,
     resolve_effects, resolve_effects_with_semantics,

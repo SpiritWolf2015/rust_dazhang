@@ -897,7 +897,9 @@ impl RtsMatch {
                 let Some(unit) = self.units.get_mut(&target) else {
                     return EffectOutcome::Applied;
                 };
-                Settlement::damage(&mut Self::make_vitals(unit), constants.chain_damage)
+                // C11：伤害取效果链携带的槽位真值，不再用合成常量；
+                // 未注入 / 无 MetaData 槽位时该 amount 由既有派生路径给出。
+                Settlement::damage(&mut Self::make_vitals(unit), effect.amount.max(0))
             }
             BehaviorKind::Reveal => {
                 runtime.point_targets.insert(

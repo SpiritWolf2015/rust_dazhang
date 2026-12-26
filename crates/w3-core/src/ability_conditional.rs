@@ -240,10 +240,33 @@ pub fn resolve_effects(
     resolve_effects_with_semantics(defs, world, ability, caster, true)
 }
 
-/// 效果链单一出口：先取不含语义段的 C9 基础链，再按条件规则追加条件段。
+/// C11：按全量动作 × 槽位表构造效果段。
 ///
-/// `polarity` 只由既有权威单位状态与定义层分类表派生；规则未激活时
-/// 返回与 `resolve_effects()` 逐字节相同的基础链。
+/// 只有 `useSpecific` 派生的定义层槽位表声明该 `(code, slot)` 时才激活；
+/// 金额取对应 `level.data[slot]` 真值，MUST NOT 全链共用一个 `value_slot`。
+fn code_slot_effects(
+    defs: &FrozenDefinitions,
+    code: DefId,
+    level: AbilityLevelDef,
+) -> Option<Vec<EffectDef>> {
+    let entry = crate::ability_code_semantics::action_slots_by_code(code)?;
+    let out: Vec<EffectDef> = entry
+        .actions
+        .iter()
+        .filter(|action| defs.has_meta_slot(code, action.slot))
+        .map(|action| EffectDef {
+            kind: action.kind,
+            amount: level.data[action.slot.min(8) as usize],
+            duration_frames: level.duration_frames,
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
+/// 效果链单一出口：C10 条件规则优先，未命中时按 C11 全量表消费各槽位真值。
+///
+/// `polarity` 只由既有权威单位状态与定义层分类表派生；规则与全量表都未
+/// 激活时返回与 `resolve_effects()` 逐字节相同的 C9 基础链。
 pub fn conditional_effects(
     defs: &FrozenDefinitions,
     world: &WorldGameplayState,
@@ -255,12 +278,6 @@ pub fn conditional_effects(
     let Some(def) = defs.abilities().get(&ability) else {
         return effects;
     };
-    let Some(rule) = conditional_rule(def.semantic_code) else {
-        return effects;
-    };
-    if !rule.active(defs, def.semantic_code) {
-        return effects;
-    }
     let level_index = world
         .abilities
         .ability_levels
@@ -269,9 +286,17 @@ pub fn conditional_effects(
     let Some(level) = level_at(def, level_index) else {
         return effects;
     };
-    // 只在规则激活时切换到「不含语义段」的基础链；行为目录 / 运行态
+    // C10 六条精确规则优先级最高，逐字节不回退。
+    let conditional = conditional_rule(def.semantic_code)
+        .filter(|rule| rule.active(defs, def.semantic_code))
+        .map(|rule| rule_effects(rule, level, polarity))
+        .or_else(|| code_slot_effects(defs, def.semantic_code, level));
+    let Some(conditional) = conditional else {
+        return effects;
+    };
+    // 只在条件段激活时切换到「不含语义段」的基础链；行为目录 / 运行态
     // 注册行为等后续追加一律保留，不按语义段在链尾的位置假设截断。
     let mut effects = resolve_effects_with_semantics(defs, world, ability, caster, false);
-    effects.extend(rule_effects(rule, level, polarity));
+    effects.extend(conditional);
     effects
 }

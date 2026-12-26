@@ -135,16 +135,16 @@ fn rule_effects(
             }
         }
         ConditionalRule::Wave => {
-            // C13：改用 `wave_schedule()` 口径（波数取 data[0]、间隔取
-            // cast_frames.max(1)），与区域 / 多波字段调度的单一出口一致；
-            // `d(lvl,0,6)` 保底只在 data[0] == 0 时启用并登记 [取舍]。
-            let (waves, interval) = crate::ability_targeting::wave_schedule(&level);
-            let damage = level.data[1];
-            for _ in 0..waves {
+            // C15：与 D2 结算点同源的 `WaveField` 真值派生；波数 / 间隔沿用
+            // `wave_schedule()`（`d(lvl,0,6)` 保底只在 data[0] == 0 时启用、
+            // `cast_frames.max(1)` 保底均属 [取舍]），每波伤害即 `data[1]`，
+            // 与 C13/C14 链逐字节一致、核对后无差异（D1 2.2）。
+            let field = crate::ability_wave_field::wave_field(&level, 0);
+            for _ in 0..field.waves {
                 out.push(EffectDef {
                     kind: EffectKind::Wave,
-                    amount: damage,
-                    duration_frames: interval,
+                    amount: field.damage_per_wave,
+                    duration_frames: field.interval_frames,
                 });
             }
         }

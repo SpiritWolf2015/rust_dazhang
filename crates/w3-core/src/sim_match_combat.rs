@@ -96,6 +96,58 @@ fn cast_truth<'a>(
     (level, beneficiaries)
 }
 
+/// C15：由既有 `ZoneState.beneficiaries` 派生波次受益者数。
+///
+/// 按 `BTreeMap<EntityId, ZoneState>` 稳定键序取同技能区域的
+/// `BTreeSet<EntityId>` 受益集并去重，纯只读派生、零新增权威运行态字段；
+/// `Zone` 结算点写入该受益集，`Wave` / `AreaDamage` 两处伤害结算点经
+/// 本文件级 helper 消费同一真值（同源且稳定序一致）。
+fn wave_beneficiary_count(zones: &BTreeMap<EntityId, ZoneState>, ability: DefId) -> usize {
+    let mut ids = BTreeSet::new();
+    for zone in zones.values() {
+        if zone.ability == ability {
+            ids.extend(zone.beneficiaries.iter().copied());
+        }
+    }
+    ids.len()
+}
+
+/// C15：三结算点同源的 `landWave` 均分 / 建筑减伤文件级 helper。
+///
+/// `WaveField` 只由既有等级真值派生，建筑分类只取既有
+/// `FactionUnitRole.is_building`；无 `maxDamage` 声明 / 无受益者 / 缺表 /
+/// 中性夹具由 `settled_wave_damage()` 逐字节回落 `effect.amount.max(0)`
+/// （C11/C12 口径）。逐帧调度仍走既有 `EffectDef.duration_frames` 与
+/// `ZoneState.remaining`（30 Hz 整数帧），不引 `tick(dt)` 秒制 / `f64` /
+/// 独立随机源 / 新权威字段；本 helper 不进 `apply_ability_effect()` 函数体。
+fn wave_settled_damage(
+    defs: &FrozenDefinitions,
+    units: &BTreeMap<EntityId, UnitState>,
+    zones: &BTreeMap<EntityId, ZoneState>,
+    effect: &EffectDef,
+    level: Option<&AbilityLevelDef>,
+    target: EntityId,
+    ability: DefId,
+) -> i64 {
+    let field = level.map(|level| {
+        crate::ability_wave_field::wave_field(
+            level,
+            defs.ability_system().constants.point_radius_raw,
+        )
+    });
+    let beneficiaries = wave_beneficiary_count(zones, ability);
+    let is_building = units
+        .get(&target)
+        .and_then(|unit| defs.faction_unit_roles().get(&unit.def_id))
+        .is_some_and(|role| role.is_building);
+    crate::ability_wave_field::settled_wave_damage(
+        field.as_ref(),
+        effect.amount,
+        beneficiaries,
+        is_building,
+    )
+}
+
 impl RtsMatch {
     /// R6.4 / 块三十三：按敏捷（等级派生 `hero_attributes` + 属性书永久
     /// `StatMods.bonus_agi`）把攻击间隔基准整数帧缩短为实际间隔；
@@ -812,6 +864,10 @@ impl RtsMatch {
                 // C13：点目标自带半径优先，等级 `area_raw` / `range_raw` 真值
                 // 只在点目标未给半径时写入既有 `ZoneState.radius_raw`；
                 // `remaining` 与 `beneficiaries` 结构逐字节不动。
+                // C15：此处回退半径与 `WaveField.radius_raw` 同源（[取舍]），
+                // 写入的 `beneficiaries` 稳定序供 `Wave` / `AreaDamage` 两处
+                // 伤害结算点经 `wave_settled_damage()` 同源消费；本分支不
+                // 结算伤害、不新增权威字段、不改整数帧调度。
                 let radius_raw = zone_radius_raw(context.target, level, constants.point_radius_raw);
                 let beneficiaries = beneficiary_ids.iter().copied().take(8).collect();
                 runtime.zones.insert(
@@ -988,14 +1044,25 @@ impl RtsMatch {
                         beneficiaries: BTreeSet::new(),
                     },
                 );
+                // C15：与 `Wave` 结算点同源的 `landWave` 均分 / 建筑减伤；
+                // 无真值 / 中性夹具由 helper 逐字节回落 C14 链。
+                let amount = wave_settled_damage(
+                    &self.defs,
+                    &self.units,
+                    &runtime.zones,
+                    effect,
+                    level,
+                    target,
+                    ability,
+                );
                 let Some(unit) = self.units.get_mut(&target) else {
                     return EffectOutcome::Applied;
                 };
-                Settlement::damage(&mut Self::make_vitals(unit), effect.amount.max(0))
+                Settlement::damage(&mut Self::make_vitals(unit), amount)
             }
             BehaviorKind::Wave => {
-                // C13：与链入口 / AreaDamage 同一判据，只过滤技能目标池，
-                // 不改 `Wave` 结算的 `effect.amount.max(0)`（C11 口径）。
+                // C13：与链入口 / AreaDamage 同一判据，只过滤技能目标池；
+                // C15 起伤害金额改由同源 helper 派生（无真值时仍回落 C11 口径）。
                 if matches!(context.target, AbilityTargetKind::Entity(_))
                     && !admitted_target(&self.defs, &self.units, context.caster, target, mask)
                 {
@@ -1017,12 +1084,23 @@ impl RtsMatch {
                         remaining: constants.zone_frames.max(1),
                     },
                 );
+                // C11：伤害取效果链携带的槽位真值，不再用合成常量；
+                // 未注入 / 无 MetaData 槽位时该 amount 由既有派生路径给出。
+                // C15：与 `AreaDamage` 结算点同源的 `WaveField` 真值派生，
+                // 按既有区域受益者数均分并仅对建筑施加定点减伤。
+                let amount = wave_settled_damage(
+                    &self.defs,
+                    &self.units,
+                    &runtime.zones,
+                    effect,
+                    level,
+                    target,
+                    ability,
+                );
                 let Some(unit) = self.units.get_mut(&target) else {
                     return EffectOutcome::Applied;
                 };
-                // C11：伤害取效果链携带的槽位真值，不再用合成常量；
-                // 未注入 / 无 MetaData 槽位时该 amount 由既有派生路径给出。
-                Settlement::damage(&mut Self::make_vitals(unit), effect.amount.max(0))
+                Settlement::damage(&mut Self::make_vitals(unit), amount)
             }
             BehaviorKind::Reveal => {
                 runtime.point_targets.insert(

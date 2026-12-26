@@ -1,0 +1,122 @@
+//! C15：`waveField` 槽位真值消费与 `landWave` 均分 / 建筑减伤的纯函数派生。
+//!
+//! 承接 `openwar3`（MIT，固定提交 `f66d2830`）`src/sim/spells.ts:1004`
+//! 的 `WAVE_FIELDS`、`:1054-1056` 的 `waveSchedule`、`:1067-1097` 的
+//! `waveField`，以及 `src/sim/world.ts:23817-23857` 的 `landWave` 结算
+//! 形状，按 ADR 0001 2026-12-26 复核记录用 Rust 重写等价逻辑、不复制
+//! TypeScript 源文件、不引入依赖。
+//!
+//! 本模块只由既有 `AbilityLevelDef` 与既有权威运行态派生编译期结构与
+//! 整数金额：零 IO、零 `f64`、零墙钟、零独立随机源、零新增权威运行态
+//! 字段，不触碰 `compute_state_hash` / 快照 / `first_difference()` / 恢复
+//! 四处同步，也不改 `compute_defs_hash` 布局与三版本号（ADR 0002 /
+//! ADR 0005）。逐帧波次调度仍由 `EffectDef.duration_frames`（30 Hz
+//! 整数帧）与既有 `ZoneState.remaining` 表达，不引 `tick(dt)` 秒制。
+//!
+//! [取舍] `artPerWave`（DataC）/ `dot.dps`（DataE）/ `SHARD_GAP=0.05` /
+//! `SHARD_FALL=0.8` 秒制、`fieldArt` / `fieldLoop` 表现字段，
+//! 以及 `stun` / `halfRing` / `pctOfMax` / `spellTypeMult` 等玩法盲区、
+//! `Math.hypot` / `api.rng()` / `WaveImpact` 对象展开 / `SpellApi` 状态
+//! 依赖属固有盲区，不承接；编译期静态结构按 C9 先例不进
+//! `compute_defs_hash`。均分用 Q47.16 域整数除法
+//! 向零截断、不引浮点；`building_reduction_raw > 0` 门控沿用上游
+//! `world.ts:23847`，`raw == 0` MUST 无条件不乘，保证缺表 / 中性夹具
+//! 逐字节回落 C14 链。数值真值运行时由玩家本机合法导出表注入，不冻结
+//! 进编译期默认常量（ADR 0004）；不冒充 213 个 code 已逐项对齐，不冒充
+//! 规则已完整实现或已人工验收，实现状态仍为「部分落地」。
+
+use crate::ability_targeting::{area_radius_raw, wave_schedule};
+use crate::fixed::{SCALE, SimFixed};
+use crate::gameplay::AbilityLevelDef;
+
+/// `waveField` DataB / DataD / DataF 槽位真值的编译期派生结构。
+///
+/// 六项全部来自既有等级真值与既有调度纯函数，不是权威运行态字段、
+/// 不进 `compute_defs_hash` 布局，故四处同步与三版本号仍 24、不 bump。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WaveField {
+    /// 波数（`DataA` 折 `wave_schedule()`，钳到既有引擎预算）。
+    pub waves: usize,
+    /// 波间隔（30 Hz 整数帧，`cast_frames.max(1)` 保底）。
+    pub interval_frames: u32,
+    /// 每波伤害（`DataB` / `data[1]`，对应上游 `damagePerWave`）。
+    pub damage_per_wave: i64,
+    /// 建筑减伤乘子（`DataD` / `data_fixed[3]` 的 Q47.16 raw）。
+    pub building_reduction_raw: i64,
+    /// 单波总伤害上限（`DataF` / `data[5]`）。
+    pub max_damage_per_wave: i64,
+    /// 区域半径真值（`area_raw` / `range_raw` 优先，否则 `fallback`）。
+    pub radius_raw: i64,
+}
+
+/// 由既有等级真值派生 `WaveField`（纯函数，零 IO、零新增权威态）。
+///
+/// 波数 / 间隔只经 `wave_schedule()` 单一出口；区域半径只经
+/// `area_radius_raw(Some(level), fallback)`，与 C13/C14 的点目标半径
+/// 链同源。缺表 / 无等级真值时调用方不构造本结构、逐字节回落 C14 链。
+pub fn wave_field(level: &AbilityLevelDef, fallback_radius: i64) -> WaveField {
+    let (waves, interval_frames) = wave_schedule(level);
+    WaveField {
+        waves,
+        interval_frames,
+        damage_per_wave: level.data[1],
+        building_reduction_raw: level.data_fixed[3],
+        max_damage_per_wave: level.data[5],
+        radius_raw: area_radius_raw(Some(level), fallback_radius),
+    }
+}
+
+/// `zone_radius_raw()` 的回退半径与 `WaveField.radius_raw` 同源（[取舍]）。
+///
+/// 等级未声明区域 / 射程真值时返回 `fallback`；点目标自带半径与等级
+/// 声明真值优先口径由 `zone_radius_raw()` 自身保持逐字节不变。
+pub fn wave_radius_fallback(level: Option<&AbilityLevelDef>, fallback: i64) -> i64 {
+    level.map_or(fallback.max(0), |level| {
+        wave_field(level, fallback).radius_raw
+    })
+}
+
+/// 上游 `landWave` 的 `each` 均分与建筑减伤（纯函数，`i128` 防溢出）。
+///
+/// 均分口径：`maxDamage > 0 && hit.length * damage > maxDamage` 时
+/// `each = maxDamage / hit.length`，否则 `each = damage`；全部为 Q47.16
+/// 域整数除法向零截断、不引 `f64`。仅当 `building_reduction_raw > 0`
+/// 且 `is_building` 为真，才用 `SimFixed::from_raw()` 的 Q47.16 定点乘
+/// 施加建筑减伤；`raw == 0` / 缺表 / 非建筑 MUST 无条件不乘。
+pub fn settled_wave_amount(field: &WaveField, beneficiaries: usize, is_building: bool) -> i64 {
+    let count = beneficiaries.max(1) as i128;
+    let damage = field.damage_per_wave.max(0) as i128;
+    let max_damage = field.max_damage_per_wave.max(0) as i128;
+    let each = if max_damage > 0 && count.saturating_mul(damage) > max_damage {
+        (max_damage / count).clamp(0, i64::MAX as i128) as i64
+    } else {
+        field.damage_per_wave.max(0)
+    };
+    if is_building && field.building_reduction_raw > 0 {
+        let reduction = SimFixed::from_raw(field.building_reduction_raw);
+        let product = (each as i128).saturating_mul(reduction.raw() as i128);
+        return (product / (SCALE as i128)).clamp(0, i64::MAX as i128) as i64;
+    }
+    each
+}
+
+/// 结算点单一门控：无 `maxDamage` 声明 / 无受益者 / 缺表 / 中性夹具
+/// 逐字节回落 `effect.amount.max(0)`（C11/C12 口径的 C14 链）。
+///
+/// 受益者数由既有 `ZoneState.beneficiaries` 的稳定 `EntityId` 序派生，
+/// 建筑分类由既有 `FactionUnitRole.is_building` 派生，均不新增权威字段。
+pub fn settled_wave_damage(
+    field: Option<&WaveField>,
+    effect_amount: i64,
+    beneficiaries: usize,
+    is_building: bool,
+) -> i64 {
+    let fallback = effect_amount.max(0);
+    let Some(field) = field else {
+        return fallback;
+    };
+    if field.max_damage_per_wave <= 0 || beneficiaries == 0 {
+        return fallback;
+    }
+    settled_wave_amount(field, beneficiaries, is_building).max(0)
+}

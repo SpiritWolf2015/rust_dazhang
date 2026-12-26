@@ -812,7 +812,9 @@ impl RtsMatch {
                         remaining: constants.zone_frames.max(1),
                     },
                 );
-                Settlement::damage(&mut vitals, constants.chain_damage)
+                // C12：逐跳真值取效果链携带的 `EffectDef.amount`（C10 Chain
+                // 规则的定点衰减金额），不再用 `constants.chain_damage` 合成常量。
+                Settlement::damage(&mut vitals, effect.amount.max(0))
             }
             BehaviorKind::RandomDraw => {
                 runtime.passive_procs.insert(

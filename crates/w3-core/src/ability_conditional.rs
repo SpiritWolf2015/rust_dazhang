@@ -8,7 +8,7 @@
 //! 逐字节回落 C9 语义效果链。结算全部为 `i64` / `SimFixed` Q47.16 整数
 //! 运算，不引入 `f64` / 墙钟 / 独立随机源（ADR 0002）。
 
-use crate::ability_semantics::{code_id, semantic_effects};
+use crate::ability_semantics::{code_id, semantic_effects, semantics_by_code};
 use crate::entity::EntityId;
 use crate::fixed::{SCALE, SimFixed};
 use crate::gameplay::{
@@ -240,27 +240,53 @@ pub fn resolve_effects(
     resolve_effects_with_semantics(defs, world, ability, caster, true)
 }
 
-/// C11：按全量动作 × 槽位表构造效果段。
+/// C11/C12：按 `useSpecific` 派生的定义层槽位声明构造效果段。
 ///
-/// 只有 `useSpecific` 派生的定义层槽位表声明该 `(code, slot)` 时才激活；
-/// 金额取对应 `level.data[slot]` 真值，MUST NOT 全链共用一个 `value_slot`。
+/// 声明集合由 `defs.ability_meta_slots()` 的稳定键序给出，逐槽 `kind` 优先取
+/// C11 静态表 `ActionSlot.kind`，无静态配对时按 C9 `ABILITY_SEMANTICS.kinds`
+/// 顺序分配（缺失回落 `BuffStat`）；金额取 `level.data[slot]` 真值，
+/// MUST NOT 全链共用一个 `value_slot`。声明为空 / 未登记 code 返回 `None`。
 fn code_slot_effects(
     defs: &FrozenDefinitions,
     code: DefId,
     level: AbilityLevelDef,
 ) -> Option<Vec<EffectDef>> {
-    let entry = crate::ability_code_semantics::action_slots_by_code(code)?;
-    let out: Vec<EffectDef> = entry
-        .actions
+    let declared: Vec<u8> = defs
+        .ability_meta_slots()
+        .keys()
+        .filter(|(entry_code, _)| *entry_code == code)
+        .map(|(_, slot)| *slot)
+        .collect();
+    if declared.is_empty() {
+        return None;
+    }
+    let static_entry = crate::ability_code_semantics::action_slots_by_code(code);
+    // 未登记 code（不在 C9 的 213 真 code 白名单）MUST 返回 `None`，
+    // 由 `conditional_effects()` 逐字节回落 C9 基础链。
+    let semantic = semantics_by_code(code)?;
+    let kinds: &[EffectKind] = semantic.kinds;
+    let out: Vec<EffectDef> = declared
         .iter()
-        .filter(|action| defs.has_meta_slot(code, action.slot))
-        .map(|action| EffectDef {
-            kind: action.kind,
-            amount: level.data[action.slot.min(8) as usize],
-            duration_frames: level.duration_frames,
+        .enumerate()
+        .map(|(index, &slot)| {
+            let kind = static_entry
+                .and_then(|entry| {
+                    entry
+                        .actions
+                        .iter()
+                        .find(|action| action.slot == slot)
+                        .map(|action| action.kind)
+                })
+                .or_else(|| kinds.get(index).copied())
+                .unwrap_or(EffectKind::BuffStat);
+            EffectDef {
+                kind,
+                amount: level.data[slot.min(8) as usize],
+                duration_frames: level.duration_frames,
+            }
         })
         .collect();
-    (!out.is_empty()).then_some(out)
+    Some(out)
 }
 
 /// 效果链单一出口：C10 条件规则优先，未命中时按 C11 全量表消费各槽位真值。

@@ -6,6 +6,36 @@
 
 use super::*;
 
+/// C12：按技能动作组合派生确定性类别权重（编译期常量口径，不进权威运行态）。
+///
+/// 借鉴 Computer+ 分支的静态类别优先级结构，权重为本项目 [取舍] 新增设计、
+/// 非上游经典 AI 事实；同类以 `ability_levels` 稳定键序破平局（ADR 0002）。
+fn cast_priority(defs: &FrozenDefinitions, ability: DefId) -> u8 {
+    let Some(def) = defs.abilities().get(&ability) else {
+        return 0;
+    };
+    let kinds: Vec<EffectKind> =
+        crate::ability_code_semantics::action_slots_by_code(def.semantic_code)
+            .map(|entry| entry.actions.iter().map(|action| action.kind).collect())
+            .unwrap_or_else(|| {
+                crate::ability_semantics::semantics_by_code(def.semantic_code)
+                    .map(|semantic| semantic.kinds.to_vec())
+                    .unwrap_or_default()
+            });
+    if kinds.contains(&EffectKind::SummonUnit) {
+        3
+    } else if kinds
+        .iter()
+        .any(|kind| matches!(kind, EffectKind::Heal | EffectKind::BuffStat))
+    {
+        2
+    } else if kinds.contains(&EffectKind::Damage) {
+        1
+    } else {
+        0
+    }
+}
+
 impl RtsMatch {
     /// AI 施法决策，复用既有 `run_ai` 接缝与 `AiState.pending_tasks`。
     ///
@@ -19,7 +49,7 @@ impl RtsMatch {
     pub(super) fn run_ai_casting(&mut self, frame: Frame, target: u8) {
         const AI_CAST_TASK_KEY_BASE: u32 = 0x4000_0000;
         const AI_CAST_DECISION_LIMIT: usize = 8;
-        let learned: Vec<(EntityId, DefId)> = self
+        let mut learned: Vec<(EntityId, DefId)> = self
             .gameplay
             .abilities
             .ability_levels
@@ -31,6 +61,14 @@ impl RtsMatch {
             })
             .map(|((caster, ability), _)| (*caster, *ability))
             .collect();
+        // C12：类别权重降序 + 原 `ability_levels` 键序升序稳定排序；
+        // 权重为编译期常量、不进权威运行态 / 状态哈希 / 快照。
+        learned.sort_by(|left, right| {
+            cast_priority(&self.defs, right.1)
+                .cmp(&cast_priority(&self.defs, left.1))
+                .then_with(|| left.0.cmp(&right.0))
+                .then_with(|| left.1.cmp(&right.1))
+        });
         let mut applied = 0usize;
         for (index, (caster, ability)) in learned.iter().copied().enumerate() {
             if applied >= AI_CAST_DECISION_LIMIT {

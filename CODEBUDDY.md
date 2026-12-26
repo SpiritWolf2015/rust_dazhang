@@ -57,8 +57,8 @@
 
 ## 6. 资产与法律（ADR 0001）
 
-- 仓库**不含**任何暴雪资产，也不含 MPQ 派生的 JSON / PNG / GLB / 音效；导出数据留在玩家本机，由 gitignored 的 `config.toml` 提供路径。
-- 禁止提交 `*.mpq` / `*.blp` / `*.mdx` / `*.mdl` / `*.w3x` / `*.w3m` / `*.w3e` / `*.doo` / `*.slk` 及导出目录内容；`.gitignore` 与 CI 资产扫描双重把关。
+- 零资产定义按 `openwar3` 口径（用户 2026-12-26 拍板，见 ADR 0001 同日复核记录）：**只排除暴雪资产文件**——仓库不含 MPQ / W3X / BLP / MDX / MDL / W3E / DOO / SLK 及其派生的 JSON / PNG / GLB / 音效 / 地图 / 导出数据目录；导出数据留在玩家本机，由 gitignored 的 `config.toml` 提供路径，`.gitignore` 与 CI 资产扫描双重把关。
+- **引擎自研逻辑代码属 Original code**：可以包含四字符 rawcode 分派键、行为语义注册表、技能名等字符串常量，以及按 `openwar3`（MIT，与 GPLv3 单向兼容）实现逻辑用 Rust 重写的玩法功能；这些不是 copyrighted assets，不受零资产红线约束。数值真值仍运行时读玩家本机合法导出表、不冻结进编译期默认常量（ADR 0004）。`WarsmashModEngine`（AGPLv3）仍只读语义参考、不复制代码。
 - 新增依赖前检查许可证与 GPLv3 兼容性；`Cargo.lock` 提交；第三方代码在 `NOTICE.md` 登记。
 - 密钥、`config.toml`、relay ticket、`.env` 一律不入库。
 

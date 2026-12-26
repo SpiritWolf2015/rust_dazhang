@@ -97,3 +97,14 @@
 - **结论**：仅**文档内容边界放宽**——片段只作对照说明用，每条 MUST 带 `路径:行号` 来源锚与「借鉴 / 不借鉴」边界、标明固定提交，**不得贴可编译的完整实现**，不复制代码进 `crates/`，不贴 MPQ 派生数据 / 资产 / 内部涉密资料；`WarsmashModEngine` 仍为 AGPLv3 只读语义参考（`UPSTREAM.md:53` / 本 ADR `:17,59`），固定提交锚 `UPSTREAM.md:14`。
 - **未触发本 ADR 复核点**：本条**未触发**「决定引入 `WarsmashModEngine`（AGPLv3）或其它与 GPLv3 组合有条件的上游代码」（正文「## 复核点」第 2 条）——只是文档内容边界放宽，**未引入依赖 / 代码到源码**；不触发许可证变更，GPLv3-only 不变、不附加 Section 7 条款、不新增 DCO/CLA，`NOTICE.md` 无需登记；许可证变更仍属人工独占、AI 不代劳（`CODEBUDDY.md §10`）。
 - **合规边界不变**：零资产入库、MPQ 及其派生文件不入库、反编译产物留本机不入库、五个只读参考项目矩阵、`vera20k` 附加条款未进入、其余复核点不变；ADR 正文决策与「## 复核点」清单零改动。
+
+### 2026-12-26 复核记录：零资产定义按 `openwar3` 口径收窄（用户拍板）
+
+- **触发**：用户 2026-12-26 明确「分析 openwar3 项目的怎么处理的，别人也是开源项目，也是无暴雪代码、美术等等各种资源提交进 git 仓库……本项目 ADR001 就改成什么呀」，并拍板「放宽 ADR 0001」，要求停止以零资产红线为由把技能 / AI 等业务功能做成残次品、按 `openwar3` 的实现逻辑用 Rust 实现并尽快完成 1.0。
+- **只读核实的第一手事实**：`openwar3` `LICENSE:1-3` 为 MIT（Copyright (c) 2026 OpenWar3）；`README.md:48` 自述「Original code, no copyrighted assets. Game files are read locally and never uploaded.」；`.gitignore:6-14` 只排除 `*.mpq` / `*.w3x` / `*.mdx` / `*.blp` 等**暴雪资产文件**；而 `src/data/abilities.ts:680` 的 `KNOWN_ABILITIES`（322 个四字符 code 字面量）、`src/sim/spells.ts:1814` 的 `SPELL_HANDLERS`（199 个 code → handler）、`src/ai/` 全套 AI 逻辑均**提交进 git 仓库**；数值与字段含义运行时从本机 VFS 读 `Units/AbilityData.slk` / `Units/AbilityMetaData.slk`（`abilities.ts:1657,1850`）。
+- **结论（本次收窄，用户拍板）**：ADR 0001 的「零资产」定义按 `openwar3` 口径收窄为**只排除暴雪资产文件**——MPQ / W3X / BLP / MDX / MDL / W3E / DOO / SLK 及其派生的 JSON / PNG / GLB / 音效 / 地图 / 导出数据目录；运行时数值真值仍由玩家本机合法导出表提供、默认常量保持合成中性值（ADR 0004 不变）。**引擎自研逻辑代码属 Original code，可以包含四字符 rawcode 分派键、行为语义注册表、技能名等字符串常量与用 Rust 重写的玩法逻辑**，这些不是 copyrighted assets，不受零资产红线约束；此前把「四字符 ID → DefId 映射层 / rawcode 字面量」一并禁止属过度扩张，予以撤销。
+- **上游代码边界**：`openwar3` 为 MIT、与本项目 GPLv3 单向兼容；按用户拍板允许以其实现逻辑为参照**用 Rust 重写等价功能**（不复制 TypeScript 源文件、不引入依赖、不作子模块），并在 `NOTICE.md` 登记来源与许可证、保留其 MIT 版权与许可声明；`WarsmashModEngine`（AGPLv3）仍是**只读语义参考、不复制代码**，与 GPLv3 组合有条件的复核点不放宽。
+- **未触发本 ADR 正文「## 复核点」清单**：本次未决定引入 `vera20k` 代码、未引入 AGPLv3 或与 GPLv3 组合有条件的上游代码、未转托管联机服务、未商业双许可；不触发许可证变更，GPLv3-only 不变、不附加 Section 7 条款、不新增 DCO/CLA。按用户拍板，许可证变更仍属人工独占、AI 不代劳（`CODEBUDDY.md §10`）。
+- **复核点补充**：若后续**直接复制** MIT / AGPLv3 上游源文件进 `crates/`（而非用 Rust 重写逻辑），或引入其依赖 / 接入 CI，MUST 重新评估本 ADR 与 `NOTICE.md` 登记；本条仅记于本节，不改动正文「## 复核点」清单。
+- **同步范围**：`CODEBUDDY.md §6`、`NOTICE.md`、`docs/references/UPSTREAM.md` T7 边界、`docs/references/WC3-MELEE-RULES.md` §0.1 / §15、主 spec `ability-system`、`crates/w3-core/src/ability_system.rs` 模块头按本次口径就地订正；历期归档 change 快照按先例不追溯改写，残留旧口径属已知限制。
+

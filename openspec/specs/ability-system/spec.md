@@ -3,13 +3,13 @@
 ## Purpose
 本规范定义 P11 技能系统「系统该做什么」：四族技能清单由玩家本机合法导出表在**运行时派生并注入** `FrozenDefinitions`（方案 B 整包替换 FNV 空间，键为 `definition_id()` FNV-1a 32 派生值、仓库默认常量保持合成中性值，ADR 0001 路径 A）、英雄技能学习 / 等级 / 大招、行为原语注册表与施法命令面、道具技能经 `EffectDef` 组合，以及新增权威运行态进入 FNV-1a 状态哈希与 `SNAPSHOT_VERSION`（当前 24）定义的快照的确定性契约；2026-12-19 M4 批次 `m4-ability-effect-layer` 已按 2026-12-18 用户拍板的里程碑分布把效果组合序列 / 技能升级链 / R5 真值消费接到 `ability_effect` 顶层权威态（四处同步、三版本号 23→24、golden hash 重取），见 `ability-effect-composition` 主 spec 与本文件 MODIFIED requirement；本期范围 = 四族英雄技能全量 + 各族代表性单位 / 道具技能，中立英雄 / 野怪 / 全部单位技能顺延标已知限制。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则以 `WC3-MELEE-RULES.md` 的 `R-x.y` 与 S1–S6 为需求源。
 
-> 相关 ADR：ADR 0001（资产 / 法律，路径 A：运行时真值 / 提交物零资产）、ADR 0002（确定性契约）、ADR 0003（范围；完整 JASS VM + 触发器已于 2026-12-18 拍板纳入 1.0）、ADR 0004（冻结定义）、ADR 0005（protobuf canonical）。本 capability 为新增，`deterministic-simulation/spec.md:44` 已含「若拍板确需新增字段 MUST 四处同步并按 ADR 0002 bump 8→9 全套」转义条款，故不写 MODIFIED delta（见 `design.md` D0）。**编号复用澄清**：此处 Q1 为 **P10 规格门 Q1**（版本与权威状态处置），与 P11 Q1（技能清单来源）编号复用含义不同；P11 授权来自用户 2026-11-24 拍板 P4『四族全量 + bump 9 全套』，**不依赖该转义条款**。
+> 相关 ADR：ADR 0001（资产 / 法律；用户 2026-12-26 拍板按 `openwar3` 口径收窄零资产定义：只排除暴雪资产文件与导出数据目录，引擎自研逻辑代码中的 rawcode 分派键 / 行为语义表属 Original code 可入库；运行时真值仍读本机导出表）、ADR 0002（确定性契约）、ADR 0003（范围；完整 JASS VM + 触发器已于 2026-12-18 拍板纳入 1.0）、ADR 0004（冻结定义）、ADR 0005（protobuf canonical）。本 capability 为新增，`deterministic-simulation/spec.md:44` 已含「若拍板确需新增字段 MUST 四处同步并按 ADR 0002 bump 8→9 全套」转义条款，故不写 MODIFIED delta（见 `design.md` D0）。**编号复用澄清**：此处 Q1 为 **P10 规格门 Q1**（版本与权威状态处置），与 P11 Q1（技能清单来源）编号复用含义不同；P11 授权来自用户 2026-11-24 拍板 P4『四族全量 + bump 9 全套』，**不依赖该转义条款**。
 
 ## Requirements
 
 ### Requirement: 四族技能清单按本机导出 FNV 空间运行时派生
 
-系统 SHALL 在运行时以玩家本机合法导出 `UnitAbilities.heroAbilList` / `abilList` + `AbilityData`（`alias` / `code` / `race` / `hero` / `levels` / `reqLevel` 列）派生四族技能清单的**条目与分类结构**（哪些技能、每族几个、英雄普通技能 + 6 级大招、单位技能、道具技能），经 `definition_id()` FNV-1a 32 把导出 String 主键派生为权威 `DefId` 键并注入 `FrozenDefinitions`；实际条目数由导出表行数如实登记、MUST NOT 臆造精确数字。真值以本机导出表为唯一来源、运行时注入（ADR 0001 路径 A）；仓库默认常量保持合成中性值，MUST NOT 把 MPQ 派生名称 / 四字符 rawcode / 数值字面量写进仓库提交物或四件套；玩法语义与 UI 呈现可含经典技能（运行时读取），合规边界只约束提交物（S3 / R2 / R6 / R7.6 / ADR 0001 / 0002 / 0004）。定义层冻结常量经 `compute_defs_hash` 进 `defs_hash` / `content_hash` 快照头部，与新增权威运行态严格区分（`0002-determinism.md:111,115,117`）。
+系统 SHALL 在运行时以玩家本机合法导出 `UnitAbilities.heroAbilList` / `abilList` + `AbilityData`（`alias` / `code` / `race` / `hero` / `levels` / `reqLevel` 列）派生四族技能清单的**条目与分类结构**（哪些技能、每族几个、英雄普通技能 + 6 级大招、单位技能、道具技能），经 `definition_id()` FNV-1a 32 把导出 String 主键派生为权威 `DefId` 键并注入 `FrozenDefinitions`；实际条目数由导出表行数如实登记、MUST NOT 臆造精确数字。真值以本机导出表为唯一来源、运行时注入（ADR 0001 路径 A）；仓库默认常量保持合成中性值；按 ADR 0001 2026-12-26 修订口径，提交物只排除暴雪资产文件 / 导出数据目录 / MPQ 派生数值真值表，引擎自研逻辑代码中的 rawcode 分派键与行为语义注册表属 Original code、可入库；玩法语义与 UI 呈现可含经典技能（运行时读取），合规边界只约束提交物（S3 / R2 / R6 / R7.6 / ADR 0001 / 0002 / 0004）。定义层冻结常量经 `compute_defs_hash` 进 `defs_hash` / `content_hash` 快照头部，与新增权威运行态严格区分（`0002-determinism.md:111,115,117`）。
 
 #### Scenario: 四族技能清单全量对齐与冻结常量
 
@@ -19,7 +19,7 @@
 #### Scenario: 两层张力与零资产合规
 
 - **WHEN** 核对技能定义来源、清单派生层次与仓库跟踪文件
-- **THEN** 「运行时以本机导出表为真值、玩法 / UI 可含经典技能语义」与「提交物 MUST NOT 含 MPQ 派生名称 / 四字符 rawcode / 数值字面量」被显式区分为两个层次——运行时注入 FNV 派生定义、仓库默认常量保持合成中性值（ADR 0001 路径 A）；不静默改规则（`WC3-MELEE-RULES.md §14`）；无 `*.slk` / MPQ 派生 JSON / PNG / GLB 入库（`python tools/verify_all.py` 资产扫描通过），本机导出表规模元数据只登记规模与分类、不登记任何具体技能名 / rawcode / 数值（导出数据留玩家本机、gitignored `config.toml` 提供路径、不入库，ADR 0001）（R6 / R7.6 / ADR 0001 / 0002 / 0004 / `WC3-MELEE-RULES.md:7,124,351,374`）
+- **THEN** 「运行时以本机导出表为真值、玩法 / UI 可含经典技能语义」与「按 ADR 0001 2026-12-26 修订口径，提交物只排除暴雪资产文件 / 导出数据目录 / MPQ 派生数值真值表；引擎自研逻辑代码中的 rawcode 分派键与行为语义表可入库」被显式区分为两个层次——运行时注入 FNV 派生定义、仓库默认常量保持合成中性值（ADR 0001 路径 A）；不静默改规则（`WC3-MELEE-RULES.md §14`）；无 `*.slk` / MPQ 派生 JSON / PNG / GLB 入库（`python tools/verify_all.py` 资产扫描通过），本机导出表规模元数据只登记规模与分类、不登记任何具体技能名 / rawcode / 数值（导出数据留玩家本机、gitignored `config.toml` 提供路径、不入库，ADR 0001）（R6 / R7.6 / ADR 0001 / 0002 / 0004 / `WC3-MELEE-RULES.md:7,124,351,374`）
 
 ### Requirement: 英雄技能点 / 等级 / 学习 / 升级与大招
 
@@ -166,16 +166,16 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 #### Scenario: 两层张力不被读成矛盾
 
 - **WHEN** 核对「运行时真值以本机导出表为唯一来源」与「提交物零资产 / 仓库默认常量合成中性」两种表述
-- **THEN** 两者被显式区分为两个层次：运行时可以有经典技能的玩法语义与 UI 呈现（数据留玩家本机），提交物只含合成中性默认常量与 FNV 派生键、不含四字符 rawcode / 专名 / MPQ 派生数值字面量（S3 / R6 / R7.6 / ADR 0001 路径 A / 0004）（验证见 `tasks.md` 2.2）
+- **THEN** 两者被显式区分为两个层次：运行时可以有经典技能的玩法语义与 UI 呈现（数据留玩家本机），提交物默认常量保持合成中性、不含暴雪资产 / 导出数据 / MPQ 派生数值真值表；引擎自研逻辑代码中的 rawcode 分派键与行为语义表按 ADR 0001 2026-12-26 修订属 Original code、可入库（S3 / R6 / R7.6 / ADR 0001 路径 A / 0004）（验证见 `tasks.md` 2.2）
 
 ### Requirement: 全量清单的两层张力与零资产边界
 
-运行时清单 MUST 以玩家本机合法导出表为唯一真值来源、经 `definition_id()` FNV-1a 32 派生权威 `DefId` 键；仓库提交物 MUST NOT 含 MPQ 派生名称 / 四字符 rawcode / 数值字面量，默认常量保持合成中性值、不引入四字符 ID → `DefId` 映射层（ADR 0001 路径 A / 0002 / 0004 / `WC3-MELEE-RULES.md:7,124,351`）。
+运行时清单 MUST 以玩家本机合法导出表为唯一真值来源、经 `definition_id()` FNV-1a 32 派生权威 `DefId` 键；仓库按 ADR 0001 2026-12-26 修订口径，提交物只排除暴雪资产文件 / 导出数据目录 / MPQ 派生数值真值表；引擎自研逻辑代码中的 rawcode 分派键与行为语义表可入库，默认常量保持合成中性值、不引入四字符 ID → `DefId` 映射层（ADR 0001 路径 A / 0002 / 0004 / `WC3-MELEE-RULES.md:7,124,351`）。
 
 #### Scenario: 合成原创与零资产合规
 
 - **WHEN** 核对 `crates/w3-client/src/melee/defs.rs` 与 `crates/w3-core/src/ability_system.rs` 的清单定义与仓库跟踪文件
-- **THEN** 无四字符 ID 常量与映射层、提交物不含经典专名 / rawcode / MPQ 派生数值字面量，默认常量为合成中性；无 `*.slk` / MPQ 派生 JSON / PNG / GLB / `*.j` / `.jui` 入库（`python tools/verify_all.py` 资产扫描通过）；`WarsmashModEngine`（AGPLv3）只借语义、不复制代码、`openwar3`（MIT）README / docs 实测与自述结论不作本项目已验证事实、不作 WC3 业务规则 / 数值事实来源（ADR 0001 / `docs/references/UPSTREAM.md:101,104,106`）
+- **THEN** 提交物不含暴雪资产 / 导出数据 / MPQ 派生数值真值表，默认常量为合成中性；引擎自研逻辑代码中的 rawcode 分派键与行为语义表按 ADR 0001 2026-12-26 修订可入库；无 `*.slk` / MPQ 派生 JSON / PNG / GLB / `*.j` / `.jui` 入库（`python tools/verify_all.py` 资产扫描通过）；`WarsmashModEngine`（AGPLv3）只借语义、不复制代码、`openwar3`（MIT）README / docs 实测与自述结论不作本项目已验证事实、不作 WC3 业务规则 / 数值事实来源（ADR 0001 / `docs/references/UPSTREAM.md:101,104,106`）
 
 ### Requirement: 新增权威运行态的确定性契约与 bump 10→11 全套
 
@@ -221,7 +221,7 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 #### Scenario: 多等级真值由导出表派生并注入
 
 - **WHEN** 从本机导出 `AbilityData` 的 `levels` 与 `DataA1..DataI{N}` / `Cost{N}` / `Cool{N}` / `Cast{N}` / `Dur{N}` / `HeroDur{N}` / `Area{N}` / `Rng{N}` / `targs{N}` / `UnitID{N}` / `BuffID{N}` / `EfctID{N}` 列组合派生逐等级行，经 `w3-content` 冻结定义与 `w3-app::freeze_definitions` 注入 `w3-core::FrozenDefinitions`
-- **THEN** 每技能按 `levels` 列钳制登记逐等级法力 / 冷却 / 施法 / 持续 / 英雄持续 / 范围 / 射程与 `DataA..DataI` 数值，缺列按显式 0 / 空表达、MUST NOT 用编译期常量冒充原版真值；`targs` / `UnitID` / `BuffID` / `EfctID` 字符串列经 FNV 派生稳定键，MUST NOT 以明文进 `FrozenDefinitions` / `defs_hash` / 仓库提交物；`defs_hash` / `content_hash` 对注入态内容敏感，`MatchConfig.content_hash` 一致；`git ls-files` 无导出数据 / 四字符 rawcode / MPQ 派生数值字面量入库（验证见 `tasks.md` 1.3 / 2.2）
+- **THEN** 每技能按 `levels` 列钳制登记逐等级法力 / 冷却 / 施法 / 持续 / 英雄持续 / 范围 / 射程与 `DataA..DataI` 数值，缺列按显式 0 / 空表达、MUST NOT 用编译期常量冒充原版真值；`targs` / `UnitID` / `BuffID` / `EfctID` 字符串列经 FNV 派生稳定键进 `FrozenDefinitions` / `defs_hash`；按 ADR 0001 2026-12-26 修订，引擎自研逻辑代码中的 rawcode 分派键与行为语义表属 Original code、可入库，暴雪资产 / 导出数据目录仍不入库；`defs_hash` / `content_hash` 对注入态内容敏感，`MatchConfig.content_hash` 一致；`git ls-files` 无导出数据 / 四字符 rawcode / MPQ 派生数值字面量入库（验证见 `tasks.md` 1.3 / 2.2）
 
 #### Scenario: 缺表与合成夹具逐字节不变
 
@@ -259,7 +259,7 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 #### Scenario: 行为组合由结构特征派生并注入
 
 - **WHEN** 从 C1 的逐等级真值行按 `UnitID` / `BuffID` / `EfctID` / `Area` / `Rng` / `Dur` / `HeroDur` / `targs` / `DataA..I` 列的存在或非零派生行为组合位掩码，经 `definition_id("code:<code>")` 派生的语义码注入 `FrozenDefinitions`
-- **THEN** 注册表按 `DefId` 稳定序登记，MUST NOT 含任何四字符 rawcode / 技能名 / MPQ 派生数值字面量；`compute_defs_hash()` 只在非空时追加编码段，缺表 / 空表路径逐字节不变；`git ls-files` 无导出数据入库（验证见 `tasks.md` 1.3 / 2.2）
+- **THEN** 注册表按 `DefId` 稳定序登记，按 ADR 0001 2026-12-26 修订，引擎自研逻辑代码中的 rawcode 分派键与技能名常量属 Original code、可入库；提交物仍不含暴雪资产 / 导出数据 / MPQ 派生数值真值表；`compute_defs_hash()` 只在非空时追加编码段，缺表 / 空表路径逐字节不变；`git ls-files` 无导出数据入库（验证见 `tasks.md` 1.3 / 2.2）
 
 #### Scenario: 既有效果链按注册表追加原语
 

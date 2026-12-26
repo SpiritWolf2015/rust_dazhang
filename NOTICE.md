@@ -6,11 +6,11 @@
 
 - 版权：Copyright (C) 2026 rust_dazhang contributors
 - 许可证：GNU General Public License v3.0（见 `LICENSE`）
-- 本项目为独立从零编写，**未复制任何上游仓库的源代码**。
+- 本项目为独立从零编写，**未复制任何上游仓库的源文件**；按用户 2026-12-26 拍板，允许以 `openwar3`（MIT）实现逻辑为参照用 Rust 重写等价功能并在此登记（见 ADR 0001 同日复核记录）。
 
 ## 上游参考项目
 
-下表五个项目为**只读参考**，用于设计借鉴与格式规格；它们的代码不进入本仓库，也不作为 git 子模块引入。
+下表五个项目用于设计借鉴与格式规格；其源文件不进入本仓库、也不作为 git 子模块引入（`openwar3` 的 MIT 实现逻辑按用户 2026-12-26 拍板允许用 Rust 重写，见下）。
 
 | 项目 | 许可证 / 版权 | 借鉴内容 | 本地参考路径 |
 |---|---|---|---|
@@ -18,11 +18,11 @@
 | `godot_warcraft3` | MIT；Copyright (c) 2026 李维民 | WC3 MPQ / SLK / BLP / MDX / W3X 格式规格、资产三车道与"工具入库、资产留本机"合规模型；P1 起读取其本机导出 JSON | `C:/open_rts/godot_warcraft3` |
 | `rts_kernel_cs` | MIT；Copyright (c) 2026 李维民 | 模拟内核 API 契约、唯一状态所有者、帧阶段顺序、命令稳定排序、快照与状态哈希设计 | `C:/open_rts/rts_kernel_cs` |
 | `WarsmashModEngine` | AGPLv3；作者 Retera（见其 `README.md`），根目录 `LICENSE` 为 AGPLv3 全文 | Java / LibGDX 的 WC3 模拟器：JASS / 触发器语义、MPQ 与 CASC 数据源、单位与技能玩法行为（只读参考，不复制代码） | `C:/open_rts/WarsmashModEngine` |
-| `openwar3` | MIT（Copyright (c) 2026 OpenWar3，见其 `LICENSE` 与 `README.md` Legal 段） | WC3 引擎复刻工程实践：运行时读取合法客户端的 VFS / CASC-MPQ 双挂载与多版本兼容、跨平台桌面交付、联机 host 权威与多人重连 / relay 房间、回放收集与状态校验、不作弊 AI、命令卡热键与 observer HUD、子系统文档化取证方法（只读参考，不复制代码；不作 WC3 业务规则 / 数值事实来源） | `C:/open_rts/openwar3` |
+| `openwar3` | MIT（Copyright (c) 2026 OpenWar3，见其 `LICENSE` 与 `README.md` Legal 段） | WC3 引擎复刻工程实践：运行时读取合法客户端的 VFS / CASC-MPQ 双挂载与多版本兼容、跨平台桌面交付、联机 host 权威与多人重连 / relay 房间、回放收集与状态校验、不作弊 AI、命令卡热键与 observer HUD、子系统文档化取证方法（MIT，与 GPLv3 单向兼容；按用户 2026-12-26 拍板允许以其实现逻辑为参照用 Rust 重写等价功能、保留 MIT 版权与许可声明并在此登记；不作 WC3 业务规则 / 数值事实来源） | `C:/open_rts/openwar3` |
 
 固定参考的提交与各自用途详见 [`docs/references/UPSTREAM.md`](docs/references/UPSTREAM.md)。
 
-MIT 条款要求保留版权与许可声明；`WarsmashModEngine` 为 AGPLv3，与本项目 GPLv3 组合有条件，未经 ADR 0001 复核不得引入其代码。若将来引入其中任一项目的代码片段，须在对应文件保留其原始版权头，并在此处登记来源与许可证。`openwar3` 为 MIT，与本项目 GPLv3 单向兼容，只读参考、不复制代码、不引入依赖或子模块；其仓库零暴雪资产、游戏文件只在本机读取且不上传（见 `docs/references/UPSTREAM.md`「2026-12-18 准入复核」）。
+MIT 条款要求保留版权与许可声明；`WarsmashModEngine` 为 AGPLv3，与本项目 GPLv3 组合有条件，未经 ADR 0001 复核不得引入其代码。若将来引入其中任一项目的代码片段，须在对应文件保留其原始版权头，并在此处登记来源与许可证。`openwar3` 为 MIT，与本项目 GPLv3 单向兼容：按用户 2026-12-26 拍板允许以其 `SPELL_HANDLERS` / `KNOWN_ABILITIES` / AI 等实现逻辑为参照**用 Rust 重写等价功能**、不复制 TypeScript 源文件、不引入依赖或子模块，并保留其 MIT 版权与许可声明；其仓库零暴雪资产、游戏文件只在本机读取且不上传其仓库零暴雪资产、游戏文件只在本机读取且不上传（见 `docs/references/UPSTREAM.md`「2026-12-18 准入复核」）。
 
 ## 第三方 crate 依赖（P3 w3-render）
 

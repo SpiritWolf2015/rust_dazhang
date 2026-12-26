@@ -1,5 +1,46 @@
 use super::*;
 
+/// C17 D2：由 `chain.ability` 的等级真值与 `wave_field()` 派生每跳金额。
+///
+/// 按 `chain.source` / `chain.ability` 查既有权威等级与
+/// `FrozenDefinitions.abilities()` 的 `levels`；缺表 / 无 `levels` /
+/// 无波次真值（与 D1 同门控）返回 `None`，消费点 MUST 逐字节回落
+/// `combat.chain_bounce_damage_per_tick` 常量的 C16 链。命中时复用
+/// `settled_wave_amount()` 的 Q47.16 整数均分与建筑减伤，受益者数与
+/// C15 `wave_settled_damage()` 同一 `wave_beneficiary_count()` 出口，
+/// 建筑分类只取既有 `FactionUnitRole.is_building`。纯只读派生、零新增
+/// 权威字段 / 帧阶段 / 独立随机源、不引 `f64` / 墙钟 / `tick(dt)` 秒制。
+fn wave_hop_amount(
+    defs: &FrozenDefinitions,
+    gameplay: &WorldGameplayState,
+    units: &BTreeMap<EntityId, UnitState>,
+    chain: &ChainState,
+) -> Option<i64> {
+    let def = defs.abilities().get(&chain.ability)?;
+    let learned = gameplay
+        .abilities
+        .ability_levels
+        .get(&(chain.source, chain.ability))
+        .copied()
+        .unwrap_or(0);
+    let level = crate::ability_targeting::learned_level_at(def, learned)?;
+    // [取舍] 与 D1 预算同一 `wave_chain_field()` 真值门控；DataB 优先，
+    // 槽位声明只决定动作类型与段数，每波金额只由 `damage_per_wave`
+    // 给出。`chainFrom` 的 DataC（`data[2]`）是另一 code 的链式衰减
+    // 语义，MUST NOT 与 Wave 混用。
+    let field = crate::ability_wave_field::wave_chain_field(
+        Some(level),
+        defs.ability_system().constants.point_radius_raw,
+    )?;
+    let beneficiaries =
+        super::combat::wave_beneficiary_count(&gameplay.abilities.zones, chain.ability);
+    let is_building = units
+        .get(&chain.target)
+        .and_then(|unit| defs.faction_unit_roles().get(&unit.def_id))
+        .is_some_and(|role| role.is_building);
+    Some(crate::ability_wave_field::settled_wave_amount(&field, beneficiaries, is_building).max(0))
+}
+
 impl RtsMatch {
     pub(super) fn enqueue_production(
         &mut self,
@@ -1231,21 +1272,29 @@ impl RtsMatch {
         // 绕过既有 `notify_creep_death` 单一死亡登记，故不触发击杀收益 /
         // 掉落 / 经验结算；数值 `[待核]`、运行时读本机合法导出数据、
         // 不入库（ADR 0001 / 0004）、不新增权威字段 / 帧阶段。
+        // C17 D2：链式扣血改由 `is_wave_frame(chain)` 的 30 Hz 整数帧
+        // 整除关系门控，命中金额按 `wave_hop_amount()` 的 `wave_field()`
+        // 真值派生；[取舍] 无真值 / 无 `levels` / 合成 fixture 时门恒开、
+        // 金额回落既有 `combat.chain_bounce_damage_per_tick` 常量，
+        // 逐字节回落 C16 链。`BTreeMap<EntityId, i64>` 以稳定链 ID 序
+        // 首次命中去重、再按稳定 `EntityId` 序扣血，单一死亡登记口径不变。
         if combat.chain_bounce_damage_per_tick > 0 {
-            let targets: BTreeSet<EntityId> = self
-                .gameplay
-                .abilities
-                .chains
-                .values()
-                .map(|chain| chain.target)
-                .collect();
-            for id in targets {
+            let mut amounts: BTreeMap<EntityId, i64> = BTreeMap::new();
+            for chain in self.gameplay.abilities.chains.values() {
+                let truth = wave_hop_amount(&self.defs, &self.gameplay, &self.units, chain);
+                let wave_frame =
+                    truth.map_or(true, |_| crate::ability_wave_field::is_wave_frame(chain));
+                if !wave_frame {
+                    continue;
+                }
+                amounts
+                    .entry(chain.target)
+                    .or_insert(truth.unwrap_or(combat.chain_bounce_damage_per_tick));
+            }
+            for (id, amount) in amounts {
                 if let Some(unit) = self.units.get_mut(&id) {
                     if unit.alive {
-                        unit.hp = unit
-                            .hp
-                            .saturating_sub(combat.chain_bounce_damage_per_tick)
-                            .max(1);
+                        unit.hp = unit.hp.saturating_sub(amount).max(1);
                     }
                 }
             }

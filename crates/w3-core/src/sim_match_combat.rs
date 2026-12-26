@@ -102,7 +102,10 @@ fn cast_truth<'a>(
 /// `BTreeSet<EntityId>` 受益集并去重，纯只读派生、零新增权威运行态字段；
 /// `Zone` 结算点写入该受益集，`Wave` / `AreaDamage` 两处伤害结算点经
 /// 本文件级 helper 消费同一真值（同源且稳定序一致）。
-fn wave_beneficiary_count(zones: &BTreeMap<EntityId, ZoneState>, ability: DefId) -> usize {
+pub(super) fn wave_beneficiary_count(
+    zones: &BTreeMap<EntityId, ZoneState>,
+    ability: DefId,
+) -> usize {
     let mut ids = BTreeSet::new();
     for zone in zones.values() {
         if zone.ability == ability {
@@ -146,6 +149,43 @@ fn wave_settled_damage(
         beneficiaries,
         is_building,
     )
+}
+
+/// C17 D1：`ChainState` 波次 / 跳跃预算的单一派生出口（文件级纯 helper）。
+///
+/// `Wave` 经 `wave_chain_field()` → `wave_field()` → `wave_schedule()`
+/// 取波数 / 间隔，`ChainBounce` 经 `chain_hop_count()` 取 C10 `Chain`
+/// 目标数、`duration_frames` 取效果段整数帧；两分支都由
+/// `ability_wave_field.rs` 的纯函数折 30 Hz 预算，无第二套口径。
+/// 无等级真值 / 缺表 / 合成 fixture MUST 逐字节回落 C16 链
+/// （`chain_bounces.max(1)` / `zone_frames.max(1)`）。[取舍] 消费点取
+/// 返回元组的 `.0` / `.1` 两次调用同一纯 helper，保持
+/// `apply_ability_effect()` 既有 196 行代码预算；`ChainState` 结构 /
+/// 四处同步 / `compute_defs_hash` 布局 / 三版本号一律不动。
+fn wave_chain_budget(
+    behavior: BehaviorKind,
+    effect: &EffectDef,
+    level: Option<&AbilityLevelDef>,
+    constants: crate::ability_system::AbilitySystemConstants,
+) -> (u32, u32) {
+    let fallback = (constants.chain_bounces.max(1), constants.zone_frames.max(1));
+    match behavior {
+        BehaviorKind::Wave => {
+            let Some(field) =
+                crate::ability_wave_field::wave_chain_field(level, constants.point_radius_raw)
+            else {
+                return fallback;
+            };
+            crate::ability_wave_field::wave_chain_frames(&field, effect.duration_frames)
+        }
+        BehaviorKind::ChainBounce => {
+            let Some(hops) = crate::ability_wave_field::chain_hop_count(level) else {
+                return fallback;
+            };
+            crate::ability_wave_field::chain_hop_frames(hops, effect.duration_frames)
+        }
+        _ => fallback,
+    }
 }
 
 impl RtsMatch {
@@ -961,8 +1001,8 @@ impl RtsMatch {
                         source: context.caster,
                         target: context.target.entity_or(target),
                         ability: context.ability,
-                        bounces: constants.chain_bounces.max(1),
-                        remaining: constants.zone_frames.max(1),
+                        bounces: wave_chain_budget(behavior, effect, level, constants).0,
+                        remaining: wave_chain_budget(behavior, effect, level, constants).1,
                     },
                 );
                 // C12：逐跳真值取效果链携带的 `EffectDef.amount`（C10 Chain
@@ -1080,8 +1120,8 @@ impl RtsMatch {
                         source: context.caster,
                         target: context.target.entity_or(target),
                         ability,
-                        bounces: constants.chain_bounces.max(1),
-                        remaining: constants.zone_frames.max(1),
+                        bounces: wave_chain_budget(behavior, effect, level, constants).0,
+                        remaining: wave_chain_budget(behavior, effect, level, constants).1,
                     },
                 );
                 // C11：伤害取效果链携带的槽位真值，不再用合成常量；

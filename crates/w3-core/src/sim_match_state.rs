@@ -126,6 +126,13 @@ impl RtsMatch {
             }
         }
 
+        // C17 D2：本循环仍是 `chains` 唯一帧钟，保持既有 `remaining`
+        // 逐帧 `saturating_sub(1)` 与过期移除语义、不改四处同步。
+        // 「该帧是否为一波 / 一跳」由 `ability_wave_field::is_wave_frame()`
+        // 以本帧递减前的 `bounces` / `remaining` 30 Hz 整数整除关系判定，
+        // 消费点在 `advance_faction_mechanics_abilities()`（本帧阶段 8f，
+        // 早于本阶段 8g），两处共用同一纯函数、不新增权威字段 / 帧阶段 /
+        // 独立随机源，不引 `tick(dt)` 浮点秒制（ADR 0002）。
         let chain_ids: Vec<EntityId> = runtime.chains.keys().copied().collect();
         for id in chain_ids {
             let expired = runtime.chains.get_mut(&id).is_some_and(|chain| {

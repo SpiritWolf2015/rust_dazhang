@@ -24,7 +24,17 @@
 //! 逐字节回落 C14 链。数值真值运行时由玩家本机合法导出表注入，不冻结
 //! 进编译期默认常量（ADR 0004）；不冒充 213 个 code 已逐项对齐，不冒充
 //! 规则已完整实现或已人工验收，实现状态仍为「部分落地」。
+//!
+//! C17 D1/D2：本模块追加 `ChainState` 波次预算派生与 30 Hz 整数帧整除
+//! 判定纯函数。仍只消费既有 `bounces` / `remaining` 两字段，零新增权威
+//! 运行态字段 → `compute_state_hash` / 快照 / `first_difference()` / 恢复
+//! 四处同步与三版本号（24）不变、不 bump；`compute_defs_hash` 布局与
+//! `EffectKind` / `BehaviorKind` 码表逐字节不动（ADR 0002 / ADR 0005）。
+//! 上游 `tickSpellFields` 的 `timer` / `done` 形状由既有整数帧表达，不引
+//! `tick(dt)` 浮点秒制 / `f64` / 墙钟 / 独立随机源。
 
+use crate::ability_conditional::MAX_CHAIN_LENGTH;
+use crate::ability_system::ChainState;
 use crate::ability_targeting::{area_radius_raw, wave_schedule};
 use crate::fixed::{SCALE, SimFixed};
 use crate::gameplay::AbilityLevelDef;
@@ -119,4 +129,72 @@ pub fn settled_wave_damage(
         return fallback;
     }
     settled_wave_amount(field, beneficiaries, is_building).max(0)
+}
+
+/// C17 D1：波数 / 间隔真值门控的单一入口（缺表 / 合成夹具返回 `None`）。
+///
+/// [取舍] 只用既有 `AbilityLevelDef` 的 DataA / DataB / `cast_frames`
+/// 判「是否注入真值」：三者全为 0 即缺列 / 未注入，消费点 MUST 逐字节
+/// 回落 C16 链（`constants.chain_bounces.max(1)` /
+/// `constants.zone_frames.max(1)`），不把 `wave_schedule()` 的 6 / 1 保底
+/// 误当真值。波数 / 间隔仍只经 `wave_field()` → `wave_schedule()`
+/// 一条出口派生，无第二套口径（ADR 0004 / SRP / CARP）。
+pub fn wave_chain_field(
+    level: Option<&AbilityLevelDef>,
+    fallback_radius: i64,
+) -> Option<WaveField> {
+    let level = level?;
+    let declared = level.data[0] != 0 || level.data[1] != 0 || level.cast_frames != 0;
+    declared.then(|| wave_field(level, fallback_radius))
+}
+
+/// C17 D1：`Wave` 链的 `bounces` / `remaining` 预算（30 Hz 整数帧）。
+///
+/// [取舍] `bounces` 取 `wave_schedule()` 派生并钳到 `MAX_CHAIN_LENGTH`
+/// 的波数；`remaining` 取 `interval_frames` 与 `EffectDef.duration_frames`
+/// 的较大值乘波数（`u32` 饱和运算、上界 `u32::MAX`，与 C10 链的
+/// `duration_frames × waves` 口径同族）。整除关系
+/// `remaining % bounces == 0` 初始成立，供 `is_wave_frame()` 作帧钟。
+/// 纯整数、无 `f64` / 秒制 / 独立随机源、不写权威状态。
+pub fn wave_chain_frames(field: &WaveField, duration_frames: u32) -> (u32, u32) {
+    let bounces = u32::try_from(field.waves).unwrap_or(u32::MAX).max(1);
+    let interval = field.interval_frames.max(duration_frames).max(1);
+    (bounces, interval.saturating_mul(bounces).max(1))
+}
+
+/// C17 D1：C10 `Chain` 规则的目标数真值（DataB / `data[1]`）。
+///
+/// 与 `ConditionalRule::Chain` 的 `count` 同源并同钳到
+/// `MAX_CHAIN_LENGTH`；`chainFrom` 的 DataC（衰减）是另一 code 语义，
+/// MUST NOT 与 Wave 类混用。无等级 / 无目标数真值返回 `None`。
+pub fn chain_hop_count(level: Option<&AbilityLevelDef>) -> Option<u32> {
+    let level = level?;
+    let count = level.data[1].clamp(0, MAX_CHAIN_LENGTH as i64) as u32;
+    (count > 0).then_some(count)
+}
+
+/// C17 D1：`ChainBounce` 链的 `bounces` / `remaining` 预算。
+///
+/// `bounces` 由 C10 `Chain` 目标数真值派生，`remaining` 由
+/// `EffectDef.duration_frames`（30 Hz 整数帧）乘跳跃数派生；`u32`
+/// 饱和运算、显式保底 1，不引浮点 / 墙钟 / 新权威字段。
+pub fn chain_hop_frames(hops: u32, duration_frames: u32) -> (u32, u32) {
+    let bounces = hops.max(1);
+    (
+        bounces,
+        duration_frames.max(1).saturating_mul(bounces).max(1),
+    )
+}
+
+/// C17 D2：该帧是否为一波 / 一跳（30 Hz 整数帧整除判定）。
+///
+/// 以既有 `ChainState.remaining` 递减作唯一帧钟，在本帧递减前取值：
+/// `bounces > 0 && remaining > 0 && remaining % bounces == 0`。预算
+/// `bounces` 被均匀映射到帧窗口 `remaining` 上，逐帧波次 ≤ 预算、无
+/// `f64` 除法 / 独立随机源 / `tick(dt)` 秒制 / 新增权威字段。
+/// `bounces == 0` / `remaining == 0` 恒不命中，不产生除零。
+pub fn is_wave_frame(chain: &ChainState) -> bool {
+    let bounces = u64::from(chain.bounces);
+    let remaining = u64::from(chain.remaining);
+    bounces > 0 && remaining > 0 && remaining % bounces == 0
 }

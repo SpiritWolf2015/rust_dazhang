@@ -262,11 +262,28 @@ pub fn resolve_effects(
     resolve_effects_with_semantics(defs, world, ability, caster, true)
 }
 
+/// C17 D3：槽位金额单一派生源（**DataB 优先 [取舍]**）。
+///
+/// 槽位声明只决定动作类型与段数；`EffectKind::Wave` 的金额 MUST 与
+/// 激活态 `wave_field()` 的 `damage_per_wave`（DataB / `data[1]`）同源，
+/// 不得让 `CODE_ACTION_SLOTS` 的 `ActionSlot.slot` 与 `wave_field()`
+/// 两处各读不同槽位造成静默分叉。`chainFrom` 的 DataC（`data[2]`）
+/// 是另一 code 的链式衰减语义，MUST NOT 与 Wave 类混用（上游
+/// `spells.ts:1150-1172` 与 `:1067-1097` 的 `waveField` 不同 code）。
+/// 数值真值运行时读本机合法导出表、不冻结进编译期默认常量（ADR 0004）。
+fn wave_slot_amount(kind: EffectKind, level: AbilityLevelDef, slot: u8) -> i64 {
+    if kind == EffectKind::Wave {
+        return crate::ability_wave_field::wave_field(&level, 0).damage_per_wave;
+    }
+    level.data[slot.min(8) as usize]
+}
+
 /// C11/C12：按 `useSpecific` 派生的定义层槽位声明构造效果段。
 ///
 /// 声明集合由 `defs.ability_meta_slots()` 的稳定键序给出，逐槽 `kind` 优先取
 /// C11 静态表 `ActionSlot.kind`，无静态配对时按 C9 `ABILITY_SEMANTICS.kinds`
-/// 顺序分配（缺失回落 `BuffStat`）；金额取 `level.data[slot]` 真值，
+/// 顺序分配（缺失回落 `BuffStat`）；金额经 `wave_slot_amount()` 取
+/// `level.data[slot]` 真值（Wave 类改由 DataB 单一同源），
 /// MUST NOT 全链共用一个 `value_slot`。声明为空 / 未登记 code 返回 `None`。
 fn code_slot_effects(
     defs: &FrozenDefinitions,
@@ -303,7 +320,7 @@ fn code_slot_effects(
                 .unwrap_or(EffectKind::BuffStat);
             EffectDef {
                 kind,
-                amount: level.data[slot.min(8) as usize],
+                amount: wave_slot_amount(kind, level, slot),
                 duration_frames: level.duration_frames,
             }
         })

@@ -72,7 +72,8 @@ pub use ability_targeting::{
     target_admitted, targs_word_bit, wave_schedule, zone_radius_raw,
 };
 pub use ability_wave_field::{
-    WaveField, settled_wave_amount, settled_wave_damage, wave_field, wave_radius_fallback,
+    WaveField, chain_hop_count, chain_hop_frames, is_wave_frame, settled_wave_amount,
+    settled_wave_damage, wave_chain_field, wave_chain_frames, wave_field, wave_radius_fallback,
 };
 pub use angle::{ANGLE_SCALE, Angle, slope_speed_scale};
 pub use command::{Command, CommandError, CommandKind, CommandQueue};

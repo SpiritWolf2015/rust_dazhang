@@ -80,8 +80,8 @@ pub use fog_of_war::{
 };
 pub use frame::{Frame, FrameClock};
 pub use gameplay::{
-    AbilityDef, AbilityLevelDef, AiState, AuraState, BehaviorSpec, BuffInstance,
-    CONTENT_HASH_SCHEMA, CastRuntime,
+    ABILITY_BEHAVIOR_BITS, AbilityDef, AbilityLevelDef, AiState, AuraState, BehaviorSpec,
+    BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime,
     DefId, DefinitionError, EffectDef, EffectKind, EffectOutcome, FrozenDefinitions,
     GameplayCommand, GameplayCommandError, GameplayCommandKind, GameplayCommandQueue,
     HeroDeathRecord, HeroReviveState, HeroState, ItemDef, PlayerEconomy, PlayerId, ProductionItem,

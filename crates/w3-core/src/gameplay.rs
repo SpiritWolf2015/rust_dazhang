@@ -41,6 +41,19 @@ pub use crate::effect_kind::{decode_effect_kind, effect_kind_code, EffectKind};
 /// 冻结定义内容哈希的版本域分隔；编码变化时递增。
 pub const CONTENT_HASH_SCHEMA: u64 = 1;
 
+/// C3：行为组合位 → `EffectKind` 的固定位表（合成原创结构码，不携带
+/// 任何 MPQ 派生名称 / 四字符 rawcode / 数值真值）。位号与
+/// `w3-content` 的 `BEHAVIOR_BIT_*` 常量逐位一致，由回归断言守住。
+pub const ABILITY_BEHAVIOR_BITS: [(u64, EffectKind); 7] = [
+    (1 << 0, EffectKind::Damage),
+    (1 << 1, EffectKind::SummonUnit),
+    (1 << 2, EffectKind::Dispel),
+    (1 << 3, EffectKind::Reveal),
+    (1 << 4, EffectKind::AreaDamage),
+    (1 << 5, EffectKind::PointTarget),
+    (1 << 6, EffectKind::Channel),
+];
+
 /// 内容定义 ID。
 pub type DefId = u32;
 
@@ -461,6 +474,11 @@ pub struct FrozenDefinitions {
     /// VM 执行游标 / 消费序列 / 决策项复用既有 `AiState.pending_tasks`，
     /// MUST NOT 新增权威状态字段或混入 `compute_state_hash()`。
     jass_scripts: JassScriptDefinitions,
+    /// C3 语义码 → 行为组合位掩码注册表（定义层内容，非每帧权威运行态）。
+    /// 由本机导出 `AbilityData` 的列结构特征运行时派生，按 `DefId` 稳定序；
+    /// 非空时经 `compute_defs_hash` 追加编码段进 `defs_hash` /
+    /// `content_hash` 快照头，空表与既有四参数 `new` 字节链逐字节一致。
+    ability_behaviors: BTreeMap<DefId, u64>,
     hash: u64,
 }
 
@@ -630,6 +648,15 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     if !defs.jass_scripts.is_empty() {
         hash_jass_scripts(&mut hasher, &defs.jass_scripts);
     }
+    // C3：行为组合注册表只在非空时追加编码段，空表路径逐字节不变；
+    // 注入态变化即改变内容身份（ADR 0004），联机两端不一致显式拒绝。
+    if !defs.ability_behaviors.is_empty() {
+        hasher.write_u64(defs.ability_behaviors.len() as u64);
+        for (&semantic_code, &mask) in &defs.ability_behaviors {
+            hasher.write_u32(semantic_code);
+            hasher.write_u64(mask);
+        }
+    }
     hasher.finish()
 }
 
@@ -678,6 +705,9 @@ impl FrozenDefinitions {
             // M6：脚本登记段默认空，由可选 builder 注入；既有四参数
             // `new` 调用点与 `defs_hash` 逐字节不变。
             jass_scripts: JassScriptDefinitions::default(),
+            // C3：注册表默认空表，由可选 builder 注入；既有四参数
+            // `new` 调用点与 `defs_hash` 逐字节不变。
+            ability_behaviors: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -933,6 +963,20 @@ impl FrozenDefinitions {
     /// 冻结脚本登记段（只读，稳定触发序码 / 代码地址键序，M6 / D1）。
     pub fn jass_scripts(&self) -> &JassScriptDefinitions {
         &self.jass_scripts
+    }
+
+    /// C3 纯新增构造路径：注入运行时由本机导出表结构特征派生的行为组合
+    /// 注册表，重算内容哈希。缺源表不调用本 builder，空表时
+    /// `compute_defs_hash` 不追加字节、既有行为逐字节不变（ADR 0004）。
+    pub fn with_ability_behaviors(mut self, behaviors: BTreeMap<DefId, u64>) -> Self {
+        self.ability_behaviors = behaviors;
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// C3 行为组合注册表（只读，稳定 `DefId` 键序）。
+    pub fn ability_behaviors(&self) -> &BTreeMap<DefId, u64> {
+        &self.ability_behaviors
     }
 
     /// 静态摆放登记段（只读，稳定索引顺序，p26 / D1）。
@@ -2747,6 +2791,21 @@ pub fn resolve_effects(
         return Vec::new();
     };
     let mut effects = def.effects.clone();
+    // C3：按语义码查行为组合注册表，按稳定位序追加原语到既有效果链。
+    // 注册表为定义层内容、空表不追加，既有行为逐字节不变。
+    if def.semantic_code != 0 {
+        if let Some(&mask) = defs.ability_behaviors.get(&def.semantic_code) {
+            for (bit, kind) in ABILITY_BEHAVIOR_BITS {
+                if mask & bit != 0 {
+                    effects.push(EffectDef {
+                        kind,
+                        amount: 0,
+                        duration_frames: 0,
+                    });
+                }
+            }
+        }
+    }
     if def.behavior != 0 {
         // P11：先在单一行为目录查表追加原语，再保留既有注册行为的扩展效果。
         if let Some(entry) = defs.ability_system().behaviors.entry_by_id(def.behavior) {

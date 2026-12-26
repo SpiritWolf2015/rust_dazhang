@@ -34,7 +34,9 @@ pub mod texture_array;
 pub mod textures;
 
 pub use definitions::{
-    AbilityCatalogRow, AbilityDef, AbilityLevelRow, CONTENT_HASH_SCHEMA, ConstantsPatch,
+    AbilityBehaviorRow, AbilityCatalogRow, AbilityDef, AbilityLevelRow, BEHAVIOR_BIT_AREA_DAMAGE,
+    BEHAVIOR_BIT_CHANNEL, BEHAVIOR_BIT_DAMAGE, BEHAVIOR_BIT_DISPEL, BEHAVIOR_BIT_POINT_TARGET,
+    BEHAVIOR_BIT_REVEAL, BEHAVIOR_BIT_SUMMON_UNIT, CONTENT_HASH_SCHEMA, ConstantsPatch,
     DefinitionError,
     DefinitionKind, DefinitionTables, FrozenDefinitions, ItemDef, MechanismValues, ShopShelfRow,
     UnitCombatTypeRow, UnitDef, UnitRoleRow, UpgradeDef, from_slk_tables,

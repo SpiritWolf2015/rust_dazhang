@@ -1017,6 +1017,28 @@ pub struct AbilityLevelRow {
     pub effect_id: String,
 }
 
+/// C3：由逐等级真值行的结构特征派生的行为组合位掩码（不读 code 字面量）。
+///
+/// 位含义是内核 `ABILITY_BEHAVIOR_BITS` 的合成原创结构码，MUST NOT 携带
+/// MPQ 派生名称 / 四字符 rawcode / 数值真值；本行不纳入内容层
+/// `content_hash`，注入态身份由 `w3-core::compute_defs_hash` 保证。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AbilityBehaviorRow {
+    /// 技能稳定主键（导出表 `AbilityData.alias`，运行时内存持有）。
+    pub alias: String,
+    /// 行为组合位掩码。
+    pub behavior_mask: u64,
+}
+
+/// C3 行为组合位（内容层与内核位表逐位一致，由回归断言守住）。
+pub const BEHAVIOR_BIT_DAMAGE: u64 = 1 << 0;
+pub const BEHAVIOR_BIT_SUMMON_UNIT: u64 = 1 << 1;
+pub const BEHAVIOR_BIT_DISPEL: u64 = 1 << 2;
+pub const BEHAVIOR_BIT_REVEAL: u64 = 1 << 3;
+pub const BEHAVIOR_BIT_AREA_DAMAGE: u64 = 1 << 4;
+pub const BEHAVIOR_BIT_POINT_TARGET: u64 = 1 << 5;
+pub const BEHAVIOR_BIT_CHANNEL: u64 = 1 << 6;
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -1108,6 +1130,12 @@ pub struct FrozenDefinitions {
     /// 由 `w3-core::compute_defs_hash` 消费本表保证；缺表时为空向量、
     /// app 层不注入、既有行为逐字节不变（C1 / ADR 0004）。
     pub ability_levels: Vec<AbilityLevelRow>,
+    /// C3：由 `ability_levels` 结构特征派生的行为组合行（按 `alias` 升序）。
+    ///
+    /// 与 `ability_catalog` / `ability_levels` 同口径：不纳入内容层
+    /// `content_hash`，注入态身份由 `w3-core::compute_defs_hash` 消费本表
+    /// 保证；缺表时为空向量、app 层不注入、既有行为逐字节不变。
+    pub ability_behaviors: Vec<AbilityBehaviorRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1216,6 +1244,7 @@ pub fn from_slk_tables(
     let unit_combat_types = parse_unit_combat_types(tables.unit_combat_types)?;
     let ability_catalog = parse_ability_catalog(tables.ability_data, tables.unit_abilities)?;
     let ability_levels = parse_ability_levels(tables.ability_data)?;
+    let ability_behaviors = parse_ability_behaviors(&ability_levels);
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1227,6 +1256,7 @@ pub fn from_slk_tables(
         unit_combat_types,
         ability_catalog,
         ability_levels,
+        ability_behaviors,
     })
 }
 
@@ -1697,6 +1727,55 @@ fn parse_ability_levels(
         }
     }
     Ok(by_key.into_values().collect())
+}
+
+/// C3：由逐等级真值行的结构特征派生行为组合位掩码。
+///
+/// 只取每个技能的最小等级行（同级行按位或合并），不读 `code` 字面量、
+/// 不写死任何技能分类；无任何可判定特征的技能不产生行，保证空表路径
+/// 既有字节链逐字节不变（ADR 0001 路径 A / ADR 0004）。
+fn parse_ability_behaviors(levels: &[AbilityLevelRow]) -> Vec<AbilityBehaviorRow> {
+    let mut by_alias: BTreeMap<String, (u8, u64)> = BTreeMap::new();
+    for row in levels {
+        let mut mask = 0u64;
+        if row.data.iter().any(|value| *value != 0) {
+            mask |= BEHAVIOR_BIT_DAMAGE;
+        }
+        if !row.unit_id.is_empty() {
+            mask |= BEHAVIOR_BIT_SUMMON_UNIT;
+        }
+        if !row.buff_id.is_empty() {
+            mask |= BEHAVIOR_BIT_DISPEL;
+        }
+        if !row.effect_id.is_empty() {
+            mask |= BEHAVIOR_BIT_REVEAL;
+        }
+        if row.area != 0 {
+            mask |= BEHAVIOR_BIT_AREA_DAMAGE;
+        }
+        if row.range != 0 || row.targs_mask != 0 {
+            mask |= BEHAVIOR_BIT_POINT_TARGET;
+        }
+        if row.duration != 0 || row.hero_duration != 0 {
+            mask |= BEHAVIOR_BIT_CHANNEL;
+        }
+        if mask == 0 {
+            continue;
+        }
+        let entry = by_alias.entry(row.alias.clone()).or_insert((u8::MAX, 0));
+        if row.level < entry.0 {
+            *entry = (row.level, mask);
+        } else if row.level == entry.0 {
+            entry.1 |= mask;
+        }
+    }
+    by_alias
+        .into_iter()
+        .map(|(alias, (_, behavior_mask))| AbilityBehaviorRow {
+            alias,
+            behavior_mask,
+        })
+        .collect()
 }
 
 /// 把单张表转换成一类定义：校验、反序列化、主键校验、重复检测、按 ID 排序。

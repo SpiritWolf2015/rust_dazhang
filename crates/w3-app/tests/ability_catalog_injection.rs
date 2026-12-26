@@ -11,8 +11,9 @@
 use w3_app::{definition_id, freeze_definitions};
 use w3_content::{DefinitionTables, FrozenDefinitions as ContentDefs, SlkTable, from_slk_tables};
 use w3_core::{
-    AbilityCatalog, AbilityCategory, AbilityRace, FactionSlot, FrozenDefinitions, MatchConfig,
-    RtsMatch, SimFixed, StaticWorld,
+    ABILITY_BEHAVIOR_BITS, AbilityCatalog, AbilityCategory, AbilityRace, EffectKind, FactionSlot,
+    FrozenDefinitions, MatchConfig, RtsMatch, SimFixed, StaticWorld, WorldGameplayState,
+    resolve_effects,
 };
 
 /// 六条合成技能行：覆盖四族英雄普通 / 大招 / 单位、中立英雄、野怪、道具。
@@ -271,5 +272,59 @@ fn synthetic_fixture_has_neutral_truth_channel() {
         definition_id("code:SYN1"),
         definition_id("behavior:ability_alpha"),
         "reason=semantic_code_prefix_is_distinct_from_behavior_key"
+    );
+}
+
+#[test]
+fn ability_behavior_registry_is_injected_and_dispatched() {
+    let defs = freeze(Some(&table(ABILITY_LEVELS_JSON)), None);
+    let semantic = definition_id("code:SYN1");
+    let mask = *defs
+        .ability_behaviors()
+        .get(&semantic)
+        .expect("reason=registry_key");
+    assert_ne!(mask, 0, "reason=structural_features_are_derived");
+    for (bit, _) in ABILITY_BEHAVIOR_BITS {
+        assert_eq!(mask & bit, bit, "reason=every_bit_from_columns");
+    }
+    // 内核位表与内容层位常量逐位一致（跨 crate 契约）。
+    let content_bits = [
+        w3_content::BEHAVIOR_BIT_DAMAGE,
+        w3_content::BEHAVIOR_BIT_SUMMON_UNIT,
+        w3_content::BEHAVIOR_BIT_DISPEL,
+        w3_content::BEHAVIOR_BIT_REVEAL,
+        w3_content::BEHAVIOR_BIT_AREA_DAMAGE,
+        w3_content::BEHAVIOR_BIT_POINT_TARGET,
+        w3_content::BEHAVIOR_BIT_CHANNEL,
+    ];
+    assert_eq!(
+        ABILITY_BEHAVIOR_BITS.map(|(bit, _)| bit),
+        content_bits,
+        "reason=bit_table_matches_content_constants"
+    );
+    let ability = definition_id("ability_alpha");
+    let effects = resolve_effects(&defs, &WorldGameplayState::default(), ability);
+    let kinds: Vec<EffectKind> = effects.iter().map(|effect| effect.kind).collect();
+    for (_, kind) in ABILITY_BEHAVIOR_BITS {
+        assert!(kinds.contains(&kind), "reason=primitive_appended kind={kind:?}");
+    }
+}
+
+#[test]
+fn ability_behavior_registry_enters_defs_hash() {
+    let injected = freeze(Some(&table(ABILITY_LEVELS_JSON)), None);
+    let mut stripped = content(Some(&table(ABILITY_LEVELS_JSON)), None);
+    assert!(!stripped.ability_behaviors.is_empty(), "reason=meta_defect_is_real");
+    stripped.ability_behaviors.clear();
+    let bare = freeze_definitions(&stripped).expect("reason=stripped_freeze");
+    assert_ne!(
+        bare.content_hash(),
+        injected.content_hash(),
+        "reason=defs_hash_is_sensitive_to_registry"
+    );
+    let synthetic = freeze(Some(&table(ABILITY_JSON)), None);
+    assert!(
+        synthetic.ability_behaviors().is_empty(),
+        "reason=no_source_columns_means_no_registry"
     );
 }

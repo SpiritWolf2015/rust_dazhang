@@ -240,6 +240,29 @@ fn build_ability_levels(
     out
 }
 
+/// C3：把内容层结构特征派生的行为组合行注入语义码注册表。
+///
+/// 语义码由 `definition_id("code:<code>")` 派生（与 C1 的
+/// `ability_semantic_code` 同口径），键与位掩码都由运行时本机导出数据
+/// 决定，仓库不含任何四字符 rawcode / 技能名 / 数值字面量（ADR 0001
+/// 路径 A / ADR 0004）。
+fn build_ability_behaviors(defs: &ContentDefinitions) -> BTreeMap<DefId, u64> {
+    let mut semantic: BTreeMap<String, DefId> = BTreeMap::new();
+    for def in &defs.abilities {
+        let code = ability_semantic_code(&def.base_code);
+        if code != 0 {
+            semantic.insert(def.id.clone(), code);
+        }
+    }
+    let mut out = BTreeMap::new();
+    for row in &defs.ability_behaviors {
+        if let Some(&code) = semantic.get(&row.alias) {
+            out.insert(code, row.behavior_mask);
+        }
+    }
+    out
+}
+
 /// 把内容层中立冻结定义转换成内核冻结定义（真值注入边界）。
 ///
 /// 字段映射（内容层真实导出列 → 内核冻结字段）：
@@ -422,7 +445,15 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             };
             // 块三十八：SLK `abilList` 派生真值无条件覆盖 `item_effects`
             // （R7.6 独立通道，不受 `shop_shelves` 是否为空门控；空表中性）。
-            Ok(core.with_item_effects(abil_effects.clone()))
+            let core = core.with_item_effects(abil_effects.clone());
+            // C3：仅当结构特征派生出行为组合行时注入语义码注册表，
+            // 缺表 / 空表不注入、既有 `defs_hash` 逐字节不变。
+            let behaviors = build_ability_behaviors(defs);
+            Ok(if behaviors.is_empty() {
+                core
+            } else {
+                core.with_ability_behaviors(behaviors)
+            })
         })
 }
 

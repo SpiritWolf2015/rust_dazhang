@@ -948,3 +948,103 @@ fn ability_levels_reorder_defect_is_detected() {
     assert_ne!(baseline, swapped, "reason=meta_swapped_not_baseline");
     assert_ne!(baseline, shortened, "reason=meta_shortened_not_baseline");
 }
+
+/// C3：构造一条指定等级与结构特征的逐等级真值行。
+fn behavior_level(alias: &str, level: u8, patch: impl FnOnce(&mut AbilityLevelRow)) -> AbilityLevelRow {
+    let mut row = AbilityLevelRow {
+        alias: alias.to_string(),
+        level,
+        ..Default::default()
+    };
+    patch(&mut row);
+    row
+}
+
+#[test]
+fn ability_behaviors_bits_are_independent() {
+    let rows = vec![
+        behavior_level("a", 1, |r| r.data[0] = 1),
+        behavior_level("b", 1, |r| r.unit_id = "u".into()),
+        behavior_level("c", 1, |r| r.buff_id = "b".into()),
+        behavior_level("d", 1, |r| r.effect_id = "e".into()),
+        behavior_level("e", 1, |r| r.area = 1),
+        behavior_level("f", 1, |r| r.range = 1),
+        behavior_level("g", 1, |r| r.duration = 1),
+    ];
+    let derived = parse_ability_behaviors(&rows);
+    assert_eq!(derived.len(), 7, "reason=one_row_per_alias");
+    let mask = |alias: &str| {
+        derived
+            .iter()
+            .find(|row| row.alias == alias)
+            .unwrap()
+            .behavior_mask
+    };
+    assert_eq!(mask("a"), BEHAVIOR_BIT_DAMAGE);
+    assert_eq!(mask("b"), BEHAVIOR_BIT_SUMMON_UNIT);
+    assert_eq!(mask("c"), BEHAVIOR_BIT_DISPEL);
+    assert_eq!(mask("d"), BEHAVIOR_BIT_REVEAL);
+    assert_eq!(mask("e"), BEHAVIOR_BIT_AREA_DAMAGE);
+    assert_eq!(mask("f"), BEHAVIOR_BIT_POINT_TARGET);
+    assert_eq!(mask("g"), BEHAVIOR_BIT_CHANNEL);
+    // 元断言：七个位互不相同，防止逐位断言恒真。
+    let mut all = derived.iter().map(|row| row.behavior_mask).collect::<Vec<_>>();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 7, "reason=meta_bits_are_distinct");
+}
+
+#[test]
+fn ability_behaviors_use_min_level_and_alias_order() {
+    let rows = vec![
+        behavior_level("b", 2, |r| r.unit_id = "u".into()),
+        behavior_level("a", 1, |r| r.data[0] = 1),
+        behavior_level("b", 1, |r| r.area = 1),
+        behavior_level("b", 1, |r| r.targs_mask = 1),
+    ];
+    let derived = parse_ability_behaviors(&rows);
+    assert_eq!(derived.len(), 2);
+    assert_eq!(derived[0].alias, "a", "reason=alias_ascending");
+    assert_eq!(derived[1].alias, "b");
+    assert_eq!(
+        derived[1].behavior_mask,
+        BEHAVIOR_BIT_AREA_DAMAGE | BEHAVIOR_BIT_POINT_TARGET,
+        "reason=min_level_rows_are_merged_not_later_levels"
+    );
+    assert_eq!(parse_ability_behaviors(&[]).len(), 0);
+}
+
+#[test]
+fn ability_behaviors_are_truthless_neutral_and_not_hashed() {
+    let rows = vec![behavior_level("a", 1, |_| {})];
+    assert_eq!(parse_ability_behaviors(&rows).len(), 0, "reason=no_features_no_row");
+    let table = ability_level_table("2", false);
+    let tables = DefinitionTables {
+        ability_data: Some(&table),
+        ..Default::default()
+    };
+    let mut derived = from_slk_tables(&tables).expect("reason=derive");
+    assert!(!derived.ability_behaviors.is_empty());
+    let before = derived.content_hash();
+    derived.ability_behaviors.clear();
+    assert_eq!(derived.content_hash(), before, "reason=behaviors_not_in_content_hash");
+    // 元断言：哈希不是恒等常数。
+    let mut changed = derived.clone();
+    changed.units.push(UnitDef::default());
+    assert_ne!(changed.content_hash(), before, "reason=meta_hash_not_constant");
+}
+
+#[test]
+fn ability_behaviors_missing_column_defect_is_detected() {
+    let baseline = parse_ability_behaviors(&[behavior_level("a", 1, |r| {
+        r.unit_id = "u".into();
+        r.data[0] = 1;
+    })]);
+    let defective = parse_ability_behaviors(&[behavior_level("a", 1, |r| r.data[0] = 1)]);
+    assert_eq!(baseline[0].behavior_mask, BEHAVIOR_BIT_DAMAGE | BEHAVIOR_BIT_SUMMON_UNIT);
+    assert_ne!(
+        baseline[0].behavior_mask, defective[0].behavior_mask,
+        "reason=missing_column_would_be_caught"
+    );
+    assert_ne!(baseline, defective, "reason=meta_defect_is_real");
+}

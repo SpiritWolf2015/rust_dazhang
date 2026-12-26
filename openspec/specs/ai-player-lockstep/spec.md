@@ -146,7 +146,6 @@ Melee 真人对 AI SHALL 只以冻结开局帧 0 的 `SetAi{enabled:true}` 启�
 - **WHEN** 静态预放改由冻结身份派生后，以同一 seed 构造两台同源对局并启用席 2 的 AI，另以缺陷态让派生实体未确立存活归属却尝试成为 AI 目标
 - **THEN** 正式态 `is_playable_ai_target` 仍只接受由 Spawn / 派生创建路径确立的存活归属实体，两台逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`、各端 `run_ai` 重算一致；缺陷态对应回归验红，不出现中立 / 无主实体被 AI 接管
 
-
 ### Requirement: 完整 JASS VM + 触发器作为 AI 决策器内部形态（2026-12-18 用户拍板 / R12.7 / §0.3 T5 / S1）
 
 完整 JASS VM + 触发器 SHALL 纳入 1.0 并由 M6 承接：AI 决策器内部形态为 JASS 脚本解释，覆盖 R12.7 六类行为（建造 / 训练 / 进攻 / 战斗 / 清野 / 结算）。脚本 MUST 运行时读玩家本机合法客户端导出、不入库、不复制 AGPLv3 代码（ADR 0001 / 0003 第七次修订）。执行 MUST 落在 30 Hz 整数帧、`SimFixed` Q47.16、稳定 `EntityId` 序内，MUST NOT 引入墙钟 / 浮点权威态 / 第二大状态所有者；脚本身份经 `compute_defs_hash` 进 `defs_hash` / `content_hash` 快照头部，缺源脚本时中性回落且既有行为逐字节不变（ADR 0004）。触发器事件 / 条件 / 动作与原生函数子集 SHALL 按稳定触发序数据驱动分派、MUST NOT 用脚本名 / rawcode 白名单（OCP / DIP / R7.6）。§0.3 T5 已拍板的各端 `run_ai` 重算、决策不进联机 `CommandBatch`、AI 席位由冻结开局命令指定三口径不变（`WC3-MELEE-RULES.md:59,251`）。R7.6 道具效果专门边界不变：道具 abilList / 效果继续走 `EffectDef` 组合与 `Settlement` 单一所有者、MUST NOT 由 VM 直接执行任意 JASS 技能。[已核：2026-12-18 用户拍板与 §0.3 T5 三口径；待核：脚本清单与原生函数子集条目数，运行时读本机导出数据核对消除]
@@ -160,3 +159,22 @@ Melee 真人对 AI SHALL 只以冻结开局帧 0 的 `SetAi{enabled:true}` 启�
 
 - **WHEN** 以注入脚本与合成回落分别构造对局，触发事件 / 条件 / 动作并在帧 N 捕获含 VM 执行状态的快照、恢复后继续到帧 M
 - **THEN** 合法事件按稳定序分派到动作且真改权威状态、非法 / 错配显式拒单，双实例交错逐帧哈希与快照一致、`first_difference()` 为 `None`，快照恢复从 N+1 继续无重复执行；注入值只改变运行时派生结果、仓库零脚本 / MPQ 派生表 / 四字符 rawcode / 原版字段名，中性回落与原行为逐字节一致（R12.4 / §14 / ADR 0002 §6-8 / `CODEBUDDY.md §5` 形态① / ②）
+
+### Requirement: AI 施法决策复用既有 `run_ai` 接缝
+
+系统 SHALL 在既有 `run_ai` / `AiState.pending_tasks` 接缝上为 AI 席位已学技能做确定性施法决策，复用 `SetAi` 目标校验、决策周期、`validate_gameplay_command` 同源校验与「内部命令不入队 / 不注入重放」口径；相关 ADR：0002 / 0003 / 0005；业务规则以 `WC3-MELEE-RULES.md` 的 `R12.7` / `R12.2` / `R12.4` 与 `S1` 为需求源，1.0 范围 S1–S6 不变。决策 MUST NOT 新增第二套 AI 决策源或绕过 `step()` 的旁路写入（§0.3 T5 / ADR 0002 §5）。
+
+#### Scenario: 决策按稳定序产出且真改权威状态（R12.7 / R12.2）
+
+- **WHEN** AI 决策帧到达、席上存在已学技能（`ability_levels` 稳定键序）与合法目标（稳定 `EntityId` 序），且同一可用性检查（法力 / 冷却 / 实体合法性）通过
+- **THEN** 经 `GameplayCommandKind::Cast` 与 `apply_gameplay` 在 `step()` 内产生真实施法效果，决策计数登记进既有 `AiState.pending_tasks` 稳定键序、不新增权威状态字段；MUST NOT 把内部施法命令写回命令队列或注入回放；注入 JASS 脚本时仍由既有脚本决策、本路径逐字节不变（验证见 `tasks.md` 4.1 / 4.2）
+
+#### Scenario: 各端重算逐帧一致且退化态验红（R12.4 / ADR 0002）
+
+- **WHEN** 联机两端以同一冻结开局定义与真人命令流推进 AI 席位，并刻意把决策顺序改成不稳定顺序 / 把内部命令塞进帧批 / 漏接 `pending_tasks`
+- **THEN** 联机命令帧流只承载真人命令、各端 `run_ai` 重算逐帧 `compute_state_hash()` 与 `capture_snapshot()` 一致、`first_difference()` 为 `None`；三类退化实现被专项回归（含形态①反例元断言）拦截；零新增权威运行态字段、三版本号仍 24（验证见 `tasks.md` 4.2）
+
+#### Scenario: 人工边界与不冒充验收（§10 / §14 第 5 条）
+
+- **WHEN** 收尾核对人工清单与实现状态
+- **THEN** 真窗口「真人 VS AI 打完一局 1v1 Melee」/ 同机双窗 / 跨机 LAN / CI 双平台 `verify_all.py` 一律「待人工 / 待 VM」、不标通过；CPU 判据与 VM 门禁 MUST NOT 冒充「规则已完整实现 / 已人工验收」；实现状态仍按 `WC3-MELEE-RULES.md` 附录三态判定为「部分落地」、不升级

@@ -395,34 +395,38 @@ fn saturated_u32_max_first_frame_hits_and_wave_lands() {
     assert_ne!(hp(&sim, 2), START_HP, "reason=not_legacy_no_hit");
 }
 
-/// 3.1 / 4.2：C21 扩充后的规则组 221 条按 code 字面量稳定序、
-/// 18 类动作分布、`Adtn` 四类动作 4 条、只映射既有 `EffectKind` 码（0–20）。
+/// 3.1 / 4.2：C22 扩充后的规则组 244 条按 code 字面量稳定序、
+/// 37 类动作分布、`Adtn` 四类动作 4 条、只映射既有 `EffectKind` 码（0–20）。
 #[test]
 fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
-    // C21 D1：C18 的 16 条、C19 的 95 条、C20 的 58 条与 C21 的 52 条合并为 221 条，
+    // C22 D1：C18 的 16 条、C19 的 95 条、C20 的 58 条、C21 的 52 条与 C22 的 23 条合并为 244 条，
     // 仍按 code 字面量稳定序、同 code 内按 `effect_kind_code` 升序。
     let literals = [
-        "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEer", "AEfk", "AEfn", "AEmb", "AEmb",
-        "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst", "AEsv", "AEtq", "AEtq", "AHav", "AHbn",
-        "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHpx", "AHre", "AHtb", "AHtb", "AHtc",
-        "AHtc", "AHwe", "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIfa", "AIfs", "AImo",
-        "AIpm", "AIpv", "AIre", "AIrv", "AIsa", "AIsh", "AIsp", "AIta", "AItb", "AIvi", "AIwb", "ANab",
-        "ANbf", "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef",
-        "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANlm", "ANmo", "ANmr", "ANms",
-        "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg", "ANsi", "ANso", "ANsq", "ANst", "ANsu", "ANsw",
-        "ANto", "ANvc", "ANwm", "AOcl", "AOeq", "AOeq", "AOfs", "AOhw", "AOhx", "AOsf", "AOsh", "AOsh",
-        "AOwd", "AOwk", "AOws", "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc",
-        "AUdc", "AUdd", "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim",
-        "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf",
-        "Absk", "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis",
-        "Adis", "Adtn", "Adtn", "Adtn", "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Aeye",
-        "Afae", "Afla", "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs", "Alsh", "Amel", "Amls", "Amls", "Andt",
-        "Anhe", "Aosl", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf", "Apxf", "Apxf",
-        "Arai", "Arai", "Arav", "Arej", "Aroa", "Arpb", "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm",
-        "Ashs", "Ashs", "Aslo", "Aspl", "Aspl", "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Auco",
-        "Auco", "Auhf", "Avng", "Avng", "Aweb",
+        "AAns", "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEbl", "AEer", "AEfk",
+        "AEfn", "AEim", "AEmb", "AEmb", "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst",
+        "AEsv", "AEtq", "AEtq", "AHav", "AHbn", "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb",
+        "AHhb", "AHmt", "AHpx", "AHre", "AHtb", "AHtb", "AHtc", "AHtc", "AHwe", "AIco", "AIda",
+        "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIfa", "AIfs", "AIil", "AImo", "AIpm", "AIpv",
+        "AIre", "AIrv", "AIsa", "AIsh", "AIsp", "AIta", "AItb", "AIvi", "AIwb", "ANab", "ANbf",
+        "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef",
+        "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANin", "ANlm", "ANmo",
+        "ANmr", "ANms", "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg", "ANsi", "ANso", "ANsq",
+        "ANst", "ANsu", "ANsw", "ANsy", "ANtm", "ANto", "ANvc", "ANwm", "AOcl", "AOeq", "AOeq",
+        "AOfs", "AOhw", "AOhx", "AOmi", "AOsf", "AOsh", "AOsh", "AOvd", "AOwd", "AOwk", "AOws",
+        "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc", "AUdc", "AUdd",
+        "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim", "AUin",
+        "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo",
+        "Abrf", "Absk", "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acoa", "Acoh", "Acoi", "Acpf",
+        "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adec", "Adis", "Adis", "Adtn", "Adtn", "Adtn",
+        "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aent", "Aesn", "Aeye", "Afae", "Afla",
+        "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs", "Alsh", "Amel", "Amfl", "Amic", "Amil", "Amls",
+        "Amls", "Andt", "Anhe", "Ansp", "Aosl", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2",
+        "Apsh", "Apxf", "Apxf", "Apxf", "Arai", "Arai", "Arav", "Arej", "Aroa", "Aroo", "Arpb",
+        "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm", "Ashs", "Ashs", "Aslo", "Aspl", "Aspl",
+        "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Atau", "Auco", "Auco", "Auhf", "Avng",
+        "Avng", "Aweb",
     ];
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 221, "reason=rule_count_221");
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 244, "reason=rule_count_244");
     assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), literals.len());
     for (index, (literal, rule)) in literals
         .iter()
@@ -439,7 +443,7 @@ fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 165, "reason=multi_action_rules_share_codes");
+    assert_eq!(unique.len(), 188, "reason=multi_action_rules_share_codes");
     let count = |action| {
         SPELLAPI_PRIMITIVE_RULES
             .iter()
@@ -475,7 +479,11 @@ fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
     assert_eq!(adtn[0].action, SpellApiAction::BurnMana);
     assert_eq!(adtn[0].primitive, EffectKind::Damage, "reason=damage_first");
     assert_eq!(adtn[1].action, SpellApiAction::KillUnit);
-    assert_eq!(adtn[1].primitive, EffectKind::Damage, "reason=damage_second");
+    assert_eq!(
+        adtn[1].primitive,
+        EffectKind::Damage,
+        "reason=damage_second"
+    );
     assert_eq!(adtn[2].action, SpellApiAction::SpellDamage);
     assert_eq!(adtn[2].primitive, EffectKind::Damage, "reason=damage_third");
     assert_eq!(adtn[3].action, SpellApiAction::Dispel);
@@ -548,7 +556,11 @@ fn spellapi_hit_appends_effect_defs_from_action_slot_truth() {
     assert_eq!(adtn.len(), 4, "reason=adtn_four_appended");
     assert_eq!(adtn[0].kind, EffectKind::Damage, "reason=burn_mana_damage");
     assert_eq!(adtn[1].kind, EffectKind::Damage, "reason=kill_unit_damage");
-    assert_eq!(adtn[2].kind, EffectKind::Damage, "reason=spell_damage_damage");
+    assert_eq!(
+        adtn[2].kind,
+        EffectKind::Damage,
+        "reason=spell_damage_damage"
+    );
     assert_eq!(adtn[3].kind, EffectKind::Dispel, "reason=dispel_primitive");
     assert_eq!(adtn[0].amount, truth.data[0], "reason=c11_action_slot");
     assert_eq!(adtn[1].amount, truth.data[0], "reason=c20_damage_same_slot");

@@ -1,5 +1,5 @@
-//! C21 D1–D3 专项回归：共享 helper 与对象内别名引用键展开后的 221 条 /
-//! 165 code 规则组 code 字面量稳定序与同 code 连续段、52 条新规则只映射
+//! C21 / C22 D1–D3 专项回归：共享 helper 与剩余单处动作展开后的 244 条 /
+//! 188 code 规则组 code 字面量稳定序与同 code 连续段、52 / 23 条新规则分别映射
 //! 既有 7 种 `EffectKind`、既有追加点双门控与槽位配对、命中 / 未命中
 //! （含未登记 code 反例）回落 C20 链、`compute_defs_hash` 内容身份 /
 //! 三版本号 / golden hash 两次实跑、双实例逐帧确定性、R1.4 不可移动性。
@@ -14,7 +14,7 @@
 //! `HashMap` / 墙钟 / 独立随机源 / `tick(dt)` 浮点秒制、零新增权威
 //! 运行态字段（ADR 0001 / 0002 / 0004 / 0005）。数值真值不冻结进编译期
 //! 默认常量；实现状态仍「部分落地」，不冒充 213 个 code 逐项对齐或
-//! 已人工验收，剩 48 code 与 89 code 三类归属如实登记。
+//! 已人工验收，剩 25 code 与 48 code 三类归属如实登记。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,27 +46,29 @@ const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 /// 白名单内但无规则的固有盲区 code（`devourSpell` 别名键）。
 const REGISTERED_NO_RULE: DefId = code_id("Adev");
 
-/// 221 条规则按 code 字面量稳定序的期望字面量表（测试内夹具，非第二套查表）。
+/// 244 条规则按 code 字面量稳定序的期望字面量表（测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
-    "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEer", "AEfk", "AEfn", "AEmb", "AEmb",
-    "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst", "AEsv", "AEtq", "AEtq", "AHav", "AHbn",
-    "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHpx", "AHre", "AHtb", "AHtb", "AHtc",
-    "AHtc", "AHwe", "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIfa", "AIfs", "AImo",
-    "AIpm", "AIpv", "AIre", "AIrv", "AIsa", "AIsh", "AIsp", "AIta", "AItb", "AIvi", "AIwb", "ANab",
-    "ANbf", "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef",
-    "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANlm", "ANmo", "ANmr", "ANms",
-    "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg", "ANsi", "ANso", "ANsq", "ANst", "ANsu", "ANsw",
-    "ANto", "ANvc", "ANwm", "AOcl", "AOeq", "AOeq", "AOfs", "AOhw", "AOhx", "AOsf", "AOsh", "AOsh",
-    "AOwd", "AOwk", "AOws", "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc",
-    "AUdc", "AUdd", "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim",
-    "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf",
-    "Absk", "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis",
-    "Adis", "Adtn", "Adtn", "Adtn", "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Aeye",
-    "Afae", "Afla", "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs", "Alsh", "Amel", "Amls", "Amls", "Andt",
-    "Anhe", "Aosl", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf", "Apxf", "Apxf",
-    "Arai", "Arai", "Arav", "Arej", "Aroa", "Arpb", "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm",
-    "Ashs", "Ashs", "Aslo", "Aspl", "Aspl", "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Auco",
-    "Auco", "Auhf", "Avng", "Avng", "Aweb",
+    "AAns", "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEbl", "AEer", "AEfk", "AEfn",
+    "AEim", "AEmb", "AEmb", "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst", "AEsv", "AEtq",
+    "AEtq", "AHav", "AHbn", "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHmt", "AHpx",
+    "AHre", "AHtb", "AHtb", "AHtc", "AHtc", "AHwe", "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi",
+    "AIdi", "AIfa", "AIfs", "AIil", "AImo", "AIpm", "AIpv", "AIre", "AIrv", "AIsa", "AIsh", "AIsp",
+    "AIta", "AItb", "AIvi", "AIwb", "ANab", "ANbf", "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs",
+    "ANdc", "ANdh", "ANdo", "ANdp", "ANef", "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs",
+    "ANht", "ANin", "ANlm", "ANmo", "ANmr", "ANms", "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg",
+    "ANsi", "ANso", "ANsq", "ANst", "ANsu", "ANsw", "ANsy", "ANtm", "ANto", "ANvc", "ANwm", "AOcl",
+    "AOeq", "AOeq", "AOfs", "AOhw", "AOhx", "AOmi", "AOsf", "AOsh", "AOsh", "AOvd", "AOwd", "AOwk",
+    "AOws", "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc", "AUdc", "AUdd",
+    "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim", "AUin", "AUls",
+    "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf", "Absk",
+    "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acoa", "Acoh", "Acoi", "Acpf", "Acri", "Acrs", "Acyc",
+    "Adch", "Adch", "Adec", "Adis", "Adis", "Adtn", "Adtn", "Adtn", "Adtn", "Advm", "Advm", "Advm",
+    "Aeat", "Aens", "Aent", "Aesn", "Aeye", "Afae", "Afla", "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs",
+    "Alsh", "Amel", "Amfl", "Amic", "Amil", "Amls", "Amls", "Andt", "Anhe", "Ansp", "Aosl", "Aply",
+    "Apos", "Aprg", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf", "Apxf", "Apxf", "Arai", "Arai", "Arav",
+    "Arej", "Aroa", "Aroo", "Arpb", "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm", "Ashs", "Ashs",
+    "Aslo", "Aspl", "Aspl", "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Atau", "Auco", "Auco",
+    "Auhf", "Avng", "Avng", "Aweb",
 ];
 
 /// C21 的 52 条 (code, action, primitive) 规则（按最终合并序，测试内夹具）。
@@ -125,8 +127,8 @@ const NEW_RULES: &[(&str, SpellApiAction, EffectKind)] = &[
     ("Avng", SpellApiAction::ClaimCorpses, EffectKind::Resurrect),
 ];
 
-/// 仍为 C18 / C19 / C20 的 18 变体，C21 不新增动作变体。
-const KNOWN_ACTIONS: [SpellApiAction; 18] = [
+/// C18 / C19 / C20 的 18 变体加 C22 的 19 变体，共 37 变体。
+const KNOWN_ACTIONS: [SpellApiAction; 37] = [
     SpellApiAction::Dispel,
     SpellApiAction::EndBuffGroup,
     SpellApiAction::BurnMana,
@@ -145,6 +147,25 @@ const KNOWN_ACTIONS: [SpellApiAction; 18] = [
     SpellApiAction::HexUnit,
     SpellApiAction::RevealArea,
     SpellApiAction::ChangeOwner,
+    SpellApiAction::Teleport,
+    SpellApiAction::MassTeleport,
+    SpellApiAction::Transmute,
+    SpellApiAction::MirrorImage,
+    SpellApiAction::CreateIllusion,
+    SpellApiAction::ToggleImmolation,
+    SpellApiAction::ToggleRoot,
+    SpellApiAction::ToggleSpiritForm,
+    SpellApiAction::Couple,
+    SpellApiAction::Decouple,
+    SpellApiAction::CallToArms,
+    SpellApiAction::Taunt,
+    SpellApiAction::Voodoo,
+    SpellApiAction::Inferno,
+    SpellApiAction::StartFactory,
+    SpellApiAction::EntangleMine,
+    SpellApiAction::ChargePlayer,
+    SpellApiAction::ManaFlare,
+    SpellApiAction::RevealEnemyStructures,
 ];
 
 /// 14 个对象外 `AURA_BUFFS` 条目（无 handler、`applyAuras` 每帧驱动）。
@@ -457,13 +478,13 @@ fn replenish_scope_ok(rules: &[SpellApiPrimitiveRule]) -> bool {
     })
 }
 
-/// 定义层不变量：动作变体名集合恰为既有 18 类，无第 19 变体。
+/// 定义层不变量：动作变体名集合恰为 37 类，无第 38 变体。
 fn no_new_action_variant(names: &BTreeSet<String>) -> bool {
     let expected: BTreeSet<String> = KNOWN_ACTIONS
         .iter()
         .map(|action| format!("{:?}", action))
         .collect();
-    names.len() == 18 && *names == expected
+    names.len() == 37 && *names == expected
 }
 
 /// 定义层不变量：码表仍是 C2 的 0–20，不存在第 22 个码。
@@ -528,17 +549,17 @@ fn wide_replenish_defect() -> Vec<SpellApiPrimitiveRule> {
     rules
 }
 
-/// 4.1：221 条 / 165 code 的 code 字面量稳定序、同 code 连续段与段内
+/// 4.1：244 条 / 188 code 的 code 字面量稳定序、同 code 连续段与段内
 /// 稳定序，含形态①反例元断言防退化。
 #[test]
-fn rules_are_221_code_literal_stable_grouped_and_counted() {
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 221, "reason=rule_count_221");
-    assert_eq!(LITERALS.len(), 221, "reason=literal_count_221");
+fn rules_are_244_code_literal_stable_grouped_and_counted() {
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 244, "reason=rule_count_244");
+    assert_eq!(LITERALS.len(), 244, "reason=literal_count_244");
     let unique: BTreeSet<DefId> = SPELLAPI_PRIMITIVE_RULES
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 165, "reason=unique_code_count_165");
+    assert_eq!(unique.len(), 188, "reason=unique_code_count_188");
     assert!(order_matches(SPELLAPI_PRIMITIVE_RULES, LITERALS));
     assert!(grouped(SPELLAPI_PRIMITIVE_RULES));
     assert!(primitive_byte_order(SPELLAPI_PRIMITIVE_RULES));
@@ -568,7 +589,7 @@ fn rules_are_221_code_literal_stable_grouped_and_counted() {
     assert!(!grouped(&broken), "reason=defect_grouping_rejected");
     // 形态①元断言：52 条末尾追加（而非合并）即使同 code 仍连续也必被拒绝。
     let tail = tail_appended_defect();
-    assert_eq!(tail.len(), 221, "reason=tail_defect_same_count");
+    assert_eq!(tail.len(), 244, "reason=tail_defect_same_count");
     assert!(grouped(&tail), "reason=tail_defect_is_grouped");
     assert!(
         !order_matches(&tail, LITERALS),
@@ -598,7 +619,7 @@ fn rules_are_221_code_literal_stable_grouped_and_counted() {
 }
 
 /// 4.1：52 条新规则的动作分布、只映射既有 7 种 `EffectKind`，
-/// `effect_kind_code()` 与 C2 码 0–20 逐字节不动、18 变体不扩。
+/// `effect_kind_code()` 与 C2 码 0–20 逐字节不动、37 变体齐备。
 #[test]
 fn fifty_two_new_rules_map_only_to_existing_seven_effect_kinds() {
     assert_eq!(NEW_RULES.len(), 52, "reason=fixture_52");
@@ -670,7 +691,7 @@ fn fifty_two_new_rules_map_only_to_existing_seven_effect_kinds() {
         .iter()
         .map(|rule| format!("{:?}", rule.action))
         .collect();
-    assert_eq!(names.len(), 18, "reason=eighteen_action_variants");
+    assert_eq!(names.len(), 37, "reason=thirty_seven_action_variants");
     assert!(no_new_action_variant(&names));
     let all_codes: Vec<u8> = (0..=20u8).collect();
     assert!(no_new_kind_code(&all_codes), "reason=c2_code_table_stable");
@@ -701,7 +722,7 @@ fn fifty_two_new_rules_map_only_to_existing_seven_effect_kinds() {
         "reason=defect_new_action_variant_rejected"
     );
     let wide = wide_replenish_defect();
-    assert_eq!(wide.len(), 223, "reason=wide_scope_two_extra_rules");
+    assert_eq!(wide.len(), 246, "reason=wide_scope_two_extra_rules");
     assert!(
         !replenish_scope_ok(&wide),
         "reason=defect_wide_replenish_rejected"
@@ -715,8 +736,8 @@ fn fifty_two_new_rules_map_only_to_existing_seven_effect_kinds() {
     );
 }
 
-/// 4.1 / 4.4：41 个新 code 与既有 124 code 不相交、全在 213 白名单内；
-/// 剩 48 code 与 89 code 三类归属如实登记。
+/// 4.1 / 4.4：41 个新 code 与既有 147 code（124 C20 链 + 23 C22 code）不相交、
+/// 全在 213 白名单内；剩 25 code 与 48 code 三类归属如实登记。
 #[test]
 fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
     assert_eq!(ABILITY_SEMANTICS.len(), 213, "reason=whitelist_213");
@@ -735,15 +756,15 @@ fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
         .map(|rule| rule.code)
         .collect();
     assert_eq!(new_codes.len(), 41, "reason=forty_one_new_codes");
-    assert_eq!(old.len(), 124, "reason=c20_chain_124_codes");
-    assert_eq!(all.len(), 165, "reason=merged_165_codes");
+    assert_eq!(old.len(), 147, "reason=earlier_chain_147_codes");
+    assert_eq!(all.len(), 188, "reason=merged_188_codes");
     assert_eq!(new_codes.intersection(&old).count(), 0, "reason=disjoint");
     assert_eq!(new_codes.difference(&old).count(), 41, "reason=all_new");
     assert!(all_in_whitelist(SPELLAPI_PRIMITIVE_RULES));
     assert_eq!(
         ABILITY_SEMANTICS.len() - all.len(),
-        48,
-        "reason=remaining_48"
+        25,
+        "reason=remaining_25"
     );
     let with_slots = new_codes
         .iter()
@@ -756,13 +777,13 @@ fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
         .filter(|semantic| !all.contains(&semantic.code))
         .map(|semantic| semantic.code)
         .collect();
-    assert_eq!(rest.len(), 48, "reason=rest_48");
+    assert_eq!(rest.len(), 25, "reason=rest_25");
     assert_eq!(
         rest.iter()
             .filter(|&&code| action_slots_by_code(code).is_some())
             .count(),
-        20,
-        "reason=rest_slot_truth_20"
+        15,
+        "reason=rest_slot_truth_15"
     );
     // 14 个 `AURA_BUFFS` 条目已由定义层机制承接、无规则组条目。
     assert_eq!(AURA_BUFF_CODES.len(), 14, "reason=aura_buffs_14");
@@ -791,7 +812,7 @@ fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
     );
     // 形态①元断言：helper 展开混入未登记 code 的缺陷态必被拒绝。
     let injected = unregistered_injected_defect();
-    assert_eq!(injected.len(), 222, "reason=defect_one_extra_rule");
+    assert_eq!(injected.len(), 245, "reason=defect_one_extra_rule");
     assert!(
         !all_in_whitelist(&injected),
         "reason=defect_unregistered_rejected"
@@ -997,7 +1018,7 @@ fn effect_kind_table_versions_and_defs_hash_identity_stay_stable() {
     );
     assert_eq!(
         SPELLAPI_PRIMITIVE_RULES.len(),
-        221,
+        244,
         "reason=table_not_in_identity"
     );
 }
@@ -1135,7 +1156,7 @@ fn reverse_assertions_cover_defect_states() {
     assert!(!grouped(&broken), "reason=defect_state_1_grouping");
     // 缺陷态 ②：52 条末尾追加而非按 code 字面量合并。
     let tail = tail_appended_defect();
-    assert_eq!(tail.len(), 221);
+    assert_eq!(tail.len(), 244);
     assert!(grouped(&tail));
     assert!(
         !order_matches(&tail, LITERALS),

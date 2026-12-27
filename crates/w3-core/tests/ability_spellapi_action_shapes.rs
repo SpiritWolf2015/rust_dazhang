@@ -1,4 +1,4 @@
-//! C19 / C20 / C21 D1–D3 专项回归：221 条规则组 code 字面量稳定序与同 code
+//! C19 / C20 / C21 / C22 D1–D3 专项回归：244 条 / 188 code 规则组字面量稳定序与同 code
 //! 连续段、五类新动作到既有 `EffectKind` 的映射、既有追加点双门控与
 //! 槽位配对、命中 / 未命中回落 C18 链、内容身份 / 三版本号 / 双实例
 //! 确定性、R1.4 不可移动性与 `compute_defs_hash` 布局。
@@ -39,28 +39,30 @@ const SLOT_CODE: DefId = code_id("AOsh");
 /// 刻意不在 C9 的 213 真 code 白名单 / 规则组内的未登记 code 反例。
 const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 
-/// 221 条规则按 code 字面量稳定序的期望字面量表（C21 展开共享 helper 与
-/// 对象内别名引用键后，测试内夹具，非第二套查表）。
+/// 244 条规则按 code 字面量稳定序的期望字面量表（C21 展开共享 helper 与
+/// 对象内别名引用键、C22 承接剩余单处动作后，测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
-    "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEer", "AEfk", "AEfn", "AEmb", "AEmb",
-    "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst", "AEsv", "AEtq", "AEtq", "AHav", "AHbn",
-    "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHpx", "AHre", "AHtb", "AHtb", "AHtc",
-    "AHtc", "AHwe", "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIfa", "AIfs", "AImo",
-    "AIpm", "AIpv", "AIre", "AIrv", "AIsa", "AIsh", "AIsp", "AIta", "AItb", "AIvi", "AIwb", "ANab",
-    "ANbf", "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef",
-    "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANlm", "ANmo", "ANmr", "ANms",
-    "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg", "ANsi", "ANso", "ANsq", "ANst", "ANsu", "ANsw",
-    "ANto", "ANvc", "ANwm", "AOcl", "AOeq", "AOeq", "AOfs", "AOhw", "AOhx", "AOsf", "AOsh", "AOsh",
-    "AOwd", "AOwk", "AOws", "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc",
-    "AUdc", "AUdd", "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim",
-    "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf",
-    "Absk", "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis",
-    "Adis", "Adtn", "Adtn", "Adtn", "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Aeye",
-    "Afae", "Afla", "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs", "Alsh", "Amel", "Amls", "Amls", "Andt",
-    "Anhe", "Aosl", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf", "Apxf", "Apxf",
-    "Arai", "Arai", "Arav", "Arej", "Aroa", "Arpb", "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm",
-    "Ashs", "Ashs", "Aslo", "Aspl", "Aspl", "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Auco",
-    "Auco", "Auhf", "Avng", "Avng", "Aweb",
+    "AAns", "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEbl", "AEer", "AEfk", "AEfn",
+    "AEim", "AEmb", "AEmb", "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst", "AEsv", "AEtq",
+    "AEtq", "AHav", "AHbn", "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHmt", "AHpx",
+    "AHre", "AHtb", "AHtb", "AHtc", "AHtc", "AHwe", "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi",
+    "AIdi", "AIfa", "AIfs", "AIil", "AImo", "AIpm", "AIpv", "AIre", "AIrv", "AIsa", "AIsh", "AIsp",
+    "AIta", "AItb", "AIvi", "AIwb", "ANab", "ANbf", "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs",
+    "ANdc", "ANdh", "ANdo", "ANdp", "ANef", "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs",
+    "ANht", "ANin", "ANlm", "ANmo", "ANmr", "ANms", "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg",
+    "ANsi", "ANso", "ANsq", "ANst", "ANsu", "ANsw", "ANsy", "ANtm", "ANto", "ANvc", "ANwm", "AOcl",
+    "AOeq", "AOeq", "AOfs", "AOhw", "AOhx", "AOmi", "AOsf", "AOsh", "AOsh", "AOvd", "AOwd", "AOwk",
+    "AOws", "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc", "AUdc", "AUdd",
+    "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim", "AUin", "AUls",
+    "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf", "Absk",
+    "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acoa", "Acoh", "Acoi", "Acpf", "Acri", "Acrs", "Acyc",
+    "Adch", "Adch", "Adec", "Adis", "Adis", "Adtn", "Adtn", "Adtn", "Adtn", "Advm", "Advm", "Advm",
+    "Aeat", "Aens", "Aent", "Aesn", "Aeye", "Afae", "Afla", "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs",
+    "Alsh", "Amel", "Amfl", "Amic", "Amil", "Amls", "Amls", "Andt", "Anhe", "Ansp", "Aosl", "Aply",
+    "Apos", "Aprg", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf", "Apxf", "Apxf", "Arai", "Arai", "Arav",
+    "Arej", "Aroa", "Aroo", "Arpb", "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm", "Ashs", "Ashs",
+    "Aslo", "Aspl", "Aspl", "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Atau", "Auco", "Auco",
+    "Auhf", "Avng", "Avng", "Aweb",
 ];
 
 /// 中性等级真值（全 0 为缺表 / 合成 fixture）。
@@ -305,16 +307,16 @@ fn primitive_byte_order(rules: &[SpellApiPrimitiveRule]) -> bool {
     })
 }
 
-/// 2.1 / 4.1：221 条规则按 code 字面量稳定序、165 个不同 code、
+/// 2.1 / 4.1：244 条规则按 code 字面量稳定序、188 个不同 code、
 /// 同 code 多动作相邻连续段，含形态①反例元断言防退化。
 #[test]
 fn rules_are_code_literal_stable_and_grouped() {
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 221, "reason=rule_count_221");
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 244, "reason=rule_count_244");
     let unique: BTreeSet<DefId> = SPELLAPI_PRIMITIVE_RULES
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 165, "reason=unique_code_count_165");
+    assert_eq!(unique.len(), 188, "reason=unique_code_count_188");
     assert!(
         order_matches(SPELLAPI_PRIMITIVE_RULES, LITERALS),
         "reason=stable_literal_order"
@@ -603,15 +605,15 @@ fn overlap_codes_keep_c18_entries_and_new_multi_action_codes_are_segmented() {
     assert_eq!(adtn[0].action, SpellApiAction::BurnMana);
     assert_eq!(adtn[0].primitive, EffectKind::Damage, "reason=damage_first");
     assert_eq!(adtn[1].action, SpellApiAction::KillUnit);
-    assert_eq!(adtn[1].primitive, EffectKind::Damage, "reason=damage_second");
+    assert_eq!(
+        adtn[1].primitive,
+        EffectKind::Damage,
+        "reason=damage_second"
+    );
     assert_eq!(adtn[2].action, SpellApiAction::SpellDamage);
     assert_eq!(adtn[2].primitive, EffectKind::Damage, "reason=damage_third");
     assert_eq!(adtn[3].action, SpellApiAction::Dispel);
-    assert_eq!(
-        adtn[3].primitive,
-        EffectKind::Dispel,
-        "reason=dispel_last"
-    );
+    assert_eq!(adtn[3].primitive, EffectKind::Dispel, "reason=dispel_last");
     assert!(primitive_byte_order(adtn), "reason=adtn_stable_order");
     assert!(spellapi_rule(UNREGISTERED_CODE).is_none());
 }
@@ -855,7 +857,7 @@ fn effect_kind_table_versions_and_defs_hash_identity_stay_stable() {
     );
     assert_eq!(
         SPELLAPI_PRIMITIVE_RULES.len(),
-        221,
+        244,
         "reason=table_not_in_identity"
     );
 }

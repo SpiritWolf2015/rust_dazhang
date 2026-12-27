@@ -53,7 +53,11 @@ fn behavior_kind_codes_are_unique_roundtrip_and_stable() {
         assert_eq!(kind.code(), code, "reason=stable_code_order");
         assert_eq!(BehaviorKind::from_code(code), Some(kind));
     }
-    assert_eq!(BehaviorKind::from_code(17), None, "reason=unknown_code_rejected");
+    assert_eq!(
+        BehaviorKind::from_code(17),
+        None,
+        "reason=unknown_code_rejected"
+    );
     for kind in EXTENDED {
         assert!(
             BuffCategory::from_effect_kind(kind.effect_kind()) != BuffCategory::None,
@@ -62,9 +66,11 @@ fn behavior_kind_codes_are_unique_roundtrip_and_stable() {
     }
     // 元断言：新增原语不在旧九码内，防止「扩展」被读成恒真。
     assert!(EXTENDED.iter().all(|kind| kind.code() >= 9));
-    assert!(BehaviorKind::ALL[..9]
-        .iter()
-        .all(|kind| !EXTENDED.contains(kind)));
+    assert!(
+        BehaviorKind::ALL[..9]
+            .iter()
+            .all(|kind| !EXTENDED.contains(kind))
+    );
 }
 
 #[test]
@@ -85,9 +91,16 @@ fn behavior_catalog_registers_every_primitive() {
             seen.insert(entry.kind.code()),
             "reason=duplicate_catalog_code"
         );
-        assert_eq!(entry.kind, BehaviorKind::from_code(entry.kind.code()).unwrap());
+        assert_eq!(
+            entry.kind,
+            BehaviorKind::from_code(entry.kind.code()).unwrap()
+        );
     }
-    assert_eq!(seen.len(), BEHAVIOR_KIND_COUNT, "reason=meta_catalog_covers_all");
+    assert_eq!(
+        seen.len(),
+        BEHAVIOR_KIND_COUNT,
+        "reason=meta_catalog_covers_all"
+    );
 }
 
 #[test]

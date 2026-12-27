@@ -6,8 +6,7 @@
 mod ability_common;
 
 use w3_core::{
-    AbilityCategory, FactionSlot, GameplayCommand, GameplayCommandKind,
-    SYNTHETIC_ABILITY_CATALOG,
+    AbilityCategory, FactionSlot, GameplayCommand, GameplayCommandKind, SYNTHETIC_ABILITY_CATALOG,
 };
 
 /// 四席位英雄技能帧流：升到 6 级 → 逐条学习普通 / 大招 → 逐条施法。

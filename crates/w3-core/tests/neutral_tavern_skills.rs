@@ -5,9 +5,7 @@
 //! 6 级的缺陷态必被检出，并带元断言防恒真。
 mod ability_common;
 
-use w3_core::{
-    AbilityCategory, GameplayCommand, GameplayCommandKind, SYNTHETIC_ABILITY_CATALOG,
-};
+use w3_core::{AbilityCategory, GameplayCommand, GameplayCommandKind, SYNTHETIC_ABILITY_CATALOG};
 
 const NEUTRAL_CATEGORIES: [AbilityCategory; 4] = [
     AbilityCategory::NeutralHero,
@@ -95,7 +93,10 @@ fn neutral_category_streams_are_frame_deterministic() {
         assert_eq!(a.first_difference(&b), None);
     }
     assert_eq!(a.capture_snapshot(), b.capture_snapshot());
-    assert!(authority_is_touched(&a), "reason=neutral_skills_reach_authority_state");
+    assert!(
+        authority_is_touched(&a),
+        "reason=neutral_skills_reach_authority_state"
+    );
     // 四类顺延项都在合成清单中有席位，元断言防止空流恒真。
     for category in NEUTRAL_CATEGORIES {
         assert!(
@@ -206,11 +207,18 @@ fn creep_and_neutral_unit_skills_cast_without_learning() {
     for _ in 0..30 {
         sim.step();
     }
-    assert!(authority_is_touched(&sim), "reason=direct_cast_reaches_authority");
+    assert!(
+        authority_is_touched(&sim),
+        "reason=direct_cast_reaches_authority"
+    );
 
     let full = neutral_stream(true);
     let stripped = neutral_stream(false);
-    assert_ne!(full.len(), stripped.len(), "reason=meta_creep_removal_is_real");
+    assert_ne!(
+        full.len(),
+        stripped.len(),
+        "reason=meta_creep_removal_is_real"
+    );
     let (mut with_creep, _, _) = ability_common::setup(&full);
     let (mut without_creep, _, _) = ability_common::setup(&stripped);
     for _ in 0..40 {

@@ -6,8 +6,8 @@
 mod ability_common;
 
 use w3_core::{
-    AbilityCategory, EffectKind, GameplayCommand, GameplayCommandKind,
-    SYNTHETIC_ABILITY_CATALOG, decode_effect_kind, effect_kind_code,
+    AbilityCategory, EffectKind, GameplayCommand, GameplayCommandKind, SYNTHETIC_ABILITY_CATALOG,
+    decode_effect_kind, effect_kind_code,
 };
 
 const REMAINING_CATEGORIES: [AbilityCategory; 3] = [
@@ -79,7 +79,10 @@ fn remaining_category_streams_are_frame_deterministic() {
         assert_eq!(a.first_difference(&b), None);
     }
     assert_eq!(a.capture_snapshot(), b.capture_snapshot());
-    assert!(authority_is_touched(&a), "reason=remaining_skills_reach_authority");
+    assert!(
+        authority_is_touched(&a),
+        "reason=remaining_skills_reach_authority"
+    );
     for category in REMAINING_CATEGORIES {
         assert!(
             SYNTHETIC_ABILITY_CATALOG
@@ -112,7 +115,11 @@ fn item_effects_stay_in_effect_kind_code_table() {
 fn item_removal_defect_and_reordered_submission() {
     let full = remaining_stream(true);
     let stripped = remaining_stream(false);
-    assert_ne!(full.len(), stripped.len(), "reason=meta_item_removal_is_real");
+    assert_ne!(
+        full.len(),
+        stripped.len(),
+        "reason=meta_item_removal_is_real"
+    );
     let (mut with_items, _, _) = ability_common::setup(&full);
     let (mut without_items, _, _) = ability_common::setup(&stripped);
     for _ in 0..40 {

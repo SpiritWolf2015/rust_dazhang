@@ -677,10 +677,10 @@ fn version_gate_rejects(sim: &RtsMatch, content: u64, gate_enabled: bool) -> boo
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 7,
-            expected: 24
+            expected: 25
         })
     );
-    version_rejected && sim_rejected && SNAPSHOT_VERSION == 24 && SIM_VERSION == 24
+    version_rejected && sim_rejected && SNAPSHOT_VERSION == 25 && SIM_VERSION == 25
 }
 
 #[test]

@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::OnceLock;
 
+use crate::ability_cast_context_actions::CastActionRuntimeState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
     AbilitySystemConstants, AbilitySystemDefinitions, AbilitySystemState, BuffCategory,
@@ -2666,6 +2667,11 @@ pub struct WorldGameplayState {
     /// `Snapshot.gameplay` 克隆恢复四处同步进 FNV-1a 状态哈希与快照；
     /// 挂在本容器内（非 `Snapshot` 新顶层字段）使三版本号零改动。
     pub neutral_buildings: NeutralBuildingState,
+    /// C24：最后 11 个固有盲区 code 的逐 code 分派形状派生的整数帧
+    /// 权威时效运行态。全落 `BTreeMap` 稳定序，随本容器 `hash` /
+    /// `first_difference` 与 `Snapshot.gameplay` 克隆恢复四处同步
+    /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    pub cast_actions: CastActionRuntimeState,
     pub commands: GameplayCommandQueue,
 }
 
@@ -2752,6 +2758,10 @@ impl WorldGameplayState {
         // 字段顺序与 NeutralBuildingState::first_difference() 一致；
         // 漏接任一字段 MUST 在反向验证中验红（CODEBUDDY.md §5）。
         self.neutral_buildings.hash(hasher);
+        // C24：逐 code 分派形状派生的整数帧权威时效进入同一条 FNV-1a 链，
+        // 字段顺序与 CastActionRuntimeState::first_difference() 一致；
+        // 漏接 MUST 在反向验证中验红（CODEBUDDY.md §5）。
+        self.cast_actions.hash(hasher);
         self.commands.hash(hasher);
     }
 
@@ -2788,6 +2798,10 @@ impl WorldGameplayState {
             .neutral_buildings
             .first_difference(&other.neutral_buildings)
         {
+            return Some(field);
+        }
+        // C24：新增权威运行态按同一稳定顺序返回首个差异字段。
+        if let Some(field) = self.cast_actions.first_difference(&other.cast_actions) {
             return Some(field);
         }
         if self.commands != other.commands {

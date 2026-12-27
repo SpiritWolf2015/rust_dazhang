@@ -21,8 +21,8 @@ fn build(faction: FactionSlot) -> (RtsMatch, u64) {
 /// 四族技能学习 / 升级 / 效果组合脚本，双实例逐帧哈希 / 快照 / 只读投影一致。
 #[test]
 fn four_faction_skill_streams_match_dual_instance_frame_hashes() {
-    assert_eq!(SNAPSHOT_VERSION, 24);
-    assert_eq!(SIM_VERSION, 24);
+    assert_eq!(SNAPSHOT_VERSION, 25);
+    assert_eq!(SIM_VERSION, 25);
     for faction in FactionSlot::ALL {
         let (mut a, _) = build(faction);
         let (mut b, _) = build(faction);
@@ -123,7 +123,7 @@ fn snapshot_roundtrip_continues_and_old_v23_is_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 23,
-            expected: 24
+            expected: 25
         })
     ));
 }

@@ -758,13 +758,13 @@ impl RtsMatch {
             // p26：从 v19 快照恢复派生身份与稳定生成顺序，四处同步、
             // 逐帧哈希与销毁前一致、不重复派生实体（ADR 0002 §6-8）。
             static_placement: snapshot.static_placement.clone(),
-            // M2：从 v24 快照恢复逐实体相位 / 当前行为 / 队列长度与
+            // M2：从 v25 快照恢复逐实体相位 / 当前行为 / 队列长度与
             // 玩家分槽，四处同步、逐帧哈希与销毁前一致。
             order_behavior: snapshot.order_behavior.clone(),
-            // M3：从 v24 快照恢复迷雾分槽权威态，四处同步、逐帧哈希与
+            // M3：从 v25 快照恢复迷雾分槽权威态，四处同步、逐帧哈希与
             // 销毁前一致、不重复累积已探索层（ADR 0002 §6-8 / R10.5）。
             fog_of_war: snapshot.fog_of_war.clone(),
-            // M4：从 v24 快照恢复效果组合分派权威态，四处同步、
+            // M4：从 v25 快照恢复效果组合分派权威态，四处同步、
             // 逐帧哈希与销毁前一致、不重复累计。
             ability_effect: snapshot.ability_effect.clone(),
         })

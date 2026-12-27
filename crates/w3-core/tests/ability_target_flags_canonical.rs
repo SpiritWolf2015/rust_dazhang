@@ -915,11 +915,11 @@ fn buildings_never_gain_move_eligibility_r1_4_c14() {
     );
 }
 
-/// `defs_hash` 随 `targs_mask` 规范值变化而变（ADR 0004），三版本号仍 24。
+/// `defs_hash` 随 `targs_mask` 规范值变化而变（ADR 0004），三版本号 25。
 #[test]
 fn defs_hash_follows_canonical_targs_mask_and_versions_stay_24() {
-    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
-    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
+    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
+    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
     let defs_for = |text: &str| {
         let mut truth = level();
         truth.targs_mask = expected_canon_mask(text);

@@ -433,7 +433,7 @@ fn presentation_consumes_owned_projections_without_writing_authoritative_state()
     );
 }
 
-/// ADR 0002 §7-8 / M5 版本契约：本 change 未新增权威字段，三版本号仍 24；
+/// ADR 0002 §7-8 / M5 版本契约：本 change 未新增权威字段，三版本号 25；
 /// 旧版本快照 / 模拟版本在解码 payload 前明确拒绝、不提供跨版本迁移垫片。
 #[test]
 fn old_snapshot_and_sim_version_are_explicitly_rejected_without_migration() {

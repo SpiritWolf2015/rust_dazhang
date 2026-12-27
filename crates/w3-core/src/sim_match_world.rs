@@ -1341,6 +1341,10 @@ impl RtsMatch {
             aura.remaining = aura.remaining.saturating_sub(1);
             aura.remaining > 0
         });
+        // C24：逐 code 分派形状派生的整数帧权威时效按稳定 `EntityId` 序
+        // 每帧递减、到期移除；上游 `tick*` 只借「整数帧重算、不叠加」
+        // 形状，不改 `step()` 既有阶段顺序、不新增帧阶段或独立随机源。
+        self.gameplay.cast_actions.advance();
     }
 
     /// C23：以当前 `auras` 为唯一输入，每帧重算 14 类光环 Buff 广播。

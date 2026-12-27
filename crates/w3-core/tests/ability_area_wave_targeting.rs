@@ -1037,11 +1037,11 @@ fn static_rule_hit_and_miss_fall_back_to_c12_chain() {
     assert_eq!(learned_level_at(&empty, 3), None, "reason=empty_levels");
 }
 
-/// 双实例逐帧哈希 / 快照一致，中性夹具逐字节回落，三版本号仍 24。
+/// 双实例逐帧哈希 / 快照一致，中性夹具逐字节回落，三版本号 25。
 #[test]
 fn dual_instance_and_neutral_fixture_stay_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
-    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
+    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
+    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
     let code = code_id("AHbz");
     let mut truth = level();
     truth.area_raw = AREA_TRUTH;

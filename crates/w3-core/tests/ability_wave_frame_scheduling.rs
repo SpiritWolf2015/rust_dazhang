@@ -735,7 +735,7 @@ fn dual_instance_hash_and_snapshot_stay_deterministic() {
     assert_eq!(hp(&first, 2), hp(&second, 2), "reason=settled_hp_matches");
 }
 
-/// 4.3：`EffectKind` 码表 / 三版本号仍 24，golden hash 两次实跑一致。
+/// 4.3：`EffectKind` 码表 / 三版本号 25，golden hash 两次实跑一致。
 #[test]
 fn effect_kind_table_versions_and_golden_twice() {
     for code in 0..=20u8 {
@@ -751,8 +751,8 @@ fn effect_kind_table_versions_and_golden_twice() {
         15,
         "reason=wave_code_15"
     );
-    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
-    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
+    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
+    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
     let snapshot = build(
         wave_effect(),
         vec![truth()],
@@ -761,8 +761,8 @@ fn effect_kind_table_versions_and_golden_twice() {
         0,
     )
     .capture_snapshot();
-    assert_eq!(snapshot.version, 24, "reason=snapshot_header_version_24");
-    assert_eq!(snapshot.sim_version, 24, "reason=snapshot_header_sim_24");
+    assert_eq!(snapshot.version, 25, "reason=snapshot_header_version_25");
+    assert_eq!(snapshot.sim_version, 25, "reason=snapshot_header_sim_25");
     let build_defs = || {
         definitions(
             ability(wave_effect(), vec![truth()], 0),

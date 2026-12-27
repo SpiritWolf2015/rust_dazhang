@@ -1312,6 +1312,42 @@ impl RtsMatch {
         for effect in effects {
             self.apply_effect(target, &effect, Some(context));
         }
+        // C24：最后 11 个固有盲区 code 的逐 code 分派形状承接。
+        // 不改 `conditional_effects()` 等三函数体与签名，只在既有施法
+        // 结算点单一追加；缺表 / 未登记 code / 中性夹具逐字节回落 C23 链。
+        self.settle_cast_context_action(context);
+    }
+
+    /// C24：按 `AbilityDef.semantic_code` 查逐 code 分派形状，把施法 `ctx`
+    /// 三字段与已学等级槽位真值派生为整数帧权威时效记录。
+    ///
+    /// 槽位真值运行时读本机合法导出、不冻结（ADR 0004）；`remaining == 0`
+    /// 不登记，让中性夹具逐字节回落 C23 链。目标字段只取既有
+    /// `AbilityTargetKind` 的实体 / 点形状，不引 `getUnit` 等深层判据。
+    pub(super) fn settle_cast_context_action(&mut self, context: AbilityEffectContext) {
+        let Some(def) = self.defs.abilities().get(&context.ability) else {
+            return;
+        };
+        let code = def.semantic_code;
+        let Some(level) =
+            cast_level(&self.defs, &self.gameplay, context.ability, context.caster).copied()
+        else {
+            return;
+        };
+        let (x, y) = context.target.point();
+        let ctx = crate::ability_cast_context_actions::CastContext {
+            target_id: context.target.entity_or(context.caster),
+            x,
+            y,
+        };
+        if let Some((key, record)) = crate::ability_cast_context_actions::derive_cast_context_action(
+            code,
+            level,
+            ctx,
+            context.caster,
+        ) {
+            self.gameplay.cast_actions.records.insert(key, record);
+        }
     }
 
     /// 英雄技能学习 / 升级：技能点、等级与 6 级大招由冻结清单与运行态共同校验。

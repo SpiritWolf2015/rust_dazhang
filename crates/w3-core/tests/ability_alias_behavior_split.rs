@@ -382,7 +382,7 @@ fn dual_instance_hash_and_snapshot_stay_deterministic() {
     );
 }
 
-/// `EffectKind` 码表 / 三版本号仍 24 / golden hash 两次实跑一致。
+/// `EffectKind` 码表 / 三版本号 25 / golden hash 两次实跑一致。
 #[test]
 fn effect_kind_table_versions_and_golden_twice() {
     for code in 0..=20u8 {
@@ -393,11 +393,11 @@ fn effect_kind_table_versions_and_golden_twice() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
-    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
+    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
+    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
     let snapshot = build(alias_table()).capture_snapshot();
-    assert_eq!(snapshot.version, 24, "reason=snapshot_header_version_24");
-    assert_eq!(snapshot.sim_version, 24, "reason=snapshot_header_sim_24");
+    assert_eq!(snapshot.version, 25, "reason=snapshot_header_version_25");
+    assert_eq!(snapshot.sim_version, 25, "reason=snapshot_header_sim_25");
     // golden hash 两次实跑一致，按新实现如实重取、不沿用旧值。
     assert_eq!(
         definitions(alias_table()).content_hash(),

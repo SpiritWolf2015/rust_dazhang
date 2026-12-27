@@ -407,7 +407,7 @@ fn three_locale_paths_and_layout_change_keep_authority_identity() {
         assert_eq!(reference.first_difference(&candidate), None);
         assert_eq!(reference.capture_snapshot(), candidate.capture_snapshot());
     }
-    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_frozen");
+    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_frozen");
     // R1.4 分层过滤与 12 格命令卡契约不受布局投影影响。
     let selection: BTreeSet<u64> = [1u64, 2, 3].into_iter().collect();
     let map = BTreeMap::from([(1, true), (2, false), (3, false)]);

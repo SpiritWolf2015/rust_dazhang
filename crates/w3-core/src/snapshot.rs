@@ -202,13 +202,22 @@ use crate::static_placement::StaticPlacementDerivation;
 // 旧 v23 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
 // golden hash 按 v24 实现连跑两次如实重取，不沿用 v23 基线。
-pub const SNAPSHOT_VERSION: u32 = 24;
-pub const SIM_VERSION: u32 = 24;
+// v25 由 C24（`ability-cast-context-actions`）引入：承接最后 11 个固有
+// 盲区 code 的逐 code 分派形状与施法 `ctx` 三字段，新增整数帧权威时效
+// 运行态 `CastActionRuntimeState` 挂 `Snapshot.gameplay` 内，进
+// `compute_state_hash` / 本快照 / `first_difference()` / `restore_snapshot`
+// 四处同步；`w3net.proto` 一字不动、无新增 message / proto 变体 / tag。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 24→25 全套同步，
+// 旧 v24 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
+// golden hash 按 v25 实现连跑两次如实重取，不沿用 v24 基线。
+pub const SNAPSHOT_VERSION: u32 = 25;
+pub const SIM_VERSION: u32 = 25;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 24）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 25）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {

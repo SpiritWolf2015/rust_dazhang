@@ -2,7 +2,7 @@
 //! 稳定序 / 唯一 / 213 白名单 / 只映射既有 `BuffStat`(2)）、纯函数查表
 //! 出口与等级派生、既有 `auras` 每帧消费点「每帧重算、不叠加」广播、
 //! 稳定 `EntityId` 受益序、命中 / 未命中回落 C22 链、双实例逐帧哈希 /
-//! 快照一致、`first_difference()` 为 `None`、四处同步与三版本号仍 24、
+//! 快照一致、`first_difference()` 为 `None`、四处同步与三版本号 25、
 //! golden hash 两次实跑、R1.4 不可移动性不动。
 //!
 //! 形态①第一证据：测试内构造反例 + 元断言防退化，让「表非稳定序 /
@@ -458,14 +458,14 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 24, "reason=snapshot_version_24");
-    assert_eq!(SIM_VERSION, 24, "reason=sim_version_24");
+    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
+    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
     // 只读源码身份断言（编译期 `include_str!`），不构成 crate 依赖、
     // 不改 `Cargo.toml` / 线格式；`w3-net` 侧本批零改动。
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 24;"),
-        "reason=protocol_version_24"
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 25;"),
+        "reason=protocol_version_25"
     );
     let gameplay_src = include_str!("../src/gameplay.rs");
     assert!(
@@ -492,8 +492,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     assert_eq!(actions.len(), 37, "reason=37_variants_unchanged");
     let (sim, _) = match_with_hit();
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 24, "reason=snapshot_header_version_24");
-    assert_eq!(snapshot.sim_version, 24, "reason=snapshot_header_sim_24");
+    assert_eq!(snapshot.version, 25, "reason=snapshot_header_version_25");
+    assert_eq!(snapshot.sim_version, 25, "reason=snapshot_header_sim_25");
 }
 
 /// 命中夹具的快捷构造（注入等级真值、无阵营角色）。
@@ -782,8 +782,8 @@ fn golden_hash_two_runs_agree_and_truth_changes_identity() {
     );
     let other = definitions(ability(SECONDARY_CODE, vec![truth()]), BTreeMap::new());
     assert_ne!(first, other.content_hash(), "reason=code_changes_identity");
-    assert_eq!(SNAPSHOT_VERSION, 24);
-    assert_eq!(SIM_VERSION, 24);
+    assert_eq!(SNAPSHOT_VERSION, 25);
+    assert_eq!(SIM_VERSION, 25);
 }
 
 // ---------------------------------------------------------------------------

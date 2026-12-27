@@ -18,6 +18,7 @@
 //! `compute_state_hash`、`first_difference`。
 
 pub mod ability_aura_broadcast;
+pub mod ability_cast_context_actions;
 pub mod ability_code_semantics;
 pub mod ability_conditional;
 pub mod ability_effect;
@@ -53,6 +54,11 @@ pub mod world;
 pub use ability_aura_broadcast::{
     AURA_BUFF_SEMANTICS, AuraBuffKind, AuraBuffSemantic, aura_beneficiary_plan,
     aura_broadcast_effect, aura_broadcast_effects, aura_buff_semantic,
+};
+pub use ability_cast_context_actions::{
+    CAST_CONTEXT_ACTIONS, CastActionRecord, CastActionRuntimeState, CastContext, CastContextAction,
+    CastContextActionKind, CastTargetField, cast_action_code, cast_context_action,
+    derive_cast_context_action,
 };
 pub use ability_code_semantics::{
     ActionSlot, CODE_ACTION_SLOTS, CodeActionSlots, action_slots_by_code,

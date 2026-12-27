@@ -42,7 +42,8 @@ use crate::gameplay::AbilityLevelDef;
 /// `waveField` DataB / DataD / DataF 槽位真值的编译期派生结构。
 ///
 /// 六项全部来自既有等级真值与既有调度纯函数，不是权威运行态字段、
-/// 不进 `compute_defs_hash` 布局，故四处同步与三版本号仍 24、不 bump。
+/// 不进 `compute_defs_hash` 布局，故本模块不触四处同步与三版本号
+/// （当前版本由 C24 统一为 25，C15 本批不 bump）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WaveField {
     /// 波数（`DataA` 折 `wave_schedule()`，钳到既有引擎预算）。

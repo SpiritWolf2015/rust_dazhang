@@ -140,13 +140,20 @@ fn multi_slot_effects_take_distinct_data_values() {
         EntityId::NONE,
         hostile(),
     );
-    assert_eq!(effects.len(), 3, "reason=one_effect_per_declared_slot");
+    // C21：`AHtc` 别名引用键展开 `thunderClap` 后新增 `SpellDamage`→`Damage`
+    // 与 `ApplyBuff`→`BuffStat` 两条规则，追加段在链首（Damage 配对 slot 0、
+    // BuffStat 配对首个 slot 2），其后为 C11 声明槽位驱动的 3 段条件链。
+    assert_eq!(effects.len(), 5, "reason=one_effect_per_declared_slot");
     assert_eq!(effects[0].kind, EffectKind::Damage);
-    assert_eq!(effects[0].amount, 100);
+    assert_eq!(effects[0].amount, 100, "reason=c21_append_slot_zero");
     assert_eq!(effects[1].kind, EffectKind::BuffStat);
-    assert_eq!(effects[1].amount, 50);
-    assert_eq!(effects[2].kind, EffectKind::BuffStat);
-    assert_eq!(effects[2].amount, 25);
+    assert_eq!(effects[1].amount, 50, "reason=c21_append_slot_two");
+    assert_eq!(effects[2].kind, EffectKind::Damage);
+    assert_eq!(effects[2].amount, 100);
+    assert_eq!(effects[3].kind, EffectKind::BuffStat);
+    assert_eq!(effects[3].amount, 50);
+    assert_eq!(effects[4].kind, EffectKind::BuffStat);
+    assert_eq!(effects[4].amount, 25);
     assert!(effects.iter().all(|effect| effect.duration_frames == 12));
 }
 
@@ -162,8 +169,11 @@ fn meta_slot_gate_controls_each_action_and_neutral_fixture_falls_back() {
         EntityId::NONE,
         hostile(),
     );
-    assert_eq!(effects.len(), 1, "reason=only_declared_slot_active");
-    assert_eq!(effects[0].kind, EffectKind::BuffStat);
+    // C21：`AHtc` 追加段 2 条在链首，其后为只声明 slot 2 的 1 段条件链。
+    assert_eq!(effects.len(), 3, "reason=only_declared_slot_active");
+    assert_eq!(effects[0].kind, EffectKind::Damage);
+    assert_eq!(effects[1].kind, EffectKind::BuffStat);
+    assert_eq!(effects[2].kind, EffectKind::BuffStat);
     // 形态①反例元断言：无槽位声明时逐字节回落 C9 基础链。
     let (bare, ability2) = defs_with("AHtc", &[]);
     let fallback = conditional_effects(

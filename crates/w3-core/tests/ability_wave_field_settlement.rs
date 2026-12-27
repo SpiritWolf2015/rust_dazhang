@@ -338,6 +338,8 @@ fn wave_field_schedule_is_integer_frame_and_single_source() {
 }
 
 /// C10 条件效果链的金额 / 波数 / 间隔改由同一 `WaveField` 真值派生。
+///
+/// C21 追加段在链首：按 C20 先例逐下标断言新增段，条件段紧随其后。
 #[test]
 fn conditional_wave_chain_uses_field_truth() {
     let code = code_id("AHbz");
@@ -363,16 +365,39 @@ fn conditional_wave_chain_uses_field_truth() {
         },
     );
     let field = wave_field(&truth, FALLBACK_RADIUS);
+    // C21 追加段在链首、按 C20 先例逐下标断言新增段：`spellapi_effects()`
+    // 派生 1 段 `Wave`（`data[0]` 金额 / `level.duration_frames`），
+    // 其后 `field.waves` 段才是 C10 条件段（DataB / `interval_frames`）。
     assert_eq!(
         effects.len(),
-        field.waves,
-        "reason=wave_count_single_source"
+        field.waves + 1,
+        "reason=c21_head_plus_wave_count_single_source"
     );
+    assert_eq!(
+        effects[0],
+        EffectDef {
+            kind: EffectKind::Wave,
+            amount: truth.data[0],
+            duration_frames: truth.duration_frames,
+        },
+        "reason=c21_head_kind_amount_duration"
+    );
+    let waves = &effects[1..];
+    assert_eq!(waves.len(), field.waves, "reason=wave_count_single_source");
     assert!(
-        effects.iter().all(|effect| effect.kind == EffectKind::Wave
+        waves.iter().all(|effect| effect.kind == EffectKind::Wave
             && effect.amount == field.damage_per_wave
             && effect.duration_frames == field.interval_frames),
         "reason=amount_and_interval_single_source"
+    );
+    // 元断言：链首追加段与 C10 条件段金额 / 间隔互异，分段断言非恒真。
+    assert_ne!(
+        effects[0].amount, field.damage_per_wave,
+        "reason=head_is_not_datab"
+    );
+    assert_ne!(
+        effects[0].duration_frames, field.interval_frames,
+        "reason=head_is_not_interval"
     );
     // 反例元断言：真值变化产生不同链，硬编码金额 / 恒零结构必失败。
     let mut variant = truth;
@@ -396,10 +421,41 @@ fn conditional_wave_chain_uses_field_truth() {
             undead: false,
         },
     );
+    // C21 追加段在链首、按 C20 先例逐下标断言新增段：链首仍取 `data[0]`
+    // 与 `level.duration_frames`，`data[1]` 真值落在第 2 段起的 C10 条件段；
+    // 全链 `all` / `len` 按「基础链 + 追加段」分段适配，不恒真化。
     assert_ne!(effects, variant_effects, "reason=amount_is_real");
-    assert_eq!(variant_effects[0].amount, 7, "reason=variant_amount");
-    // 30 Hz 整数帧：`duration_frames` 即 `interval_frames`，无秒制。
-    assert_eq!(effects[0].duration_frames, 5, "reason=integer_frames");
+    assert_eq!(
+        variant_effects.len(),
+        field.waves + 1,
+        "reason=variant_same_chain_shape"
+    );
+    assert_eq!(
+        variant_effects[0], effects[0],
+        "reason=c21_head_unchanged_by_datab"
+    );
+    assert_eq!(variant_effects[1].amount, 7, "reason=variant_amount");
+    let variant_waves = &variant_effects[1..];
+    assert_eq!(
+        variant_waves.len(),
+        field.waves,
+        "reason=variant_wave_count"
+    );
+    assert!(
+        variant_waves
+            .iter()
+            .all(|effect| effect.kind == EffectKind::Wave
+                && effect.amount == 7
+                && effect.duration_frames == field.interval_frames),
+        "reason=variant_waves_use_changed_truth"
+    );
+    assert_ne!(waves, variant_waves, "reason=wave_truth_is_real");
+    // 30 Hz 整数帧：条件段 `duration_frames` 即 `interval_frames`，无秒制。
+    assert_eq!(effects[1].duration_frames, 5, "reason=integer_frames");
+    assert_eq!(
+        effects[1].duration_frames, field.interval_frames,
+        "reason=interval_single_source"
+    );
 }
 
 /// `maxDamage` 按受益者数均分，含「不除以受益者数」反例与溢出防回绕。

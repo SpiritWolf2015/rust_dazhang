@@ -165,15 +165,22 @@ fn static_pair_takes_priority_over_kinds_order() {
         EntityId::NONE,
         hostile(),
     );
-    assert_eq!(effects.len(), 4, "reason=declared_slots_plus_extra");
+    // C21：`AHtc` 别名引用键展开 `thunderClap` 后新增 2 条规则，追加段在
+    // 链首（Damage 配对 slot 0、BuffStat 配对首个 slot 2），其后为原 4 段
+    // 声明槽位 / kinds 回落链；逐下标断言不平移元断言、不放宽口径。
+    assert_eq!(effects.len(), 6, "reason=declared_slots_plus_extra");
     assert_eq!(effects[0].kind, EffectKind::Damage);
-    assert_eq!(effects[0].amount, 100);
+    assert_eq!(effects[0].amount, 100, "reason=c21_append_slot_zero");
     assert_eq!(effects[1].kind, EffectKind::BuffStat);
-    assert_eq!(effects[1].amount, 7);
-    assert_eq!(effects[2].kind, EffectKind::BuffStat);
-    assert_eq!(effects[2].amount, 50);
+    assert_eq!(effects[1].amount, 50, "reason=c21_append_slot_two");
+    assert_eq!(effects[2].kind, EffectKind::Damage);
+    assert_eq!(effects[2].amount, 100);
     assert_eq!(effects[3].kind, EffectKind::BuffStat);
-    assert_eq!(effects[3].amount, 25);
+    assert_eq!(effects[3].amount, 7);
+    assert_eq!(effects[4].kind, EffectKind::BuffStat);
+    assert_eq!(effects[4].amount, 50);
+    assert_eq!(effects[5].kind, EffectKind::BuffStat);
+    assert_eq!(effects[5].amount, 25);
 }
 
 #[test]

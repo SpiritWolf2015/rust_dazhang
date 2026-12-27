@@ -1,4 +1,4 @@
-//! C18 / C19 / C20 D1：`SpellApi` 逐 code 原语规则组（编译期静态表与单一查表出口）。
+//! C18 / C19 / C20 / C21 D1：`SpellApi` 逐 code 原语规则组（编译期静态表与单一查表出口）。
 //!
 //! 承接 `openwar3`（MIT，固定提交 `f66d2830`）`src/sim/spells.ts` 的
 //! `SPELL_HANDLERS` 区 18 类 `SpellApi` 动作（C18 的 `dispel` 8 处 /
@@ -13,31 +13,46 @@
 //! 的分派键（`code_id()` 派生的 `DefId`），不是暴雪资产；数值真值运行时由
 //! 玩家本机合法导出表注入、不冻结进编译期默认常量（ADR 0004）。
 //!
-//! 169 条规则按 code 字面量稳定序（升序，同 code 内按 `primitive` 的
-//! `effect_kind_code` 升序、同 primitive 按 action 名稳定序）登记：C18 的
-//! 16 条、C19 的 95 条与 C20 的 58 条合并、124 个不同 code、27 个与 C19
-//! 的 99 code 重叠、25 个新 code；同 code 相邻成连续段，
-//! `spellapi_rules_by_code()` 一次给出。C20 的 52 个新动作 code 全部在
-//! 213 真 code 白名单内、32 个有 `CODE_ACTION_SLOTS` 槽位真值 / 20 个无，
-//! 合并后剩余 89 个 code 未覆盖；不冒充 213 个 code 已逐项对齐。严格
-//! 对象内口径 58 条，不承接对象外共享 helper 归属的宽口径 59 条
-//! （`claimCorpses` 误归 `Apxf`）。
+//! C21 在 C20 的 169 条 / 124 code 之上展开共享 helper 与对象内别名引用键，
+//! 全表重排为 **221 条 / 165 个 unique code**（169 + 52 条、124 + 41 code），
+//! 按 code 字面量升序、同 code 相邻连续段、同 code 内 `effect_kind_code`
+//! 升序再 action 名稳定序登记，`spellapi_rules_by_code()` 一次给出。
+//! `SpellApiAction` 仍是 18 变体、C21 只把既有动作展开到新 code。
+//! 52 条分布 `requestSummon` 20 / `applyBuff` 10 / `spellDamage` 6 /
+//! `claimCorpses` 5 / `revealArea` 5 / `addSpellField` 2 / `launchWave` 2 /
+//! `spellHeal` 2；41 code = 33 个共享 helper code（9 个 helper 一层 +
+//! `summonSpell`→`summonMany` 二层）+ 8 个对象内别名引用键 code
+//! （`ACtb ACtc AHtb AHtc Aosl Aslo AUfa AUfu`）。221 条 ≠ 213 code，
+//! 不冒充 213 个 code 逐项对齐；合并后剩 48 code。
 //!
-//! [取舍] C19 的五类与 C20 的八类动作只映射到**既有** `EffectKind`
+//! 剩余 89 code 三类归属如实登记：① 41 code 由本批规则组承接；
+//! ② 14 code 为对象外 `AURA_BUFFS` 条目（无 handler、`applyAuras` 每帧
+//! 驱动），已由 `ABILITY_SEMANTICS` / `CODE_ACTION_SLOTS` 定义层机制承接，
+//! 光环每帧驱动需新权威字段属固有盲区；③ 34 code 属固有盲区 / 表现层 /
+//! 已承接 targeting helper（2 个 `devourSpell` 别名键 + 32 个运行时动作
+//! code），需运行时 `ctx` / 对象展开 / 新 `EffectKind` 变体，不另登记。
+//! `emitEffect` 表现层 / `getUnit` 已承接 targeting helper / `hostile` 等
+//! 判据 helper 均不承接。C20「对象外别名表」措辞就地订正为 `AURA_BUFFS`、
+//! 计数 14 不变；`code` vs `alias` 分派语义在上游 `src/data/abilities.ts`。
+//!
+//! [取舍] C19 / C20 / C21 的动作只映射到**既有** `EffectKind`
 //! （C2 码 0–20）：`applyBuff`→`BuffStat`(2)、`spellHeal`→`Heal`(1)、
 //! `addSpellField`→`Zone`(4)（`WAVE_FIELDS={AHbz,ANrf}` 或
-//! `AREA_WAVE_RULES` 命中时取 `Wave`(15)，本批 15 个 `addSpellField`
-//! code 均未命中故一律 `Zone`）、`launchWave`→`Wave`(15)、
-//! `requestSummon`→`Summon`(5) / `SummonUnit`(17)（按
-//! `CODE_ACTION_SLOTS` 是否已有 `SummonUnit` 槽位真值择一）；C20 的
-//! `spellDamage` / `killUnit`→`Damage`(0)、`morphToggle` / `hexUnit` /
-//! `changeOwner`→`Transform`(8)、`emitLightning`→`ChainBounce`(11)、
+//! `AREA_WAVE_RULES` 命中时取 `Wave`(15)；C21 的 `AHbz` / `ANrf` 命中故
+//! 取 `Wave`）、`launchWave`→`Wave`(15)、`requestSummon`→`Summon`(5) /
+//! `SummonUnit`(17)（按 `CODE_ACTION_SLOTS` 是否已有 `SummonUnit` 槽位真值
+//! 择一，C21 的 20 个新 code 均无该真值故一律 `Summon`）、`spellDamage` /
+//! `killUnit`→`Damage`(0)、`morphToggle` / `hexUnit` / `changeOwner`→
+//! `Transform`(8)、`emitLightning`→`ChainBounce`(11)、
 //! `revealArea`→`Reveal`(16)、`claimCorpses`→`Resurrect`(18)；逐条注释
-//! 登记依据与「不新增 `EffectKind` 码」，不新增 `EffectKind` 变体 /
-//! proto 变体，`effect_kind_code()` 逐字节不动（ADR 0005）。合并表 4 处
-//! (code, primitive) 重复（`AEmb` / `Adtn` / `Asds` / `Auco`）按稳定序
-//! 逐条产出一个 `EffectDef`、多条同 kind 效果属规则组扩充的自然结果、
-//! 派生链语义不变，登记为 [取舍]。
+//! 登记「共享 helper / 别名引用键展开」依据与「不新增 `EffectKind` 码」，
+//! 52 条只落到既有 7 种码 `Damage`(0) / `Heal`(1) / `BuffStat`(2) /
+//! `Summon`(5) / `Wave`(15) / `Reveal`(16) / `Resurrect`(18)，不新增
+//! `EffectKind` 变体 / proto 变体，`effect_kind_code()` 逐字节不动
+//! （ADR 0005）。`Arpl` / `Arpm` 的 `replenishPulse` 定义体只有
+//! `spellHeal`，不混入后随常量动作的 `applyBuff` / `spellDamage`。
+//! 合并表 4 处 (code, primitive) 重复（`AEmb` / `Adtn` / `Asds` /
+//! `Auco`）不变、C21 无新增重复；新增 41 code 与既有 124 code 不相交。
 //!
 //! 本模块只提供编译期静态表、纯函数查表与既有 `EffectDef` 组合派生：
 //! 零 IO、零 `f64` / `HashMap` / 墙钟 / 独立随机源、零新增权威运行态
@@ -52,7 +67,6 @@
 //! `ctx.wave` 预算重入 / field 捕获 team/targetFlags / `emitEffect`
 //! 表现层 / `raiseClaimed` / `possess` / `couple` / `decouple`
 //! 等固有盲区保持已知限制，实现状态仍为「部分落地」。
-
 use crate::ability_code_semantics::action_slots_by_code;
 use crate::ability_semantics::{code_id, semantics_by_code};
 use crate::ability_wave_field::wave_chain_field;
@@ -110,21 +124,64 @@ pub struct SpellApiPrimitiveRule {
     pub primitive: EffectKind,
 }
 
-/// 逐 code 原语规则组（169 条 / 124 个 unique code / 27 个与 C19 重叠的
-/// code；按 code 字面量升序、同 code 内按 `primitive` 的
-/// `effect_kind_code` 升序再按 action 名稳定序；同 code 多动作多条且
-/// 相邻连续，供连续段查表）。
+/// 逐 code 原语规则组（221 条 / 165 个 unique code；按 code 字面量升序、
+/// 同 code 内按 `primitive` 的 `effect_kind_code` 升序再按 action 名稳定序；
+/// 同 code 多动作多条且相邻连续，供连续段查表）。C21 展开 9 个共享
+/// helper 与 8 个对象内别名引用键后 169 条 → 221 条、124 code → 165 code。
 ///
 /// [取舍] C18 的五类动作：`dispel` 用 `Dispel`（码 13）、
 /// `endBuffGroup` / `dismissSummons` 用 `RemoveBuffCategory`（码 10）、
 /// `holdPosition` 用 `Transform`（码 8）、`burnMana` 用 `Damage`
-/// （码 0）；C19 的五类与 C20 的八类动作见模块级说明。全部不新增
-/// `EffectKind` 码、不升级 proto 变体；`amount` / `duration_frames`
-/// 由运行时等级真值与 `CODE_ACTION_SLOTS` 可表达部分派生、不冻结
-/// 槽位真值（ADR 0004）；4 处 (code, primitive) 重复按稳定序产出
-/// 多条同 kind 效果，派生链语义不变。静态表按 C9 先例不进
-/// `compute_defs_hash`，登记为已知限制。
+/// （码 0）；C19 / C20 的动作见模块级说明，C21 的 52 条只映射既有
+/// 7 种 `EffectKind`、逐条 [取舍] 注释登记展开依据与「不新增
+/// `EffectKind` 码」。全部不新增 `EffectKind` 码、不升级 proto 变体；
+/// `amount` / `duration_frames` 由运行时等级真值与 `CODE_ACTION_SLOTS`
+/// 可表达部分派生、不冻结槽位真值（ADR 0004）；4 处 (code, primitive)
+/// 重复按稳定序产出多条同 kind 效果，派生链语义不变。静态表按 C9
+/// 先例不进 `compute_defs_hash`，登记为已知限制。
 pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
+    // [取舍] `ACbf` 的 `spellDamage` 由共享 helper `breath` 展开，用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACbf"),
+        action: SpellApiAction::SpellDamage,
+        primitive: EffectKind::Damage,
+    },
+    // [取舍] `ACbf` 的 `applyBuff` 由共享 helper `breath` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACbf"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `ACbf` 的 `launchWave` 由共享 helper `breath` 展开，用既有 `Wave`(码 15) 表达波形扫掠形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACbf"),
+        action: SpellApiAction::LaunchWave,
+        primitive: EffectKind::Wave,
+    },
+    // [取舍] `ACtb` 的 `spellDamage` 由对象内别名引用键 `stormBolt` 展开，用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACtb"),
+        action: SpellApiAction::SpellDamage,
+        primitive: EffectKind::Damage,
+    },
+    // [取舍] `ACtb` 的 `applyBuff` 由对象内别名引用键 `stormBolt` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACtb"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `ACtc` 的 `spellDamage` 由对象内别名引用键 `thunderClap` 展开，用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACtc"),
+        action: SpellApiAction::SpellDamage,
+        primitive: EffectKind::Damage,
+    },
+    // [取舍] `ACtc` 的 `applyBuff` 由对象内别名引用键 `thunderClap` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ACtc"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
     // [取舍] `AEer` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AEer"),
@@ -191,6 +248,18 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
     },
+    // [取舍] `AEst` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AEst"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `AEsv` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AEsv"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `AEtq` 的 `addSpellField` 区域字段用既有 `Zone`(码 4) 表达（`WAVE_FIELDS` / `AREA_WAVE_RULES` 命中时 `Wave`(码 15)）、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AEtq"),
@@ -214,6 +283,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("AHbn"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `AHbz` 的 `addSpellField` 由共享 helper `waveField` 展开，用既有 `Wave`(码 15) 表达区域字段形状，命中 `WAVE_FIELDS`、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHbz"),
+        action: SpellApiAction::AddSpellField,
+        primitive: EffectKind::Wave,
     },
     // [取舍] `AHdr` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -250,6 +325,42 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("AHhb"),
         action: SpellApiAction::SpellHeal,
         primitive: EffectKind::Heal,
+    },
+    // [取舍] `AHpx` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHpx"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `AHre` 的 `claimCorpses` 由共享 helper `raiseCorpses` 展开，用既有 `Resurrect`(码 18) 表达尸体征用形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHre"),
+        action: SpellApiAction::ClaimCorpses,
+        primitive: EffectKind::Resurrect,
+    },
+    // [取舍] `AHtb` 的 `spellDamage` 由对象内别名引用键 `stormBolt` 展开，用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHtb"),
+        action: SpellApiAction::SpellDamage,
+        primitive: EffectKind::Damage,
+    },
+    // [取舍] `AHtb` 的 `applyBuff` 由对象内别名引用键 `stormBolt` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHtb"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `AHtc` 的 `spellDamage` 由对象内别名引用键 `thunderClap` 展开，用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHtc"),
+        action: SpellApiAction::SpellDamage,
+        primitive: EffectKind::Damage,
+    },
+    // [取舍] `AHtc` 的 `applyBuff` 由对象内别名引用键 `thunderClap` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AHtc"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
     },
     // [取舍] `AHwe` 的 `requestSummon` 按槽位真值择 `SummonUnit`(码 17) / `Summon`(码 5)、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -299,6 +410,30 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::Dispel,
         primitive: EffectKind::Dispel,
     },
+    // [取舍] `AIfa` 的 `revealArea` 由共享 helper `flare` 展开，用既有 `Reveal`(码 16) 表达区域显影形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AIfa"),
+        action: SpellApiAction::RevealArea,
+        primitive: EffectKind::Reveal,
+    },
+    // [取舍] `AIfs` 的 `requestSummon` 由共享 helper `summonMany` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AIfs"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `AImo` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AImo"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `AIpm` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AIpm"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `AIpv` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AIpv"),
@@ -323,11 +458,23 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
     },
+    // [取舍] `AIsh` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AIsh"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `AIsp` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AIsp"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `AIta` 的 `revealArea` 由共享 helper `revealPlace` 展开，用既有 `Reveal`(码 16) 表达区域显影形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AIta"),
+        action: SpellApiAction::RevealArea,
+        primitive: EffectKind::Reveal,
     },
     // [取舍] `AItb` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -352,6 +499,24 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("ANab"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `ANbf` 的 `spellDamage` 由共享 helper `breath` 展开，用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANbf"),
+        action: SpellApiAction::SpellDamage,
+        primitive: EffectKind::Damage,
+    },
+    // [取舍] `ANbf` 的 `applyBuff` 由共享 helper `breath` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANbf"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `ANbf` 的 `launchWave` 由共享 helper `breath` 展开，用既有 `Wave`(码 15) 表达波形扫掠形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANbf"),
+        action: SpellApiAction::LaunchWave,
+        primitive: EffectKind::Wave,
     },
     // [取舍] `ANbr` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -455,6 +620,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
     },
+    // [取舍] `ANlm` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANlm"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `ANmo` 的 `addSpellField` 区域字段用既有 `Zone`(码 4) 表达（`WAVE_FIELDS` / `AREA_WAVE_RULES` 命中时 `Wave`(码 15)）、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("ANmo"),
@@ -485,6 +656,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::AddSpellField,
         primitive: EffectKind::Zone,
     },
+    // [取舍] `ANrf` 的 `addSpellField` 由共享 helper `waveField` 展开，用既有 `Wave`(码 15) 表达区域字段形状，命中 `WAVE_FIELDS`、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANrf"),
+        action: SpellApiAction::AddSpellField,
+        primitive: EffectKind::Wave,
+    },
     // [取舍] `ANrg` 的 `morphToggle` 用既有 `Transform`(码 8) 表达变身开关形状，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("ANrg"),
@@ -496,6 +673,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("ANse"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `ANsg` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANsg"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
     },
     // [取舍] `ANsi` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -509,6 +692,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
     },
+    // [取舍] `ANsq` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANsq"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `ANst` 的 `addSpellField` 区域字段用既有 `Zone`(码 4) 表达（`WAVE_FIELDS` / `AREA_WAVE_RULES` 命中时 `Wave`(码 15)）、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("ANst"),
@@ -521,11 +710,29 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::MorphToggle,
         primitive: EffectKind::Transform,
     },
+    // [取舍] `ANsw` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANsw"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `ANto` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANto"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `ANvc` 的 `addSpellField` 区域字段用既有 `Zone`(码 4) 表达（`WAVE_FIELDS` / `AREA_WAVE_RULES` 命中时 `Wave`(码 15)）、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("ANvc"),
         action: SpellApiAction::AddSpellField,
         primitive: EffectKind::Zone,
+    },
+    // [取舍] `ANwm` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("ANwm"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
     },
     // [取舍] `AOcl` 的 `spellDamage` 用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -544,6 +751,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("AOeq"),
         action: SpellApiAction::AddSpellField,
         primitive: EffectKind::Zone,
+    },
+    // [取舍] `AOfs` 的 `revealArea` 由共享 helper `revealPlace` 展开，用既有 `Reveal`(码 16) 表达区域显影形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AOfs"),
+        action: SpellApiAction::RevealArea,
+        primitive: EffectKind::Reveal,
     },
     // [取舍] `AOhw` 的 `spellHeal` 恒 `d(lvl,0)` 治疗槽，用既有 `Heal`(码 1) 表达、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -575,6 +788,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::LaunchWave,
         primitive: EffectKind::Wave,
     },
+    // [取舍] `AOwd` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AOwd"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `AOwk` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AOwk"),
@@ -604,6 +823,24 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("AOww"),
         action: SpellApiAction::AddSpellField,
         primitive: EffectKind::Zone,
+    },
+    // [取舍] `AUan` 的 `claimCorpses` 由共享 helper `raiseCorpses` 展开，用既有 `Resurrect`(码 18) 表达尸体征用形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AUan"),
+        action: SpellApiAction::ClaimCorpses,
+        primitive: EffectKind::Resurrect,
+    },
+    // [取舍] `AUcb` 的 `requestSummon` 由共享 helper `summonFromCorpse` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AUcb"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `AUcb` 的 `claimCorpses` 由共享 helper `summonFromCorpse` 展开，用既有 `Resurrect`(码 18) 表达尸体征用形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AUcb"),
+        action: SpellApiAction::ClaimCorpses,
+        primitive: EffectKind::Resurrect,
     },
     // [取舍] `AUcs` 的 `spellDamage` 用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -653,6 +890,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::KillUnit,
         primitive: EffectKind::Damage,
     },
+    // [取舍] `AUfa` 的 `applyBuff` 由对象内别名引用键 `frostArmor` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AUfa"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
     // [取舍] `AUfn` 的 `spellDamage` 用既有 `Damage`(码 0) 表达魔法伤害形状，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AUfn"),
@@ -662,6 +905,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
     // [取舍] `AUfn` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("AUfn"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `AUfu` 的 `applyBuff` 由对象内别名引用键 `frostArmor` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("AUfu"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
     },
@@ -893,11 +1142,23 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::RevealArea,
         primitive: EffectKind::Reveal,
     },
+    // [取舍] `Aeye` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Aeye"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
     // [取舍] `Afae` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("Afae"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `Afla` 的 `revealArea` 由共享 helper `flare` 展开，用既有 `Reveal`(码 16) 表达区域显影形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Afla"),
+        action: SpellApiAction::RevealArea,
+        primitive: EffectKind::Reveal,
     },
     // [取舍] `Afzy` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -910,6 +1171,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("Ahea"),
         action: SpellApiAction::SpellHeal,
         primitive: EffectKind::Heal,
+    },
+    // [取舍] `Ahwd` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Ahwd"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
     },
     // [取舍] `Ainf` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -947,11 +1214,23 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::EmitLightning,
         primitive: EffectKind::ChainBounce,
     },
+    // [取舍] `Andt` 的 `revealArea` 由共享 helper `revealPlace` 展开，用既有 `Reveal`(码 16) 表达区域显影形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Andt"),
+        action: SpellApiAction::RevealArea,
+        primitive: EffectKind::Reveal,
+    },
     // [取舍] `Anhe` 的 `spellHeal` 恒 `d(lvl,0)` 治疗槽，用既有 `Heal`(码 1) 表达、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("Anhe"),
         action: SpellApiAction::SpellHeal,
         primitive: EffectKind::Heal,
+    },
+    // [取舍] `Aosl` 的 `applyBuff` 由对象内别名引用键 `slow` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Aosl"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
     },
     // [取舍] `Aply` 的 `hexUnit` 用既有 `Transform`(码 8) 表达变形术形状，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -1013,6 +1292,18 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::RequestSummon,
         primitive: EffectKind::Summon,
     },
+    // [取舍] `Arai` 的 `requestSummon` 由共享 helper `summonFromCorpse` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Arai"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `Arai` 的 `claimCorpses` 由共享 helper `summonFromCorpse` 展开，用既有 `Resurrect`(码 18) 表达尸体征用形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Arai"),
+        action: SpellApiAction::ClaimCorpses,
+        primitive: EffectKind::Resurrect,
+    },
     // [取舍] `Arav` 的 `morphToggle` 用既有 `Transform`(码 8) 表达变身开关形状，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("Arav"),
@@ -1034,6 +1325,18 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
     // [取舍] `Arpb` 的 `spellHeal` 恒 `d(lvl,0)` 治疗槽，用既有 `Heal`(码 1) 表达、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("Arpb"),
+        action: SpellApiAction::SpellHeal,
+        primitive: EffectKind::Heal,
+    },
+    // [取舍] `Arpl` 的 `spellHeal` 由共享 helper `replenishPulse` 展开，用既有 `Heal`(码 1) 表达治疗形状，定义体截到下一顶层定义、不混入后随常量动作、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Arpl"),
+        action: SpellApiAction::SpellHeal,
+        primitive: EffectKind::Heal,
+    },
+    // [取舍] `Arpm` 的 `spellHeal` 由共享 helper `replenishPulse` 展开，用既有 `Heal`(码 1) 表达治疗形状，定义体截到下一顶层定义、不混入后随常量动作、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Arpm"),
         action: SpellApiAction::SpellHeal,
         primitive: EffectKind::Heal,
     },
@@ -1073,6 +1376,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         action: SpellApiAction::RevealArea,
         primitive: EffectKind::Reveal,
     },
+    // [取舍] `Aslo` 的 `applyBuff` 由对象内别名引用键 `slow` 展开，用既有 `BuffStat`(码 2) 表达状态增益形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Aslo"),
+        action: SpellApiAction::ApplyBuff,
+        primitive: EffectKind::BuffStat,
+    },
     // [取舍] `Aspl` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
         code: code_id("Aspl"),
@@ -1096,6 +1405,12 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("Asps"),
         action: SpellApiAction::HexUnit,
         primitive: EffectKind::Transform,
+    },
+    // [取舍] `Asta` 的 `requestSummon` 由共享 helper `summonSpell` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Asta"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
     },
     // [取舍] `burnMana` 用既有 `Damage` 表达，不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {
@@ -1132,6 +1447,18 @@ pub const SPELLAPI_PRIMITIVE_RULES: &[SpellApiPrimitiveRule] = &[
         code: code_id("Auhf"),
         action: SpellApiAction::ApplyBuff,
         primitive: EffectKind::BuffStat,
+    },
+    // [取舍] `Avng` 的 `requestSummon` 由共享 helper `summonFromCorpse` 展开，用既有 `Summon`(码 5) 表达召唤请求形状，无 `SummonUnit` 槽位真值、不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Avng"),
+        action: SpellApiAction::RequestSummon,
+        primitive: EffectKind::Summon,
+    },
+    // [取舍] `Avng` 的 `claimCorpses` 由共享 helper `summonFromCorpse` 展开，用既有 `Resurrect`(码 18) 表达尸体征用形状，不新增 `EffectKind` 码。
+    SpellApiPrimitiveRule {
+        code: code_id("Avng"),
+        action: SpellApiAction::ClaimCorpses,
+        primitive: EffectKind::Resurrect,
     },
     // [取舍] `Aweb` 的 `applyBuff` 用既有 `BuffStat`(码 2) 表达，数值真值运行时读取、不新增 `EffectKind` 码。
     SpellApiPrimitiveRule {

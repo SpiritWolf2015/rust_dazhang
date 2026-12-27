@@ -465,10 +465,24 @@ fn wave_rule_emits_one_effect_per_wave() {
         EntityId::NONE,
         polarity(false, true, false),
     );
-    assert_eq!(effects.len(), 6, "reason=data_a_wave_count");
-    assert!(effects.iter().all(|effect| effect.kind == EffectKind::Wave));
-    assert!(effects.iter().all(|effect| effect.amount == 30));
-    assert!(effects.iter().all(|effect| effect.duration_frames == 30));
+    // C21：`AHbz` 展开 `waveField` helper 后新增 1 条 `AddSpellField`→`Wave`
+    // 规则，追加段在链首（无 `CODE_ACTION_SLOTS` 配对、回落 `value_slot=0`
+    // 取 `data[0]=6`），其后为 C10 条件段的 6 段波次（金额 `data[1]=30`）。
+    assert_eq!(effects.len(), 7, "reason=data_a_wave_count");
+    assert_eq!(effects[0].kind, EffectKind::Wave);
+    assert_eq!(effects[0].amount, 6, "reason=c21_append_slot_zero");
+    assert_eq!(effects[0].duration_frames, 10, "reason=c21_append_duration");
+    assert!(
+        effects[1..]
+            .iter()
+            .all(|effect| effect.kind == EffectKind::Wave)
+    );
+    assert!(effects[1..].iter().all(|effect| effect.amount == 30));
+    assert!(
+        effects[1..]
+            .iter()
+            .all(|effect| effect.duration_frames == 30)
+    );
     // 元断言：少声明一个槽位则规则不激活、回落 C9 单波链。
     let partial = defs_with(ability, "AHbz", vec![level(data, [0; 9], 30)], &[(code, 0)]);
     let fallback = conditional_effects(
@@ -478,7 +492,15 @@ fn wave_rule_emits_one_effect_per_wave() {
         EntityId::NONE,
         polarity(false, true, false),
     );
-    assert_eq!(fallback.len(), 1, "reason=c9_single_wave_chain");
+    // C21 追加段在 C10 规则不激活时同样保留：追加段 + C9 单波链。
+    assert_eq!(
+        fallback.len(),
+        2,
+        "reason=c9_single_wave_chain_with_c21_append"
+    );
+    assert_eq!(fallback[0].kind, EffectKind::Wave);
+    assert_eq!(fallback[0].amount, 6, "reason=c21_append_slot_zero");
+    assert_eq!(fallback[1].kind, EffectKind::Wave);
 }
 
 #[test]

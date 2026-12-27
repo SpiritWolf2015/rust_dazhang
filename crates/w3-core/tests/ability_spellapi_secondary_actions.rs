@@ -1,4 +1,4 @@
-//! C20 D1–D3 专项回归：169 条规则组 code 字面量稳定序与同 code 连续段、
+//! C20 / C21 D1–D3 专项回归：221 条规则组 code 字面量稳定序与同 code 连续段、
 //! 8 类次主要动作映射到既有 5 种 `EffectKind`、4 处 (code, primitive)
 //! 重复的多条同 kind 效果稳定序、既有追加点双门控与槽位配对、命中 /
 //! 未命中回落 C19 链、内容身份 / 三版本号 / 双实例确定性、R1.4
@@ -41,23 +41,28 @@ const SLOT_CODE: DefId = code_id("AOsh");
 /// 刻意不在 C9 的 213 真 code 白名单 / 规则组内的未登记 code 反例。
 const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 
-/// 169 条规则按 code 字面量稳定序的期望字面量表（测试内夹具，非第二套查表）。
+/// 221 条规则按 code 字面量稳定序的期望字面量表（C21 展开共享 helper 与
+/// 对象内别名引用键后，测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
-    "AEer", "AEfk", "AEfn", "AEmb", "AEmb", "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEtq",
-    "AEtq", "AHav", "AHbn", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHwe", "AIco", "AIda",
-    "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIpv", "AIre", "AIrv", "AIsa", "AIsp", "AItb", "AIvi",
-    "AIwb", "ANab", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef", "ANfb",
-    "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANmo", "ANmr", "ANms", "ANpa", "ANrc",
-    "ANrg", "ANse", "ANsi", "ANso", "ANst", "ANsu", "ANvc", "AOcl", "AOeq", "AOeq", "AOhw", "AOhx",
-    "AOsf", "AOsh", "AOsh", "AOwk", "AOws", "AOws", "AOww", "AOww", "AUcs", "AUcs", "AUdc", "AUdc",
-    "AUdd", "AUdp", "AUdp", "AUdr", "AUfn", "AUfn", "AUim", "AUim", "AUim", "AUls", "AUsl", "Aabs",
-    "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf", "Absk", "Abur", "Acan",
-    "Acan", "Aclf", "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis", "Adis", "Adtn", "Adtn",
-    "Adtn", "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Afae", "Afzy", "Ahea", "Ainf",
-    "Aivs", "Alsh", "Amel", "Amls", "Amls", "Anhe", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2",
-    "Apsh", "Apxf", "Apxf", "Apxf", "Arav", "Arej", "Aroa", "Arpb", "Asds", "Asds", "Ashm", "Ashm",
-    "Ashs", "Ashs", "Aspl", "Aspl", "Asps", "Asps", "Aste", "Aste", "Astn", "Auco", "Auco", "Auhf",
-    "Aweb",
+    "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEer", "AEfk", "AEfn", "AEmb", "AEmb",
+    "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEst", "AEsv", "AEtq", "AEtq", "AHav", "AHbn",
+    "AHbz", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHpx", "AHre", "AHtb", "AHtb", "AHtc",
+    "AHtc", "AHwe", "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIfa", "AIfs", "AImo",
+    "AIpm", "AIpv", "AIre", "AIrv", "AIsa", "AIsh", "AIsp", "AIta", "AItb", "AIvi", "AIwb", "ANab",
+    "ANbf", "ANbf", "ANbf", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef",
+    "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANlm", "ANmo", "ANmr", "ANms",
+    "ANpa", "ANrc", "ANrf", "ANrg", "ANse", "ANsg", "ANsi", "ANso", "ANsq", "ANst", "ANsu", "ANsw",
+    "ANto", "ANvc", "ANwm", "AOcl", "AOeq", "AOeq", "AOfs", "AOhw", "AOhx", "AOsf", "AOsh", "AOsh",
+    "AOwd", "AOwk", "AOws", "AOws", "AOww", "AOww", "AUan", "AUcb", "AUcb", "AUcs", "AUcs", "AUdc",
+    "AUdc", "AUdd", "AUdp", "AUdp", "AUdr", "AUfa", "AUfn", "AUfn", "AUfu", "AUim", "AUim", "AUim",
+    "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf",
+    "Absk", "Abur", "Acan", "Acan", "Aclf", "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis",
+    "Adis", "Adtn", "Adtn", "Adtn", "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Aeye",
+    "Afae", "Afla", "Afzy", "Ahea", "Ahwd", "Ainf", "Aivs", "Alsh", "Amel", "Amls", "Amls", "Andt",
+    "Anhe", "Aosl", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf", "Apxf", "Apxf",
+    "Arai", "Arai", "Arav", "Arej", "Aroa", "Arpb", "Arpl", "Arpm", "Asds", "Asds", "Ashm", "Ashm",
+    "Ashs", "Ashs", "Aslo", "Aspl", "Aspl", "Asps", "Asps", "Asta", "Aste", "Aste", "Astn", "Auco",
+    "Auco", "Auhf", "Avng", "Avng", "Aweb",
 ];
 
 /// 中性等级真值（全 0 为缺表 / 合成 fixture）。
@@ -392,17 +397,17 @@ fn no_new_kind_code(codes: &[u8]) -> bool {
         && decode_effect_kind(21).is_none()
 }
 
-/// 2.1 / 4.1：169 条规则 / 124 个 unique code 的 code 字面量稳定序、
+/// 2.1 / 4.1：221 条规则 / 165 个 unique code 的 code 字面量稳定序、
 /// 同 code 连续段与段内稳定序，含形态①反例元断言防退化。
 #[test]
 fn rules_are_code_literal_stable_grouped_and_counted() {
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 169, "reason=rule_count_169");
-    assert_eq!(LITERALS.len(), 169, "reason=literal_count_169");
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 221, "reason=rule_count_221");
+    assert_eq!(LITERALS.len(), 221, "reason=literal_count_221");
     let unique: BTreeSet<DefId> = SPELLAPI_PRIMITIVE_RULES
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 124, "reason=unique_code_count_124");
+    assert_eq!(unique.len(), 165, "reason=unique_code_count_165");
     assert!(order_matches(SPELLAPI_PRIMITIVE_RULES, LITERALS));
     assert!(grouped(SPELLAPI_PRIMITIVE_RULES));
     assert!(primitive_byte_order(SPELLAPI_PRIMITIVE_RULES));
@@ -446,7 +451,7 @@ fn rules_are_code_literal_stable_grouped_and_counted() {
     );
     // 形态①元断言：宽口径 59 条混入只改变条目数、不改变稳定序，也必须被拒绝。
     let wide = wide_scope_defect();
-    assert_eq!(wide.len(), 170, "reason=wide_scope_extra_rule");
+    assert_eq!(wide.len(), 222, "reason=wide_scope_extra_rule");
     assert!(grouped(&wide), "reason=wide_scope_is_ordered_defect");
     assert!(
         !order_matches(&wide, LITERALS),
@@ -456,13 +461,13 @@ fn rules_are_code_literal_stable_grouped_and_counted() {
         wide.iter()
             .filter(|rule| rule.action == SpellApiAction::ClaimCorpses)
             .count(),
-        4,
-        "reason=wide_scope_four_claim_corpses"
+        9,
+        "reason=wide_scope_nine_claim_corpses"
     );
     assert_eq!(
         count_action(SpellApiAction::ClaimCorpses),
-        3,
-        "reason=strict_scope_three_claim_corpses"
+        8,
+        "reason=strict_scope_eight_claim_corpses"
     );
     assert!(
         SPELLAPI_PRIMITIVE_RULES
@@ -484,13 +489,13 @@ fn rules_are_code_literal_stable_grouped_and_counted() {
 /// `effect_kind_code()` 与 C2 码 0–20 逐字节不动。
 #[test]
 fn eight_new_actions_map_only_to_existing_five_effect_kinds() {
-    assert_eq!(count_action(SpellApiAction::SpellDamage), 25);
+    assert_eq!(count_action(SpellApiAction::SpellDamage), 31);
     assert_eq!(count_action(SpellApiAction::MorphToggle), 9);
     assert_eq!(count_action(SpellApiAction::EmitLightning), 7);
     assert_eq!(count_action(SpellApiAction::KillUnit), 5);
-    assert_eq!(count_action(SpellApiAction::ClaimCorpses), 3);
+    assert_eq!(count_action(SpellApiAction::ClaimCorpses), 8);
     assert_eq!(count_action(SpellApiAction::HexUnit), 3);
-    assert_eq!(count_action(SpellApiAction::RevealArea), 3);
+    assert_eq!(count_action(SpellApiAction::RevealArea), 8);
     assert_eq!(count_action(SpellApiAction::ChangeOwner), 3);
     let new_total = [
         SpellApiAction::SpellDamage,
@@ -505,11 +510,11 @@ fn eight_new_actions_map_only_to_existing_five_effect_kinds() {
     .iter()
     .map(|&action| count_action(action))
     .sum::<usize>();
-    assert_eq!(new_total, 58, "reason=strict_scope_58_rules");
+    assert_eq!(new_total, 74, "reason=strict_scope_74_rules");
     assert_eq!(
         SPELLAPI_PRIMITIVE_RULES.len() - new_total,
-        111,
-        "reason=c19_chain_111_rules"
+        147,
+        "reason=c19_chain_147_rules"
     );
     assert!(new_action_mapping_ok(SPELLAPI_PRIMITIVE_RULES));
     for rule in SPELLAPI_PRIMITIVE_RULES {
@@ -714,7 +719,7 @@ fn hit_and_miss_fall_back_to_c19_chain() {
         "reason=declared_gate_off"
     );
     assert_eq!(wave_chain_field(Some(&level()), 0), None);
-    let registered_no_rule = code_id("AHbz");
+    let registered_no_rule = code_id("Adev");
     assert!(semantics_by_code(registered_no_rule).is_some());
     assert!(spellapi_rule(registered_no_rule).is_none());
     assert!(spellapi_effects(registered_no_rule, truth).is_empty());
@@ -801,7 +806,7 @@ fn effect_kind_table_versions_and_defs_hash_identity_stay_stable() {
     );
     assert_eq!(
         SPELLAPI_PRIMITIVE_RULES.len(),
-        169,
+        221,
         "reason=table_not_in_identity"
     );
 }
@@ -920,9 +925,9 @@ fn buildings_never_gain_move_eligibility_r1_4() {
     );
 }
 
-/// 4.3 / 4.4：52 个新动作 code 全在 213 真 code 白名单内、
-/// 32 个有槽位真值 / 20 个无、27 个与 C19 重叠 / 25 个新 code，
-/// 合并后剩余 89 个 code 未覆盖；如实登记「部分落地」。
+/// 4.3 / 4.4：68 个 C20 动作 code 全在 213 真 code 白名单内、
+/// 37 个有槽位真值 / 31 个无、36 个与 C19 重叠 / 32 个新 code，
+/// 合并后剩余 48 个 code 未覆盖；如实登记「部分落地」。
 #[test]
 fn new_codes_are_in_whitelist_and_use_existing_slot_truth() {
     assert_eq!(ABILITY_SEMANTICS.len(), 213, "reason=whitelist_213");
@@ -933,15 +938,15 @@ fn new_codes_are_in_whitelist_and_use_existing_slot_truth() {
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(c20.len(), 52, "reason=new_code_count_52");
-    assert_eq!(c19.len(), 99, "reason=c19_code_count_99");
-    assert_eq!(all.len(), 124, "reason=merged_code_count_124");
-    assert_eq!(c20.intersection(&c19).count(), 27, "reason=overlap_27");
-    assert_eq!(c20.difference(&c19).count(), 25, "reason=new_only_25");
+    assert_eq!(c20.len(), 68, "reason=c20_code_count_68");
+    assert_eq!(c19.len(), 133, "reason=c19_code_count_133");
+    assert_eq!(all.len(), 165, "reason=merged_code_count_165");
+    assert_eq!(c20.intersection(&c19).count(), 36, "reason=overlap_36");
+    assert_eq!(c20.difference(&c19).count(), 32, "reason=new_only_32");
     assert_eq!(
         ABILITY_SEMANTICS.len() - all.len(),
-        89,
-        "reason=remaining_89"
+        48,
+        "reason=remaining_48"
     );
     assert!(
         all.iter().all(|&code| semantics_by_code(code).is_some()),
@@ -951,8 +956,8 @@ fn new_codes_are_in_whitelist_and_use_existing_slot_truth() {
         .iter()
         .filter(|&&code| action_slots_by_code(code).is_some())
         .count();
-    assert_eq!(with_slots, 32, "reason=slot_truth_count_32");
-    assert_eq!(c20.len() - with_slots, 20, "reason=no_slot_truth_count_20");
+    assert_eq!(with_slots, 37, "reason=slot_truth_count_37");
+    assert_eq!(c20.len() - with_slots, 31, "reason=no_slot_truth_count_31");
     assert!(semantics_by_code(UNREGISTERED_CODE).is_none());
     assert!(
         all.len() < ABILITY_SEMANTICS.len(),
@@ -978,7 +983,7 @@ fn reverse_assertions_cover_defect_states() {
     assert!(!grouped(&broken), "reason=defect_state_1_grouping");
     // 缺陷态 ②：宽口径 59 条混入 `Apxf` 的 `claimCorpses`。
     let wide = wide_scope_defect();
-    assert_eq!(wide.len(), 170);
+    assert_eq!(wide.len(), 222);
     assert!(grouped(&wide));
     assert!(
         !order_matches(&wide, LITERALS),

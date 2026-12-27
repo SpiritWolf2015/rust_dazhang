@@ -413,6 +413,8 @@ fn wave_schedule_is_integer_frame_and_clamped() {
 }
 
 /// C10 `ConditionalRule::Wave` 改用 waveSchedule 口径：金额取 `data[1]`。
+///
+/// C21 追加段在链首：按 C20 先例逐下标断言新增段，C10 条件段紧随其后。
 #[test]
 fn wave_effects_carry_data_slot_and_interval() {
     let code = code_id("AHbz");
@@ -440,12 +442,31 @@ fn wave_effects_carry_data_slot_and_interval() {
             undead: false,
         },
     );
-    assert_eq!(effects.len(), 3, "reason=three_waves");
+    // C21 追加段在链首、按 C20 先例逐下标断言新增段：`spellapi_effects()`
+    // 派生的 `Wave` 取 `data[0]` 金额与 `level.duration_frames`，
+    // 其后 3 段才是 C10 条件段（`data[1]` 金额与 `waveSchedule` 间隔）。
+    assert_eq!(effects.len(), 4, "reason=c21_head_plus_three_waves");
+    assert_eq!(
+        effects[0],
+        EffectDef {
+            kind: EffectKind::Wave,
+            amount: truth.data[0],
+            duration_frames: truth.duration_frames,
+        },
+        "reason=c21_head_kind_amount_duration"
+    );
+    let waves = &effects[1..];
+    assert_eq!(waves.len(), 3, "reason=three_waves");
     assert!(
-        effects.iter().all(|effect| effect.kind == EffectKind::Wave
+        waves.iter().all(|effect| effect.kind == EffectKind::Wave
             && effect.amount == 42
             && effect.duration_frames == 5),
         "reason=wave_amount_and_interval"
+    );
+    // 元断言：链首追加段与首段 C10 条件段互异，逐下标断言非恒真、稳定序不变。
+    assert_ne!(
+        effects[0], effects[1],
+        "reason=head_differs_from_first_wave"
     );
     // 形态①反例元断言：换金额真值 / 无槽位声明的结果与上列不同。
     let mut variant = level();
@@ -468,8 +489,23 @@ fn wave_effects_carry_data_slot_and_interval() {
             undead: false,
         },
     );
-    assert_eq!(changed[0].amount, 7, "reason=amount_is_real_truth");
+    // C21 追加段在链首、按 C20 先例逐下标断言新增段：链首仍由 `data[0]`
+    // 派生、不受 `data[1]` 真值变化影响，第 2 段起的 C10 条件段才取新金额。
+    assert_eq!(changed.len(), 4, "reason=variant_same_chain_shape");
+    assert_eq!(changed[0], effects[0], "reason=c21_head_unchanged_by_datab");
+    assert_eq!(changed[1].amount, 7, "reason=amount_is_real_truth");
+    let variant_waves = &changed[1..];
+    assert_eq!(variant_waves.len(), 3, "reason=variant_three_waves");
+    assert!(
+        variant_waves
+            .iter()
+            .all(|effect| effect.kind == EffectKind::Wave
+                && effect.amount == 7
+                && effect.duration_frames == 5),
+        "reason=variant_all_waves_use_truth"
+    );
     assert_ne!(effects, changed, "reason=amount_is_not_constant");
+    // C21 追加段在链首：C10 规则未激活时两侧都只含追加段，回落断言不变。
     let bare = definitions(
         ability_def(Vec::new(), code, vec![truth]),
         BTreeMap::new(),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ability_aura_broadcast::{aura_beneficiary_plan, aura_broadcast_effects};
 
 /// M6 只读派生：取玩法命令涉及的全部实体，用于「玩家命令仍有效」占位复核。
 ///
@@ -1333,10 +1334,43 @@ impl RtsMatch {
                 }
             }
         }
+        // C23：既有 `auras` 每帧消费点先按当前光环重算并广播，
+        // `retain` 的剩余帧递减语义逐字节不变。
+        self.broadcast_aura_buffs();
         self.gameplay.auras.retain(|_, aura| {
             aura.remaining = aura.remaining.saturating_sub(1);
             aura.remaining > 0
         });
+    }
+
+    /// C23：以当前 `auras` 为唯一输入，每帧重算 14 类光环 Buff 广播。
+    ///
+    /// 派生与受益集计划交给定义层纯函数（稳定 `EntityId` 序），
+    /// 本消费点只做 `Settlement` 对称结算。[取舍] 上游 `applyAuras`
+    /// 每帧清 `auraKinds` / `auraPassHeld` 后重算、同 pass 不叠加，
+    /// 本批用 `stat_mod` 登记 `duration_frames` 短期 Buff 后立即
+    /// `revert_stat_mod` 对称回退永久 `stat_mods` 账本增量：净账本为 0、
+    /// 不每帧 `saturating_add` 到永久账本，短期 Buff 由既有 `buffs`
+    /// 到期递减自然清理。缺表 / 未登记 code / 合成 fixture 不派生，
+    /// 逐字节回落 C22 链；不新增权威运行态字段、不改阶段顺序。
+    pub(super) fn broadcast_aura_buffs(&mut self) {
+        let auras: Vec<AuraState> = self.gameplay.auras.values().copied().collect();
+        let derived =
+            aura_broadcast_effects(&auras, &self.defs, &self.gameplay.abilities.ability_levels);
+        let units: Vec<(EntityId, u8, bool)> = self
+            .units
+            .iter()
+            .map(|(&id, unit)| (id, unit.owner, unit.alive))
+            .collect();
+        for (id, effect) in aura_beneficiary_plan(&derived, &units) {
+            let Some(unit) = self.units.get_mut(&id) else {
+                continue;
+            };
+            let mut vitals = Self::make_vitals(unit);
+            if Settlement::stat_mod(&mut vitals, &effect) == EffectOutcome::Applied {
+                Settlement::revert_stat_mod(&mut vitals, effect.amount, 0);
+            }
+        }
     }
 
     pub(super) fn complete_production(

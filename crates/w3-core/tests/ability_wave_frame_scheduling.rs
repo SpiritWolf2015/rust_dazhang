@@ -630,17 +630,32 @@ fn code_slot_wave_amount_uses_datab_priority() {
         EntityId::NONE,
         polarity(),
     );
+    // C19 D2：`AOsh` 命中 `launchWave` 规则追加一段 Wave（slot 2 真值），
+    // C11 槽位声明的 DataB 优先三段口径不变，故 Wave 段共两段。
     let waves: Vec<&EffectDef> = effects
         .iter()
         .filter(|effect| effect.kind == EffectKind::Wave)
         .collect();
-    assert_eq!(waves.len(), 1, "reason=one_wave_segment");
-    assert_eq!(waves[0].amount, 60, "reason=datab_priority");
+    assert_eq!(waves.len(), 2, "reason=c19_append_present");
+    let datab_wave = waves
+        .iter()
+        .find(|effect| effect.amount == wave_field(&slot_level, 0).damage_per_wave)
+        .expect("reason=datab_wave_present");
+    assert_eq!(datab_wave.amount, 60, "reason=datab_priority");
     assert_ne!(
-        waves[0].amount, slot_level.data[2],
+        datab_wave.amount, slot_level.data[2],
         "reason=not_slot_two_or_datac"
     );
-    assert_eq!(wave_field(&slot_level, 0).damage_per_wave, waves[0].amount);
+    assert_eq!(
+        wave_field(&slot_level, 0).damage_per_wave,
+        datab_wave.amount
+    );
+    assert!(
+        waves
+            .iter()
+            .any(|effect| effect.amount == slot_level.data[2]),
+        "reason=c19_slot_pairing"
+    );
     let entry = action_slots_by_code(SLOT_CODE).expect("reason=static_entry_present");
     assert!(
         entry
@@ -664,7 +679,15 @@ fn code_slot_wave_amount_uses_datab_priority() {
         EntityId::NONE,
         polarity(),
     );
-    assert_eq!(variant_effects[2].amount, 13, "reason=variant_datab");
+    let variant_waves: Vec<&EffectDef> = variant_effects
+        .iter()
+        .filter(|effect| effect.kind == EffectKind::Wave)
+        .collect();
+    assert_eq!(variant_waves.len(), 2, "reason=c19_append_present_variant");
+    assert!(
+        variant_waves.iter().any(|effect| effect.amount == 13),
+        "reason=variant_datab"
+    );
     assert_ne!(effects, variant_effects, "reason=amount_is_real");
     // `chainFrom` 的 DataC 是另一 code 语义（AOcl 为 Chain 规则），不混用。
     assert!(

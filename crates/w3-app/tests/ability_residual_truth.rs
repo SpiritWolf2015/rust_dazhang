@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use w3_app::definition_id;
 use w3_core::ability_semantics::semantics_by_code;
 use w3_core::{
-    AbilityDef, AbilityLevelDef, EffectKind, EntityId, FrozenDefinitions, WorldGameplayState,
-    action_slots_by_code, conditional_effects, resolve_effects,
+    AbilityDef, AbilityLevelDef, EffectDef, EffectKind, EntityId, FrozenDefinitions,
+    SpellApiAction, WorldGameplayState, action_slots_by_code, conditional_effects, resolve_effects,
+    spellapi_rules_by_code,
 };
 
 type DefId = u32;
@@ -73,6 +74,35 @@ fn hostile() -> w3_core::CastPolarity {
     }
 }
 
+/// C19 D2：`requestSummon`→`Summon` 规则命中后追加段的期望值（测试内夹具）。
+///
+/// `AHwe` 只有一条 `RequestSummon` / `Summon` 规则；无 C11 静态配对时
+/// `spellapi_effects()` 回落 C9 `AbilitySemantic.value_slot = 0`，故金额取
+/// `level.data[0]`、持续取 `level.duration_frames`（本文件 `level()` 为 12）。
+/// [取舍] `SummonUnit` 是 C9 语义段 / 声明槽位首段的种类，不是 C19 追加段。
+fn summon_append(code: DefId, amount: i64) -> EffectDef {
+    let rules = spellapi_rules_by_code(code);
+    assert_eq!(rules.len(), 1, "reason=one_c19_request_summon_rule");
+    assert_eq!(rules[0].action, SpellApiAction::RequestSummon);
+    assert_eq!(rules[0].primitive, EffectKind::Summon);
+    assert!(
+        action_slots_by_code(code).is_none(),
+        "reason=no_static_pair"
+    );
+    assert_eq!(
+        semantics_by_code(code)
+            .expect("reason=c9_semantics_present")
+            .value_slot,
+        0,
+        "reason=value_slot_zero"
+    );
+    EffectDef {
+        kind: EffectKind::Summon,
+        amount,
+        duration_frames: 12,
+    }
+}
+
 #[test]
 fn declared_slots_produce_one_effect_each_with_kinds_fallback() {
     // AHwe 在 213 白名单、无 C11 静态配对；C9 kinds 为 [SummonUnit]。
@@ -97,14 +127,23 @@ fn declared_slots_produce_one_effect_each_with_kinds_fallback() {
         EntityId::NONE,
         hostile(),
     );
-    assert_eq!(effects.len(), 3, "reason=one_effect_per_declared_slot");
-    assert_eq!(effects[0].kind, EffectKind::SummonUnit);
-    assert_eq!(effects[0].amount, 11);
+    // C19 D2：`AHwe` 命中 `requestSummon`→`Summon`，`level()` 的
+    // `cast_frames = 1` 激活 declared 门控，追加段 `Summon(11, 12)`
+    // 排在声明槽位链之前；C11 无静态配对故回落 `value_slot = 0`。
+    let appended = summon_append(code, 11);
+    assert_eq!(
+        effects.len(),
+        4,
+        "reason=c19_append_plus_one_effect_per_declared_slot"
+    );
+    assert_eq!(effects[0], appended, "reason=c19_summon_append_head");
+    assert_eq!(effects[1].kind, EffectKind::SummonUnit);
+    assert_eq!(effects[1].amount, 11);
     // 无静态配对、kinds 只有 1 项，后续槽位回落 BuffStat。
-    assert_eq!(effects[1].kind, EffectKind::BuffStat);
-    assert_eq!(effects[1].amount, 22);
     assert_eq!(effects[2].kind, EffectKind::BuffStat);
-    assert_eq!(effects[2].amount, 33);
+    assert_eq!(effects[2].amount, 22);
+    assert_eq!(effects[3].kind, EffectKind::BuffStat);
+    assert_eq!(effects[3].amount, 33);
     assert!(effects.iter().all(|effect| effect.duration_frames == 12));
 }
 
@@ -208,7 +247,9 @@ fn unregistered_code_and_neutral_fixture_fall_back() {
 
 #[test]
 fn declared_slots_are_stably_ordered() {
-    // 声明集合按 (DefId, slot) 稳定键序给出，效果链顺序与声明顺序一致。
+    // 声明集合按 (DefId, slot) 稳定键序给出，效果链顺序与声明顺序一致；
+    // C19 追加段排在该声明链之前，不混入稳定键序判据。
+    let code = definition_id("code:AHwe");
     let mut data = [0i64; 9];
     data[5] = 55;
     data[0] = 10;
@@ -220,7 +261,19 @@ fn declared_slots_are_stably_ordered() {
         EntityId::NONE,
         hostile(),
     );
-    assert_eq!(effects.len(), 2);
-    assert_eq!(effects[0].amount, 10, "reason=slot0_first");
-    assert_eq!(effects[1].amount, 55, "reason=slot5_second");
+    let appended = summon_append(code, 10);
+    assert_eq!(
+        effects.len(),
+        3,
+        "reason=c19_append_plus_two_declared_slots"
+    );
+    assert_eq!(effects[0], appended, "reason=c19_summon_append_head");
+    assert_eq!(effects[1].kind, EffectKind::SummonUnit, "reason=slot0_kind");
+    assert_eq!(effects[1].amount, 10, "reason=slot0_first");
+    assert_eq!(effects[2].kind, EffectKind::BuffStat, "reason=slot5_kind");
+    assert_eq!(effects[2].amount, 55, "reason=slot5_second");
+    assert_ne!(
+        effects[1].amount, effects[2].amount,
+        "reason=stable_order_is_not_constant"
+    );
 }

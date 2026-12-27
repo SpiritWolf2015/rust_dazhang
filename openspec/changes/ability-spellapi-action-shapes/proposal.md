@@ -1,0 +1,32 @@
+# Proposal — ability-spellapi-action-shapes
+
+## Why
+
+C18（`ability-spellapi-primitive-rules`）承接了 `openwar3` 固定提交 `f66d2830`（`docs/references/UPSTREAM.md:15`，矩阵 T7）`src/sim/spells.ts::SPELL_HANDLERS` 区 16 个 code 的 `dispel` / `endBuffGroup` / `burnMana` / `dismissSummons` / `holdPosition` → 既有 `EffectKind` 原语（`SPELLAPI_PRIMITIVE_RULES` 16 条、15 个 unique code）。本会话按行首两空格 + 4 字符 code 切块、逐行匹配 `api.<action>(` 只读统计剩余主要 `SpellApi` 动作 95 条动作规则（`applyBuff` 62 / `spellHeal` 11 / `addSpellField` 15 / `launchWave` 3 / `requestSummon` 4），去重 90 code，全部在 C9 `ABILITY_SEMANTICS` 213 真 code 白名单内、69 个有 C11 `CODE_ACTION_SLOTS` 槽位真值、6 个已被 C18 覆盖；`SPELL_HANDLERS` 共 213 个真 code（与 C9 白名单同数）。本项目 `crates/w3-core/src/ability_spellapi_rules.rs`（231 行）已有 `SpellApiAction` 5 变体 / `SpellApiPrimitiveRule` / `spellapi_rule()` / `spellapi_rules_by_code()` 连续段查表 / `spellapi_effects()` 既有追加点（`semantics_by_code()` 白名单 + `wave_chain_field()` declared 门控双条件才激活，金额取 `level.data[slot]`、槽位优先 `CODE_ACTION_SLOTS` 同 `kind` 的 `ActionSlot.slot`、无配对回落 `AbilitySemantic.value_slot`），C2 `EffectKind` 21 种（码 0–20）与 `effect_kind_code()` 逐字节不动即可表达这 5 类动作，缺的只是逐 code 形状规则组。用户 2026-12-27 本会话「已推送。继续完整实现技能」延续放行连续批次，延续 C8–C18「后续批次走独立 OpenSpec change + 规格门」模式（被否：按 1.0 砍流程口径直接落盘，见 C12 `openspec/changes/archive/2026-12-26-ability-residual-truth-and-ai-priority/decision-memo.md` P1 与 `feedback_speed_scope`）。业务规则仍以 `WC3-MELEE-RULES.md` 的 `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 1.0 范围 `S1` / `S3` / `S4` 为需求源，N1–N6 不做范围不得纳入。相关 ADR：0001（2026-12-26 复核记录）/ 0002 / 0003 / 0004 / 0005；路线图阶段为 P0–P6 全部实施归档之后的独立技能批次（承接 P4 能力效果层与 P6 AI 行为之后的 `SpellApi` 动作形状缺口），P0–P5 阶段契约不变。
+
+## What Changes
+
+- **D1 五类动作逐 code 形状静态表**：扩展 `SpellApiAction` 追加 5 个变体（`ApplyBuff` / `SpellHeal` / `AddSpellField` / `LaunchWave` / `RequestSummon`），在 `crates/w3-core/src/ability_spellapi_rules.rs`（或新模块）按 **code 字面量稳定序**追加 95 条动作规则 / 90 code（含同 code 多动作则多条、同 code 必须相邻成连续段），与既有 16 条合并为约 111 条规则组 / 99 个 unique code（6 个 code 与 C18 重叠、C18 条目保留且同 code 连续段相邻）；逐条映射**既有** `EffectKind`（`applyBuff`→`BuffStat`(2)、`spellHeal`→`Heal`(1)、`addSpellField`→`Zone`(4)（`WAVE_FIELDS={AHbz,ANrf}` 或 `AREA_WAVE_RULES` 命中时用 `Wave`(15)）、`launchWave`→`Wave`(15)、`requestSummon`→`Summon`(5) 或 `SummonUnit`(17)），逐条中文注释登记 [取舍] 映射依据与「不新增 `EffectKind` 码」；静态表按 C9 先例不进 `compute_defs_hash` 并登记已知限制。不复制 TS 源文件、不引入明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 新 `EffectKind` 或 proto 变体。
+- **D2 既有追加点消费**：`spellapi_effects()` / `spellapi_rules_by_code()` 的查表与 `EffectDef` 派生链**语义不变**（双门控 + 白名单仍生效、`amount` 由 `level.data[slot]` 与 `CODE_ACTION_SLOTS` 真值可表达部分派生、`duration_frames` 由 `level.duration_frames`），只因规则组扩充使 90 个 code 在注入真值后可产出对应原语效果；缺表 / 未登记 code / 合成 fixture 逐字节回落 C18 链；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先不变、无 `.or_else` 绕过；零新增权威运行态字段。
+- **D3 专项回归与形态①**：新增 `crates/w3-core/tests/ability_spellapi_action_shapes.rs`（≥8 项）：规则组稳定 code 字面量序、同 code 多动作连续段、五类动作映射到既有码表且 `effect_kind_code()` 不变、命中 / 未命中回落 C18 链、`spellapi_effects()` 双门控与槽位配对（含反例元断言）、`compute_defs_hash` 内容身份不变、`EffectKind` 码表 / 三版本号仍 24 / golden hash 两次实跑一致、双实例逐帧 `compute_state_hash()` / `capture_snapshot()` 一致、R1.4 不可移动性不动、形态①「测试内反例元断言 + 刻意改坏被测代码 A-B 验红」。
+- **D4 验收口径与文档**：确定性代码改动 MUST 重跑 `cargo test -p w3-core --test determinism`；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM（`rust-toolchain.toml` 已固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版），本机只做文件编辑与 `tar` 同步；收尾按 `WC3-MELEE-RULES.md §14` 第 5 条同步 §15 / 附录 R6 行末列、ADR 0002 复核记录、里程碑 §8 与 `docs/porting/**`（token `openwar3`，`reports/00-索引.md` 第 25 条顺延 C18 第 24 条）。
+
+## Capabilities
+
+### New Capabilities
+
+无。
+
+### Modified Capabilities
+
+- `ability-system`（ADDED requirement「五类 `SpellApi` 动作逐 code 形状规则组与既有追加点消费」及其 Scenario）：按 code 字面量稳定序的编译期动作规则组、五类动作到既有 `EffectKind` 的 [取舍] 映射、既有追加点双门控与槽位配对不变、专项回归与确定性契约的系统行为变化。
+- 本 change 不涉及 AI 决策（不新增 / 不改 AI 施法决策源与优先级），故不加 `ai-player-lockstep`；其余 capability 无 requirement 变化。
+
+## Impact
+
+- 代码：`crates/w3-core/src/ability_spellapi_rules.rs`（扩 `SpellApiAction` 5 变体、追加 95 条动作规则 / 90 code，规则组至约 111 条 / 99 个 unique code）或新模块、`crates/w3-core/tests/ability_spellapi_action_shapes.rs`；`spellapi_effects()` / `spellapi_rules_by_code()` 的查表与 `EffectDef` 派生链语义不变；不改 `EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）、`compute_defs_hash` 布局、`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先、proto / 快照形状、不新增权威运行态字段。
+- 确定性（ADR 0002）：零新增权威运行态字段 → 三版本号仍 24、不 bump；`compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照（当前 24）/ `first_difference()` / 恢复四处同步不变；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）逐字节不动、ADR 0005 canonical 线格式不变；`compute_defs_hash` 布局与内容身份不变；golden hash 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C18「按新实现两次实跑复核同值」口径，不冒充逐字节不变也不冒充已换值）；数值真值运行时读本机合法导出表、不冻结进编译期默认常量（ADR 0004）。工具链：`rust-toolchain.toml` 已固定 1.101.0 / rustfmt 1.12.0（2026-12-27 CI 修复），本批 Unix VM 验收与 CI 同版。
+- 资产与法律（ADR 0001 2026-12-26 复核记录）：按 `openwar3`（MIT，与 GPLv3 单向兼容）业务逻辑源码用 Rust 重写等价逻辑、不复制 TS 源文件、不引入依赖 / 子模块、`NOTICE.md` 登记；`WarsmashModEngine`（AGPLv3，T4，`UPSTREAM.md:14`）只读语义参考不复制代码；零资产入库、不引入数值真值表。守 `check_code_budget.py`（单文件 2000 行 / 单函数 200 行，非空非注释行；`ability_spellapi_rules.rs` 231 行、新增 95 条动作规则后须放新模块或保持规则组文件 ≤2000 行，`sim_match_combat.rs::apply_ability_effect` 仍 196 行、`apply_extended_ability_effect` 仍 174 行、`ability_conditional.rs` 既存函数不得推过 200）、rustfmt 1.12.0 默认风格、源码中文注释 / 日志英文、UTF-8 无 BOM + LF。
+- 文档：`docs/references/WC3-MELEE-RULES.md` §15 与附录 R6 行末列、`docs/decisions/0002-determinism.md` 复核记录、`docs/roadmap/1.0-gameplay-milestones.md` §8；`docs/porting/openwar3/details/01-技能语义注册表与分派.md`、`docs/porting/comparison/06-技能系统本项目与openwar3对照.md`、四份索引与 `docs/porting/reports/00-索引.md` 第 25 条（顺延 C18 第 24 条）；四件套与决策纪要。
+- 测试：专项 CPU 回归 `crates/w3-core/tests/ability_spellapi_action_shapes.rs` ≥8 项 + 形态①双证据（测试内反例元断言 + 刻意改坏被测代码 A-B 验红）+ `determinism` 重跑 + C18 链中性夹具逐字节回落；真窗口人工验收 / CI 双平台归人工或 VM、不代签。实现状态仍按 `WC3-MELEE-RULES.md` 附录三态判定「部分落地」、不升级；不冒充 213 个 code 逐项对齐或「规则已完整实现 / 已人工验收」；`SpellApi` 运行时 `ctx` / `casting` / `WaveImpact` 对象展开 / art / `dot` / `stun` / `spellTypeMult` / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `SHARD_FALL` / `SHARD_GAP` / `magicImmune` / `provoke` / `ctx.wave` 预算重入 / field 捕获 team/targetFlags 与编译期静态表不进 `compute_defs_hash` 等固有盲区保持已知限制。
+- 参考项目：`openwar3`（MIT，固定提交 `f66d2830`，`docs/references/UPSTREAM.md:15`，矩阵 T7）实现结构 [已核]、语义权威性不作主参考（`UPSTREAM.md:106`）；`WarsmashModEngine`（AGPLv3，矩阵 T4，`UPSTREAM.md:14`）只读语义参考；格式语义主参考仍 T3 `godot_warcraft3`、业务规则唯一权威 `WC3-MELEE-RULES.md`。本批已由 `reference-researcher` 出参考对照报告、`openwar3-archaeologist` 出考古对照报告（对话内产出）。

@@ -320,16 +320,29 @@ fn declared_gate_falls_back_to_slot_amount_for_definition_fixture() {
         EntityId::NONE,
         polarity(),
     );
-    let active_wave = active_effects
+    // C19 D2：`AOsh` 命中 `launchWave` 规则后追加一段 Wave（slot 2 真值），
+    // C17 的 DataB 优先金额源仍由条件段表达，故 Wave 段共两段。
+    let active_waves: Vec<&EffectDef> = active_effects
         .iter()
-        .find(|effect| effect.kind == EffectKind::Wave)
-        .expect("reason=active_wave_present");
+        .filter(|effect| effect.kind == EffectKind::Wave)
+        .collect();
+    assert_eq!(active_waves.len(), 2, "reason=c19_append_present");
+    let active_wave = active_waves
+        .iter()
+        .find(|effect| effect.amount == wave_field(&active, 0).damage_per_wave)
+        .expect("reason=active_datab_wave_present");
     assert_eq!(active_wave.amount, 60, "reason=c17_datab_priority_kept");
     assert_ne!(active_wave.amount, fixture.data[2], "reason=truth_is_real");
     assert_eq!(
         active_wave.amount,
         wave_field(&active, 0).damage_per_wave,
         "reason=single_amount_source"
+    );
+    assert!(
+        active_waves
+            .iter()
+            .any(|effect| effect.amount == fixture.data[2]),
+        "reason=c19_slot_pairing"
     );
 }
 
@@ -382,15 +395,25 @@ fn saturated_u32_max_first_frame_hits_and_wave_lands() {
     assert_ne!(hp(&sim, 2), START_HP, "reason=not_legacy_no_hit");
 }
 
-/// 3.1 / 4.2：规则组 16 条按 `code_id` 稳定序、5 类动作分布、
-/// `Adtn` 两类动作 2 条、只映射既有 `EffectKind` 码（0–20）。
+/// 3.1 / 4.2：C19 扩充后的规则组 111 条按 code 字面量稳定序、
+/// 10 类动作分布、`Adtn` 两类动作 2 条、只映射既有 `EffectKind` 码（0–20）。
 #[test]
 fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
+    // C19 D1：规则组与 95 条新动作规则合并为 111 条，仍按 code 字面量稳定序。
     let literals = [
-        "AEmb", "AEsf", "AEtq", "AIdc", "AIdi", "AOsf", "Aabs", "Aadm", "Adch", "Adis", "Adtn",
-        "Adtn", "Advm", "Aprg", "Ashm", "Aste",
+        "AEer", "AEfn", "AEmb", "AEsf", "AEsf", "AEsh", "AEtq", "AEtq", "AHav", "AHbn", "AHdr",
+        "AHds", "AHfs", "AHhb", "AHwe", "AIda", "AIda", "AIdc", "AIdi", "AIpv", "AIre", "AIsa",
+        "AIsp", "AItb", "AIvi", "AIwb", "ANab", "ANbr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp",
+        "ANef", "ANfb", "ANhs", "ANht", "ANmo", "ANmr", "ANms", "ANpa", "ANrc", "ANse", "ANsi",
+        "ANso", "ANst", "ANvc", "AOeq", "AOeq", "AOhw", "AOsf", "AOsh", "AOwk", "AOws", "AOww",
+        "AOww", "AUcs", "AUdc", "AUdd", "AUdp", "AUfn", "AUim", "AUim", "AUls", "AUsl", "Aabs",
+        "Aabs", "Aadm", "Aami", "Aams", "Ablo", "Absk", "Acan", "Aclf", "Acri", "Acrs", "Acyc",
+        "Adch", "Adis", "Adtn", "Adtn", "Advm", "Advm", "Aeat", "Aens", "Afae", "Afzy", "Ahea",
+        "Ainf", "Aivs", "Alsh", "Amls", "Anhe", "Apos", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf",
+        "Apxf", "Arej", "Aroa", "Arpb", "Ashm", "Ashm", "Ashs", "Aspl", "Asps", "Aste", "Auhf",
+        "Aweb",
     ];
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 16, "reason=rule_count_16");
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 111, "reason=rule_count_111");
     assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), literals.len());
     for (index, (literal, rule)) in literals
         .iter()
@@ -407,7 +430,7 @@ fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 15, "reason=adtn_two_rules_one_code");
+    assert_eq!(unique.len(), 99, "reason=multi_action_rules_share_codes");
     let count = |action| {
         SPELLAPI_PRIMITIVE_RULES
             .iter()

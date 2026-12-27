@@ -11,8 +11,9 @@ use w3_content::metadata::{MetaData, field_tag};
 use w3_content::{AbilityMetaSlotRow, DefinitionTables, SlkTable, from_slk_tables};
 use w3_core::{
     AbilityDef, AbilityLevelDef, BehaviorSpec, CONDITIONAL_RULES, CastPolarity, EffectDef,
-    EffectKind, EntityId, FrozenDefinitions, SCALE, WorldGameplayState, ability_semantics,
-    conditional_effects, conditional_rule, resolve_effects,
+    EffectKind, EntityId, FrozenDefinitions, SCALE, SpellApiAction, WorldGameplayState,
+    ability_semantics, action_slots_by_code, conditional_effects, conditional_rule,
+    resolve_effects, spellapi_rules_by_code,
 };
 
 type DefId = u32;
@@ -140,6 +141,28 @@ fn polarity(ally: bool, hostile: bool, undead: bool) -> CastPolarity {
         ally,
         hostile,
         undead,
+    }
+}
+
+/// C19 D2：`spellHeal`→`Heal` 规则命中后追加段的期望值（测试内夹具）。
+///
+/// 规则组只登记一条 `SpellHeal` / `Heal`，C11 静态配对把它绑到 slot 0，
+/// 故金额取 `level.data[0]`、持续取 `level.duration_frames`；追加点在
+/// `resolve_effects_with_semantics()` 链尾、`conditional_effects()` 的
+/// 条件段之前，不形成第二套查表口径。
+fn spellheal_append(code: DefId, amount: i64, duration_frames: u32) -> EffectDef {
+    let rules = spellapi_rules_by_code(code);
+    assert_eq!(rules.len(), 1, "reason=one_c19_spellheal_rule");
+    assert_eq!(rules[0].action, SpellApiAction::SpellHeal);
+    assert_eq!(rules[0].primitive, EffectKind::Heal);
+    let pair = action_slots_by_code(code).expect("reason=static_slot_present");
+    assert_eq!(pair.actions.len(), 1, "reason=one_static_slot");
+    assert_eq!(pair.actions[0].kind, EffectKind::Heal);
+    assert_eq!(pair.actions[0].slot, 0, "reason=heal_slot_zero");
+    EffectDef {
+        kind: EffectKind::Heal,
+        amount,
+        duration_frames,
     }
 }
 
@@ -283,6 +306,9 @@ fn polarity_half_damage_and_reverse() {
     data[0] = 200;
     let defs = defs_with(ability, "AHhb", vec![level(data, [0; 9], 0)], &[(code, 0)]);
     let world = WorldGameplayState::default();
+    // C19 D2：`AHhb` 命中 `spellHeal`→`Heal`，`data[0] = 200` 激活 declared
+    // 门控，追加段 `Heal(200, 10)` 排在 C10 条件段之前（行为尾段之后）。
+    let appended = spellheal_append(code, 200, 10);
 
     let heal = conditional_effects(
         &defs,
@@ -291,9 +317,10 @@ fn polarity_half_damage_and_reverse() {
         EntityId::NONE,
         polarity(true, false, false),
     );
-    assert_eq!(heal.len(), 1, "reason=ally_living_heals_only");
-    assert_eq!(heal[0].kind, EffectKind::Heal);
-    assert_eq!(heal[0].amount, 200);
+    assert_eq!(heal.len(), 2, "reason=ally_living_heals_only");
+    assert_eq!(heal[0], appended, "reason=c19_spellheal_append_head");
+    assert_eq!(heal[1].kind, EffectKind::Heal);
+    assert_eq!(heal[1].amount, 200, "reason=ally_living_heals_only");
 
     let damage = conditional_effects(
         &defs,
@@ -302,9 +329,10 @@ fn polarity_half_damage_and_reverse() {
         EntityId::NONE,
         polarity(false, true, true),
     );
-    assert_eq!(damage.len(), 1, "reason=hostile_undead_half_damage_only");
-    assert_eq!(damage[0].kind, EffectKind::Damage);
-    assert_eq!(damage[0].amount, 100, "reason=integer_half");
+    assert_eq!(damage.len(), 2, "reason=hostile_undead_half_damage_only");
+    assert_eq!(damage[0], appended, "reason=c19_spellheal_append_head");
+    assert_eq!(damage[1].kind, EffectKind::Damage);
+    assert_eq!(damage[1].amount, 100, "reason=integer_half");
 
     let invalid = conditional_effects(
         &defs,
@@ -313,9 +341,16 @@ fn polarity_half_damage_and_reverse() {
         EntityId::NONE,
         polarity(true, false, true),
     );
-    assert!(invalid.is_empty(), "reason=ally_undead_not_admitted");
+    assert_eq!(invalid.len(), 1, "reason=ally_undead_not_admitted");
+    assert_eq!(invalid[0], appended, "reason=c19_append_only");
+    assert!(
+        !invalid
+            .iter()
+            .any(|effect| effect.kind == EffectKind::Damage),
+        "reason=ally_undead_not_admitted"
+    );
 
-    // 形态①反例元断言：MetaData 未声明槽位时逐字节回落 C9 基础链。
+    // 形态①反例元断言：MetaData 未声明槽位时逐字节回落 C9 基础链 + C19 追加段。
     let bare = defs_with(ability, "AHhb", vec![level(data, [0; 9], 0)], &[]);
     let fallback = conditional_effects(
         &bare,
@@ -324,7 +359,24 @@ fn polarity_half_damage_and_reverse() {
         EntityId::NONE,
         polarity(false, true, true),
     );
-    assert_eq!(fallback.len(), 2, "reason=c9_damage_and_heal_chain");
+    assert_eq!(
+        fallback.len(),
+        3,
+        "reason=c9_damage_and_heal_chain_with_c19_append"
+    );
+    assert_eq!(
+        fallback[0].kind,
+        EffectKind::Damage,
+        "reason=c9_semantic_damage"
+    );
+    assert_eq!(fallback[0].amount, 200, "reason=c9_semantic_amount");
+    assert_eq!(
+        fallback[1].kind,
+        EffectKind::Heal,
+        "reason=c9_semantic_heal"
+    );
+    assert_eq!(fallback[1].amount, 200, "reason=c9_semantic_amount");
+    assert_eq!(fallback[2], appended, "reason=c19_append_tail");
     assert_ne!(fallback, damage, "reason=slot_gate_is_real");
 }
 
@@ -336,6 +388,8 @@ fn reverse_polarity_heals_undead_and_half_damages_living() {
     data[0] = 400;
     let defs = defs_with(ability, "AUdc", vec![level(data, [0; 9], 0)], &[(code, 0)]);
     let world = WorldGameplayState::default();
+    // C19 D2：`AUdc` 命中 `spellHeal`→`Heal`，追加段 `Heal(400, 10)` 在条件段之前。
+    let appended = spellheal_append(code, 400, 10);
     let heal = conditional_effects(
         &defs,
         &world,
@@ -343,9 +397,10 @@ fn reverse_polarity_heals_undead_and_half_damages_living() {
         EntityId::NONE,
         polarity(true, false, true),
     );
-    assert_eq!(heal.len(), 1);
-    assert_eq!(heal[0].kind, EffectKind::Heal);
-    assert_eq!(heal[0].amount, 400);
+    assert_eq!(heal.len(), 2, "reason=reverse_polarity_heals_undead");
+    assert_eq!(heal[0], appended, "reason=c19_spellheal_append_head");
+    assert_eq!(heal[1].kind, EffectKind::Heal);
+    assert_eq!(heal[1].amount, 400);
     let damage = conditional_effects(
         &defs,
         &world,
@@ -353,9 +408,14 @@ fn reverse_polarity_heals_undead_and_half_damages_living() {
         EntityId::NONE,
         polarity(false, true, false),
     );
-    assert_eq!(damage.len(), 1);
-    assert_eq!(damage[0].kind, EffectKind::Damage);
-    assert_eq!(damage[0].amount, 200);
+    assert_eq!(
+        damage.len(),
+        2,
+        "reason=reverse_polarity_half_damages_living"
+    );
+    assert_eq!(damage[0], appended, "reason=c19_spellheal_append_head");
+    assert_eq!(damage[1].kind, EffectKind::Damage);
+    assert_eq!(damage[1].amount, 200);
 }
 
 #[test]
@@ -499,6 +559,9 @@ fn conditional_chain_keeps_behavior_tail_effects() {
             },
         },
     );
+    // C19 D2：`AHhb` 命中 `spellHeal`→`Heal`，追加段在行为尾段之后、
+    // C10 条件段之前；`base` 的语义段 / 行为尾段 / 追加段位置如实断言。
+    let appended = spellheal_append(code, 200, 10);
     let effects = conditional_effects(
         &defs,
         &world,
@@ -506,6 +569,27 @@ fn conditional_chain_keeps_behavior_tail_effects() {
         EntityId::NONE,
         polarity(true, false, false),
     );
+    assert_eq!(
+        effects.len(),
+        3,
+        "reason=c19_append_plus_tail_and_conditional"
+    );
+    assert_eq!(
+        effects[0].kind,
+        EffectKind::Stun,
+        "reason=behavior_tail_first"
+    );
+    assert_eq!(effects[0].amount, 7, "reason=behavior_tail_preserved");
+    assert_eq!(
+        effects[1], appended,
+        "reason=c19_append_after_behavior_tail"
+    );
+    assert_eq!(
+        effects[2].kind,
+        EffectKind::Heal,
+        "reason=conditional_segment_present"
+    );
+    assert_eq!(effects[2].amount, 200, "reason=conditional_segment_present");
     assert!(
         effects
             .iter()
@@ -521,5 +605,24 @@ fn conditional_chain_keeps_behavior_tail_effects() {
     // 元断言：基础链确实带行为尾段，证明上一条不是恒真。
     let base = resolve_effects(&defs, &world, ability, EntityId::NONE);
     assert!(base.iter().any(|effect| effect.kind == EffectKind::Stun));
-    assert_eq!(base.len(), 3, "reason=semantic_pair_plus_behavior_tail");
+    assert_eq!(
+        base.len(),
+        4,
+        "reason=semantic_pair_plus_behavior_tail_plus_c19_append"
+    );
+    assert_eq!(
+        base[0].kind,
+        EffectKind::Damage,
+        "reason=c9_semantic_damage"
+    );
+    assert_eq!(base[0].amount, 200, "reason=c9_semantic_amount");
+    assert_eq!(base[1].kind, EffectKind::Heal, "reason=c9_semantic_heal");
+    assert_eq!(base[1].amount, 200, "reason=c9_semantic_amount");
+    assert_eq!(
+        base[2].kind,
+        EffectKind::Stun,
+        "reason=behavior_tail_preserved"
+    );
+    assert_eq!(base[2].amount, 7, "reason=behavior_tail_preserved");
+    assert_eq!(base[3], appended, "reason=c19_append_tail");
 }

@@ -220,11 +220,16 @@ fn c10_exact_rule_takes_priority_over_full_table() {
         EntityId::NONE,
         hostile(),
     );
-    assert_eq!(effects.len(), 4, "reason=chain_rule_bounce_count");
+    // C20 `SpellDamage`→`Damage` 追加段 1 段在基础链链首（条件段激活时
+    // 切到不含语义段的基础链），其后为 C10 精确规则的 4 段弹射链。
+    assert_eq!(effects.len(), 5, "reason=chain_rule_bounce_count");
     assert_eq!(effects[0].kind, EffectKind::Damage);
-    assert_eq!(effects[0].amount, 85);
+    assert_eq!(effects[0].amount, 85, "reason=c20_append_slot_zero");
+    assert_eq!(effects[0].duration_frames, 12, "reason=c20_append_duration");
+    assert_eq!(effects[1].kind, EffectKind::Damage);
+    assert_eq!(effects[1].amount, 85, "reason=c10_chain_head");
     assert!(
-        effects[1..]
+        effects[2..]
             .iter()
             .all(|effect| effect.kind == EffectKind::ChainBounce),
         "reason=c10_chain_rule_wins"
@@ -309,8 +314,11 @@ fn c10_rule_with_partial_slots_does_not_fall_through_to_full_table() {
         EntityId::NONE,
     );
     assert_eq!(effects, c9, "reason=c9_base_chain_bytewise");
-    // 元断言：全量表若被误用会给出单条 Damage(85)，证明回落断言非恒真。
-    assert_eq!(c9.len(), 2, "reason=c9_pair_not_single_slot_table_effect");
-    assert!(c9.iter().all(|effect| effect.amount == 4));
+    // 元断言：C9 基础链仍为一对 `amount == 4` 的效果，C20 追加段按 slot 0
+    // 派生为 `Damage(85)`；全量表若被误用会给出单条 `Damage(85)`，证明回落断言非恒真。
+    assert_eq!(c9.len(), 3, "reason=c9_pair_plus_c20_append");
+    assert!(c9[..2].iter().all(|effect| effect.amount == 4));
+    assert_eq!(c9[2].kind, EffectKind::Damage);
+    assert_eq!(c9[2].amount, 85, "reason=c20_append_slot_zero");
     assert_eq!(action_slots_by_code(code).unwrap().actions.len(), 3);
 }

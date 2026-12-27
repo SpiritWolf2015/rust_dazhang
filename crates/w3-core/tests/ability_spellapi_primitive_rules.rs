@@ -395,25 +395,31 @@ fn saturated_u32_max_first_frame_hits_and_wave_lands() {
     assert_ne!(hp(&sim, 2), START_HP, "reason=not_legacy_no_hit");
 }
 
-/// 3.1 / 4.2：C19 扩充后的规则组 111 条按 code 字面量稳定序、
-/// 10 类动作分布、`Adtn` 两类动作 2 条、只映射既有 `EffectKind` 码（0–20）。
+/// 3.1 / 4.2：C20 扩充后的规则组 169 条按 code 字面量稳定序、
+/// 18 类动作分布、`Adtn` 四类动作 4 条、只映射既有 `EffectKind` 码（0–20）。
 #[test]
 fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
-    // C19 D1：规则组与 95 条新动作规则合并为 111 条，仍按 code 字面量稳定序。
+    // C20 D1：C18 的 16 条、C19 的 95 条与 C20 的 58 条合并为 169 条，
+    // 仍按 code 字面量稳定序、同 code 内按 `effect_kind_code` 升序。
     let literals = [
-        "AEer", "AEfn", "AEmb", "AEsf", "AEsf", "AEsh", "AEtq", "AEtq", "AHav", "AHbn", "AHdr",
-        "AHds", "AHfs", "AHhb", "AHwe", "AIda", "AIda", "AIdc", "AIdi", "AIpv", "AIre", "AIsa",
-        "AIsp", "AItb", "AIvi", "AIwb", "ANab", "ANbr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp",
-        "ANef", "ANfb", "ANhs", "ANht", "ANmo", "ANmr", "ANms", "ANpa", "ANrc", "ANse", "ANsi",
-        "ANso", "ANst", "ANvc", "AOeq", "AOeq", "AOhw", "AOsf", "AOsh", "AOwk", "AOws", "AOww",
-        "AOww", "AUcs", "AUdc", "AUdd", "AUdp", "AUfn", "AUim", "AUim", "AUls", "AUsl", "Aabs",
-        "Aabs", "Aadm", "Aami", "Aams", "Ablo", "Absk", "Acan", "Aclf", "Acri", "Acrs", "Acyc",
-        "Adch", "Adis", "Adtn", "Adtn", "Advm", "Advm", "Aeat", "Aens", "Afae", "Afzy", "Ahea",
-        "Ainf", "Aivs", "Alsh", "Amls", "Anhe", "Apos", "Aprg", "Aprg", "Aps2", "Apsh", "Apxf",
-        "Apxf", "Arej", "Aroa", "Arpb", "Ashm", "Ashm", "Ashs", "Aspl", "Asps", "Aste", "Auhf",
-        "Aweb",
+        "AEer", "AEfk", "AEfn", "AEmb", "AEmb", "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh",
+        "AEtq", "AEtq", "AHav", "AHbn", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHwe",
+        "AIco", "AIda", "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIpv", "AIre", "AIrv", "AIsa",
+        "AIsp", "AItb", "AIvi", "AIwb", "ANab", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh",
+        "ANdo", "ANdp", "ANef", "ANfb", "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht",
+        "ANmo", "ANmr", "ANms", "ANpa", "ANrc", "ANrg", "ANse", "ANsi", "ANso", "ANst", "ANsu",
+        "ANvc", "AOcl", "AOeq", "AOeq", "AOhw", "AOhx", "AOsf", "AOsh", "AOsh", "AOwk", "AOws",
+        "AOws", "AOww", "AOww", "AUcs", "AUcs", "AUdc", "AUdc", "AUdd", "AUdp", "AUdp", "AUdr",
+        "AUfn", "AUfn", "AUim", "AUim", "AUim", "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aadm",
+        "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf", "Absk", "Abur", "Acan", "Acan", "Aclf",
+        "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis", "Adis", "Adtn", "Adtn", "Adtn",
+        "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Afae", "Afzy", "Ahea", "Ainf",
+        "Aivs", "Alsh", "Amel", "Amls", "Amls", "Anhe", "Aply", "Apos", "Aprg", "Aprg", "Aprg",
+        "Aps2", "Apsh", "Apxf", "Apxf", "Apxf", "Arav", "Arej", "Aroa", "Arpb", "Asds", "Asds",
+        "Ashm", "Ashm", "Ashs", "Ashs", "Aspl", "Aspl", "Asps", "Asps", "Aste", "Aste", "Astn",
+        "Auco", "Auco", "Auhf", "Aweb",
     ];
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 111, "reason=rule_count_111");
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 169, "reason=rule_count_169");
     assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), literals.len());
     for (index, (literal, rule)) in literals
         .iter()
@@ -430,7 +436,7 @@ fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 99, "reason=multi_action_rules_share_codes");
+    assert_eq!(unique.len(), 124, "reason=multi_action_rules_share_codes");
     let count = |action| {
         SPELLAPI_PRIMITIVE_RULES
             .iter()
@@ -459,20 +465,25 @@ fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
             "reason=stable_code_roundtrip"
         );
     }
+    // C20 后 `Adtn` 有 `BurnMana` / `KillUnit` / `SpellDamage` / `Dispel` 四条，
+    // 同 `Damage` 原语按 action 名稳定序、码 0 先于码 13。
     let adtn = spellapi_rules_by_code(code_id("Adtn"));
-    assert_eq!(adtn.len(), 2, "reason=adtn_two_rules");
-    assert_eq!(
-        adtn[0].primitive,
-        EffectKind::Damage,
-        "reason=primitive_order"
-    );
-    assert_eq!(
-        adtn[1].primitive,
-        EffectKind::Dispel,
-        "reason=primitive_order"
-    );
+    assert_eq!(adtn.len(), 4, "reason=adtn_four_rules");
+    assert_eq!(adtn[0].action, SpellApiAction::BurnMana);
+    assert_eq!(adtn[0].primitive, EffectKind::Damage, "reason=damage_first");
+    assert_eq!(adtn[1].action, SpellApiAction::KillUnit);
+    assert_eq!(adtn[1].primitive, EffectKind::Damage, "reason=damage_second");
+    assert_eq!(adtn[2].action, SpellApiAction::SpellDamage);
+    assert_eq!(adtn[2].primitive, EffectKind::Damage, "reason=damage_third");
+    assert_eq!(adtn[3].action, SpellApiAction::Dispel);
+    assert_eq!(adtn[3].primitive, EffectKind::Dispel, "reason=dispel_last");
+    // C20 `SpellDamage` / `Damage`(码 0) 插到 `AIdc` 段首，首条查表随之改变。
     let rule: SpellApiPrimitiveRule = *spellapi_rule(code_id("AIdc")).expect("reason=rule_present");
-    assert_eq!(rule.primitive, EffectKind::Dispel, "reason=dispel_mapping");
+    assert_eq!(rule.action, SpellApiAction::SpellDamage);
+    assert_eq!(rule.primitive, EffectKind::Damage, "reason=damage_mapping");
+    let a_idc = spellapi_rules_by_code(code_id("AIdc"));
+    assert_eq!(a_idc.len(), 2, "reason=a_idc_two_rules");
+    assert_eq!(a_idc[1].primitive, EffectKind::Dispel);
     assert!(
         spellapi_rule(UNREGISTERED_CODE).is_none(),
         "reason=unregistered_miss"
@@ -486,13 +497,25 @@ fn spellapi_rules_are_code_id_stable_and_only_use_existing_effect_kinds() {
 fn spellapi_hit_appends_effect_defs_from_action_slot_truth() {
     let truth = truth();
     let single = spellapi_effects(code_id("AIdc"), truth);
+    // C20：`AIdc` 段首新增 `SpellDamage`→`Damage`(码 0) 取 slot 1 真值，
+    // 第 2 段 `Dispel` 无同 kind 配对、回落 C9 `value_slot = 2`。
+    assert_eq!(single.len(), 2, "reason=c20_two_appended_segments");
     assert_eq!(
-        single,
-        vec![EffectDef {
+        single[0],
+        EffectDef {
+            kind: EffectKind::Damage,
+            amount: truth.data[1],
+            duration_frames: truth.duration_frames,
+        },
+        "reason=c20_action_slot_one"
+    );
+    assert_eq!(
+        single[1],
+        EffectDef {
             kind: EffectKind::Dispel,
             amount: truth.data[2],
             duration_frames: truth.duration_frames,
-        }],
+        },
         "reason=c9_value_slot_fallback"
     );
     let defs = definitions(
@@ -519,11 +542,15 @@ fn spellapi_hit_appends_effect_defs_from_action_slot_truth() {
         "reason=truth_is_real"
     );
     let adtn = spellapi_effects(code_id("Adtn"), truth);
-    assert_eq!(adtn.len(), 2, "reason=adtn_two_appended");
+    assert_eq!(adtn.len(), 4, "reason=adtn_four_appended");
     assert_eq!(adtn[0].kind, EffectKind::Damage, "reason=burn_mana_damage");
-    assert_eq!(adtn[1].kind, EffectKind::Dispel, "reason=dispel_primitive");
+    assert_eq!(adtn[1].kind, EffectKind::Damage, "reason=kill_unit_damage");
+    assert_eq!(adtn[2].kind, EffectKind::Damage, "reason=spell_damage_damage");
+    assert_eq!(adtn[3].kind, EffectKind::Dispel, "reason=dispel_primitive");
     assert_eq!(adtn[0].amount, truth.data[0], "reason=c11_action_slot");
-    assert_eq!(adtn[1].amount, truth.data[0], "reason=c9_value_slot");
+    assert_eq!(adtn[1].amount, truth.data[0], "reason=c20_damage_same_slot");
+    assert_eq!(adtn[2].amount, truth.data[0], "reason=c20_damage_same_slot");
+    assert_eq!(adtn[3].amount, truth.data[0], "reason=c9_value_slot");
     assert!(
         adtn.iter()
             .all(|effect| effect.duration_frames == truth.duration_frames),

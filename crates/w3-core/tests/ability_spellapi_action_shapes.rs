@@ -1,7 +1,7 @@
-//! C19 D1–D3 专项回归：111 条规则组 code 字面量稳定序与同 code 连续段、
-//! 五类新动作到既有 `EffectKind` 的映射、既有追加点双门控与槽位配对、
-//! 命中 / 未命中回落 C18 链、内容身份 / 三版本号 / 双实例确定性、
-//! R1.4 不可移动性与 `compute_defs_hash` 布局。
+//! C19 / C20 D1–D3 专项回归：169 条规则组 code 字面量稳定序与同 code
+//! 连续段、五类新动作到既有 `EffectKind` 的映射、既有追加点双门控与
+//! 槽位配对、命中 / 未命中回落 C18 链、内容身份 / 三版本号 / 双实例
+//! 确定性、R1.4 不可移动性与 `compute_defs_hash` 布局。
 //!
 //! 形态①第一证据：测试内构造反例 + 元断言防退化，让「规则组非稳定序 /
 //! 同 code 不连续」「双门控失效」「未登记 code 也追加」「槽位错配」四
@@ -39,18 +39,23 @@ const SLOT_CODE: DefId = code_id("AOsh");
 /// 刻意不在 C9 的 213 真 code 白名单 / 规则组内的未登记 code 反例。
 const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 
-/// 111 条规则按 code 字面量稳定序的期望字面量表（测试内夹具，非第二套查表）。
+/// 169 条规则按 code 字面量稳定序的期望字面量表（测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
-    "AEer", "AEfn", "AEmb", "AEsf", "AEsf", "AEsh", "AEtq", "AEtq", "AHav", "AHbn", "AHdr", "AHds",
-    "AHfs", "AHhb", "AHwe", "AIda", "AIda", "AIdc", "AIdi", "AIpv", "AIre", "AIsa", "AIsp", "AItb",
-    "AIvi", "AIwb", "ANab", "ANbr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef", "ANfb", "ANhs",
-    "ANht", "ANmo", "ANmr", "ANms", "ANpa", "ANrc", "ANse", "ANsi", "ANso", "ANst", "ANvc", "AOeq",
-    "AOeq", "AOhw", "AOsf", "AOsh", "AOwk", "AOws", "AOww", "AOww", "AUcs", "AUdc", "AUdd", "AUdp",
-    "AUfn", "AUim", "AUim", "AUls", "AUsl", "Aabs", "Aabs", "Aadm", "Aami", "Aams", "Ablo", "Absk",
-    "Acan", "Aclf", "Acri", "Acrs", "Acyc", "Adch", "Adis", "Adtn", "Adtn", "Advm", "Advm", "Aeat",
-    "Aens", "Afae", "Afzy", "Ahea", "Ainf", "Aivs", "Alsh", "Amls", "Anhe", "Apos", "Aprg", "Aprg",
-    "Aps2", "Apsh", "Apxf", "Apxf", "Arej", "Aroa", "Arpb", "Ashm", "Ashm", "Ashs", "Aspl", "Asps",
-    "Aste", "Auhf", "Aweb",
+    "AEer", "AEfk", "AEfn", "AEmb", "AEmb", "AEmb", "AEme", "AEsf", "AEsf", "AEsh", "AEsh", "AEtq",
+    "AEtq", "AHav", "AHbn", "AHdr", "AHdr", "AHds", "AHfs", "AHhb", "AHhb", "AHwe", "AIco", "AIda",
+    "AIda", "AIdc", "AIdc", "AIdi", "AIdi", "AIpv", "AIre", "AIrv", "AIsa", "AIsp", "AItb", "AIvi",
+    "AIwb", "ANab", "ANbr", "ANch", "ANcr", "ANcs", "ANdc", "ANdh", "ANdo", "ANdp", "ANef", "ANfb",
+    "ANfb", "ANfd", "ANfd", "ANfl", "ANfl", "ANhs", "ANht", "ANmo", "ANmr", "ANms", "ANpa", "ANrc",
+    "ANrg", "ANse", "ANsi", "ANso", "ANst", "ANsu", "ANvc", "AOcl", "AOeq", "AOeq", "AOhw", "AOhx",
+    "AOsf", "AOsh", "AOsh", "AOwk", "AOws", "AOws", "AOww", "AOww", "AUcs", "AUcs", "AUdc", "AUdc",
+    "AUdd", "AUdp", "AUdp", "AUdr", "AUfn", "AUfn", "AUim", "AUim", "AUim", "AUls", "AUsl", "Aabs",
+    "Aabs", "Aadm", "Aadm", "Aami", "Aams", "Aast", "Aave", "Ablo", "Abrf", "Absk", "Abur", "Acan",
+    "Acan", "Aclf", "Acmg", "Acri", "Acrs", "Acyc", "Adch", "Adch", "Adis", "Adis", "Adtn", "Adtn",
+    "Adtn", "Adtn", "Advm", "Advm", "Advm", "Aeat", "Aens", "Aesn", "Afae", "Afzy", "Ahea", "Ainf",
+    "Aivs", "Alsh", "Amel", "Amls", "Amls", "Anhe", "Aply", "Apos", "Aprg", "Aprg", "Aprg", "Aps2",
+    "Apsh", "Apxf", "Apxf", "Apxf", "Arav", "Arej", "Aroa", "Arpb", "Asds", "Asds", "Ashm", "Ashm",
+    "Ashs", "Ashs", "Aspl", "Aspl", "Asps", "Asps", "Aste", "Aste", "Astn", "Auco", "Auco", "Auhf",
+    "Aweb",
 ];
 
 /// 中性等级真值（全 0 为缺表 / 合成 fixture）。
@@ -295,16 +300,16 @@ fn primitive_byte_order(rules: &[SpellApiPrimitiveRule]) -> bool {
     })
 }
 
-/// 2.1 / 4.1：111 条规则按 code 字面量稳定序、99 个不同 code、
+/// 2.1 / 4.1：169 条规则按 code 字面量稳定序、124 个不同 code、
 /// 同 code 多动作相邻连续段，含形态①反例元断言防退化。
 #[test]
 fn rules_are_code_literal_stable_and_grouped() {
-    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 111, "reason=rule_count_111");
+    assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 169, "reason=rule_count_169");
     let unique: BTreeSet<DefId> = SPELLAPI_PRIMITIVE_RULES
         .iter()
         .map(|rule| rule.code)
         .collect();
-    assert_eq!(unique.len(), 99, "reason=unique_code_count_99");
+    assert_eq!(unique.len(), 124, "reason=unique_code_count_124");
     assert!(
         order_matches(SPELLAPI_PRIMITIVE_RULES, LITERALS),
         "reason=stable_literal_order"
@@ -443,8 +448,9 @@ fn five_new_actions_map_only_to_existing_effect_kinds() {
     );
 }
 
-/// 2.1 / 4.1：6 个与 C18 重叠的 code 保留原动作条目并与新条目相邻成段，
-/// 5 个新多动作 code 各 2 条，连续段查表一次给出。
+/// 2.1 / 4.1：C18 重叠 code 保留原动作条目并与新条目相邻成段；
+/// 仍为 2 条的 4 个重叠 code 走双条目断言，C20 后扩到 3 条 / 4 条
+/// 的多动作 code 逐下标断言新增段，连续段查表一次给出。
 #[test]
 fn overlap_codes_keep_c18_entries_and_new_multi_action_codes_are_segmented() {
     let overlaps: &[(&str, SpellApiAction, EffectKind, SpellApiAction, EffectKind)] = &[
@@ -468,20 +474,6 @@ fn overlap_codes_keep_c18_entries_and_new_multi_action_codes_are_segmented() {
             EffectKind::Heal,
             SpellApiAction::BurnMana,
             EffectKind::Damage,
-        ),
-        (
-            "Advm",
-            SpellApiAction::SpellHeal,
-            EffectKind::Heal,
-            SpellApiAction::Dispel,
-            EffectKind::Dispel,
-        ),
-        (
-            "Aprg",
-            SpellApiAction::ApplyBuff,
-            EffectKind::BuffStat,
-            SpellApiAction::Dispel,
-            EffectKind::Dispel,
         ),
         (
             "Ashm",
@@ -512,22 +504,68 @@ fn overlap_codes_keep_c18_entries_and_new_multi_action_codes_are_segmented() {
             "reason=first_rule_lookup"
         );
     }
-    for &literal in &["AIda", "AOeq", "AOww", "AUim", "Apxf"] {
+    // C20 新增 `SpellDamage` / `Damage` 段按 `effect_kind_code` 升序插到段首。
+    let three: &[(&str, SpellApiAction, EffectKind, SpellApiAction, EffectKind)] = &[
+        (
+            "Advm",
+            SpellApiAction::SpellDamage,
+            EffectKind::Damage,
+            SpellApiAction::SpellHeal,
+            EffectKind::Heal,
+        ),
+        (
+            "Aprg",
+            SpellApiAction::SpellDamage,
+            EffectKind::Damage,
+            SpellApiAction::ApplyBuff,
+            EffectKind::BuffStat,
+        ),
+    ];
+    for &(literal, new_action, new_kind, old_action, old_kind) in three {
         let segment = spellapi_rules_by_code(code_id(literal));
-        assert_eq!(segment.len(), 2, "reason=two_actions_one_code");
+        assert_eq!(segment.len(), 3, "reason=c20_three_rules");
+        assert_eq!(segment[0].action, new_action, "reason=c20_head_action");
+        assert_eq!(segment[0].primitive, new_kind, "reason=c20_head_kind");
+        assert!(
+            segment
+                .iter()
+                .any(|rule| rule.action == old_action && rule.primitive == old_kind),
+            "reason=c19_entry_preserved"
+        );
+        assert!(
+            primitive_byte_order(segment),
+            "reason=segment_primitive_order"
+        );
+    }
+    for &(literal, expected) in &[
+        ("AIda", 2usize),
+        ("AOeq", 2usize),
+        ("AOww", 2usize),
+        ("AUim", 3usize),
+        ("Apxf", 3usize),
+    ] {
+        let segment = spellapi_rules_by_code(code_id(literal));
+        assert_eq!(segment.len(), expected, "reason=multi_action_segment");
         assert!(
             primitive_byte_order(segment),
             "reason=segment_primitive_order"
         );
     }
     let adtn = spellapi_rules_by_code(code_id("Adtn"));
-    assert_eq!(adtn.len(), 2, "reason=adtn_unchanged");
+    assert_eq!(adtn.len(), 4, "reason=adtn_four_rules");
+    assert_eq!(adtn[0].action, SpellApiAction::BurnMana);
     assert_eq!(adtn[0].primitive, EffectKind::Damage, "reason=damage_first");
+    assert_eq!(adtn[1].action, SpellApiAction::KillUnit);
+    assert_eq!(adtn[1].primitive, EffectKind::Damage, "reason=damage_second");
+    assert_eq!(adtn[2].action, SpellApiAction::SpellDamage);
+    assert_eq!(adtn[2].primitive, EffectKind::Damage, "reason=damage_third");
+    assert_eq!(adtn[3].action, SpellApiAction::Dispel);
     assert_eq!(
-        adtn[1].primitive,
+        adtn[3].primitive,
         EffectKind::Dispel,
-        "reason=dispel_second"
+        "reason=dispel_last"
     );
+    assert!(primitive_byte_order(adtn), "reason=adtn_stable_order");
     assert!(spellapi_rule(UNREGISTERED_CODE).is_none());
 }
 
@@ -552,13 +590,24 @@ fn spellapi_effects_double_gate_and_slot_pairing() {
         .slot;
     assert_eq!(paired, 2, "reason=wave_slot_two");
     let hit = spellapi_effects(SLOT_CODE, truth);
+    // C20：`AOsh` 段首新增 `SpellDamage`→`Damage`(码 0)，按槽位真值取 slot 0。
+    assert_eq!(hit.len(), 2, "reason=c20_two_appended_segments");
     assert_eq!(
-        hit,
-        vec![EffectDef {
+        hit[0],
+        EffectDef {
+            kind: EffectKind::Damage,
+            amount: truth.data[0],
+            duration_frames: truth.duration_frames,
+        },
+        "reason=c20_damage_slot_zero"
+    );
+    assert_eq!(
+        hit[1],
+        EffectDef {
             kind: EffectKind::Wave,
             amount: truth.data[2],
             duration_frames: truth.duration_frames,
-        }],
+        },
         "reason=slot_pairing_and_duration_from_level"
     );
     let defs = definitions(
@@ -577,16 +626,19 @@ fn spellapi_effects_double_gate_and_slot_pairing() {
         hit,
         "reason=existing_append_point"
     );
-    // 无同 kind 配对时回落 C9 `AbilitySemantic.value_slot`。
+    // 无同 kind 配对时回落 C9 `AbilitySemantic.value_slot`；
+    // C20 后 `AIdc` 段首是 `SpellDamage`→`Damage`(slot 1)，第 2 段才是 `Dispel`。
     let fallback_code = code_id("AIdc");
     let value_slot = semantics_by_code(fallback_code)
         .expect("reason=semantic_present")
         .value_slot;
     assert_eq!(value_slot, 2, "reason=value_slot_truth");
-    assert_eq!(
-        spellapi_effects(fallback_code, truth)[0].amount,
-        truth.data[value_slot]
-    );
+    let fallback = spellapi_effects(fallback_code, truth);
+    assert_eq!(fallback.len(), 2, "reason=c20_two_fallback_segments");
+    assert_eq!(fallback[0].kind, EffectKind::Damage);
+    assert_eq!(fallback[0].amount, truth.data[1], "reason=damage_slot_one");
+    assert_eq!(fallback[1].kind, EffectKind::Dispel);
+    assert_eq!(fallback[1].amount, truth.data[value_slot]);
     // 同 code 两动作按稳定段派生两段。
     let multi = spellapi_effects(code_id("AIda"), truth);
     assert_eq!(multi.len(), 2, "reason=two_appended_segments");
@@ -756,7 +808,7 @@ fn effect_kind_table_versions_and_defs_hash_identity_stay_stable() {
     );
     assert_eq!(
         SPELLAPI_PRIMITIVE_RULES.len(),
-        111,
+        169,
         "reason=table_not_in_identity"
     );
 }

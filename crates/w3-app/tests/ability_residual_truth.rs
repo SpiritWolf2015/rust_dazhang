@@ -201,9 +201,12 @@ fn c10_rule_with_partial_slots_still_falls_back_to_c9() {
         ),
         "reason=c9_base_chain_bytewise"
     );
-    // 元断言：全量表若被误用会给出单条 Damage(85)。
-    assert_eq!(effects.len(), 2);
-    assert!(effects.iter().all(|effect| effect.amount == 4));
+    // 元断言：C9 基础链仍为一对 `amount == 4` 的效果，C20 追加段按 slot 0
+    // 派生为 `Damage(85)`；全量表若被误用会给出单条 `Damage(85)`。
+    assert_eq!(effects.len(), 3);
+    assert!(effects[..2].iter().all(|effect| effect.amount == 4));
+    assert_eq!(effects[2].kind, EffectKind::Damage);
+    assert_eq!(effects[2].amount, 85, "reason=c20_append_slot_zero");
 }
 
 #[test]

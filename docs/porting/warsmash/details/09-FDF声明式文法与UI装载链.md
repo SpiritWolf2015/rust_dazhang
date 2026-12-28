@@ -82,6 +82,36 @@ flowchart TD
 
 `[取舍]` 本项目侧结构对照（仅结构、非实现蓝图）：`crates/w3-client/src/fdf_layout.rs:16,289-320` 以 `BTreeMap` 固定序替代 Java `HashMap` 不定序；`:310,660-676` 的 `check_inheritance` 做继承环检测、`:198,218` 的 `degraded` / `is_degraded` 显式降级、`:359-389` 的 `toc_order` 定逐行顺序、`:678` 的 `inflate_frame` 做模板名 inflate、`:479-485` 的 `frame_class` 给四类帧、`:489-535` 的 `parse_header` 解析 INHERITS / WITHCHILDREN，与上游 `W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameDefinition.java:40-46` 的 `inheritFrom` 语义同向。
 
+### 5.1 FDF 装载 → 创建 → 布局交互时序图
+
+`[已核]` 图 5.1 补 §5 已有流程图的交互细节：`loadTOCFile` 逐行 `build(line)` 构造 `FDFParser`，`visit(program())` 把帧定义写进 `FrameTemplateEnvironment` 命名模板表；`createFrame` 取模板后 `inflate` 递归 `getInnerFrames()`，`FrameDefinition` 先 `inheritFrom` 再由 `set` / `add` 覆盖；`FitViewport` / `convertX/Y` 与 `positionBounds` 9 点 + `SetPoint` 完成布局（`W/core/src/com/etheller/warsmash/parsers/fdf/GameUI.java:224-240,285-317,371-388,1573-1598`、`W/fdfparser/src/com/etheller/warsmash/fdfparser/FrameDefinitionVisitor.java:33-42,72-114`、`W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameDefinition.java:40-46,48-53`；`docs/porting/00-索引.md:74`）。
+
+```mermaid
+sequenceDiagram
+  participant T as TOC 清单
+  participant G as GameUI
+  participant P as FDFParser / FrameDefinitionVisitor
+  participant E as FrameTemplateEnvironment
+  participant F as UIFrame 实例
+  T->>G: loadTOCFile 逐行
+  G->>P: DataSourceFDFParserBuilder.build(line)
+  P->>P: visit(program()) 分层 program / statement / frame
+  P->>E: 写命名模板表
+  G->>E: createFrame 取 getFrame(name)
+  E->>G: FrameDefinition inheritFrom 全量并入
+  G->>F: inflate 递归 getInnerFrames
+  F->>F: set / add 覆盖字段
+  G->>F: FitViewport 0.8x0.6 与 convertX/Y
+  F->>F: positionBounds 9 点加 SetPoint 相对偏移
+```
+
+| 图消息 / 参与者 | 上游锚 | 状态 |
+|---|---|---|
+| 装载与文法 | `W/core/src/com/etheller/warsmash/parsers/fdf/GameUI.java:224-240`、`W/fdfparser/antlr-src/FDF.g4:10-27` | `[已核]` |
+| 模板环境 | `W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameTemplateEnvironment.java:6-28` | `[已核]` |
+| 创建与继承 | `W/core/src/com/etheller/warsmash/parsers/fdf/GameUI.java:285-317,371-388`、`W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameDefinition.java:40-46` | `[已核]` |
+| 布局 | `W/core/src/com/etheller/warsmash/parsers/fdf/frames/AbstractRenderableFrame.java:263-329`、`W/core/src/com/etheller/warsmash/parsers/fdf/frames/SetPoint.java:44-54` | `[已核]` |
+
 ## 6. 为什么
 
 `[已核]` 上游把 UI 定义放进客户端专用 modified JASS VM 并另取 `.jui` 扩展名，原因是 handle 多经网络同步、把 UI 放进标准 game JASS VM 会 desync（`W/resources/Scripts/common.jui:1-18`）；把字体生成放到运行时 `dataSource.has(fontName)` 而非仓库内置，理由是字体名经皮肤表键名间接指向本机 DataSource 文件（`W/core/src/com/etheller/warsmash/parsers/fdf/DynamicFontGeneratorHolder.java:22-36`；`W/core/src/com/etheller/warsmash/parsers/fdf/GameSkin.java:6-21`）。

@@ -2,12 +2,14 @@
 status: 已核
 owner: port-doc-syncer
 token: comparison
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # 06 技能系统本项目与 openwar3 对照（本项目源码分析）
 
 > 本文件是 L3 推导层、非权威，只作登记性并列对照：上游半边取 [`../openwar3/details/01-技能语义注册表与分派.md`](../openwar3/details/01-技能语义注册表与分派.md) 的 `[已核]` 锚，本项目半边取 `crates/**` 实测锚与 `openspec/specs/ability-system/spec.md`；总入口 [`../00-索引.md`](../00-索引.md)，分层索引 [`docs/INDEX.md`](../../INDEX.md)。不作 WC3 玩法 / 数值 / 规则事实来源（`WC3-MELEE-RULES.md` 为唯一权威），不改写 `R-x.y`。
+
+本轮补充图形化对照：**架构**见 §3.1（上游 / 本项目双层栈与依赖方向）、**调用与交互**见 §4.1（施法链双泳道对照）与 §4.2（效果链装配时序）、**算法与边界**见 §5.8 的九张对照流程图。图以符号名 / 模块名为准，源码行号只作复核入口；上游 git 更新导致行号漂移时按符号名回查即可，图的节点与边不随行号失效（固定提交 `f66d2830`，`docs/references/UPSTREAM.md:15`；`docs/porting/00-索引.md:70`）。
 
 ## 1. 背景
 
@@ -140,6 +142,54 @@ updated: 2026-12-27
 | `settle_cast_context_action()` / `advance_gameplay_timers` / `ability_cast_context_actions.rs`（专项） | C24 D2 / D4 施法结算点单一追加、每帧 `advance()`、≥8 项专项 + 形态①元断言；不改 `step()` 阶段顺序与三函数体 / 签名 | `crates/w3-core/src/sim_match_combat.rs:1331-1352`；`crates/w3-core/src/sim_match_world.rs:1347`；`crates/w3-core/src/lib.rs:21,58-62`；`crates/w3-core/tests/ability_cast_context_actions.rs`；`openspec/changes/ability-cast-context-actions/design.md:14-17` |
 
 
+### 3.1 双层架构对照总览（上游 TypeScript 栈 vs 本项目 Rust 栈）
+
+`[取舍]` 图 3.1 把 §3 关键类表压成一张可对照的分层图：上游 `src/vfs` → `src/data` → `src/sim`；本项目 `w3-content` → `w3-app` → `w3-core`；虚线是一一对照关系而非依赖。本项目侧的确定性边界单独画成节点：30 Hz 整数帧 / `SimFixed` Q47.16 / FNV-1a 状态哈希，数值真值运行时注入、不冻结（`openwar3/src/data/abilities.ts:1630`、`openwar3/src/sim/spells.ts:1696`、`crates/w3-content/src/definitions.rs:1669`、`crates/w3-app/src/inject.rs:285`、`crates/w3-core/src/ability_conditional.rs:234`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+flowchart TB
+  subgraph UP["上游 openwar3（TypeScript, MIT）"]
+    U0["玩家本机合法客户端 / 地图"]
+    U1["src/vfs MPQ + CASC 分层挂载"]
+    U2["src/data loadAbilityRegistry → AbilityRegistry"]
+    U3["src/sim/spells.ts SPELL_HANDLERS + SpellApi"]
+    U4["src/sim/world.ts SimWorld 权威状态"]
+    U5["src/ai AiCaster / ai/plus"]
+    U6["src/ui + src/render 表现"]
+    U0 --> U1 --> U2 --> U4
+    U2 --> U3 --> U4
+    U4 --> U5
+    U4 -.->|"只读派生"| U6
+  end
+  subgraph OUR["本项目 rust_dazhang（Rust, GPLv3）"]
+    O0["本机导出表（仓库外）"]
+    O1["w3-content 解析 / 派生<br/>definitions / metadata / targs_words"]
+    O2["w3-app 注入 freeze_definitions"]
+    O3["w3-core 冻结定义 FrozenDefinitions"]
+    O4["w3-core 效果链<br/>ability_semantics / ability_conditional<br/>ability_spellapi_rules / ability_targeting"]
+    O5["w3-core 权威态 AbilitySystemState<br/>状态哈希 / 快照 / first_difference / 恢复"]
+    O6["w3-client HUD 只读派生"]
+    O0 --> O1 --> O2 --> O3 --> O4 --> O5
+    O5 -.->|"只读派生"| O6
+  end
+  U2 -.->|"对照"| O1
+  U3 -.->|"对照"| O4
+  U4 -.->|"对照"| O5
+  U5 -.->|"对照"| O4
+  U6 -.->|"对照"| O6
+  BOUND["ADR 0002 边界：30 Hz 整数帧<br/>SimFixed Q47.16 / FNV-1a<br/>数值真值运行时注入（ADR 0004）"]
+  O5 --> BOUND
+```
+
+| 图节点 / 虚线 | 上游符号 / 锚 | 本项目符号 / 锚 | 状态 |
+|---|---|---|---|
+| 数据源 | `src/vfs`（`openwar3/src/data/abilities.ts:1630`） | 本机导出表（`crates/w3-content/src/definitions.rs:1669`） | `[已核]` |
+| 定义层 | `AbilityRegistry`（`openwar3/src/data/abilities.ts:1397`） | `FrozenDefinitions`（`crates/w3-app/src/inject.rs:285`） | `[取舍]` |
+| 语义 / 效果 | `SPELL_HANDLERS` + `SpellApi`（`openwar3/src/sim/spells.ts:36,1696`） | 效果链（`crates/w3-core/src/ability_conditional.rs:234`） | `[取舍]` |
+| 权威态 | `SimWorld`（`openwar3/src/sim/world.ts:20801`） | `AbilitySystemState`（`crates/w3-core/src/ability_system.rs:1084`） | `[取舍]` |
+| 只读派生 | `src/ui` / `src/render` | `AbilityHudModel::derive`（`crates/w3-client/src/ability_hud.rs:50`） | `[取舍]` |
+| 确定性边界 | 上游无等价契约 | `docs/decisions/0002-determinism.md` | `[取舍]` |
+
 ## 4. 核心函数与调用链
 
 `[已核]` 本项目：`from_slk_tables()` → `parse_ability_levels()`（`crates/w3-content/src/definitions.rs:1669`）与 `parse_ability_behaviors()`（`:1737`）→ `freeze_definitions()`（`crates/w3-app/src/inject.rs:285`）注入 `semantic_code` / `levels` / `ability_behaviors` → 施法时 `execute_cast()` → `apply_ability_effects()`（`crates/w3-core/src/sim_match_combat.rs:988`）→ `resolve_effects()`（`crates/w3-core/src/ability_conditional.rs:234`）→ `semantic_effects()`（`crates/w3-core/src/ability_semantics.rs:1132`）→ `apply_effect()` / `apply_extended_ability_effect()`（`crates/w3-core/src/sim_match_combat.rs:834`）→ `AbilitySystemState`。
@@ -173,6 +223,75 @@ updated: 2026-12-27
 
 
 `[已核]` C24 上游链：`SPELL_HANDLERS`（`openwar3/src/sim/spells.ts:1696`）按 `code` 查表分派 → `type Handler`（`:738`）/ `CastContext`（`:721-723`）三字段 → 11 键 handler 各一处 `api.<action>(` 调用（`Adev`:2278 / `ACdv`:2285 → `devourSpell`:1491-1495；`Ambt`:3430 / `Auns`:3735-3739 / `Amed`:4090-4092 / `ANsl`:4692-4699 / `Agra`:4741 / `Asac`:4843-4849 / `Atlp`:4871-4874 / `Atdp`:4876 / `AIdm`:4948-4952），槽位取 `d(lvl,i,def=0)`（`:870-873`）/ `lv(def,rank)`（`:5100-5102`）→ `spellApi` 对象（`openwar3/src/sim/world.ts:24544`）的 11 类权威运行态落点 `:24644,17617-17670,11322-11342,21190-21207,7425-7438,24745,24746-24748,24363-24374,24720,24764,24625,17995-18020`，稳定序遍历 `:17996,24365`；`tick(dt)`:25873 / `Math.hypot`:17631,21196,24742,24797 / `api.rng()`:37 / `emitEffect`:199,1495 / `this.corpses`:9336 仅作不借鉴对照。`[取舍]` 本项目链：`crates/w3-core/src/sim_match_combat.rs:1331-1352` 施法结算点 `settle_cast_context_action()` 构造 `CastContext`（`crates/w3-core/src/ability_cast_context_actions.rs:221`）→ `cast_context_action()`（`:213`）查 `CAST_CONTEXT_ACTIONS`（`:95`）→ `derive_cast_context_action()`（`:324`）按 `level.data[slot]` 注入派生 `CastActionRecord`（`:230`）→ 写入 `WorldGameplayState.cast_actions`（`crates/w3-core/src/gameplay.rs:2674`）→ `crates/w3-core/src/sim_match_world.rs:1347` 每帧 `advance()` 按稳定序整数帧递减、到期移除；`remaining == 0` 逐字节回落 C23 链、`conditional_effects()` 等三函数体与签名（`crates/w3-core/src/ability_spellapi_rules.rs:765,775,799`）与双门控 / 槽位配对语义不变、`ABILITY_BEHAVIOR_BITS` 位序与 C10 六条精确规则优先不变（`crates/w3-core/src/gameplay.rs:50`）、不改 `step()` 阶段顺序（`crates/w3-core/src/sim_match_frame.rs:346,418`）与 R1.4 不可移动性过滤（`docs/references/WC3-MELEE-RULES.md` §0.1 R1.4）。
+
+### 4.1 施法链双泳道对照（上游分派 vs 本项目效果链）
+
+`[已核]` 图 4.1 把 §4 的文字调用链画成两条泳道：上游 `resolveCast` 判定飞行物或即时 `applySpellEffect`，按 `code` 查 `SPELL_HANDLERS`，handler 经 `SpellApi` 落到 `SimWorld`；本项目 `execute_cast` → `apply_ability_effects()` → `resolve_effects_with_semantics()` 汇总静态规则组，产出稳定序 `EffectDef` 序列交 `apply_extended_ability_effect()` 结算（`openwar3/src/sim/world.ts:19990,20801`、`crates/w3-core/src/ability_conditional.rs:234,250`、`crates/w3-core/src/sim_match_combat.rs:834,988`；`docs/references/UPSTREAM.md:15`）。
+
+```mermaid
+flowchart TB
+  subgraph L["上游：命令 → handler → 动作"]
+    L1["PendingCast / AI order / 网络命令"] --> L2["resolveCast(u, def, pc)"]
+    L2 --> L3{"Missileart 单位目标 ?"}
+    L3 -->|是| L4["spawnSpellProjectile → 落地再分派"]
+    L3 -->|否| L5["applySpellEffect(code, rank, caster, ctx)"]
+    L4 --> L5
+    L5 --> L6["SPELL_HANDLERS[code] → Handler"]
+    L6 --> L7["SpellApi 动作 → spellApi 对象"]
+    L7 --> L8["SimWorld 权威状态 + 表现事件"]
+  end
+  subgraph R["本项目：命令 → 效果链 → 结算"]
+    R1["execute_cast / Cast 命令"] --> R2["apply_ability_effects()"]
+    R2 --> R3["resolve_effects_with_semantics()"]
+    R3 --> R4["semantic_effects / conditional_effects<br/>spellapi_effects / code_slot_effects"]
+    R4 --> R5["EffectDef 稳定序序列"]
+    R5 --> R6["apply_extended_ability_effect()"]
+    R6 --> R7["AbilitySystemState / Settlement"]
+  end
+  L1 -.->|"对照"| R1
+  L6 -.->|"对照"| R4
+  L7 -.->|"对照"| R6
+  L8 -.->|"对照"| R7
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 命令入口 | `openwar3/src/sim/world.ts:19990` | `crates/w3-core/src/sim_match_combat.rs:988` | `[已核]` |
+| 分派 / 汇总 | `openwar3/src/sim/world.ts:20801` | `crates/w3-core/src/ability_conditional.rs:234` | `[已核]` |
+| 规则组追加点 | `openwar3/src/sim/spells.ts:1696` | `crates/w3-core/src/ability_conditional.rs:250` | `[取舍]` |
+| 结算 | `openwar3/src/sim/world.ts:24544` | `crates/w3-core/src/sim_match_combat.rs:834` | `[取舍]` |
+
+### 4.2 效果链装配时序（内容解析 → 注入 → 冻结定义 → 规则组 → EffectDef）
+
+`[取舍]` 图 4.2 是本项目侧的交互图：`w3-content` 解析出的行与 `MetaData` / `targs_mask` 由 `w3-app` 注入冻结定义，`w3-core` 的 `resolve_effects_with_semantics()` 在双门控（213 白名单 + declared 门控）下查询各静态规则组与纯函数，在既有追加点产出 `EffectDef`；定义层内容进 `compute_defs_hash`，权威运行态进四处同步（`crates/w3-app/src/inject.rs:209,249,285`、`crates/w3-core/src/ability_spellapi_rules.rs:765,775,799`、`crates/w3-core/src/ability_wave_field.rs:142`、`crates/w3-core/src/gameplay.rs:526`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+sequenceDiagram
+  participant C as w3-content 解析
+  participant I as w3-app inject
+  participant F as FrozenDefinitions
+  participant E as resolve_effects_with_semantics
+  participant M as 静态规则组 / 纯函数
+  participant S as EffectDef 序列与结算
+  C->>I: AbilityLevelRow / AbilityBehaviorRow / MetaData / targs_mask
+  I->>F: freeze_definitions(semantic_code, levels, ability_behaviors, meta_slots)
+  F-->>E: 定义层真值（只读）
+  E->>M: semantics_by_code / wave_chain_field 双门控
+  M->>M: ABILITY_SEMANTICS / CODE_ACTION_SLOTS / CONDITIONAL_RULES
+  M->>M: SPELLAPI_PRIMITIVE_RULES / AREA_WAVE_RULES / AURA_BUFF_SEMANTICS
+  M->>M: admits / allows / wave_schedule / wave_field / cast_priority
+  M-->>E: 逐条中文取舍注释登记的形状规则
+  E->>S: 既有追加点产出 EffectDef（amount = level.data[slot]）
+  S->>S: apply_extended_ability_effect → Settlement
+  Note over F,S: 定义层进 compute_defs_hash；权威运行态进 hash / 快照 / first_difference / 恢复四处同步
+```
+
+| 图消息 / 参与者 | 本项目符号 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 解析与注入 | `parse_ability_levels` / `freeze_definitions` | `crates/w3-content/src/definitions.rs:1669`、`crates/w3-app/src/inject.rs:285` | `[已核]` |
+| 双门控 | `semantics_by_code` / `wave_chain_field` | `crates/w3-core/src/ability_wave_field.rs:142` | `[取舍]` |
+| 三函数体不变 | `spellapi_effects` / `spellapi_rules_by_code` / `spellapi_rule` | `crates/w3-core/src/ability_spellapi_rules.rs:765,775,799` | `[取舍]` |
+| 定义层身份 | 静态表不进 `compute_defs_hash` | `crates/w3-core/src/gameplay.rs:526` | `[取舍]` |
 
 ## 5. 算法语义
 
@@ -366,6 +485,285 @@ flowchart TD
 | 合计（去重） | 11 code / 10 类动作 / 稳定码 0–9 | `TargetId` / `Point` / `None` 三值 | `openwar3/src/sim/spells.ts:1696,721-723,738,870-873,5100-5102` | `openwar3/src/sim/world.ts:24544,17996,24365` | `[已核]` 上游结构 + `[取舍]` `CAST_CONTEXT_ACTIONS` 升序唯一、全在 213 白名单（`crates/w3-core/src/ability_cast_context_actions.rs:95,213`） |
 
 `[取舍]` 11 条按 code 字面量升序 `ACdv Adev AIdm ANsl Agra Ambt Amed Asac Atdp Atlp Auns`、逐条唯一；`ctx` 三字段取 `CastPoint` / `CastArea` / `CastDirection` 命令的 Q47.16 整数原始值口径（`crates/w3-core/src/ability_cast_context_actions.rs:221`；`crates/w3-core/src/gameplay.rs:2069,2076,2084`），槽位真值由 `level.data[slot]` 运行时注入、不冻结（`crates/w3-core/src/ability_cast_context_actions.rs:324`；ADR 0004），早退判据只承接既有 `AbilityTargetKind` / `cast_targs_mask` 可表达形状（`crates/w3-core/src/sim_match_combat.rs:1253`；`crates/w3-core/src/ability_targeting.rs:105`）。`CastActionRuntimeState` 的 `BTreeMap<(u64,u32), CastActionRecord>` 稳定序、`hash()` / `first_difference()` / `advance()` 与每帧整数帧递减（`crates/w3-core/src/ability_cast_context_actions.rs:248,257,272,282`；`crates/w3-core/src/sim_match_world.rs:1347`）保证双实例逐帧哈希 / 快照一致；三版本号 24→25（`crates/w3-core/src/snapshot.rs:214-215`；`crates/w3-net/src/packet.rs:110`）、`w3net.proto` 无新增变体 / tag（`docs/decisions/0005-protobuf-payload.md:34-44`），守 30 Hz 整数帧 / `SimFixed` Q47.16 / FNV-1a 状态哈希（`docs/decisions/0002-determinism.md`）。**不借鉴** `api.rng()`（`openwar3/src/sim/spells.ts:37`）/`tick(dt)` 浮点秒制（`openwar3/src/sim/world.ts:25873`）/`Math.hypot`（`openwar3/src/sim/world.ts:17631,21196,24742,24797`）/`emitEffect`（`openwar3/src/sim/spells.ts:199,1495`）/`this.corpses`（`openwar3/src/sim/world.ts:9336`）/`ctx.wave`（`openwar3/src/sim/spells.ts:726-727`）；专项 `crates/w3-core/tests/ability_cast_context_actions.rs` ≥8 项与形态①元断言（`openspec/changes/ability-cast-context-actions/design.md:17`）。
+
+### 5.8 关键算法与边界对照流程图集
+
+以下九张图把 §5 各张映射表背后的**机制**画出来：code 分派、数值真值链、目标允许、多波 / 链式、光环广播、AI 决策、确定性边界、213 白名单归属演进、C24 权威运行态状态机。图内节点是符号名 / 语义标签，上游行号漂移后按符号名回查即可（`docs/references/UPSTREAM.md:15`；`docs/porting/00-索引.md:70`）。
+
+#### 5.8.1 code 分派：上游注册表 → 本项目静态规则组
+
+`[取舍]` 图 5.8.1：上游 `SPELL_HANDLERS` 是 `code → Handler` 的运行时查表；本项目用 Rust 编译期静态表承接形状，按 `semantic_code` 查 `ABILITY_SEMANTICS` / `SPELLAPI_PRIMITIVE_RULES` / `CODE_ACTION_SLOTS` 后产出既有 `EffectKind` 的 `EffectDef`，不新增码表变体（`openwar3/src/sim/spells.ts:1696`、`crates/w3-core/src/ability_semantics.rs:43`、`crates/w3-core/src/ability_spellapi_rules.rs:95,799`、`crates/w3-core/src/effect_kind.rs:50`；`docs/references/UPSTREAM.md:15`）。
+
+```mermaid
+flowchart TD
+  A["AbilityDef.code / 本项目 semantic_code"] --> U1["上游: SPELL_HANDLERS[code]"]
+  A --> R1["本项目: semantics_by_code 213 白名单"]
+  U1 --> U2["Handler(api, caster, def, rank, ctx)"]
+  U2 --> U3["SpellApi 动作词汇表"]
+  U3 --> U4["SimWorld 权威状态"]
+  R1 --> R2["ABILITY_SEMANTICS / SPELLAPI_PRIMITIVE_RULES<br/>244 条 / 188 unique code, 按 code 字面量升序"]
+  R2 --> R3["code_slot_effects / spellapi_effects<br/>既有追加点"]
+  R3 --> R4["EffectDef 映射既有 EffectKind 码 0-20"]
+  R4 --> R5["apply_extended_ability_effect / Settlement"]
+  U1 -.->|"对照：同为按 code 分派"| R1
+  U3 -.->|"对照：动作收敛为效果"| R4
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 查表入口 | `openwar3/src/sim/spells.ts:1696` | `crates/w3-core/src/ability_semantics.rs:43` | `[取舍]` |
+| 形状规则组 | `openwar3/src/sim/spells.ts:36` | `crates/w3-core/src/ability_spellapi_rules.rs:95` | `[取舍]` |
+| 既有码表 | — | `crates/w3-core/src/effect_kind.rs:50` | `[已核]` |
+
+#### 5.8.2 数值真值链：useSpecific / d() vs 声明槽位驱动
+
+`[取舍]` 图 5.8.2：上游字段语义由 `AbilityMetaData` 的 `useSpecific` 行给出、数值由 `d(lvl,i,def)` 按槽读取；本项目由 `MetaData::data_slots()` → `build_ability_meta_slots()` → `FrozenDefinitions.ability_meta_slots()` 注入声明槽位，`code_slot_effects()` 逐槽取 `level.data[slot]` 并按 `CODE_ACTION_SLOTS` 或 `kinds` 顺序分配 `kind`（`openwar3/src/data/objectData.ts:825,1005`、`crates/w3-content/src/metadata.rs:160`、`crates/w3-app/src/inject.rs:269`、`crates/w3-core/src/ability_conditional.rs:249,255`、`crates/w3-core/src/ability_code_semantics.rs:30`；ADR 0004）。
+
+```mermaid
+flowchart LR
+  subgraph U["上游"]
+    U1["AbilityMetaData useSpecific 行"] --> U2["fieldBelongsTo 四列路由"]
+    U2 --> U3["case data: 1-9 减 1 落槽"]
+    U3 --> U4["AbilityLevel.data[a..i]"]
+    U4 --> U5["d(lvl,i,def) 由 handler 指定槽"]
+    U5 --> U6["spellDamage / spellHeal / applyBuff 金额"]
+  end
+  subgraph R["本项目"]
+    R1["MetaData::data_slots"] --> R2["build_ability_meta_slots"]
+    R2 --> R3["FrozenDefinitions.ability_meta_slots"]
+    R3 --> R4["code_slot_effects 遍历全部声明槽位"]
+    R4 --> R5["amount = level.data[slot]"]
+    R5 --> R6["kind 取 CODE_ACTION_SLOTS 或 kinds 顺序<br/>回落 BuffStat"]
+    R6 --> R7["EffectDef"]
+  end
+  U1 -.->|"对照：字段语义来源"| R1
+  U4 -.->|"对照：数值运行时注入"| R5
+  U6 -.->|"对照：金额不冻结"| R7
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 字段语义 | `openwar3/src/data/objectData.ts:825` | `crates/w3-content/src/metadata.rs:160` | `[取舍]` |
+| 落槽 | `openwar3/src/data/objectData.ts:1005` | `crates/w3-app/src/inject.rs:269` | `[取舍]` |
+| 槽位消费 | `openwar3/src/sim/spells.ts:870` | `crates/w3-core/src/ability_conditional.rs:249,255` | `[取舍]` |
+| 动作 × 槽位表 | — | `crates/w3-core/src/ability_code_semantics.rs:30` | `[已核]` |
+
+#### 5.8.3 目标允许：上游三段判据 vs 本项目规范词表稳定位
+
+`[取舍]` 图 5.8.3：上游 `normalizeTargetFlags` → `targetFlagSet` → `targsKindError` → `targetAllowedAfterKind`；本项目 C13 的 FNV 折叠被 C14 就地订正为 `TARGS_CANON_WORDS` 29 规范词字母序稳定位 + `TARGS_ALIASES` 19 组别名，`targs_mask()` 派生定义层掩码，`admits()` / `allows()` / `target_admitted()` 由 `admitted_target()` 单一 helper 在两消费点共用（`openwar3/src/data/abilities.ts:60,131`、`openwar3/src/sim/targeting.ts:47`、`crates/w3-content/src/targs_words.rs:25,65`、`crates/w3-content/src/definitions.rs:1685`、`crates/w3-core/src/ability_targeting.rs:78,155,228,271`；`docs/references/UPSTREAM.md:15`）。
+
+```mermaid
+flowchart TD
+  subgraph U["上游"]
+    U1["targs1 词面"] --> U2["normalizeTargetFlags<br/>TARGET_FLAG_ALIASES + lowercase + 去重"]
+    U2 --> U3["targetFlagSet 缓存"]
+    U3 --> U4["targsKindError KIND 判据"]
+    U4 --> U5["targetAllowedAfterKind ALLEGIANCE 判据"]
+    U5 --> U6["targsAdmit / allegianceAdmits / areaEffectAffects"]
+  end
+  subgraph R["本项目"]
+    R1["targs 词面"] --> R2["canon_targs_word / TARGS_ALIASES<br/>29 规范词字母序稳定位, 零 FNV"]
+    R2 --> R3["targs_mask() → 1 << index"]
+    R3 --> R4["TARGS_WORD_BITS 同表同序"]
+    R4 --> R5["admits 成对词 / 排除词 / ALLOW-list"]
+    R5 --> R6["allows friend / caster 特判 / notself / neutral"]
+    R6 --> R7["target_admitted → admitted_target 单一 helper"]
+  end
+  U1 -.->|"对照：词面归一"| R2
+  U4 -.->|"对照：KIND"| R5
+  U5 -.->|"对照：ALLEGIANCE"| R6
+  U6 -.->|"对照：两消费点同源"| R7
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 别名归一 | `openwar3/src/data/abilities.ts:60,131` | `crates/w3-content/src/targs_words.rs:25,65` | `[取舍]` |
+| 稳定位派生 | `openwar3/src/data/abilities.ts:110` | `crates/w3-content/src/definitions.rs:1685` | `[取舍]` |
+| KIND / ALLEGIANCE | `openwar3/src/sim/targeting.ts:47`、`openwar3/src/sim/world.ts:18808` | `crates/w3-core/src/ability_targeting.rs:155,228` | `[取舍]` |
+| 单一消费 helper | `openwar3/src/sim/world.ts:23114` | `crates/w3-core/src/sim_match_combat.rs:41,68` | `[取舍]` |
+
+#### 5.8.4 多波 / 链式：上游浮点秒制 vs 本项目整数帧预算
+
+`[取舍]` 图 5.8.4：上游 `waveSchedule` / `waveField` → `addSpellFieldInternal` → `tickSpellFields(dt)`（`timer-=dt` / `done++`）→ `landWave`（`each` 均分 / `buildingReduction`）；本项目 `wave_schedule()` / `wave_field()` → `settled_wave_amount()`（i128 Q47.16 整数均分）→ `wave_chain_budget()` 派生 `ChainState.bounces` / `remaining` → `is_wave_frame()` 整除判定 → `wave_hop_amount()` 每跳金额，全程 30 Hz 整数帧（`openwar3/src/sim/spells.ts:1054,1067`、`openwar3/src/sim/world.ts:23368,23817`、`crates/w3-core/src/ability_wave_field.rs:57,86,142,196`、`crates/w3-core/src/sim_match_combat.rs:165`、`crates/w3-core/src/sim_match_items_faction.rs:13`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+flowchart TD
+  subgraph U["上游：秒制多波"]
+    U1["waveSchedule(lvl) waves / interval"] --> U2["waveField → SpellFieldInit"]
+    U2 --> U3["addSpellFieldInternal LiveSpellField"]
+    U3 --> U4["tickSpellFields(dt) timer-=dt / done++"]
+    U4 --> U5["landWave: each 均分<br/>buildingReduction 仅建筑"]
+    U5 --> U6["landDamage * spellTypeMult"]
+  end
+  subgraph R["本项目：整数帧多波"]
+    R1["wave_schedule / wave_field"] --> R2["settled_wave_amount<br/>i128 Q47.16 整数均分"]
+    R2 --> R3["wave_chain_budget → ChainState<br/>bounces / remaining"]
+    R3 --> R4["chains 每帧 saturating_sub(1)"]
+    R4 --> R5["is_wave_frame 整除判定"]
+    R5 --> R6["wave_hop_amount 每跳金额<br/>BTreeMap 稳定序扣血"]
+  end
+  U1 -.->|"对照：波数 / 间隔"| R1
+  U5 -.->|"对照：均分与建筑减伤"| R2
+  U4 -.->|"对照：逐帧推进, 不借鉴 tick(dt)"| R4
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 波数 / 字段 | `openwar3/src/sim/spells.ts:1054,1067` | `crates/w3-core/src/ability_wave_field.rs:57` | `[取舍]` |
+| 均分 / 建筑减伤 | `openwar3/src/sim/world.ts:23829,23850` | `crates/w3-core/src/ability_wave_field.rs:86` | `[取舍]` |
+| 帧预算 / 帧钟 | `openwar3/src/sim/world.ts:23368` | `crates/w3-core/src/sim_match_combat.rs:165`、`crates/w3-core/src/sim_match_state.rs:129` | `[取舍]` |
+
+#### 5.8.5 光环广播：上游 applyAuras pass vs 本项目 AuraState 每帧重算
+
+`[取舍]` 图 5.8.5：上游 14 个对象外 `AURA_BUFFS` 由 `applyAuras` 在 `auraClock` 到点时清账重算、同 pass 不叠加；本项目 C23 用 `AURA_BUFF_SEMANTICS` 14 条静态语义查表，复用既有 `AuraState` / `auras`，在 `auras.retain` 每帧消费点用 `Settlement::stat_mod` / `revert_stat_mod` 对称结算，零新增权威运行态字段（`openwar3/src/sim/spells.ts:5288`、`openwar3/src/sim/world.ts:18081,26139`、`crates/w3-core/src/ability_aura_broadcast.rs`、`crates/w3-core/src/sim_match_world.rs:1218,1336`、`crates/w3-core/src/gameplay.rs:1804,2659`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+flowchart TD
+  subgraph U["上游"]
+    U1["AURA_BUFFS 14 条目 → AuraEffect"] --> U2["auraClock 到点触发 applyAuras"]
+    U2 --> U3["清 auraKinds / auraPassHeld"]
+    U3 --> U4["bestowsAuras / auraSources 稳定序"]
+    U4 --> U5["auraSide 三解 + targetAllowedAfterKind"]
+    U5 --> U6["applyBuffInternal 同 pass 不叠加"]
+  end
+  subgraph R["本项目"]
+    R1["AURA_BUFF_SEMANTICS 14 条静态语义"] --> R2["step 帧阶段 advance_gameplay_timers"]
+    R2 --> R3["auras.retain 消费既有 AuraState"]
+    R3 --> R4["按 AuraState.ability 的 semantic_code 查表"]
+    R4 --> R5["派生 EffectDef kind BuffStat"]
+    R5 --> R6["stat_mod / revert_stat_mod 对称结算<br/>每帧重算, 不叠加"]
+  end
+  U1 -.->|"对照：静态语义"| R1
+  U2 -.->|"对照：每帧入口"| R2
+  U6 -.->|"对照：不叠加"| R6
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 光环语义表 | `openwar3/src/sim/spells.ts:5288` | `crates/w3-core/src/ability_aura_broadcast.rs` | `[取舍]` |
+| 每帧驱动 | `openwar3/src/sim/world.ts:18081,26139` | `crates/w3-core/src/sim_match_world.rs:1218,1336` | `[取舍]` |
+| 既有权威态 | `openwar3/src/sim/world.ts:18450` | `crates/w3-core/src/gameplay.rs:1804,2659` | `[取舍]` |
+
+#### 5.8.6 AI 施法：上游规则表 / ROLE 优先级 vs 本项目确定性权重
+
+`[取舍]` 图 5.8.6：经典 AI 用 `CAST_RULES` / `wants` / `pickTarget` / `score`，Computer+ 另用 `LADDER` / `roleRank` 按 ROLE 排序；本项目 `run_ai_casting()` 按 `cast_priority()` 编译期常量权重（`SummonUnit` 3 > `Heal` / `BuffStat` 2 > `Damage` 1 > 其它 0）对 `learned` 稳定排序，`pending_tasks` 独立键序，权重不进权威运行态（`openwar3/src/ai/casting.ts:226,627,681,715`、`openwar3/src/ai/plus/casting.ts:46,1228`、`crates/w3-core/src/sim_match_ai_casting.rs:13,49,66-71`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+flowchart TD
+  subgraph U["上游"]
+    U1["AiController castIn 独立时钟"] --> U2["AiCaster.pass / tryCast 命令卡序"]
+    U2 --> U3["CAST_RULES[code] 或 classDefault"]
+    U3 --> U4["castUseError → wants → aim"]
+    U4 --> U5["pickTarget / pickSpot → score"]
+    U5 --> U6["view.order c=cast"]
+    U7["Computer+ LADDER / roleRank<br/>panic > heal > morph > ... > utility"] -.->|"仅该分支排序"| U2
+  end
+  subgraph R["本项目"]
+    R1["run_ai / run_ai_casting"] --> R2["cast_priority 编译期常量权重"]
+    R2 --> R3["learned.sort_by 稳定排序"]
+    R3 --> R4["Heal / BuffStat 分离友敌池"]
+    R4 --> R5["发内部 Cast 命令"]
+    R5 --> R6["AiState.pending_tasks 稳定键序"]
+  end
+  U1 -.->|"对照：决策接缝"| R1
+  U3 -.->|"对照：规则 / 权重"| R2
+  U6 -.->|"对照：命令出口"| R5
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 决策时钟 | `openwar3/src/ai/index.ts:232` | `crates/w3-core/src/sim_match_world.rs:1493` | `[取舍]` |
+| 规则 / 优先级 | `openwar3/src/ai/casting.ts:226`、`openwar3/src/ai/plus/casting.ts:46` | `crates/w3-core/src/sim_match_ai_casting.rs:13,66` | `[取舍]` |
+| 命令出口 | `openwar3/src/ai/casting.ts:613` | `crates/w3-core/src/sim_match_ai_casting.rs:49` | `[取舍]` |
+
+#### 5.8.7 确定性边界与「不借鉴」清单
+
+`[取舍]` 图 5.8.7 把 ADR 0002 契约画成边界：上游的 `tick(dt)` 浮点秒制、`Math.pow` / `Math.hypot`、`api.rng()` 独立随机流、`ctx.wave` 预算重入、TS 对象展开与 `WeakMap` 缓存均只作不借鉴对照；本项目守 30 Hz 整数帧 / `SimFixed` Q47.16 / FNV-1a 状态哈希 / 四处同步 / `compute_defs_hash` 布局，静态表按 C9 先例不进 `compute_defs_hash`（`openwar3/src/sim/world.ts:25873`、`openwar3/src/sim/spells.ts:37,726-727,2589`、`crates/w3-core/src/gameplay.rs:50,526`、`crates/w3-core/src/snapshot.rs:214-215`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+flowchart LR
+  subgraph NO["上游机制（虚线：不借鉴 / 仅对照）"]
+    N1["tick(dt) 浮点秒制"]
+    N2["Math.pow / Math.hypot f64"]
+    N3["api.rng() 独立随机流"]
+    N4["ctx.wave 预算重入"]
+    N5["WeakMap / Map 缓存 / 对象展开"]
+  end
+  subgraph CORE["本项目确定性契约"]
+    C1["30 Hz 整数帧"]
+    C2["SimFixed Q47.16"]
+    C3["FNV-1a 状态哈希"]
+    C4["compute_defs_hash 布局不变"]
+    C5["快照 / first_difference / 恢复四处同步"]
+    C6["三版本号 SNAPSHOT / SIM / PROTOCOL"]
+  end
+  CORE --> OUT["双实例逐帧哈希 / 快照一致"]
+  N1 -.->|"不借鉴, 改整数帧"| C1
+  N2 -.->|"不借鉴, 改定点乘幂"| C2
+  N3 -.->|"不引独立随机源"| C3
+  N4 -.->|"不重入"| C4
+  N5 -.->|"TS 工程机制"| C5
+```
+
+| 图节点 / 虚线 | 上游锚 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 浮点秒制 | `openwar3/src/sim/world.ts:25873` | `docs/decisions/0002-determinism.md` | `[取舍]` |
+| 浮点数学 / 随机流 | `openwar3/src/sim/spells.ts:37,2589` | `crates/w3-core/src/gameplay.rs:50` | `[取舍]` |
+| 四处同步 / 三版本号 | — | `crates/w3-core/src/snapshot.rs:214-215`、`crates/w3-net/src/packet.rs:110` | `[取舍]` |
+
+#### 5.8.8 213 真 code 白名单归属与口径演进
+
+`[取舍]` 图 5.8.8 把各批次 C9–C24 的计数口径演进画成一条收敛链：剩余 code 从 89 → 48 → 25 → 11 → 0，最终 213 个真 code 归属为 188 规则组 / 14 光环 / 11 运行时动作；`SPELLAPI_PRIMITIVE_RULES` 244 条 ≠ 213 code，不冒充逐项对齐（`openspec/changes/ability-shared-handler-expansion/design.md:14`、`openspec/changes/ability-residual-action-shapes/design.md:14`、`openspec/changes/ability-aura-broadcast/design.md:14`、`openspec/changes/ability-cast-context-actions/design.md:14`；`crates/w3-core/src/ability_spellapi_rules.rs:95`）。
+
+```mermaid
+flowchart TD
+  A["213 真 code 白名单<br/>199 对象内 SPELL_HANDLERS 键 + 14 对象外 AURA_BUFFS"] --> B["C19 五类动作: 111 条 / 99 code"]
+  B --> C["C20 8 类次主要动作: 169 条 / 124 code → 剩 89"]
+  C --> D["C21 共享 handler 展开: 221 条 / 165 code → 剩 48"]
+  D --> E["C22 19 类运行时动作: 244 条 / 188 code → 剩 25"]
+  E --> F["C23 14 个光环: 25 → 剩 11"]
+  F --> G["C24 11 个运行时动作: 剩 0 个固有盲区"]
+  G --> H["最终归属<br/>188 规则组 + 14 光环 + 11 运行时动作 = 213"]
+  H --> I["244 条规则 ≠ 213 code<br/>同 code 多动作, 不冒充逐项对齐"]
+  I --> J["实现状态仍三态「部分落地」"]
+```
+
+| 图节点 | 口径依据 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 111 / 169 / 221 / 244 条 | C19 / C20 / C21 / C22 递推 | `crates/w3-core/src/ability_spellapi_rules.rs:95` | `[取舍]` |
+| 89 / 48 / 25 / 11 / 0 | 剩余 code 三类归属 | `openspec/changes/ability-residual-action-shapes/design.md:14` | `[取舍]` |
+| 188 / 14 / 11 | C23 / C24 归属订正 | `openspec/changes/ability-cast-context-actions/design.md:14` | `[取舍]` |
+
+#### 5.8.9 C24 权威运行态状态机（施法动作的整数帧时效）
+
+`[取舍]` 图 5.8.9 是本项目独有的状态图：施法结算点经 `cast_context_action()` 查 `CAST_CONTEXT_ACTIONS` 后派生 `CastActionRecord` 写入 `cast_actions`（`BTreeMap` 稳定序），每帧 `advance()` 整数帧递减、到期移除；该运行态已进 `hash()` / `first_difference()` / 快照 / 恢复四处同步，三版本号 24→25（`crates/w3-core/src/ability_cast_context_actions.rs:95,213,248,324`、`crates/w3-core/src/sim_match_combat.rs:1331`、`crates/w3-core/src/sim_match_world.rs:1347`、`crates/w3-core/src/gameplay.rs:2674`；`docs/decisions/0002-determinism.md`）。
+
+```mermaid
+stateDiagram-v2
+  state "施法结算点" as S1
+  state "查表" as S2
+  state "回落 C23 链" as S3
+  state "写入运行态" as S4
+  state "逐帧递减" as S5
+  state "到期移除" as S6
+  state "四处同步" as S7
+  [*] --> S1: settle_cast_context_action
+  S1 --> S2: cast_context_action 查 CAST_CONTEXT_ACTIONS
+  S2 --> S3: remaining 为 0 或未登记
+  S2 --> S4: derive_cast_context_action 派生整数帧时效
+  S4 --> S5: cast_actions.advance 每帧
+  S5 --> S5: remaining 仍大于 0
+  S5 --> S6: remaining 归零
+  S6 --> [*]
+  S4 --> S7: hash / first_difference / 快照 / 恢复
+  S7 --> S5
+```
+
+| 图状态 / 转移 | 本项目符号 | 本项目锚 | 状态 |
+|---|---|---|---|
+| 查 11 条分派形状 | `CAST_CONTEXT_ACTIONS` / `cast_context_action` | `crates/w3-core/src/ability_cast_context_actions.rs:95,213` | `[取舍]` |
+| 写入与递减 | `CastActionRuntimeState.advance` | `crates/w3-core/src/ability_cast_context_actions.rs:248`、`crates/w3-core/src/sim_match_world.rs:1347` | `[取舍]` |
+| 四处同步 | `WorldGameplayState.cast_actions` | `crates/w3-core/src/gameplay.rs:2674` | `[取舍]` |
 
 ## 6. 为什么
 

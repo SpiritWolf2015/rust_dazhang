@@ -256,7 +256,14 @@ impl UnitState {
             path_index: 0,
             blocked_frames: 0,
             group: 0,
-            gameplay: UnitGameplayState::default(),
+            // C25：权威武器标记由既有 `attack_range` 权威字段派生
+            // （`ranged=!!t.weapon?.ranged`，`world.ts:18168`），
+            // 与 `UnitGameplayState::hash` / 快照 / 恢复 / 差异诊断
+            // 四处同步；零射程为近战、既有实体默认中性。
+            gameplay: UnitGameplayState {
+                weapon_ranged: attack_range.raw() > 0,
+                ..UnitGameplayState::default()
+            },
         }
     }
 }

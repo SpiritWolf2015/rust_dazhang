@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::OnceLock;
 
+use crate::ability_aura_deep_effects::{AuraDeepLedger, aura_state_first_difference};
 use crate::ability_cast_context_actions::CastActionRuntimeState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
@@ -1318,11 +1319,12 @@ impl Settlement {
         if !*vitals.alive {
             return EffectOutcome::NoEffect;
         }
-        vitals.buffs.push(BuffInstance {
-            kind: effect.kind,
-            amount: effect.amount,
-            remaining: effect.duration_frames,
-        });
+        // C25：既有 Buff 链默认可驱散、整数刷新时钟中性（逐字节不变）。
+        vitals.buffs.push(BuffInstance::plain(
+            effect.kind,
+            effect.amount,
+            effect.duration_frames,
+        ));
         EffectOutcome::Applied
     }
 
@@ -1332,11 +1334,11 @@ impl Settlement {
             return EffectOutcome::NoEffect;
         }
         vitals.stat_mods.damage = vitals.stat_mods.damage.saturating_add(effect.amount);
-        vitals.buffs.push(BuffInstance {
-            kind: effect.kind,
-            amount: effect.amount,
-            remaining: effect.duration_frames,
-        });
+        vitals.buffs.push(BuffInstance::plain(
+            effect.kind,
+            effect.amount,
+            effect.duration_frames,
+        ));
         EffectOutcome::Applied
     }
 
@@ -1408,11 +1410,23 @@ impl Settlement {
 // ---------------------------------------------------------------------------
 
 /// Buff 实例。
+///
+/// C25 追加两个权威运行态字段：`undispellable` 承接上游
+/// `survivesDispel`（`spells.ts:1384-1385`），`refresh_frames` 是整数
+/// 刷新时钟（`AURA_TICK`:3911 / `AURA_REFRESH`:3916 形状），MUST NOT
+/// 用浮点 `timeLeft`；两者进 `UnitGameplayState::hash` / 快照
+/// （`PositionRecord.gameplay` 整体克隆）/ `restore_snapshot` /
+/// `first_difference()`（`units` 稳定诊断名）四处同步（ADR 0002）。
+/// 既有 Buff 链默认中性（false / 0），行为不叠加。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BuffInstance {
     pub kind: EffectKind,
     pub amount: i64,
     pub remaining: u32,
+    /// 不可驱散旗标（C25，权威运行态）。
+    pub undispellable: bool,
+    /// 整数帧刷新时钟（C25，权威运行态）。
+    pub refresh_frames: u32,
 }
 
 /// 属性修正。
@@ -1427,6 +1441,13 @@ pub struct StatMods {
     pub bonus_str: i64,
     pub bonus_agi: i64,
     pub bonus_int: i64,
+    /// C25：九类光环深层派生 stat 账本（armor / manaRegen / hpRegen /
+    /// haste / damagePct / lifesteal / thorns / dot / pctOfMax）。
+    /// 每帧由既有 `auras` 消费点重算后**整体覆盖**、按组取最强、
+    /// MUST NOT `saturating_add` 累加；进 `UnitGameplayState::hash` /
+    /// 快照 / `restore_snapshot` / `first_difference()` 四处同步
+    /// （ADR 0002 §6-8）。默认全 0 中性。
+    pub aura_deep: AuraDeepLedger,
 }
 
 /// 施法 / 引导运行态。
@@ -1673,6 +1694,12 @@ pub struct UnitGameplayState {
     /// （ADR 0002）。默认中性恒 0、既有行为逐字节不变。
     pub attack_cooldown_frames: u32,
     pub gathered: i64,
+    /// C25：权威武器标记（由既有 `attack_range` 权威字段在实体创建时
+    /// 派生），供 `rangedOnly` / `meleeOnly` 受益集判据使用
+    /// （`ranged=!!t.weapon?.ranged`，`world.ts:18168`）。进本类型
+    /// `hash` / 快照 / `first_difference()` / `restore_snapshot`
+    /// 四处同步（ADR 0002）。默认 false 中性。
+    pub weapon_ranged: bool,
 }
 
 impl UnitGameplayState {
@@ -1684,6 +1711,9 @@ impl UnitGameplayState {
             hasher.write_u8(effect_kind_code(buff.kind));
             hasher.write_i64(buff.amount);
             hasher.write_u32(buff.remaining);
+            // C25：两个新增 Buff 权威字段显式小端编码进 FNV-1a。
+            hasher.write_u8(u8::from(buff.undispellable));
+            hasher.write_u32(buff.refresh_frames);
         }
         match self.cast {
             Some(cast) => {
@@ -1719,8 +1749,12 @@ impl UnitGameplayState {
         hasher.write_i64(self.stat_mods.bonus_str);
         hasher.write_i64(self.stat_mods.bonus_agi);
         hasher.write_i64(self.stat_mods.bonus_int);
+        // C25：九类光环深层派生账本进入同一条 FNV-1a 链；漏接 MUST
+        // 在反向验证中验红（ADR 0002 §6）。
+        self.stat_mods.aura_deep.hash(hasher);
         hasher.write_u32(self.attack_cooldown_frames);
         hasher.write_i64(self.gathered);
+        hasher.write_u8(u8::from(self.weapon_ranged));
     }
 }
 
@@ -1801,11 +1835,26 @@ impl AiState {
 }
 
 /// 光环实例。
+///
+/// C25 追加三个权威运行态字段：`side` 为三解 side 稳定码（由既有
+/// `targs_mask` 旗标派生，`auraSide`:18327-18339）、`radius_raw` 为
+/// Q47.16 raw 半径（`lvl.area`:18108，整数平方比较）、`duration_frames`
+/// 为整数帧时效（`applyBuffInternal`:18183），均运行时注入、不冻结
+/// 进编译期默认常量（ADR 0004）。三者进 `WorldGameplayState::hash` /
+/// 快照（`Snapshot.gameplay` 整体克隆）/ `restore_snapshot` /
+/// `first_difference()`（本类型独立诊断名）四处同步（ADR 0002）。
+/// 旧 C23 / C24 夹具三字段为中性值（0 / 0 / 0），既有广播链不变。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AuraState {
     pub source: EntityId,
     pub ability: DefId,
     pub remaining: u32,
+    /// 三解 side 稳定码（C25，权威运行态）。
+    pub side: u8,
+    /// Q47.16 raw 半径（C25，权威运行态）。
+    pub radius_raw: i64,
+    /// 整数帧时效（C25，权威运行态）。
+    pub duration_frames: u32,
 }
 
 /// 波次运行态。
@@ -2739,6 +2788,11 @@ impl WorldGameplayState {
             hasher.write_u64(aura.source.value());
             hasher.write_u32(aura.ability);
             hasher.write_u32(aura.remaining);
+            // C25：三解 side / Q47.16 raw 半径 / 整数帧时效三个新增
+            // 权威字段显式小端编码进 FNV-1a，漏接 MUST 验红。
+            hasher.write_u8(aura.side);
+            hasher.write_i64(aura.radius_raw);
+            hasher.write_u32(aura.duration_frames);
         }
         hasher.write_u64(self.behaviors.len() as u64);
         for (&id, spec) in &self.behaviors {
@@ -2780,6 +2834,18 @@ impl WorldGameplayState {
             return Some("waves");
         }
         if self.auras != other.auras {
+            // C25：新增权威字段按稳定 `BTreeMap` 键序返回独立诊断名，
+            // 键集合不同仍回落既有 "auras" 诊断名。
+            if self.auras.len() == other.auras.len() {
+                for (&id, aura) in &self.auras {
+                    let Some(other_aura) = other.auras.get(&id) else {
+                        break;
+                    };
+                    if let Some(field) = aura_state_first_difference(aura, other_aura) {
+                        return Some(field);
+                    }
+                }
+            }
             return Some("auras");
         }
         if self.behaviors != other.behaviors {

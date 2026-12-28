@@ -1,4 +1,7 @@
 use super::*;
+use crate::ability_aura_deep_effects::{
+    AuraDeepLedger, AuraUnitView, aura_deep_plan, aura_state_flags,
+};
 use crate::ability_targeting::zone_radius_raw;
 use crate::gameplay::AbilityLevelDef;
 
@@ -1550,17 +1553,96 @@ impl RtsMatch {
                 },
             );
             if def.behavior != 0 {
+                // C25：三解 side / radius / 整数帧时效由运行时注入的
+                // 等级真值派生，不冻结进编译期默认常量（ADR 0004）。
+                let (side, radius_raw, duration_frames) = aura_state_flags(def.levels.first());
                 self.gameplay.auras.insert(
                     caster.value() as u32,
                     AuraState {
                         source: caster,
                         ability,
                         remaining: def.cast_frames,
+                        side,
+                        radius_raw,
+                        duration_frames,
                     },
                 );
             }
         } else {
             self.apply_ability_effects(context);
+        }
+    }
+
+    /// C25：14 个 `AURA_BUFFS` 光环深层语义的每帧重算派生结算。
+    ///
+    /// 借上游 `applyAuras`:18081 → `auraSources`:18354-18372 →
+    /// `recomputeStats` 逐 kind 派生 → `auraPassHeld`:18450-18460 的
+    /// 「每帧重算、按组去重取最强、不叠加」形状：**整体覆盖**派生
+    /// stat 账本（MUST NOT 每帧 `saturating_add` 到永久账本），
+    /// `dot` 每帧伤害与短时 Buff 旗标均经 `Settlement` 单一所有者，
+    /// 稳定 `EntityId` 序由 `BTreeMap` 与 `AuraDeepPlan` 稳定键保证。
+    /// 缺表 / 未登记 code / 合成 fixture 计划为空，逐字节回落 C24 链；
+    /// 不改 `step()` 阶段顺序、`Settlement` / `notify_creep_death`
+    /// 单一死亡登记口径不变（本路径不新增死亡钩子）。
+    pub(super) fn settle_aura_deep_effects(&mut self) {
+        let auras: Vec<AuraState> = self.gameplay.auras.values().copied().collect();
+        let units: Vec<AuraUnitView> = self
+            .units
+            .iter()
+            .map(|(&id, unit)| AuraUnitView {
+                id,
+                owner: unit.owner,
+                alive: unit.alive,
+                x_raw: unit.x.raw(),
+                y_raw: unit.y.raw(),
+                weapon_ranged: unit.gameplay.weapon_ranged,
+                max_hp: unit.max_hp.saturating_add(unit.gameplay.stat_mods.max_hp),
+                max_mana: unit.gameplay.max_mana,
+            })
+            .collect();
+        let plan = aura_deep_plan(
+            &auras,
+            &self.defs,
+            &self.gameplay.abilities.ability_levels,
+            &units,
+        );
+        // 每帧重算：无命中的单位回落中性账本，命中的单位取同组最强。
+        for (&id, unit) in &mut self.units {
+            unit.gameplay.stat_mods.aura_deep = plan
+                .ledgers
+                .get(&id)
+                .copied()
+                .unwrap_or(AuraDeepLedger::default());
+            // 整数刷新时钟逐帧递减（30 Hz 整数帧，不用浮点 timeLeft）。
+            for buff in &mut unit.gameplay.buffs {
+                buff.refresh_frames = buff.refresh_frames.saturating_sub(1);
+            }
+        }
+        for record in &plan.buffs {
+            let Some(unit) = self.units.get_mut(&record.target) else {
+                continue;
+            };
+            let mut vitals = Self::make_vitals(unit);
+            Settlement::aura_deep_buff(
+                &mut vitals,
+                EffectKind::BuffStat,
+                record.amount,
+                record.duration_frames,
+                record.refresh_frames,
+                record.undispellable,
+            );
+        }
+        // `dot` 每帧伤害走 `tickBuffs`:17391-17395 等价整数帧结算路径，
+        // 金额由运行时注入真值派生、经 `Settlement` 单一所有者改写生命。
+        for &(id, amount) in &plan.dots {
+            if amount <= 0 {
+                continue;
+            }
+            let Some(unit) = self.units.get_mut(&id) else {
+                continue;
+            };
+            let mut vitals = Self::make_vitals(unit);
+            Settlement::damage(&mut vitals, amount);
         }
     }
 }

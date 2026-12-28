@@ -246,8 +246,8 @@ impl Harness {
     fn authorize_and_start(&mut self) -> Vec<(SessionToken, u8)> {
         assert_eq!(MAGIC, *b"W3N1", "reason=magic_mismatch");
         assert_eq!(HEADER_LEN, 25, "reason=header_len_changed");
-        assert_eq!(PROTOCOL_VERSION, 25, "reason=protocol_version_changed");
-        assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_changed");
+        assert_eq!(PROTOCOL_VERSION, 26, "reason=protocol_version_changed");
+        assert_eq!(SNAPSHOT_VERSION, 26, "reason=snapshot_version_changed");
         let authorized = self.relay.authorized_seats();
         assert_eq!(authorized.len(), 1, "reason=authorized_seat_count_mismatch");
         assert_eq!(authorized[0].1, HUMAN_SEAT, "reason=seat_mismatch");

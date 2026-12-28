@@ -237,6 +237,10 @@ impl RtsMatch {
 
         let units = &self.units;
         hasher.write_u64(self.entities.len() as u64);
+        // C25：新增单位侧权威字段（BuffInstance 两旗标 / StatMods.aura_deep
+        // 九类账本 / weapon_ranged）经 `hash_unit` → `UnitGameplayState::hash`
+        // 显式小端编码进同一条 FNV-1a 链；光环侧三字段经
+        // `self.gameplay.hash` 的 `auras` 段进入（ADR 0002 四处同步）。
         for id in self.entities.iter() {
             hasher.write_u64(id.value());
             hash_unit(
@@ -354,9 +358,25 @@ impl RtsMatch {
             return Some("entities");
         }
         for id in self.entities.iter() {
-            if self.units.get(&id) != other.units.get(&id) {
-                return Some("units");
+            let mine = self.units.get(&id);
+            let theirs = other.units.get(&id);
+            if mine == theirs {
+                continue;
             }
+            // C25：新增单位侧权威字段按稳定 `EntityId` 序返回独立诊断名，
+            // 漏接任一字段 MUST 在反向验证中验红；其余字段回落 "units"。
+            if let (Some(mine), Some(theirs)) = (mine, theirs) {
+                if mine.gameplay.stat_mods.aura_deep != theirs.gameplay.stat_mods.aura_deep {
+                    return Some("aura_deep_ledger");
+                }
+                if mine.gameplay.buffs != theirs.gameplay.buffs {
+                    return Some("aura_deep_buffs");
+                }
+                if mine.gameplay.weapon_ranged != theirs.gameplay.weapon_ranged {
+                    return Some("weapon_ranged");
+                }
+            }
+            return Some("units");
         }
         if self.obstacles != other.obstacles {
             return Some("obstacles");
@@ -486,6 +506,10 @@ impl RtsMatch {
                         path_index: unit.path_index as u32,
                         blocked_frames: unit.blocked_frames,
                         group: unit.group,
+                        // C25：整体克隆含新增 BuffInstance 两旗标 /
+                        // StatMods.aura_deep 九类账本 / weapon_ranged，
+                        // 与 compute_state_hash / restore_snapshot /
+                        // first_difference 四处同步（ADR 0002 §6-8）。
                         gameplay: unit.gameplay.clone(),
                     }
                 })
@@ -526,6 +550,8 @@ impl RtsMatch {
             // 链接 / `rng_draws` / 进行中施法），恢复后从 N+1 继续。
             // v18：帧 N 提交后的完整状态 MUST 含 AiState 的零或一个目标、
             // 决策日程与待处理状态；整体 clone 与 restore_snapshot 对称。
+            // C25：整体 clone 含 AuraState 三解 side / Q47.16 raw 半径 /
+            // 整数帧时效，四处同步（ADR 0002 §6-8）。
             gameplay: self.gameplay.clone(),
             revive: self.revive.clone(),
             town_hall: self.town_hall.clone(),
@@ -665,6 +691,8 @@ impl RtsMatch {
                     path_index: record.path_index as usize,
                     blocked_frames: record.blocked_frames,
                     group: record.group,
+                    // C25：从快照整体恢复单位侧新增权威字段，与快照捕获、
+                    // 状态哈希、差异诊断三处共同构成四处同步（ADR 0002 §6-8）。
                     gameplay: record.gameplay.clone(),
                 },
             );
@@ -744,6 +772,7 @@ impl RtsMatch {
             defs: snapshot.defs.clone(),
             // P11 / P13：头部校验通过后恢复完整 `WorldGameplayState`，
             // 技能权威运行态与新增七字段逐帧哈希与销毁前一致。
+            // C25：`AuraState` 三新增字段随整体 clone 恢复，四处同步。
             gameplay,
             revive: snapshot.revive.clone(),
             town_hall: snapshot.town_hall.clone(),

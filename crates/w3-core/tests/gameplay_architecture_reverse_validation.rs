@@ -598,10 +598,12 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
         // 重取，不沿用 v23 值；漏接任一字段本断言仍必变红。
         // C24 v25：新增整数帧权威时效运行态进入链尾，基线按新实现
         // 两次实跑重取（0xe0573e271a720dc8），不沿用 v24 值。
+        // C25 v26：新增光环深层权威字段进入单位与光环哈希段，基线按
+        // 新实现两次实跑重取（0xe5ed35c19e5bcd4d），不沿用 v25 值。
         // C10：`hash_faction_unit_roles` 追加 `is_undead` 定义层字节，
         // 该夹具的 `config.content_hash` 随之变化，按新实现两次实跑重取；
-        // golden hash 按新实现两次实跑复核、三版本号 25。
-        0xe0573e271a720dc8,
+        // golden hash 按新实现两次实跑复核、三版本号 26。
+        0xe5ed35c19e5bcd4d,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

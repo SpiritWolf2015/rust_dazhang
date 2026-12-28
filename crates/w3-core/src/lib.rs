@@ -18,6 +18,7 @@
 //! `compute_state_hash`、`first_difference`。
 
 pub mod ability_aura_broadcast;
+pub mod ability_aura_deep_effects;
 pub mod ability_cast_context_actions;
 pub mod ability_code_semantics;
 pub mod ability_conditional;
@@ -54,6 +55,14 @@ pub mod world;
 pub use ability_aura_broadcast::{
     AURA_BUFF_SEMANTICS, AuraBuffKind, AuraBuffSemantic, aura_beneficiary_plan,
     aura_broadcast_effect, aura_broadcast_effects, aura_buff_semantic,
+};
+pub use ability_aura_deep_effects::{
+    AURA_DEEP_EFFECT_RULES, AURA_FRACTIONAL_BITS, AURA_SIDE_FRIENDLY_FLAG, AURA_SIDE_HOSTILE_FLAG,
+    AuraDeepAmount, AuraDeepBuff, AuraDeepLedger, AuraDeepPlan, AuraDeepRule, AuraSide,
+    AuraStatKind, AuraUnitView, aura_deep_amount, aura_deep_plan, aura_deep_rule, aura_group_key,
+    aura_side_allows, aura_side_code, aura_side_from_flags, aura_stat_kind_code,
+    aura_state_first_difference, aura_state_flags, decode_aura_side, q47_mul, strongest_value,
+    weapon_matches, within_aura_radius,
 };
 pub use ability_cast_context_actions::{
     CAST_CONTEXT_ACTIONS, CastActionRecord, CastActionRuntimeState, CastContext, CastContextAction,

@@ -6,7 +6,7 @@
 //! egui `Ui` 上替换控件外观与背景贴图，选族 / 颜色 / 队伍 / 血量百分比 /
 //! 地图选项字段原样不动。皮肤资源运行时读本机 `local_data/`、MUST NOT 入库，
 //! 全部为纯表现层数据，MUST NOT 进权威状态 / FNV-1a 状态哈希 /
-//! `SNAPSHOT_VERSION`（当前 25）快照 / `first_difference()`（ADR 0002 §5）。
+//! `SNAPSHOT_VERSION`（当前 26）快照 / `first_difference()`（ADR 0002 §5）。
 //!
 //! 单张贴图缺失 / 解码失败只降级该槽、其余槽继续加载，英文结构化日志含
 //! 槽位与 `scope=presentation_only`；缺配置键 / 非法 FDF 由

@@ -178,12 +178,12 @@ fn defs_hash_is_fixed_and_content_sensitive_meta_assertion() {
 
 #[test]
 fn versions_are_bumped_to_11_and_old_v7_snapshot_is_explicitly_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
-    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
+    assert_eq!(SNAPSHOT_VERSION, 26, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 26, "reason=sim_version_26");
     let (sim, content) = base_match();
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 25);
-    assert_eq!(snapshot.sim_version, 25);
+    assert_eq!(snapshot.version, 26);
+    assert_eq!(snapshot.sim_version, 26);
 
     let mut old = snapshot.clone();
     old.version = 7;
@@ -197,7 +197,7 @@ fn versions_are_bumped_to_11_and_old_v7_snapshot_is_explicitly_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content),
         Err(SnapshotError::SimVersionMismatch {
             found: 7,
-            expected: 25
+            expected: 26
         })
     ));
     // v11 快照自身合法（无静默拒绝、无迁移歧义）。

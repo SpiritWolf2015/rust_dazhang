@@ -211,13 +211,30 @@ use crate::static_placement::StaticPlacementDerivation;
 // 旧 v24 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
 // golden hash 按 v25 实现连跑两次如实重取，不沿用 v24 基线。
-pub const SNAPSHOT_VERSION: u32 = 25;
-pub const SIM_VERSION: u32 = 25;
+// v26 由 C25（`ability-aura-deep-effects`）引入：承接 C23 只做了静态
+// 形状的 14 个 `AURA_BUFFS` 光环深层语义，新增权威运行态字段
+// `BuffInstance.undispellable` / `refresh_frames`（整数刷新时钟）、
+// `StatMods.aura_deep`（九类派生 stat 账本）、`UnitGameplayState.
+// weapon_ranged`（权威武器标记）与 `AuraState.side` / `radius_raw` /
+// `duration_frames`（三解 side / Q47.16 raw 半径 / 整数帧时效）。
+// 全部进 `compute_state_hash`（`WorldGameplayState::hash` 光环段与
+// `UnitGameplayState::hash` Buff / 账本 / 武器段）/ 本快照
+// （`Snapshot.gameplay` 与 `PositionRecord.gameplay` 整体克隆）/
+// `restore_snapshot` / `first_difference()`（"aura_side" 等独立诊断名
+// 与 "units" 稳定诊断名）四处同步（ADR 0002 §6-8 / `CODEBUDDY.md §5`）；
+// `compute_defs_hash` 布局与内容身份不变、编译期静态表按 C9 先例不进
+// `compute_defs_hash`、无新增 proto 变体 / tag / `EffectKind` 码。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 25→26 全套
+// 同步，旧 v25 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
+// golden hash 按 v26 实现连跑两次如实重取，不沿用 v25 基线。
+pub const SNAPSHOT_VERSION: u32 = 26;
+pub const SIM_VERSION: u32 = 26;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 25）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 26）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -300,6 +317,9 @@ pub struct PositionRecord {
     pub blocked_frames: u32,
     pub group: u32,
     /// 单位玩法运行态（法力 / Buff / 施法 / 冷却 / 英雄 / 背包 / 生产队列）。
+    /// C25 整体克隆含 `BuffInstance` 两旗标 / `StatMods.aura_deep`
+    /// 九类账本 / `weapon_ranged` 权威武器标记，与 `restore_snapshot`
+    /// 对称（ADR 0002 四处同步）。
     pub gameplay: UnitGameplayState,
 }
 
@@ -328,7 +348,9 @@ pub struct Snapshot {
     /// 冻结内容定义（恢复时据此重建，不依赖内容层）。
     pub defs: FrozenDefinitions,
     /// 全局玩法运行态（经济 / 胜负 / AI / 光环 / 波次 / 行为注册 /
-    /// P11 技能权威运行态 / 玩法命令）。
+    /// P11 技能权威运行态 / 玩法命令）。C25 整体克隆含 `AuraState`
+    /// 三解 side / Q47.16 raw 半径 / 整数帧时效三字段，与
+    /// `restore_snapshot` 对称（ADR 0002 四处同步）。
     pub gameplay: WorldGameplayState,
     /// 英雄复活三组权威状态（死亡登记 / 复活队列 / 费用登记，v4 新增）。
     /// 帧 N 提交后的完整状态必须包含它们，恢复后从 N+1 继续不重复复活

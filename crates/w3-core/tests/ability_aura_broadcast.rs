@@ -200,6 +200,9 @@ fn aura_map() -> BTreeMap<u32, AuraState> {
             source: EntityId::new(1).expect("reason=entity_id"),
             ability: ABILITY,
             remaining: 20,
+            side: 0,
+            radius_raw: 0,
+            duration_frames: 0,
         },
     );
     auras
@@ -458,14 +461,14 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 25, "reason=snapshot_version_25");
-    assert_eq!(SIM_VERSION, 25, "reason=sim_version_25");
+    assert_eq!(SNAPSHOT_VERSION, 26, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 26, "reason=sim_version_26");
     // 只读源码身份断言（编译期 `include_str!`），不构成 crate 依赖、
     // 不改 `Cargo.toml` / 线格式；`w3-net` 侧本批零改动。
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 25;"),
-        "reason=protocol_version_25"
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 26;"),
+        "reason=protocol_version_26"
     );
     let gameplay_src = include_str!("../src/gameplay.rs");
     assert!(
@@ -492,8 +495,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     assert_eq!(actions.len(), 37, "reason=37_variants_unchanged");
     let (sim, _) = match_with_hit();
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 25, "reason=snapshot_header_version_25");
-    assert_eq!(snapshot.sim_version, 25, "reason=snapshot_header_sim_25");
+    assert_eq!(snapshot.version, 26, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 26, "reason=snapshot_header_sim_26");
 }
 
 /// 命中夹具的快捷构造（注入等级真值、无阵营角色）。
@@ -514,11 +517,17 @@ fn broadcast_plan_derives_from_auras_and_keeps_stable_order() {
             source,
             ability: ABILITY,
             remaining: 20,
+            side: 0,
+            radius_raw: 0,
+            duration_frames: 0,
         },
         AuraState {
             source: EntityId::new(2).expect("reason=entity_id"),
             ability: ABILITY,
             remaining: 20,
+            side: 0,
+            radius_raw: 0,
+            duration_frames: 0,
         },
     ];
     let derived = aura_broadcast_effects(&auras, &defs, &BTreeMap::new());
@@ -578,6 +587,8 @@ fn broadcast_derives_amount_duration_and_stable_beneficiaries() {
                 kind: EffectKind::BuffStat,
                 amount: truth.data[0],
                 remaining: truth.duration_frames,
+                undispellable: false,
+                refresh_frames: 0,
             },
             "reason=derived_amount_and_duration"
         );
@@ -652,6 +663,9 @@ fn beneficiaries_follow_stable_entity_id_order() {
             source: EntityId::new(2).expect("reason=entity_id"),
             ability: ABILITY,
             remaining: 20,
+            side: 0,
+            radius_raw: 0,
+            duration_frames: 0,
         },
     );
     let mut sim = inject_auras(sim, content, auras);
@@ -782,8 +796,8 @@ fn golden_hash_two_runs_agree_and_truth_changes_identity() {
     );
     let other = definitions(ability(SECONDARY_CODE, vec![truth()]), BTreeMap::new());
     assert_ne!(first, other.content_hash(), "reason=code_changes_identity");
-    assert_eq!(SNAPSHOT_VERSION, 25);
-    assert_eq!(SIM_VERSION, 25);
+    assert_eq!(SNAPSHOT_VERSION, 26);
+    assert_eq!(SIM_VERSION, 26);
 }
 
 // ---------------------------------------------------------------------------

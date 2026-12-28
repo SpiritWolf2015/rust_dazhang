@@ -1356,7 +1356,8 @@ impl RtsMatch {
     /// `revert_stat_mod` 对称回退永久 `stat_mods` 账本增量：净账本为 0、
     /// 不每帧 `saturating_add` 到永久账本，短期 Buff 由既有 `buffs`
     /// 到期递减自然清理。缺表 / 未登记 code / 合成 fixture 不派生，
-    /// 逐字节回落 C22 链；不新增权威运行态字段、不改阶段顺序。
+    /// 逐字节回落 C22 链；C23 静态形状段不新增权威运行态字段、
+    /// 不改阶段顺序（C25 深层段见 `settle_aura_deep_effects`）。
     pub(super) fn broadcast_aura_buffs(&mut self) {
         let auras: Vec<AuraState> = self.gameplay.auras.values().copied().collect();
         let derived =
@@ -1375,6 +1376,9 @@ impl RtsMatch {
                 Settlement::revert_stat_mod(&mut vitals, effect.amount, 0);
             }
         }
+        // C25：既有每帧消费点末尾承接深层语义（同一阶段、不新增帧阶段 /
+        // 独立随机源），既有广播链与 `retain` 递减语义逐字节不变。
+        self.settle_aura_deep_effects();
     }
 
     pub(super) fn complete_production(

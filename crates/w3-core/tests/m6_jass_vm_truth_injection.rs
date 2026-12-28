@@ -199,8 +199,8 @@ fn zero_asset_and_data_driven_static_assertions() {
         state.contains("hasher.write_u64(self.defs.content_hash());"),
         "reason=same_defs_identity_encoding"
     );
-    assert_eq!(SNAPSHOT_VERSION, 25);
-    assert_eq!(SIM_VERSION, 25);
+    assert_eq!(SNAPSHOT_VERSION, 26);
+    assert_eq!(SIM_VERSION, 26);
 }
 
 /// 元断言辅助：同一动作只改行为码，正式数据驱动分派必须给出不同命令。

@@ -111,6 +111,9 @@ impl RtsMatch {
             fog_of_war: FogOfWarState::default(),
             // M4：效果组合分派态以空容器初始化，联机两端一致。
             ability_effect: EffectCompositionState::default(),
+            // C26：权威波前运行态以空容器初始化，联机两端一致；
+            // 缺表 / 未登记 code / 中性夹具逐字节回落 C25 链。
+            wave_fronts: crate::ability_wave_budget_reentry::WaveFrontRuntimeState::default(),
         }
     }
 

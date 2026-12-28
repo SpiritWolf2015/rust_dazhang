@@ -28,6 +28,7 @@ pub mod ability_semantics;
 pub mod ability_spellapi_rules;
 pub mod ability_system;
 pub mod ability_targeting;
+pub mod ability_wave_budget_reentry;
 pub mod ability_wave_field;
 pub mod angle;
 pub mod command;
@@ -95,6 +96,12 @@ pub use ability_targeting::{
     area_wave_rule, declared_area_raw, has_targs_word, learned_level_at, rule_active,
     rule_truth_shape, shared_handler_shape, shared_handler_shape_active, shared_rule_shape,
     target_admitted, targs_word_bit, wave_schedule, zone_radius_raw,
+};
+pub use ability_wave_budget_reentry::{
+    WAVE_BUDGET_REENTRY_RULES, WAVE_FRACTIONAL_BITS, WaveBudgetRule, WaveFront,
+    WaveFrontRuntimeState, derive_wave_front, spend_wave_budget, wave_allowance, wave_budget_rule,
+    wave_cast_guard, wave_front_center, wave_front_geometry, wave_front_step, wave_q47_mul,
+    within_wave_sweep,
 };
 pub use ability_wave_field::{
     WaveField, chain_hop_count, chain_hop_frames, is_wave_frame, settled_wave_amount,

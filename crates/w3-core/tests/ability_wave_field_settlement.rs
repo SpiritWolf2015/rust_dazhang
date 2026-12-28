@@ -762,12 +762,12 @@ fn effect_kind_table_versions_and_golden_twice() {
         14,
         "reason=area_code_14"
     );
-    assert_eq!(SNAPSHOT_VERSION, 26, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 26, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 27, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 27, "reason=sim_version_26");
     // 第三版本号在 ADR 0005 线格式侧，`w3-core` 无该常量；快照头部两列同为 24。
     let snapshot = build(vec![truth(MAX_DAMAGE_F, 0)], false).capture_snapshot();
-    assert_eq!(snapshot.version, 26, "reason=snapshot_header_version_26");
-    assert_eq!(snapshot.sim_version, 26, "reason=snapshot_header_sim_26");
+    assert_eq!(snapshot.version, 27, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 27, "reason=snapshot_header_sim_26");
     // golden hash 两次实跑一致：同定义构造两次内容身份不变；固定脚本为
     // 中性夹具时可能同值（`0xaf2ac97d2437a5dc`），按新实现两次实跑复核。
     let build_defs = || {

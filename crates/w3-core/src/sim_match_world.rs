@@ -1345,6 +1345,10 @@ impl RtsMatch {
         // 每帧递减、到期移除；上游 `tick*` 只借「整数帧重算、不叠加」
         // 形状，不改 `step()` 既有阶段顺序、不新增帧阶段或独立随机源。
         self.gameplay.cast_actions.advance();
+        // C26：`CastContext.wave` 预算重入的权威波前每帧消费点，追加在
+        // 既有阶段 8 末尾（同一阶段、不新增帧阶段 / 独立随机源），既有
+        // 波次 / 光环 / cast_actions 递减语义逐字节不变。
+        self.advance_wave_fronts();
     }
 
     /// C23：以当前 `auras` 为唯一输入，每帧重算 14 类光环 Buff 广播。

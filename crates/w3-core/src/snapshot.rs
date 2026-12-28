@@ -98,6 +98,7 @@
 
 use crate::ability_effect::EffectCompositionState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
+use crate::ability_wave_budget_reentry::WaveFrontRuntimeState;
 use crate::command::Command;
 use crate::creep::CreepCampState;
 use crate::faction_mechanics::FactionMechanicsState;
@@ -228,13 +229,31 @@ use crate::static_placement::StaticPlacementDerivation;
 // 同步，旧 v25 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
 // golden hash 按 v26 实现连跑两次如实重取，不沿用 v25 基线。
-pub const SNAPSHOT_VERSION: u32 = 26;
-pub const SIM_VERSION: u32 = 26;
+// v27 由 C26（`ability-wave-budget-reentry`）引入：承接 `CastContext.wave`
+// 预算重入与 `WaveImpact` 对象展开，新增顶层权威运行态 `wave_fronts`
+// （单一权威波前对象含几何 `ox,oy,dirX,dirY,travelled,dist,halfWidth,margin`、
+// 额度与身份 `speed,budget,cap,per_body,hit,code,rank,abilityId,casterId`、
+// 重入态 `casting_saved,cast_target` + `next_id` / `casting`），全为 Q47.16
+// 整数与稳定 `EntityId` 有序集合；四处同步进 `compute_state_hash`
+// （`WaveFrontRuntimeState::hash` 显式小端编码）/ 本快照顶层字段 /
+// `first_difference()`（"wave_fronts" 等独立诊断名）/ `restore_snapshot`
+// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。波前结算按 30 Hz 整数帧步长、
+// 按到达序逐个消费剩余额度、跨 body 累计不跨波重置、耗尽后仍跑到
+// `dist` 仅伤害为 0；均摊侧复用既有 `WaveField` / `settled_wave_amount()`
+// 不重复登记为「新覆盖」。`compute_defs_hash` 布局与内容身份不变、
+// 编译期静态表按 C9 先例不进 `compute_defs_hash`、无新增 proto 变体 /
+// tag / `EffectKind` 码。`SNAPSHOT_VERSION` / `SIM_VERSION` /
+// `PROTOCOL_VERSION` 26→27 全套同步，旧 v26 及更早快照 / 回放 / 网络包
+// 按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch`
+// 明确拒绝、不提供跨版本迁移；golden hash 按 v27 实现连跑两次如实
+// 重取，不沿用 v26 基线。本批属已知限制收口、不是新增 code 承接。
+pub const SNAPSHOT_VERSION: u32 = 27;
+pub const SIM_VERSION: u32 = 27;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
 /// P19 三命令变体（R13.2 / R13.6）：新增 4 个订单记录变体，与
-/// `SNAPSHOT_VERSION`（当前 26）定义的快照头部同批生效；旧 v11 快照
+/// `SNAPSHOT_VERSION`（当前 27）定义的快照头部同批生效；旧 v11 快照
 /// 因版本不匹配被明确拒绝、不提供跨版本迁移（ADR 0002 §7）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OrderRecord {
@@ -419,6 +438,13 @@ pub struct Snapshot {
     /// 四处同步进 FNV-1a 状态哈希 / `first_difference()` /
     /// `restore_snapshot()`，恢复后从 N+1 继续、不重复累计分派。
     pub ability_effect: EffectCompositionState,
+    /// C26 权威波前运行态顶层字段（v27 新增，`CastContext.wave` 预算重入）。
+    /// 帧 N 提交后的完整状态 MUST 含全部波前的 Q47.16 整数几何 / 剩余
+    /// 额度 / 稳定 `EntityId` 序去重集合 / 下一波前 ID / 嵌套重入施法态；
+    /// 四处同步进 FNV-1a 状态哈希 / `first_difference()` /
+    /// `restore_snapshot()`，恢复后从 N+1 继续、不跨波重置预算、
+    /// 不重复消费额度（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    pub wave_fronts: WaveFrontRuntimeState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

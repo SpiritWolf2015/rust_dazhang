@@ -321,6 +321,10 @@ impl RtsMatch {
         // M4：效果组合身份 / 分派计数 / 升级链快照 MUST 进入同一条
         // FNV-1a 链；漏接任一字段在反向验证中验红（S3 / R5 / R6 / ADR 0002 §6）。
         self.ability_effect.hash(&mut hasher);
+        // C26：权威波前运行态（Q47.16 几何 / 剩余额度 / 稳定 `EntityId`
+        // 序 `hit` / 下一波前 ID / 嵌套重入施法态）MUST 进入同一条
+        // FNV-1a 链；漏接任一字段在反向验证中验红（ADR 0002 §6）。
+        self.wave_fronts.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -459,6 +463,12 @@ impl RtsMatch {
         if let Some(field) = self.ability_effect.first_difference(&other.ability_effect) {
             return Some(field);
         }
+        // C26：权威波前运行态按同一稳定顺序返回独立诊断名
+        // （`wave_fronts` / `wave_front_next_id` / `wave_front_casting`），
+        // 漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6）。
+        if let Some(field) = self.wave_fronts.first_difference(&other.wave_fronts) {
+            return Some(field);
+        }
         None
     }
 
@@ -585,6 +595,10 @@ impl RtsMatch {
             // M4 / D1：帧 N 提交后的完整状态 MUST 含效果组合分派权威态，
             // 恢复后从 N+1 继续、不重复累计分派与升级链快照。
             ability_effect: self.ability_effect.clone(),
+            // C26 / v27：帧 N 提交后的完整状态 MUST 含权威波前运行态，
+            // 与 compute_state_hash / first_difference / restore_snapshot
+            // 四处同步（ADR 0002 §6-8）。
+            wave_fronts: self.wave_fronts.clone(),
         }
     }
 
@@ -796,6 +810,9 @@ impl RtsMatch {
             // M4：从 v25 快照恢复效果组合分派权威态，四处同步、
             // 逐帧哈希与销毁前一致、不重复累计。
             ability_effect: snapshot.ability_effect.clone(),
+            // C26 / v27：从快照恢复权威波前运行态，四处同步、逐帧哈希
+            // 与销毁前一致、不跨波重置预算、不重复消费额度。
+            wave_fronts: snapshot.wave_fronts.clone(),
         })
     }
 }

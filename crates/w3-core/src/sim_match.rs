@@ -15,6 +15,7 @@ use crate::ability_system::{
     BuffCategory, ChainState, PassiveProcState, PendingAbilityCast, PointTargetState, SummonState,
     TransformState, ZoneState,
 };
+use crate::ability_wave_budget_reentry::WaveFrontRuntimeState;
 use crate::angle::{Angle, slope_speed_scale};
 use crate::command::{Command, CommandError, CommandKind, CommandQueue};
 use crate::creep::{
@@ -507,6 +508,16 @@ pub struct RtsMatch {
     /// `restore_snapshot()`，由唯一状态所有者在 `apply_ability_effects()`
     /// 写入，表现层只经 owned 只读投影消费。
     ability_effect: EffectCompositionState,
+    /// C26 权威波前运行态（`CastContext.wave` 预算重入 / `WaveImpact`
+    /// 对象展开后的真正缺口）。字段私有，仅本结构可写；`fronts` 落
+    /// `BTreeMap<u32, WaveFront>` 稳定键序、`hit` 落 `BTreeSet<EntityId>`
+    /// 稳定 `EntityId` 序，几何与额度一律 Q47.16 整数、波前推进为
+    /// 30 Hz 整数帧步长。四处同步进 FNV-1a 状态哈希 /
+    /// `Snapshot.wave_fronts` / `first_difference()` /
+    /// `restore_snapshot()`（ADR 0002 §6-8 / `CODEBUDDY.md §5`）；
+    /// 按到达序逐个消费剩余额度、跨 body 累计不跨波重置，不改
+    /// `step()` 既有阶段顺序、不新增帧阶段或独立随机源。
+    wave_fronts: WaveFrontRuntimeState,
 }
 
 /// 技能效果结算上下文：全部为冻结整数输入，不携带闭包或宿主随机源。
@@ -863,6 +874,9 @@ mod items_faction;
 
 #[path = "sim_match_world.rs"]
 mod world;
+// C26：权威波前逐帧消费点独立成文件，守单文件 2000 行代码预算。
+#[path = "sim_match_wave_fronts.rs"]
+mod wave_fronts;
 
 #[path = "sim_match_ai_casting.rs"]
 mod ai_casting;

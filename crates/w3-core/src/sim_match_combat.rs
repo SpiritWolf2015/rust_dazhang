@@ -1319,6 +1319,62 @@ impl RtsMatch {
         // 不改 `conditional_effects()` 等三函数体与签名，只在既有施法
         // 结算点单一追加；缺表 / 未登记 code / 中性夹具逐字节回落 C23 链。
         self.settle_cast_context_action(context);
+        // C26：4 条逐 code 波次链规则组的权威波前派生，同一施法结算点
+        // 单一追加；缺表 / 未登记 code / 中性夹具逐字节回落 C25 链，
+        // 不改 `spellapi_effects()` / `conditional_effects()` 三函数体与签名。
+        self.settle_wave_budget_front(context);
+    }
+
+    /// C26：由 4 条逐 code 波次链规则组 + 运行时注入的等级真值 + 施法
+    /// `ctx` 派生权威波前对象，挂 `WaveFrontRuntimeState.fronts` 稳定键序。
+    ///
+    /// 双门控（`semantics_by_code()` 白名单 + `wave_chain_field()`
+    /// declared 门控）与槽位配对语义在 `derive_wave_front()` 内复用，
+    /// 无第二套查表口径；`cap` / 每体金额 / 半径 / 预算 / 距离 /
+    /// 速度全由 `level.data[slot]` 运行时注入、不冻结（ADR 0004）。
+    /// `ctx.targetId && !ctx.wave` 施法限定、`this.casting` 保存 / 恢复
+    /// 与 `w.budget=ctx.wave.budget` 回写由 `WaveFront` 权威字段表达。
+    pub(super) fn settle_wave_budget_front(&mut self, context: AbilityEffectContext) {
+        let Some(def) = self.defs.abilities().get(&context.ability) else {
+            return;
+        };
+        let code = def.semantic_code;
+        let Some(level) =
+            cast_level(&self.defs, &self.gameplay, context.ability, context.caster).copied()
+        else {
+            return;
+        };
+        let (x, y) = context.target.point();
+        let (cx, cy) = self
+            .units
+            .get(&context.caster)
+            .map(|unit| (unit.x.raw(), unit.y.raw()))
+            .unwrap_or((0, 0));
+        let rank = self
+            .gameplay
+            .abilities
+            .ability_levels
+            .get(&(context.caster, context.ability))
+            .copied()
+            .unwrap_or(0);
+        let Some(front) = crate::ability_wave_budget_reentry::derive_wave_front(
+            code,
+            &level,
+            context.ability,
+            rank,
+            context.caster.value(),
+            cx,
+            cy,
+            x,
+            y,
+            self.defs.ability_system().constants.point_radius_raw,
+            context.target.entity_or(context.caster).value(),
+        ) else {
+            return;
+        };
+        let id = self.wave_fronts.next_id;
+        self.wave_fronts.next_id = id.saturating_add(1);
+        self.wave_fronts.fronts.insert(id, front);
     }
 
     /// C24：按 `AbilityDef.semantic_code` 查逐 code 分派形状，把施法 `ctx`

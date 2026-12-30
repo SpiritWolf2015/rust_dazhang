@@ -27,6 +27,17 @@ fn sections_comments_and_key_values_are_parsed() {
 }
 
 #[test]
+fn utf8_bom_is_stripped_before_section_header() {
+    let without_bom = parse_txt(SAMPLE).expect("reason=baseline_must_parse");
+    let with_bom = format!("\u{feff}{SAMPLE}");
+    let table = parse_txt(&with_bom).expect("reason=bom_input_parses");
+    assert_eq!(table.headers, vec!["section", "key", "value"]);
+    assert_eq!(table.columns, 3);
+    assert_eq!(table.records.len(), without_bom.records.len());
+    assert_eq!(table.records[0].get("section").unwrap(), "Misc");
+}
+
+#[test]
 fn values_with_equals_sign_keep_the_remainder() {
     let table = parse_txt("A=b=c\n").expect("reason=single_line_parses");
     assert_eq!(table.records[0].get("value").unwrap(), "b=c");

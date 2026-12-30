@@ -30,6 +30,9 @@ impl std::error::Error for TxtError {}
 
 /// 解析一张 txt 表为 `SlkTableData`；`//` 与 `#` 开头为注释、空行跳过。
 pub fn parse_txt(text: &str) -> Result<SlkTableData, TxtError> {
+    // 真实 1.27a 的 `UI/WorldEditStrings.txt` 带 UTF-8 BOM；只在输入边界
+    // 剥除签名，不写进任何字段，保证产物仍是 UTF-8 无 BOM（编码基线）。
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut section = String::new();
     let mut records: Vec<BTreeMap<String, String>> = Vec::new();
     for raw in text.lines() {

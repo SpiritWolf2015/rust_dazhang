@@ -12,6 +12,9 @@
 //! `--fdf-dir` / `--fonts-dir` 任一或两者，可用重复 `--include <子串>`
 //! 限定范围）。按逻辑路径前缀筛选后原样 passthrough 落盘，逐条 `failed`
 //! 与末尾非零退出沿用用法六的编排风格。
+//! 用法八：导出两张可选 txt 自定义 schema 表到本机核对（可重复 `--mpq`，
+//! 加 `--txt-dir`）。复用 `txt.rs` 的 `SlkTable` 三列 schema，不进 16 张
+//! 必需表契约、不改 `--defs-dir` 产物集合。
 //!
 //! 多归档时命令行顺序中后者优先覆盖前者；只有「文件不存在」才回退到低
 //! 优先级归档。地图是内嵌 MPQ 的 `.w3x` / `.w3m`，归档头在 512 字节对齐
@@ -46,6 +49,7 @@ struct Cli {
     assets_dir: Option<PathBuf>,
     fdf_dir: Option<PathBuf>,
     fonts_dir: Option<PathBuf>,
+    txt_dir: Option<PathBuf>,
     includes: Vec<String>,
 }
 
@@ -65,6 +69,7 @@ fn parse_args() -> Result<Cli, String> {
         assets_dir: None,
         fdf_dir: None,
         fonts_dir: None,
+        txt_dir: None,
         includes: Vec::new(),
     };
     let mut index = 1;
@@ -130,6 +135,11 @@ fn parse_args() -> Result<Cli, String> {
                 cli.fonts_dir = Some(PathBuf::from(value.as_str()));
                 index += 2;
             }
+            "--txt-dir" => {
+                let value = args.get(index + 1).ok_or("missing --txt-dir value")?;
+                cli.txt_dir = Some(PathBuf::from(value.as_str()));
+                index += 2;
+            }
             "--include" => {
                 let value = args.get(index + 1).ok_or("missing --include value")?;
                 cli.includes.push(value.clone());
@@ -155,6 +165,7 @@ fn run() -> Result<(), String> {
             || cli.assets_dir.is_some()
             || cli.fdf_dir.is_some()
             || cli.fonts_dir.is_some()
+            || cli.txt_dir.is_some()
             || !cli.includes.is_empty()
         {
             return Err("conflicting arguments for --melee-opening".into());
@@ -173,9 +184,10 @@ fn run() -> Result<(), String> {
             || cli.assets_dir.is_some()
             || cli.fdf_dir.is_some()
             || cli.fonts_dir.is_some()
+            || cli.txt_dir.is_some()
         {
             return Err(
-                "conflicting arguments: --map is exclusive with --list / --extract / --verify-pkware / --defs-dir / --assets-dir / --fdf-dir / --fonts-dir".into(),
+                "conflicting arguments: --map is exclusive with --list / --extract / --verify-pkware / --defs-dir / --assets-dir / --fdf-dir / --fonts-dir / --txt-dir".into(),
             );
         }
         let dir = cli.map_dir.as_deref().ok_or("missing --map-dir")?;
@@ -192,6 +204,37 @@ fn run() -> Result<(), String> {
         return Err("missing --mpq".into());
     }
 
+    // 可选 txt 自定义 schema 表导出模式：只写本机可选目录，不进必需表契约。
+    if let Some(dir) = cli.txt_dir.as_deref() {
+        if cli.list
+            || cli.verify_pkware
+            || cli.extract.is_some()
+            || cli.out.is_some()
+            || cli.defs_dir.is_some()
+            || cli.map.is_some()
+            || cli.map_dir.is_some()
+            || cli.assets_dir.is_some()
+            || cli.fdf_dir.is_some()
+            || cli.fonts_dir.is_some()
+            || !cli.includes.is_empty()
+        {
+            return Err(
+                "conflicting arguments: --txt-dir is exclusive with --list / --extract / --verify-pkware / --defs-dir / --map / --assets-dir / --fdf-dir / --fonts-dir / --include".into(),
+            );
+        }
+        let mut archives = Vec::with_capacity(cli.mpqs.len());
+        for path in &cli.mpqs {
+            archives.push(MpqArchive::open(path).map_err(|error| error.to_string())?);
+        }
+        let report = w3_export::export::export_txt_tables(&archives, dir)
+            .map_err(|error| error.to_string())?;
+        for (relative, rows) in &report {
+            writeln!(stdout, "exported optional txt {relative}: records={rows}")
+                .expect("reason=stdout_write_failed");
+        }
+        return Ok(());
+    }
+
     // FDF / 界面明文与字体导出模式：按前缀筛选后原样 passthrough 到两个可选目录。
     if cli.fdf_dir.is_some() || cli.fonts_dir.is_some() {
         return export_ui(&cli, &mut stdout);
@@ -206,9 +249,10 @@ fn run() -> Result<(), String> {
             || cli.defs_dir.is_some()
             || cli.fdf_dir.is_some()
             || cli.fonts_dir.is_some()
+            || cli.txt_dir.is_some()
         {
             return Err(
-                "conflicting arguments: --assets-dir is exclusive with --list / --extract / --verify-pkware / --defs-dir / --fdf-dir / --fonts-dir".into(),
+                "conflicting arguments: --assets-dir is exclusive with --list / --extract / --verify-pkware / --defs-dir / --fdf-dir / --fonts-dir / --txt-dir".into(),
             );
         }
         let mut archives = Vec::with_capacity(cli.mpqs.len());
@@ -300,9 +344,10 @@ fn export_ui(cli: &Cli, stdout: &mut impl Write) -> Result<(), String> {
         || cli.out.is_some()
         || cli.defs_dir.is_some()
         || cli.assets_dir.is_some()
+        || cli.txt_dir.is_some()
     {
         return Err(
-            "conflicting arguments: --fdf-dir / --fonts-dir are exclusive with --list / --extract / --verify-pkware / --defs-dir / --assets-dir".into(),
+            "conflicting arguments: --fdf-dir / --fonts-dir are exclusive with --list / --extract / --verify-pkware / --defs-dir / --assets-dir / --txt-dir".into(),
         );
     }
     let mut archives = Vec::with_capacity(cli.mpqs.len());

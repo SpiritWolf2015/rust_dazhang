@@ -138,6 +138,11 @@ pub enum ExportError {
     },
     /// `Units/MiscGame.txt` 的 `DamageBonus*` 真值格式不合法；`reason` 为英文。
     BadMiscGame(String),
+    /// 可选 txt 自定义 schema 表解析失败；`path` 为归档内逻辑路径。
+    Txt {
+        path: String,
+        error: TxtError,
+    },
 }
 
 impl fmt::Display for ExportError {
@@ -154,6 +159,7 @@ impl fmt::Display for ExportError {
             Self::Archive { path, error } => write!(f, "export failed: {path}: {error}"),
             Self::Io(kind) => write!(f, "export failed: io error: {kind}"),
             Self::BadMiscGame(reason) => write!(f, "export failed: bad MiscGame.txt: {reason}"),
+            Self::Txt { path, error } => write!(f, "export failed: {path}: {error}"),
             Self::BadAsset { logical, reason } => {
                 write!(f, "export failed: asset {logical}: {reason}")
             }
@@ -205,6 +211,44 @@ pub(crate) fn read_from_archives(
         }
     }
     Err(ExportError::MissingTable(logical.to_string()))
+}
+
+/// 可选 txt 自定义 schema 表（归档内逻辑路径 → 相对 `txt_dir` 的输出路径）。
+///
+/// 复用 `txt.rs` 的 `[Section]` + 注释 + `Key=Value` 三列 schema，只供本机
+/// 核对用；不进 16 张必需表契约、不改 `load_export_definitions` 口径
+/// （`EXPORT-YAML-SCHEMA.md:91-93,95-100`）。
+pub const OPTIONAL_TXT: &[(&str, &str)] = &[
+    ("Units\\MiscGame.txt", "Units/MiscGame.yaml"),
+    ("UI\\WorldEditStrings.txt", "UI/WorldEditStrings.yaml"),
+];
+
+/// 导出可选 txt 自定义 schema 表到 `txt_dir`，返回「相对路径 → 记录数」报告。
+///
+/// 多归档优先级与 `export_tables` 相同（后者优先、仅文件不存在时回退）；
+/// 缺表显式失败、解析错误显式上报，不静默产出空表。产物只写 git 排除的
+/// 本机目录，不新增必需表契约（ADR 0001 路径 A / 0004 不冻结）。
+pub fn export_txt_tables(
+    archives: &[MpqArchive],
+    txt_dir: &Path,
+) -> Result<Vec<(String, usize)>, ExportError> {
+    if archives.is_empty() {
+        return Err(ExportError::NoArchives);
+    }
+    let mut report = Vec::new();
+    for &(logical, relative) in OPTIONAL_TXT {
+        let bytes = read_from_archives(archives, logical)?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| ExportError::NonUtf8(logical.to_string()))?;
+        let mut table = parse_txt(&text).map_err(|error| ExportError::Txt {
+            path: logical.to_string(),
+            error,
+        })?;
+        table.source = logical.replace('\\', "/");
+        yaml::write_table(&txt_dir.join(relative), &table)?;
+        report.push((relative.to_string(), table.records.len()));
+    }
+    Ok(report)
 }
 
 /// 导出 16 张玩法定义表 + 3 张表现层映射表到 `defs_dir`，返回「相对路径 →

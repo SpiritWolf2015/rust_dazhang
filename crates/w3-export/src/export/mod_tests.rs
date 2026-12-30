@@ -1,7 +1,8 @@
 //! `export/mod.rs` 单元测试：排除规则与表清单契约。
 
 use super::{
-    REQUIRED_METADATA, REQUIRED_MISC, REQUIRED_PRESENTATION, REQUIRED_UNITS, should_export,
+    OPTIONAL_TXT, REQUIRED_METADATA, REQUIRED_MISC, REQUIRED_PRESENTATION, REQUIRED_UNITS,
+    should_export,
 };
 
 #[test]
@@ -56,6 +57,26 @@ fn presentation_tables_contract_covers_model_and_tileset_maps() {
     }
     // 表现层映射表不混入 16 张玩法必需表口径。
     assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 12);
+}
+
+#[test]
+fn optional_txt_tables_stay_outside_required_definitions_contract() {
+    assert_eq!(OPTIONAL_TXT.len(), 2, "reason=two_optional_txt_tables");
+    for &(logical, relative) in OPTIONAL_TXT {
+        assert!(logical.ends_with(".txt"), "reason=logical_is_txt");
+        assert!(relative.ends_with(".yaml"), "reason=output_is_yaml");
+        assert!(
+            !REQUIRED_UNITS.iter().any(|path| *path == logical),
+            "reason=not_a_required_slk_table"
+        );
+        assert!(
+            !REQUIRED_MISC.iter().any(|path| *path == relative),
+            "reason=not_a_required_misc_table"
+        );
+    }
+    // 元断言：必需表清单数量不变，证明可选导出未撑大契约。
+    assert_eq!(REQUIRED_UNITS.len(), 8);
+    assert_eq!(REQUIRED_MISC.len(), 4);
 }
 
 #[test]

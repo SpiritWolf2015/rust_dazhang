@@ -22,6 +22,7 @@ pub mod ability_aura_deep_effects;
 pub mod ability_cast_context_actions;
 pub mod ability_code_semantics;
 pub mod ability_conditional;
+pub mod ability_deep_predicate_helpers;
 pub mod ability_effect;
 pub mod ability_runtime;
 pub mod ability_semantics;
@@ -76,6 +77,14 @@ pub use ability_code_semantics::{
 pub use ability_conditional::{
     CONDITIONAL_RULES, CastPolarity, ConditionalRule, behavior_mask, conditional_effects,
     conditional_rule, resolve_effects, resolve_effects_with_semantics,
+};
+pub use ability_deep_predicate_helpers::{
+    AllianceMatrix, DEEP_PREDICATE_FRACTIONAL_BITS, DEEP_PREDICATE_RULES, DeepPredicateCast,
+    DeepPredicateError, DeepPredicateInputs, DeepPredicateRecord, DeepPredicateRule,
+    DeepPredicateRuntimeState, DeepUnitTable, DeepUnitView, HostileStage, HostileVerdict,
+    MISSING_SLOT, TargetAllowedVerdict, allegiance_admits, d, decode_hostile_stage,
+    deep_predicate_rule, deep_q47_mul, derive_deep_predicate, downgrade_level, get_unit, hostile,
+    hostile_stage_code, learn_allowed, lv, required_hero_level, target_allowed_chain, targs_admit,
 };
 pub use ability_effect::{
     EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,

@@ -197,7 +197,7 @@ fn fdf_layout_is_presentation_only_and_frame_independent() {
         candidate.compute_state_hash()
     );
     assert_eq!(reference.capture_snapshot(), candidate.capture_snapshot());
-    assert_eq!(SNAPSHOT_VERSION, 27);
+    assert_eq!(SNAPSHOT_VERSION, 28);
 }
 
 /// tasks 1.3：缺源 / 截断 / 循环继承 / 缺配置键显式降级，零权威增量。
@@ -600,7 +600,7 @@ fn r14_immovable_entities_never_receive_move() {
     assert_eq!(targets, movers);
     assert!(!targets.contains(&2));
     assert!(!targets.contains(&3));
-    assert_eq!(SNAPSHOT_VERSION, 27);
+    assert_eq!(SNAPSHOT_VERSION, 28);
 }
 
 /// tasks 1.3 / 2.1：新配置键解析且零资产 / 只读边界。

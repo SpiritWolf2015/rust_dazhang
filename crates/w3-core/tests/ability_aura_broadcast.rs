@@ -461,13 +461,13 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 27, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 27, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 28, "reason=sim_version_26");
     // 只读源码身份断言（编译期 `include_str!`），不构成 crate 依赖、
     // 不改 `Cargo.toml` / 线格式；`w3-net` 侧本批零改动。
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 27;"),
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 28;"),
         "reason=protocol_version_26"
     );
     let gameplay_src = include_str!("../src/gameplay.rs");
@@ -495,8 +495,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     assert_eq!(actions.len(), 37, "reason=37_variants_unchanged");
     let (sim, _) = match_with_hit();
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 27, "reason=snapshot_header_version_26");
-    assert_eq!(snapshot.sim_version, 27, "reason=snapshot_header_sim_26");
+    assert_eq!(snapshot.version, 28, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 28, "reason=snapshot_header_sim_26");
 }
 
 /// 命中夹具的快捷构造（注入等级真值、无阵营角色）。
@@ -796,8 +796,8 @@ fn golden_hash_two_runs_agree_and_truth_changes_identity() {
     );
     let other = definitions(ability(SECONDARY_CODE, vec![truth()]), BTreeMap::new());
     assert_ne!(first, other.content_hash(), "reason=code_changes_identity");
-    assert_eq!(SNAPSHOT_VERSION, 27);
-    assert_eq!(SIM_VERSION, 27);
+    assert_eq!(SNAPSHOT_VERSION, 28);
+    assert_eq!(SIM_VERSION, 28);
 }
 
 // ---------------------------------------------------------------------------

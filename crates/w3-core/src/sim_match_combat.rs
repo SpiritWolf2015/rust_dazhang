@@ -1323,6 +1323,108 @@ impl RtsMatch {
         // 单一追加；缺表 / 未登记 code / 中性夹具逐字节回落 C25 链，
         // 不改 `spellapi_effects()` / `conditional_effects()` 三函数体与签名。
         self.settle_wave_budget_front(context);
+        // C27：`getUnit` · `hostile` · `lv` 深层判据 helper 与 6 条逐 code
+        // 规则组在既有施法结算点单一追加、单一查表出口；不改
+        // `spellapi_effects()` / `spellapi_rules_by_code()` /
+        // `conditional_effects()` 三函数体与签名，缺表 / 未登记 code /
+        // 中性夹具逐字节回落 C26 链。
+        self.settle_deep_predicate(context);
+    }
+
+    /// C27：由 6 条逐 code 深层判据规则组 + 运行时注入真值 + 权威单位表
+    /// 派生单条权威判据记录，挂 `DeepPredicateRuntimeState.records` 稳定键序。
+    ///
+    /// `getUnit` 等价的稳定 id 查表由既有 `UnitState` 以稳定 `EntityId` 序
+    /// 投影（`team` 取 `owner` 同值、[取舍] 权威单位结构无独立 team 字段）；
+    /// 联盟矩阵真值由 `AllianceMatrix` 运行时注入、当前中性夹具为空矩阵 →
+    /// `a.team !== b.team` 回落（ADR 0004 不冻结）。`is_hero` / `is_flying`
+    /// 与 `admitted_target()` 同口径由权威状态与定义层分类派生；倍率 /
+    /// 缺值保底 / 等级真值全取既有 `level.data[slot]` 与 `data_fixed[slot]`、
+    /// 英雄等级取既有权威英雄态，不冻结进编译期默认常量。双门控与
+    /// `semantic.value_slot` 派生口径在 `derive_deep_predicate()` 内复用，
+    /// 无第二套查表口径、无 `.or_else` 绕过、不新增帧阶段或独立随机源。
+    pub(super) fn settle_deep_predicate(&mut self, context: AbilityEffectContext) {
+        let Some(def) = self.defs.abilities().get(&context.ability) else {
+            return;
+        };
+        let target = context.target.entity_or(context.caster);
+        let Some(target_unit) = self.units.get(&target) else {
+            return;
+        };
+        let role = self.defs.faction_unit_roles().get(&target_unit.def_id);
+        let is_hero = target_unit.gameplay.hero.is_some();
+        let attack_code = self.defs.combat_type_codes(target_unit.def_id).map_or(
+            (target.value() % LEGACY_TYPE_DERIVE_BASE as u64) as usize,
+            |(attack, _)| attack as usize,
+        );
+        let is_flying = self.defs.melee_mechanisms().combat.is_flying(attack_code);
+        let units = self
+            .units
+            .iter()
+            .map(|(&id, unit)| {
+                (
+                    id,
+                    crate::ability_deep_predicate_helpers::DeepUnitView {
+                        id,
+                        owner: unit.owner,
+                        team: unit.owner,
+                        neutral_passive: false,
+                        alive: unit.alive,
+                    },
+                )
+            })
+            .collect();
+        let alliance = crate::ability_deep_predicate_helpers::AllianceMatrix::default();
+        let learned = self
+            .gameplay
+            .abilities
+            .ability_levels
+            .get(&(context.caster, context.ability))
+            .copied()
+            .unwrap_or(0);
+        let rank = learned.max(1);
+        let Some(level) = cast_level(&self.defs, &self.gameplay, context.ability, context.caster)
+        else {
+            return;
+        };
+        let hero_level = self
+            .units
+            .get(&context.caster)
+            .and_then(|unit| {
+                unit.gameplay
+                    .hero
+                    .as_ref()
+                    .map(|hero| i64::from(hero.level))
+            })
+            .unwrap_or(0);
+        let cast = crate::ability_deep_predicate_helpers::DeepPredicateCast {
+            code: def.semantic_code,
+            caster: context.caster,
+            target,
+            rank,
+            hero_level,
+            is_hero,
+            is_flying,
+            slot_fallback: level.data[2],
+            factor_raw: level.data_fixed[3],
+            required_level: level.data[6],
+            level_skip: level.data[7],
+        };
+        let inputs = crate::ability_deep_predicate_helpers::DeepPredicateInputs {
+            levels: &def.levels,
+            units: Some(&units),
+            alliance: &alliance,
+            role,
+            fallback_radius: self.defs.ability_system().constants.point_radius_raw,
+        };
+        let Some(record) =
+            crate::ability_deep_predicate_helpers::derive_deep_predicate(&inputs, cast)
+        else {
+            return;
+        };
+        let id = self.deep_predicates.next_id;
+        self.deep_predicates.next_id = id.saturating_add(1);
+        self.deep_predicates.records.insert(id, record);
     }
 
     /// C26：由 4 条逐 code 波次链规则组 + 运行时注入的等级真值 + 施法

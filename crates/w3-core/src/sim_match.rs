@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ability_deep_predicate_helpers::DeepPredicateRuntimeState;
 use crate::ability_effect::EffectCompositionState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
@@ -518,6 +519,15 @@ pub struct RtsMatch {
     /// 按到达序逐个消费剩余额度、跨 body 累计不跨波重置，不改
     /// `step()` 既有阶段顺序、不新增帧阶段或独立随机源。
     wave_fronts: WaveFrontRuntimeState,
+    /// C27 深层判据权威运行态（`getUnit` / `hostile` / `lv` helper
+    /// 分层链承接后的真正缺口）。字段私有，仅本结构可写；`records`
+    /// 落 `BTreeMap<u32, DeepPredicateRecord>` 稳定键序，记录内
+    /// `caster` / `target` 为稳定 `EntityId`，金额一律 Q47.16 整数。
+    /// 四处同步进 FNV-1a 状态哈希 / `Snapshot.deep_predicates` /
+    /// `first_difference()` / `restore_snapshot()`（ADR 0002 §6-8 /
+    /// `CODEBUDDY.md §5`）；不改 `step()` 既有阶段顺序、不新增帧
+    /// 阶段或独立随机源。
+    deep_predicates: DeepPredicateRuntimeState,
 }
 
 /// 技能效果结算上下文：全部为冻结整数输入，不携带闭包或宿主随机源。

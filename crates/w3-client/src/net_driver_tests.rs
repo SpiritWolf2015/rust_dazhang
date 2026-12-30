@@ -138,7 +138,7 @@ fn with_definitions_is_deterministic_across_two_instances() {
     assert!(first.applied_trace().is_empty());
     // 三版本号 24、defs_hash / content_hash 已进快照头部（ADR 0002 §6-8）。
     let snapshot = first.sim().capture_snapshot();
-    assert_eq!(snapshot.version, 27);
+    assert_eq!(snapshot.version, 28);
     assert_eq!(snapshot.defs_hash, first.sim().definitions().content_hash());
     assert_eq!(snapshot.content_hash, CONTENT_HASH);
 }
@@ -157,7 +157,7 @@ fn legacy_new_keeps_create_with_world_behavior() {
     let driver = NetSessionDriver::new(SEED, CONTENT_HASH, world(), session);
     // `new` 仍走 `create_with_world`、无冻结定义（A 组夹具零退化）。
     assert!(driver.sim().definitions().units().is_empty());
-    assert_eq!(driver.sim().capture_snapshot().version, 27);
+    assert_eq!(driver.sim().capture_snapshot().version, 28);
     let with_defs = online(SEED, CONTENT_HASH, fnv_definitions("a"));
     assert!(!with_defs.sim().definitions().units().is_empty());
 }

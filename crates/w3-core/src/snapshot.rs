@@ -96,6 +96,7 @@
 //! 明确拒绝，不提供跨版本迁移、不静默降级（ADR 0002 §7 / ADR 0005 §3）。
 //! golden hash 按 v12 实现如实重取，不沿用 v11 基线、不声称双平台比对完成。
 
+use crate::ability_deep_predicate_helpers::DeepPredicateRuntimeState;
 use crate::ability_effect::EffectCompositionState;
 use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_wave_budget_reentry::WaveFrontRuntimeState;
@@ -247,8 +248,26 @@ use crate::static_placement::StaticPlacementDerivation;
 // 按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch`
 // 明确拒绝、不提供跨版本迁移；golden hash 按 v27 实现连跑两次如实
 // 重取，不沿用 v26 基线。本批属已知限制收口、不是新增 code 承接。
-pub const SNAPSHOT_VERSION: u32 = 27;
-pub const SIM_VERSION: u32 = 27;
+// v28 由 C27（`ability-deep-predicate-helpers`）引入：承接 `getUnit`
+// 稳定 id 查表、`hostile` 三段有向联盟矩阵裁决、`lv` / `d()` /
+// `requiredHeroLevel` 等级读形与 1-based 越界钳制，新增顶层权威运行态
+// `deep_predicates`（逐条记录 `code,caster,target,rank,data_slot`、
+// Q47.16 金额、等级门、`hostile` 结论与命中段、KIND / ALLEGIANCE
+// 分层结论 + `next_id`），全为整数与稳定 `EntityId` 序 `BTreeMap`；
+// 四处同步进 `compute_state_hash`（`DeepPredicateRuntimeState::hash`
+// 显式小端编码）/ 本快照顶层字段 / `first_difference()`
+// （"deep_predicate_records" 等独立诊断名）/ `restore_snapshot`
+// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。编译期静态表按 C9 先例
+// 不进 `compute_defs_hash`、布局与内容身份不变、无新增 proto 变体 /
+// tag / `EffectKind` 码；`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code
+// 与 `SpellApiAction` 37 变体逐字保留。`SNAPSHOT_VERSION` /
+// `SIM_VERSION` / `PROTOCOL_VERSION` 27→28 全套同步，旧 v27 及更早
+// 快照 / 回放 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本
+// 迁移；golden hash 按 v28 实现连跑两次如实重取，不沿用 v27 基线。
+// 本批属已知限制收口、不是新增 code 承接。
+pub const SNAPSHOT_VERSION: u32 = 28;
+pub const SIM_VERSION: u32 = 28;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
@@ -445,6 +464,13 @@ pub struct Snapshot {
     /// `restore_snapshot()`，恢复后从 N+1 继续、不跨波重置预算、
     /// 不重复消费额度（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
     pub wave_fronts: WaveFrontRuntimeState,
+    /// C27 深层判据权威运行态顶层字段（v28 新增，`SpellApi` 深层判据
+    /// helper 承接）。帧 N 提交后的完整状态 MUST 含全部逐 code 判据
+    /// 记录的 Q47.16 金额 / 等级门 / 有向敌我命中段 / KIND 与
+    /// ALLEGIANCE 分层结论及下一记录 ID；四处同步进 FNV-1a 状态哈希 /
+    /// `first_difference()` / `restore_snapshot()`，恢复后从 N+1 继续、
+    /// 不重复登记判据记录（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    pub deep_predicates: DeepPredicateRuntimeState,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

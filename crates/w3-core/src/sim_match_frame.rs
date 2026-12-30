@@ -114,6 +114,10 @@ impl RtsMatch {
             // C26：权威波前运行态以空容器初始化，联机两端一致；
             // 缺表 / 未登记 code / 中性夹具逐字节回落 C25 链。
             wave_fronts: crate::ability_wave_budget_reentry::WaveFrontRuntimeState::default(),
+            // C27：深层判据权威运行态以空容器初始化，联机两端一致；
+            // 缺表 / 未登记 code / 中性夹具逐字节回落 C26 链。
+            deep_predicates:
+                crate::ability_deep_predicate_helpers::DeepPredicateRuntimeState::default(),
         }
     }
 

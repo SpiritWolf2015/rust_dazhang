@@ -199,8 +199,8 @@ fn upgrade_chain_counterexample_is_detected() {
 /// 反例：把旧 v23 版本号刷成当前值不应掩盖 sim_version 不匹配。
 #[test]
 fn old_version_cannot_be_accepted_as_current() {
-    assert_eq!(SNAPSHOT_VERSION, 27);
-    assert_eq!(SIM_VERSION, 27);
+    assert_eq!(SNAPSHOT_VERSION, 28);
+    assert_eq!(SIM_VERSION, 28);
     // 旧版本注入值 23 只能作为 `UnsupportedVersion` /
     // `SimVersionMismatch.found` 出现，MUST NOT 冒充当前版本常量。
     let old = 23u32;

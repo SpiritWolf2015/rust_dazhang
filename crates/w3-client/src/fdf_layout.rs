@@ -7,7 +7,7 @@
 //! 任何代码**、不引入 Java / LibGDX / ANTLR 依赖（`UPSTREAM.md` 矩阵 T4 / T5）。
 //!
 //! 硬边界：本模块只产出纯整数、稳定序的只读矩形与皮肤槽位映射，
-//! MUST NOT 进权威状态、FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`（当前 27）
+//! MUST NOT 进权威状态、FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`（当前 28）
 //! 定义的快照或 `first_difference()`；不引入 `f64` 权威坐标、`HashMap`
 //! 迭代顺序、墙钟或渲染帧率（ADR 0002 / ADR 0004）。字段语义 / 锚点数值属
 //! `[待核]` 制度性真值，不冻结进权威定义、不冒充原版真值；缺源 / 非法格式

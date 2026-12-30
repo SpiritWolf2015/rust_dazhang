@@ -317,8 +317,8 @@ fn drop_gradient_lookup_is_definition_driven_with_non_tautological_meta_assertio
         truth_defs(0, 50, SCALE, 2).content_hash()
     );
     // 本 change 不新增权威字段：三版本号与快照形状保持 v24。
-    assert_eq!(SNAPSHOT_VERSION, 27);
-    assert_eq!(SIM_VERSION, 27);
+    assert_eq!(SNAPSHOT_VERSION, 28);
+    assert_eq!(SIM_VERSION, 28);
 }
 
 /// 零资产与数据驱动静态断言（R1.2 / R9.1 / §14 第 2 条 / ADR 0001）：

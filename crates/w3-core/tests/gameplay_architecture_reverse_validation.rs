@@ -602,10 +602,12 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
         // 新实现两次实跑重取（0xe5ed35c19e5bcd4d），不沿用 v25 值。
         // C26 v27：新增权威波前运行态进入 FNV-1a 链尾，基线按新实现
         // 两次实跑重取（0xbcec36199d2ca5a7），不沿用 v26 值。
+        // C27 v28：新增深层判据权威运行态进入 FNV-1a 链尾，基线按新实现
+        // 两次实跑重取（0x17662ba1727d1077），不沿用 v27 值。
         // C10：`hash_faction_unit_roles` 追加 `is_undead` 定义层字节，
         // 该夹具的 `config.content_hash` 随之变化，按新实现两次实跑重取；
-        // golden hash 按新实现两次实跑复核、三版本号 27。
-        0xbcec36199d2ca5a7,
+        // golden hash 按新实现两次实跑复核、三版本号 28。
+        0x17662ba1727d1077,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

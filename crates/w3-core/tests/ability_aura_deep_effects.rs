@@ -527,11 +527,11 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     }
     // 形态①：新增 `EffectKind` 码 21 的缺陷态必失败。
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 27, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 27, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 28, "reason=sim_version_26");
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 27;"),
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 28;"),
         "reason=protocol_version_26"
     );
     let gameplay_src = include_str!("../src/gameplay.rs");
@@ -558,8 +558,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     assert_eq!(actions.len(), 37, "reason=37_variants_unchanged");
     let (sim, _) = seeded(ability(HIT_CODE, vec![truth()]));
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 27, "reason=snapshot_header_version_26");
-    assert_eq!(snapshot.sim_version, 27, "reason=snapshot_header_sim_26");
+    assert_eq!(snapshot.version, 28, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 28, "reason=snapshot_header_sim_26");
     // `compute_defs_hash` 内容身份：同源两次构造一致、换真值即变。
     let first = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     let second = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
@@ -845,7 +845,7 @@ fn four_sync_intact(gameplay_src: &str, state_src: &str, snapshot_src: &str) -> 
         && state_src.contains("gameplay: self.gameplay.clone()")
         && snapshot_src.contains("pub gameplay: WorldGameplayState")
         && snapshot_src.contains("pub gameplay: UnitGameplayState")
-        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 27;")
+        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 28;")
 }
 
 /// 按指定权威字段突变的注入夹具（经真实快照 / 恢复路径）。
@@ -1156,8 +1156,8 @@ fn golden_hash_two_runs_agree() {
             "reason=same_frames"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 27);
-    assert_eq!(SIM_VERSION, 27);
+    assert_eq!(SNAPSHOT_VERSION, 28);
+    assert_eq!(SIM_VERSION, 28);
 }
 
 #[test]

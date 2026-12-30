@@ -297,8 +297,8 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(MAGIC, *b"W3N1", "reason=magic_mismatch");
     assert_eq!(HEADER_LEN, 25, "reason=header_len_unchanged");
-    assert_eq!(PROTOCOL_VERSION, 28, "reason=protocol_version_expected_28");
-    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_unchanged");
+    assert_eq!(PROTOCOL_VERSION, 29, "reason=protocol_version_expected_29");
+    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_unchanged");
 
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);

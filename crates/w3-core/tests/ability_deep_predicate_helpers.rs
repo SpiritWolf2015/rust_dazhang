@@ -244,6 +244,8 @@ fn state(record: DeepPredicateRecord) -> DeepPredicateRuntimeState {
     DeepPredicateRuntimeState {
         records,
         next_id: 1,
+        alliance: AllianceMatrix::default(),
+        level_gate: w3_core::DeepPredicateLevelGateState::default(),
     }
 }
 
@@ -332,7 +334,7 @@ fn four_sync_intact(state_src: &str, snapshot_src: &str, module_src: &str) -> bo
         && state_src.contains("deep_predicates: self.deep_predicates.clone()")
         && state_src.contains("deep_predicates: snapshot.deep_predicates.clone()")
         && snapshot_src.contains("pub deep_predicates: DeepPredicateRuntimeState")
-        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 28;")
+        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 29;")
         && module_src.contains("hasher.write_i64(record.amount_raw)")
         && module_src.contains("return Some(\"deep_predicate_records\")")
         && module_src.contains("return Some(\"deep_predicate_next_id\")")
@@ -831,14 +833,14 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_28");
-    assert_eq!(SIM_VERSION, 28, "reason=sim_version_28");
+    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_28");
+    assert_eq!(SIM_VERSION, 29, "reason=sim_version_28");
     let snapshot_src = include_str!("../src/snapshot.rs");
-    assert!(snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 28;"));
-    assert!(snapshot_src.contains("pub const SIM_VERSION: u32 = 28;"));
+    assert!(snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 29;"));
+    assert!(snapshot_src.contains("pub const SIM_VERSION: u32 = 29;"));
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 28;"),
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 29;"),
         "reason=protocol_version_28"
     );
     assert!(
@@ -865,8 +867,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     );
     let (sim, _) = seeded(ability(HIT_CODE, vec![truth()]));
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 28, "reason=snapshot_header_version_28");
-    assert_eq!(snapshot.sim_version, 28, "reason=snapshot_header_sim_28");
+    assert_eq!(snapshot.version, 29, "reason=snapshot_header_version_28");
+    assert_eq!(snapshot.sim_version, 29, "reason=snapshot_header_sim_28");
     let first = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     let second = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     assert_eq!(first, second, "reason=defs_hash_identity_stable");
@@ -940,7 +942,7 @@ fn four_sync_of_new_authoritative_fields_with_discriminating_meta() {
         assert_eq!(other.first_difference(&other), None, "reason=reflexive");
     }
     // 三版本号只 bump 部分的缺陷态必失败。
-    assert_eq!(SIM_VERSION, 28, "reason=versions_both_bumped");
+    assert_eq!(SIM_VERSION, 29, "reason=versions_both_bumped");
     let snapshot = base.capture_snapshot();
     let restored = RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content)
         .expect("reason=snapshot_restore_ok");
@@ -1029,10 +1031,37 @@ fn hit_and_miss_fall_back_to_c26_chain() {
             .is_empty(),
         "reason=unregistered_no_record"
     );
+    // C28：中性夹具不再含空矩阵——冻结席位段 seed-before-script 注入的
+    // 有向裁决是权威初值，但 records / 等级门登记仍为空且 next_id 不前进；
+    // 只改期望、保留元断言与稳定序语义、不放宽校验口径。
+    let neutral_state = neutral.capture_snapshot().deep_predicates;
+    assert!(neutral_state.records.is_empty(), "reason=neutral_no_record");
+    assert_eq!(neutral_state.next_id, 0, "reason=neutral_next_id");
     assert_eq!(
-        neutral.capture_snapshot().deep_predicates,
-        DeepPredicateRuntimeState::default(),
-        "reason=neutral_state_default"
+        neutral_state.level_gate,
+        w3_core::DeepPredicateLevelGateState::default(),
+        "reason=neutral_level_gate_default"
+    );
+    assert_eq!(neutral_state.alliance.len(), 4, "reason=seeded_four_pairs");
+    assert_eq!(
+        neutral_state.alliance.grants_len(),
+        4,
+        "reason=seeded_grants"
+    );
+    for a in [1u8, 2u8] {
+        for b in [1u8, 2u8] {
+            assert!(neutral_state.alliance.is_written(a, b), "reason=written");
+            assert_eq!(
+                neutral_state.alliance.player_passive(a, b),
+                Some(a == b),
+                "reason=self_true_others_written"
+            );
+        }
+    }
+    assert_ne!(
+        neutral_state.alliance,
+        AllianceMatrix::default(),
+        "reason=not_neutral_fixture_matrix"
     );
     let (sim, hit_content) = seeded(ability(HIT_CODE, vec![truth()]));
     let injected = inject(sim, hit_content, state(record(HIT_CODE, 20)));
@@ -1091,8 +1120,8 @@ fn golden_hash_two_runs_agree() {
             "reason=same_frames"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 28);
-    assert_eq!(SIM_VERSION, 28);
+    assert_eq!(SNAPSHOT_VERSION, 29);
+    assert_eq!(SIM_VERSION, 29);
 }
 
 #[test]
@@ -1141,9 +1170,9 @@ fn r1_4_buildings_never_gain_move_eligibility() {
 
 /// 三版本号全套随动的只读源码身份判据（只 bump 部分必失败）。
 fn versions_all_bumped(snapshot_src: &str, net_src: &str) -> bool {
-    snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 28;")
-        && snapshot_src.contains("pub const SIM_VERSION: u32 = 28;")
-        && net_src.contains("pub const PROTOCOL_VERSION: u8 = 28;")
+    snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 29;")
+        && snapshot_src.contains("pub const SIM_VERSION: u32 = 29;")
+        && net_src.contains("pub const PROTOCOL_VERSION: u8 = 29;")
 }
 
 #[test]
@@ -1186,8 +1215,8 @@ fn reverse_assertions_cover_defect_states() {
         "reason=three_versions_bumped"
     );
     let partial = snapshot_src.replace(
+        "pub const SIM_VERSION: u32 = 29;",
         "pub const SIM_VERSION: u32 = 28;",
-        "pub const SIM_VERSION: u32 = 27;",
     );
     assert!(
         !versions_all_bumped(&partial, net_src),

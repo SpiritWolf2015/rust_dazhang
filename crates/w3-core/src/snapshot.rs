@@ -266,8 +266,27 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本
 // 迁移；golden hash 按 v28 实现连跑两次如实重取，不沿用 v27 基线。
 // 本批属已知限制收口、不是新增 code 承接。
-pub const SNAPSHOT_VERSION: u32 = 28;
-pub const SIM_VERSION: u32 = 28;
+// v29 由 C28（`ability-predicate-runtime-wiring`）引入：把运行链的
+// 中性夹具换成权威真值——`AllianceMatrix` 升为权威运行态（grants +
+// written 位图、`player_passive()` 的 `Option<bool>` 二分、seed 在脚本
+// 之前由冻结席位段与权威 owner 稳定序注入），并让 `cast.hero_level`
+// 在固定帧阶段唯一执行器 `settle_deep_predicate()` 内经
+// `check_level_gate()` 被 `required_hero_level()` / `learn_allowed()` /
+// `downgrade_level()` 真实读取、门不通过登记英文 `reason=` 显式失败。
+// 新增 / 修改权威字段（联盟矩阵 grants / written、等级门裁决 / 失败登记 /
+// 下一 ID）随 `DeepPredicateRuntimeState` 进四处同步：`compute_state_hash`
+// （`hash()` 显式小端编码）/ 本快照顶层字段 `deep_predicates` /
+// `first_difference()`（"deep_predicate_alliance_grants" 等独立诊断名）/
+// `restore_snapshot`（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+// 编译期静态表按 C9 先例不进 `compute_defs_hash`、布局与内容身份不变、
+// 无新增 proto 变体 / tag / `EffectKind` 码；244 条 / 188 code 与
+// 37 变体逐字保留。`SNAPSHOT_VERSION` / `SIM_VERSION` /
+// `PROTOCOL_VERSION` 28→29 全套同步，旧 v28 及更早快照 / 回放 / 网络包
+// 按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch`
+// 明确拒绝、不提供跨版本迁移；golden hash 按 v29 实现连跑两次如实重取。
+// 本批属已知限制收口、不是新增 code 承接。
+pub const SNAPSHOT_VERSION: u32 = 29;
+pub const SIM_VERSION: u32 = 29;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
@@ -470,6 +489,9 @@ pub struct Snapshot {
     /// ALLEGIANCE 分层结论及下一记录 ID；四处同步进 FNV-1a 状态哈希 /
     /// `first_difference()` / `restore_snapshot()`，恢复后从 N+1 继续、
     /// 不重复登记判据记录（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    /// C28 / v29：本字段另含 seed-before-script 注入的有向联盟矩阵
+    /// （grants + written 稳定键序）与等级门裁决 / 显式失败登记，
+    /// 两处同步进上述四处、恢复后逐帧哈希与销毁前一致。
     pub deep_predicates: DeepPredicateRuntimeState,
 }
 

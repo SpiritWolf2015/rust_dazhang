@@ -371,8 +371,8 @@ fn dual_instance_hash_snapshot_first_difference_and_four_sync() {
 
 #[test]
 fn versions_bumped_and_existing_code_tables_unchanged() {
-    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_v26");
-    assert_eq!(SIM_VERSION, 28, "reason=sim_v26");
+    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_v26");
+    assert_eq!(SIM_VERSION, 29, "reason=sim_v26");
     assert_eq!(
         SPELLAPI_PRIMITIVE_RULES.len(),
         244,

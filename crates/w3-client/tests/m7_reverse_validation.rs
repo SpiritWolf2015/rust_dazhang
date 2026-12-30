@@ -194,7 +194,7 @@ fn assert_criterion_is_not_tautological(reference: &RtsMatch) {
         reference.first_difference(&ticked),
         "reason=net_wrapper_matches_core"
     );
-    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_frozen");
+    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_frozen");
 }
 
 /// 联机正式推进：冻结 30 Hz 整数累加器决定唯一的 `step()` 次数，

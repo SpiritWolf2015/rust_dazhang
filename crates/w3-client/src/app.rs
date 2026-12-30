@@ -340,7 +340,7 @@ pub struct ClientApp<P: StepDriver> {
     /// 对局 HUD 的 FDF 布局只读投影（与前置菜单同一 `fdf_dir` 装配口径）。
     /// 装配期由 `fdf_layout::load_layout` 产出一次，绘制期只经
     /// `hud_fdf::HudFdfProjection` 查表，不逐帧读文件；纯表现层 owned 数据，
-    /// MUST NOT 反写权威状态 / FNV-1a 状态哈希 / v28 快照 /
+    /// MUST NOT 反写权威状态 / FNV-1a 状态哈希 / v29 快照 /
     /// `first_difference()`（ADR 0002 §5）。
     hud_layout: FdfLayout,
 }

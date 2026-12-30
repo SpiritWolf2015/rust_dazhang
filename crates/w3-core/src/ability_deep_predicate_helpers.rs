@@ -65,8 +65,34 @@
 //! 37 变体 / `EffectKind` 码表与 `effect_kind_code()` 码 0–20、
 //! 不升级三态「部分落地」、244 条 ≠ 213 code 不冒充逐项对齐、
 //! 「剩 0 个固有盲区」结论不变。
+//!
+//! C28 接入运行链（`ability-predicate-runtime-wiring`，D1 / D2）：
+//! `AllianceMatrix` 升为权威运行态，按 `openwar3/src/sim/alliances.ts:61-67`
+//! 的 grants + written 位图形状区分「未写入 / 明确拒绝」，`player_passive()`
+//! 的 `Option<bool>` 二分、`hostile()` 三段命中段与 `HostileStage` 码 0–2
+//! 一字不动；矩阵由 `seed_before_script()` 在 `create_with_definitions()`
+//! 内按冻结席位段与权威单位 owner 稳定序注入（等价
+//! `src/game/rts.ts:2288-2293` 的 seed 早于地图脚本），不取
+//! `jassOwnerOf`（`world.ts:1796-1803`）的中立槽数值真值。`get` 对
+//! `source===other` 恒真（`alliances.ts:98-102`）以 `(a,a)` 自身 PASSIVE
+//! 行承接，Neutral Hostile 只是普通玩家行（`world.ts:15540-15560`），
+//! 「creeps 不互殴」不被写成特殊分支。
+//! 等级门 `check_level_gate()` 在固定帧阶段唯一执行器
+//! `settle_deep_predicate()` 内被真实读取：消费
+//! `required_hero_level()` / `learn_allowed()` / `downgrade_level()`，
+//! 门不通过返回带英文 `reason=` 的 `Err`（`DeepPredicateError` 同族）
+//! 并登记显式失败，MUST NOT 静默降级。真值 `[待核]` 运行时注入、
+//! 不冻结进编译期常量（ADR 0004）。矩阵与等级门裁决全为整数 / 布尔 /
+//! `BTreeMap` 稳定键序，随既有 `DeepPredicateRuntimeState` 进四处同步，
+//! 无不可序列化闭包 / 回调表 / `HashMap` / `f64` / 墙钟 / 独立随机源 / IO。
+//! 订正后链顺序（`openwar3`，只读参照）：`targetError`
+//! （`world.ts:18622-18648`）→ `targetAllowedAfterKind`（`:18808`，
+//! `:18810` KIND 先、`:18818-18821` 短路、`:18822` hostile）→
+//! `allegianceAdmits`（`:18848-18852`）；`targsAdmit` 只问 KIND
+//! （`targeting.ts:45-47`、`world.ts:18784-18787`），MUST NOT 写成
+//! 四类单向串行判据或把两类掩码混用。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ability_semantics::{code_id, semantics_by_code};
 use crate::ability_targeting::{admits, allows};
@@ -93,6 +119,8 @@ pub enum DeepPredicateError {
     UnknownUnit,
     /// 实体已不存活，执行时重新校验存活（ADR 0002）。
     InactiveUnit,
+    /// 英雄等级未达 `requiredHeroLevel`（学技能门 `world.ts:21841`）。
+    HeroLevelRequirement { required: i64, actual: i64 },
 }
 
 impl DeepPredicateError {
@@ -102,6 +130,27 @@ impl DeepPredicateError {
             Self::MissingUnitTable => "reason=missing_unit_table",
             Self::UnknownUnit => "reason=unknown_unit",
             Self::InactiveUnit => "reason=inactive_unit",
+            Self::HeroLevelRequirement { .. } => "reason=hero_level_requirement",
+        }
+    }
+
+    /// 稳定原因码（进权威失败登记，不新增变体即不改码）。
+    pub fn reason_code(self) -> u8 {
+        match self {
+            Self::MissingUnitTable => 0,
+            Self::UnknownUnit => 1,
+            Self::InactiveUnit => 2,
+            Self::HeroLevelRequirement { .. } => 3,
+        }
+    }
+
+    /// 英文结构化诊断串（日志 / 断言消息，禁止中文）。
+    pub fn diagnose(self) -> String {
+        match self {
+            Self::HeroLevelRequirement { required, actual } => {
+                format!("reason=hero_level_requirement required={required} actual={actual}")
+            }
+            other => other.reason().to_owned(),
         }
     }
 }
@@ -129,7 +178,10 @@ pub type DeepUnitTable = BTreeMap<EntityId, DeepUnitView>;
 /// 常量（ADR 0004）。空矩阵表示无联盟裁决、回落 `a.team !== b.team`。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct AllianceMatrix {
-    passive: BTreeMap<(u8, u8), bool>,
+    /// grants 位图：有向裁决的 PASSIVE 位，`BTreeMap` 稳定键序。
+    grants: BTreeMap<(u8, u8), bool>,
+    /// written 位图：该有向对是否已显式写入裁决，稳定键序。
+    written: BTreeSet<(u8, u8)>,
 }
 
 impl AllianceMatrix {
@@ -140,24 +192,86 @@ impl AllianceMatrix {
         matrix
     }
 
-    /// 就地写入单条有向裁决。
+    /// 就地写入单条有向裁决：同时置 grants 位与 written 位。
     pub fn set_passive(&mut self, a: u8, b: u8, passive: bool) {
-        self.passive.insert((a, b), passive);
+        self.grants.insert((a, b), passive);
+        self.written.insert((a, b));
     }
 
-    /// 有向查表：MUST NOT 回落 `(b,a)`，否则 `hostile` 退化为无向比较。
+    /// 只写 grants 位、不置 written 位（`alliances.ts:61-67` 位图形状）。
+    /// 未写入即 `player_passive()` 返回 `None`，`hostile()` 回落 team。
+    pub fn set_grant(&mut self, a: u8, b: u8, passive: bool) {
+        self.grants.insert((a, b), passive);
+    }
+
+    /// 读 grants 位（不检查 written 位）。
+    pub fn grant(&self, a: u8, b: u8) -> Option<bool> {
+        self.grants.get(&(a, b)).copied()
+    }
+
+    /// 读 written 位图；未写入与「明确拒绝」由此二分。
+    pub fn is_written(&self, a: u8, b: u8) -> bool {
+        self.written.contains(&(a, b))
+    }
+
+    /// 有向查表：MUST NOT 回落 `(b,a)`，否则 `hostile` 退化为无向比较；
+    /// `None` = 未写入（team 回落），`Some(passive)` = 明确裁决。
     pub fn player_passive(&self, a: u8, b: u8) -> Option<bool> {
-        self.passive.get(&(a, b)).copied()
+        if !self.is_written(a, b) {
+            return None;
+        }
+        Some(self.grant(a, b).unwrap_or(false))
     }
 
-    /// 已注入的有向裁决条数（稳定键序，供诊断与测试）。
+    /// seed-before-script 注入：按运行时给出的有向 triples 稳定写入全部
+    /// grants + written 位，无闭包 / 无回调表 / 无冻结数值真值。
+    pub fn seed_before_script(grants: &[(u8, u8, bool)]) -> Self {
+        let mut matrix = Self::default();
+        for &(a, b, passive) in grants {
+            matrix.set_passive(a, b, passive);
+        }
+        matrix
+    }
+
+    /// 已显式写入的有向裁决条数（稳定键序，供诊断与测试）。
     pub fn len(&self) -> usize {
-        self.passive.len()
+        self.written.len()
+    }
+
+    /// grants 位图条数（可与 `len()` 不等，用于位图形状复核）。
+    pub fn grants_len(&self) -> usize {
+        self.grants.len()
     }
 
     /// 是否为空矩阵（无裁决 → team 回落）。
     pub fn is_empty(&self) -> bool {
-        self.passive.is_empty()
+        self.written.is_empty()
+    }
+
+    /// 进 `compute_state_hash()` 的显式小端字节编码（grants + written）。
+    pub fn hash(&self, hasher: &mut StateHasher) {
+        hasher.write_u64(self.grants.len() as u64);
+        for (&(a, b), &passive) in &self.grants {
+            hasher.write_u8(a);
+            hasher.write_u8(b);
+            hasher.write_u8(u8::from(passive));
+        }
+        hasher.write_u64(self.written.len() as u64);
+        for &(a, b) in &self.written {
+            hasher.write_u8(a);
+            hasher.write_u8(b);
+        }
+    }
+
+    /// 首个差异字段的稳定诊断名。
+    pub fn first_difference(&self, other: &Self) -> Option<&'static str> {
+        if self.grants != other.grants {
+            return Some("deep_predicate_alliance_grants");
+        }
+        if self.written != other.written {
+            return Some("deep_predicate_alliance_written");
+        }
+        None
     }
 }
 
@@ -534,6 +648,118 @@ pub struct DeepPredicateRecord {
     pub allowed: bool,
 }
 
+/// 等级门裁决（结算 / 学习入口的真实读取结果，整数与稳定 `EntityId`）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DeepPredicateLevelDecision {
+    pub code: DefId,
+    pub caster: EntityId,
+    pub rank: u32,
+    /// `cast.hero_level`，来自权威英雄态。
+    pub hero_level: i64,
+    /// `required_hero_level()` 的整数输出。
+    pub required_hero_level: i64,
+    /// `downgrade_level()` 的 1-based 钳制结果（只登记，不静默续跑）。
+    pub clamped_rank: u32,
+}
+
+/// 等级门显式失败登记（不静默降级为 `rank=1` 或空判据）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DeepPredicateLevelRejection {
+    pub code: DefId,
+    pub caster: EntityId,
+    pub rank: u32,
+    pub hero_level: i64,
+    pub required_hero_level: i64,
+    /// `DeepPredicateError::reason_code()` 稳定码。
+    pub reason_code: u8,
+}
+
+/// 等级门权威运行态：稳定 `BTreeMap` 键序、无第二套查表口径。
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct DeepPredicateLevelGateState {
+    pub decisions: BTreeMap<u32, DeepPredicateLevelDecision>,
+    pub rejections: BTreeMap<u32, DeepPredicateLevelRejection>,
+    pub next_id: u32,
+}
+
+impl DeepPredicateLevelGateState {
+    /// 显式小端字节编码，字段顺序与 `first_difference()` 一致。
+    pub fn hash(&self, hasher: &mut StateHasher) {
+        hasher.write_u64(self.decisions.len() as u64);
+        for (&id, decision) in &self.decisions {
+            hasher.write_u32(id);
+            hasher.write_u32(decision.code);
+            hasher.write_u64(decision.caster.value());
+            hasher.write_u32(decision.rank);
+            hasher.write_i64(decision.hero_level);
+            hasher.write_i64(decision.required_hero_level);
+            hasher.write_u32(decision.clamped_rank);
+        }
+        hasher.write_u64(self.rejections.len() as u64);
+        for (&id, rejection) in &self.rejections {
+            hasher.write_u32(id);
+            hasher.write_u32(rejection.code);
+            hasher.write_u64(rejection.caster.value());
+            hasher.write_u32(rejection.rank);
+            hasher.write_i64(rejection.hero_level);
+            hasher.write_i64(rejection.required_hero_level);
+            hasher.write_u8(rejection.reason_code);
+        }
+        hasher.write_u32(self.next_id);
+    }
+
+    /// 首个差异字段的稳定诊断名。
+    pub fn first_difference(&self, other: &Self) -> Option<&'static str> {
+        if self.decisions != other.decisions {
+            return Some("deep_predicate_level_decisions");
+        }
+        if self.rejections != other.rejections {
+            return Some("deep_predicate_level_rejections");
+        }
+        if self.next_id != other.next_id {
+            return Some("deep_predicate_level_next_id");
+        }
+        None
+    }
+}
+
+/// 等级门结算入口：`requiredHeroLevel` / `learnAllowed` / `downgradeLevel`
+/// 三处真读 `cast.hero_level`（`world.ts:21841` / `:22134` 形状）。
+///
+/// 门不通过返回带英文 `reason=` 的 `Err`，消费点 MUST 显式登记失败并
+/// 返回、MUST NOT 把 `clamped_rank` 当作静默降级后的继续施法等级。
+pub fn check_level_gate(
+    cast: &DeepPredicateCast,
+) -> Result<DeepPredicateLevelDecision, DeepPredicateError> {
+    let required = required_hero_level(cast.required_level, cast.level_skip, cast.rank);
+    let clamped_rank = downgrade_level(
+        cast.rank,
+        cast.hero_level,
+        cast.required_level,
+        cast.level_skip,
+    );
+    let decision = DeepPredicateLevelDecision {
+        code: cast.code,
+        caster: cast.caster,
+        rank: cast.rank,
+        hero_level: cast.hero_level,
+        required_hero_level: required,
+        clamped_rank,
+    };
+    if !learn_allowed(
+        cast.hero_level,
+        cast.required_level,
+        cast.level_skip,
+        cast.rank,
+    ) {
+        return Err(DeepPredicateError::HeroLevelRequirement {
+            required,
+            actual: cast.hero_level,
+        });
+    }
+    Ok(decision)
+}
+
 /// C27 新增权威运行态：挂在 `Snapshot` 顶层字段，随
 /// `compute_state_hash` / 快照 / `restore_snapshot` /
 /// `first_difference()` 四处同步（ADR 0002 §6-8）。
@@ -545,6 +771,10 @@ pub struct DeepPredicateRecord {
 pub struct DeepPredicateRuntimeState {
     pub records: BTreeMap<u32, DeepPredicateRecord>,
     pub next_id: u32,
+    /// C28：seed-before-script 注入的有向联盟矩阵权威真值（grants + written）。
+    pub alliance: AllianceMatrix,
+    /// C28：等级门裁决与显式失败登记（进四处同步）。
+    pub level_gate: DeepPredicateLevelGateState,
 }
 
 impl DeepPredicateRuntimeState {
@@ -568,6 +798,9 @@ impl DeepPredicateRuntimeState {
             hasher.write_u8(u8::from(record.allowed));
         }
         hasher.write_u32(self.next_id);
+        // C28：真实联盟矩阵与等级门运行态进同一条 FNV-1a 链（四处同步）。
+        self.alliance.hash(hasher);
+        self.level_gate.hash(hasher);
     }
 
     /// 首个差异字段的稳定诊断名（ADR 0002 §5）。
@@ -577,6 +810,13 @@ impl DeepPredicateRuntimeState {
         }
         if self.next_id != other.next_id {
             return Some("deep_predicate_next_id");
+        }
+        // C28：矩阵 / 等级门权威字段按命名 owner 清单定位首个差异。
+        if let Some(field) = self.alliance.first_difference(&other.alliance) {
+            return Some(field);
+        }
+        if let Some(field) = self.level_gate.first_difference(&other.level_gate) {
+            return Some(field);
         }
         None
     }

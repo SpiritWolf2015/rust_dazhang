@@ -328,6 +328,9 @@ impl RtsMatch {
         // C27：深层判据权威运行态（逐 code 记录 / Q47.16 金额 / 等级门 /
         // 有向敌我命中段 / KIND 与 ALLEGIANCE 分层结论 / 下一记录 ID）
         // MUST 进入同一条 FNV-1a 链；漏接任一字段在反向验证中验红。
+        // C28：同一容器新增的联盟矩阵（grants + written）与等级门
+        // 裁决 / 显式失败登记经 `DeepPredicateRuntimeState::hash` 的
+        // 显式小端编码一起进入，四处同步不另立第二套持久态。
         self.deep_predicates.hash(&mut hasher);
         hasher.finish()
     }
@@ -614,7 +617,8 @@ impl RtsMatch {
             wave_fronts: self.wave_fronts.clone(),
             // C27 / v28：帧 N 提交后的完整状态 MUST 含深层判据权威运行态，
             // 与 compute_state_hash / first_difference / restore_snapshot
-            // 四处同步（ADR 0002 §6-8）。
+            // 四处同步（ADR 0002 §6-8）。C28 / v29：含真实联盟矩阵与
+            // 等级门裁决 / 显式失败登记，逐帧哈希与恢复后一致。
             deep_predicates: self.deep_predicates.clone(),
         }
     }
@@ -831,7 +835,8 @@ impl RtsMatch {
             // 与销毁前一致、不跨波重置预算、不重复消费额度。
             wave_fronts: snapshot.wave_fronts.clone(),
             // C27 / v28：从快照恢复深层判据权威运行态，四处同步、逐帧
-            // 哈希与销毁前一致、不重复登记判据记录。
+            // 哈希与销毁前一致、不重复登记判据记录。C28 / v29：真实
+            // 联盟矩阵与等级门登记随同一顶层字段恢复，不重播 seed。
             deep_predicates: snapshot.deep_predicates.clone(),
         })
     }

@@ -152,7 +152,44 @@ impl RtsMatch {
         // 真正按开局相位发生。数值 `[待核]`、运行时读本机合法导出数据、
         // 不入库（ADR 0001 / 0004）。
         sim.faction_mechanics.day_night = sim.defs.faction_mechanics().opening_day_night();
+        // C28 / D1：seed-before-script 注入时序。此调用在冻结定义注入、
+        // 静态摆放派生之后、对局返回（首个 `step()` / 地图脚本类比）之前，
+        // 等价 `openwar3/src/game/rts.ts:2288-2293`（seed 早于脚本）与
+        // `:2303-2304` 的登记形状；恢复路径只从快照取回矩阵、不重播注入。
+        sim.seed_deep_alliance();
         sim
+    }
+
+    /// C28 / D1：由冻结席位段与权威单位 owner 稳定序注入有向联盟矩阵。
+    ///
+    /// 玩家槽位取冻结 `MeleeMechanismsConstants.player_teams` 的索引
+    /// （席位 1..=2）与已派生权威单位 / 静态摆放的 owner，`BTreeSet`
+    /// 去重升序；每个有序对按 `are_allies(a,b)` 写入 grants + written
+    /// 位图，`(a,a)` 自身恒真承接 `alliances.ts:98-102` 的
+    /// 「creeps 不互殴」，Neutral Hostile 只是普通玩家行、不设特殊分支。
+    /// 全为整数 / 布尔 / 稳定键序，无闭包 / 回调表 / `f64` / 墙钟 /
+    /// 独立随机源 / IO；中立槽与联盟真值不冻结进编译期常量（ADR 0004）。
+    fn seed_deep_alliance(&mut self) {
+        let mut slots = BTreeSet::new();
+        for (index, _) in self.defs.melee_mechanisms().player_teams.iter().enumerate() {
+            slots.insert(u8::try_from(index + 1).unwrap_or(u8::MAX));
+        }
+        for unit in self.units.values() {
+            slots.insert(unit.owner);
+        }
+        for placement in self.defs.static_placements().values() {
+            slots.insert(placement.owner);
+        }
+        let slots: Vec<u8> = slots.into_iter().collect();
+        let mechanisms = self.defs.melee_mechanisms();
+        let mut grants = Vec::with_capacity(slots.len().saturating_mul(slots.len()));
+        for &a in &slots {
+            for &b in &slots {
+                grants.push((a, b, mechanisms.are_allies(a, b)));
+            }
+        }
+        self.deep_predicates.alliance =
+            crate::ability_deep_predicate_helpers::AllianceMatrix::seed_before_script(&grants);
     }
 
     /// 由冻结身份与冻结静态世界派生静态摆放实体（仅创建路径调用一次）。

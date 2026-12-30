@@ -1336,8 +1336,11 @@ impl RtsMatch {
     ///
     /// `getUnit` 等价的稳定 id 查表由既有 `UnitState` 以稳定 `EntityId` 序
     /// 投影（`team` 取 `owner` 同值、[取舍] 权威单位结构无独立 team 字段）；
-    /// 联盟矩阵真值由 `AllianceMatrix` 运行时注入、当前中性夹具为空矩阵 →
-    /// `a.team !== b.team` 回落（ADR 0004 不冻结）。`is_hero` / `is_flying`
+    /// C28：联盟矩阵真值取权威运行态 `deep_predicates.alliance`（seed 在
+    /// 脚本之前由冻结席位段与权威 owner 注入 grants + written 位图），
+    /// 只有未写入的有向对才回落 `a.team !== b.team`（ADR 0004 不冻结）；
+    /// 等级门在同一执行器内真读 `cast.hero_level`，门不通过显式失败。
+    /// `is_hero` / `is_flying`
     /// 与 `admitted_target()` 同口径由权威状态与定义层分类派生；倍率 /
     /// 缺值保底 / 等级真值全取既有 `level.data[slot]` 与 `data_fixed[slot]`、
     /// 英雄等级取既有权威英雄态，不冻结进编译期默认常量。双门控与
@@ -1374,7 +1377,8 @@ impl RtsMatch {
                 )
             })
             .collect();
-        let alliance = crate::ability_deep_predicate_helpers::AllianceMatrix::default();
+        // C28 / D1：只读投影权威联盟矩阵（不再喂空矩阵中性夹具）。
+        let alliance = self.deep_predicates.alliance.clone();
         let learned = self
             .gameplay
             .abilities
@@ -1422,6 +1426,38 @@ impl RtsMatch {
         else {
             return;
         };
+        // C28 / D2：等级门在结算 / 学习入口被真实读取。`record` 的
+        // `required_hero_level` 非 0 即该 code 走等级门（不再第二次查表），
+        // 由 `check_level_gate()` 消费 `required_hero_level()` /
+        // `learn_allowed()` / `downgrade_level()` 与权威 `cast.hero_level`；
+        // 门不通过登记带英文 `reason=` 的显式失败并立即返回，
+        // MUST NOT 静默降级为 `rank=1` / 空判据 / 用 clamped_rank 续跑。
+        if record.required_hero_level > 0 {
+            let gate_id = self.deep_predicates.level_gate.next_id;
+            self.deep_predicates.level_gate.next_id = gate_id.saturating_add(1);
+            match crate::ability_deep_predicate_helpers::check_level_gate(&cast) {
+                Ok(decision) => {
+                    self.deep_predicates
+                        .level_gate
+                        .decisions
+                        .insert(gate_id, decision);
+                }
+                Err(error) => {
+                    self.deep_predicates.level_gate.rejections.insert(
+                        gate_id,
+                        crate::ability_deep_predicate_helpers::DeepPredicateLevelRejection {
+                            code: cast.code,
+                            caster: cast.caster,
+                            rank: cast.rank,
+                            hero_level: cast.hero_level,
+                            required_hero_level: record.required_hero_level,
+                            reason_code: error.reason_code(),
+                        },
+                    );
+                    return;
+                }
+            }
+        }
         let id = self.deep_predicates.next_id;
         self.deep_predicates.next_id = id.saturating_add(1);
         self.deep_predicates.records.insert(id, record);

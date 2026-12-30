@@ -1040,8 +1040,8 @@ fn static_rule_hit_and_miss_fall_back_to_c12_chain() {
 /// 双实例逐帧哈希 / 快照一致，中性夹具逐字节回落，三版本号 25。
 #[test]
 fn dual_instance_and_neutral_fixture_stay_deterministic() {
-    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 28, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 29, "reason=sim_version_26");
     let code = code_id("AHbz");
     let mut truth = level();
     truth.area_raw = AREA_TRUTH;

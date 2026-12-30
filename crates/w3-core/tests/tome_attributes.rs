@@ -465,6 +465,6 @@ fn tome_definition_changes_content_identity() {
 
 #[test]
 fn version_numbers_report_v19() {
-    assert_eq!(SNAPSHOT_VERSION, 28, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 28, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 29, "reason=sim_version_26");
 }

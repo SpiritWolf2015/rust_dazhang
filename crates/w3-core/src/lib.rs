@@ -80,11 +80,13 @@ pub use ability_conditional::{
 };
 pub use ability_deep_predicate_helpers::{
     AllianceMatrix, DEEP_PREDICATE_FRACTIONAL_BITS, DEEP_PREDICATE_RULES, DeepPredicateCast,
-    DeepPredicateError, DeepPredicateInputs, DeepPredicateRecord, DeepPredicateRule,
-    DeepPredicateRuntimeState, DeepUnitTable, DeepUnitView, HostileStage, HostileVerdict,
-    MISSING_SLOT, TargetAllowedVerdict, allegiance_admits, d, decode_hostile_stage,
-    deep_predicate_rule, deep_q47_mul, derive_deep_predicate, downgrade_level, get_unit, hostile,
-    hostile_stage_code, learn_allowed, lv, required_hero_level, target_allowed_chain, targs_admit,
+    DeepPredicateError, DeepPredicateInputs, DeepPredicateLevelDecision,
+    DeepPredicateLevelGateState, DeepPredicateLevelRejection, DeepPredicateRecord,
+    DeepPredicateRule, DeepPredicateRuntimeState, DeepUnitTable, DeepUnitView, HostileStage,
+    HostileVerdict, MISSING_SLOT, TargetAllowedVerdict, allegiance_admits, check_level_gate, d,
+    decode_hostile_stage, deep_predicate_rule, deep_q47_mul, derive_deep_predicate,
+    downgrade_level, get_unit, hostile, hostile_stage_code, learn_allowed, lv, required_hero_level,
+    target_allowed_chain, targs_admit,
 };
 pub use ability_effect::{
     EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,

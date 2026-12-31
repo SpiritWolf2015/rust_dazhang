@@ -1125,7 +1125,7 @@ impl RtsMatch {
                     },
                 );
                 // C15：与 `Wave` 结算点同源的 `landWave` 均分 / 建筑减伤；
-                // 无真值 / 中性夹具由 helper 逐字节回落 C14 链。
+                // 无真值 / 中性夹具由 helper 逐字节回落 C30 链。
                 let center = wave_center(&runtime.zones, ability, constants.point_radius_raw);
                 let amount = wave_settled_damage(
                     &self.defs,

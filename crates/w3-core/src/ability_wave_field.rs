@@ -68,7 +68,7 @@ pub struct WaveField {
 ///
 /// 波数 / 间隔只经 `wave_schedule()` 单一出口；区域半径只经
 /// `area_radius_raw(Some(level), fallback)`，与 C13/C14 的点目标半径
-/// 链同源。缺表 / 无等级真值时调用方不构造本结构、逐字节回落 C14 链。
+/// 链同源。缺表 / 无等级真值时调用方不构造本结构、逐字节回落 C30 链。
 pub fn wave_field(level: &AbilityLevelDef, fallback_radius: i64) -> WaveField {
     let (waves, interval_frames) = wave_schedule(level);
     WaveField {

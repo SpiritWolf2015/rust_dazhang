@@ -8,7 +8,7 @@
 
 #### Scenario: 06 篇 §5.8.7 与 C28 memo C7 就地订正（R6 / R12.2 / ADR 0002 / 结论 R1 / K1 / K2）
 
-- **WHEN** 按 `CODEBUDDY.md §3` 就地订正 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md:694` §5.8.7 的 mermaid 节点 `N3["api.rng() 独立随机流"]` 与正文、C28 `decision-memo.md` C7 与 C29 段相关剩余限制措辞
+- **WHEN** 按 `CODEBUDDY.md §3` 就地订正 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md:697` §5.8.7 的 mermaid 节点 `N3["api.rng() 独立随机流"]` 与正文、C28 `decision-memo.md` C7 与 C29 段相关剩余限制措辞
 - **THEN** 系统 SHALL 把标签与措辞改为「不引 per-handler 独立随机源（上游其实是单流 + roll count 校验）」，证据锚为 `openwar3/src/sim/spells.ts:36-37`（`SpellApi.rng()` 仅接口声明、全库 `git grep api.rng` 零命中、`SPELL_HANDLERS:1696` 无 handler 消费）、`src/sim/world.ts:24544-24545,5146-5154,25625-25643`（`spellApi.rng` 委托 `SimWorld` 单一 seeded Park–Miller LCG）、`src/game/replayHash.ts:26,50-66`（进回放状态校验的是 `rngDraws`、`rngState` 不进 `stateHash` / `stateDump`）、`vera20k/src/sim/rng.rs:1-5` 与 `src/sim/world/world_hash.rs:596,741-743`、`WarsmashModEngine` `CSimulation.java:682-684`（单一 `seededRandom`，AGPLv3 只借语义、禁止复制代码）；MUST 就地订正、不追加订正段、不重编号、C20–C29 历史同步段不追溯改写；C30 四件套与 `decision-memo.md` 一律按订正后口径登记；验证见 `tasks.md` 1.1 / 1.2 / 6.3。
 
 #### Scenario: 既有单流承接不动与抽取计数仅作动机旁证（R6 / R12.2 / ADR 0002 / 结论 R2 / K3）

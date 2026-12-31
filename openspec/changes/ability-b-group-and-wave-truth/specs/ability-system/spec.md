@@ -49,7 +49,7 @@
 
 #### Scenario: 21 处锚漂移规格门批准后同源刷新与四件套同步回查（R12.2 / 结论 K6）
 
-- **WHEN** 规格门批准后修订 C30（`ability-runtime-mechanism-reconciliation`）/ C31（`ability-wave-settlement-shapes`）四件套仍引 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md:686-718` / §7 `:1197` 的 21 处锚（实测 `#### 5.8.7` 在 `:694`、`## 7.` 在 `:1391`）
+- **WHEN** 规格门批准后修订 C30（`ability-runtime-mechanism-reconciliation`）/ C31（`ability-wave-settlement-shapes`）四件套仍引 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md:686-718` / §7 `:1197` 的 21 处锚（实测 `#### 5.8.7` 在 `:697`、`## 7.` 在 `:1394`）
 - **THEN** 系统 SHALL 由 `spec-steward` 同源就地刷新 21 处锚、按 `CODEBUDDY.md §8` 同步回查其余三份 artifact 并**重走规格门 + 人拍板**、由 `critic` 复审，MUST NOT 成文期先改四件套（会触发指纹失配与规格解锁）；`CONTRIBUTING.md:63`「由 `SNAPSHOT_VERSION` 定义的快照字段或恢复校验（当前 12）」就地订正 29（唯一未登记的当前态消费者），`grep -rln "当前 12"` 其余命中属历期历史登记、按先例零改写；`docs/roadmap/1.0-gameplay-milestones.md` §8 与 `docs/decisions/0002-determinism.md` 复核记录按 C32 结论不追加、仅当 C33 触发新增权威字段 / bump 版本号时按既有体例追加；验证见 `tasks.md` 2.1 / 2.2。
 
 #### Scenario: 历期口径 / 锚 residual 按先例零改写或保留历史注记（R12.7 / R1.4 / 结论 K6）
@@ -87,4 +87,4 @@
 #### Scenario: K1–K6 逐条落点与许可证边界（R6 / R12.2 / 结论 K1–K6）
 
 - **WHEN** 复核 `proposal.md` / 本 delta / `design.md` / `tasks.md` 的参考对照编号与主题对应关系
-- **THEN** 系统 SHALL 保持 K1「`ACbc` 是 `ANbf` 下 creep 别名、非独立分派 code」、K2「`spendWave` 伤害预算与 `healWave` 治疗均摊两套机制」、K3「B 类倍率无本机导出列可核、结构 [已核] / 真值 [待核]」、K4「`vera20k` 四处同步 / 版本拒绝门禁动机、T6 线格式以 ADR 0005 为准」、K5「`WarsmashModEngine` `core/assets/abilityBehaviors/` 按种族 / 英雄分组行为结构」、K6「`UPSTREAM.md:38` / 06 篇 `:694` / `:1391`、`CONTRIBUTING.md:63` 锚可核验性与 Q10 先例」逐条一致；项目 / 路径 / 借鉴 / 不借鉴（含许可证理由）/ 锚见 `design.md` 同编号条目（矩阵 `UPSTREAM.md:98-106,110-111,113,114,118`，固定提交 `f66d2830` 见 `:15`）；`WarsmashModEngine`（AGPLv3）禁止复制代码、`openwar3`（MIT）不作 WC3 玩法 / 格式 / 数值 / 规则事实源（业务规则唯一权威 `WC3-MELEE-RULES.md`）；B 组 residual 不命中 T1–T7 实现主题（C32 `design.md:52` 先例）、只落矩阵「维护」/「复审」；验证见 `tasks.md` 7.1 与 `decision-memo.md`「## 待确认项」。
+- **THEN** 系统 SHALL 保持 K1「`ACbc` 是 `ANbf` 下 creep 别名、非独立分派 code」、K2「`spendWave` 伤害预算与 `healWave` 治疗均摊两套机制」、K3「B 类倍率无本机导出列可核、结构 [已核] / 真值 [待核]」、K4「`vera20k` 四处同步 / 版本拒绝门禁动机、T6 线格式以 ADR 0005 为准」、K5「`WarsmashModEngine` `core/assets/abilityBehaviors/` 按种族 / 英雄分组行为结构」、K6「`UPSTREAM.md:38` / 06 篇 `:697` / `:1394`、`CONTRIBUTING.md:63` 锚可核验性与 Q10 先例」逐条一致；项目 / 路径 / 借鉴 / 不借鉴（含许可证理由）/ 锚见 `design.md` 同编号条目（矩阵 `UPSTREAM.md:98-106,110-111,113,114,118`，固定提交 `f66d2830` 见 `:15`）；`WarsmashModEngine`（AGPLv3）禁止复制代码、`openwar3`（MIT）不作 WC3 玩法 / 格式 / 数值 / 规则事实源（业务规则唯一权威 `WC3-MELEE-RULES.md`）；B 组 residual 不命中 T1–T7 实现主题（C32 `design.md:52` 先例）、只落矩阵「维护」/「复审」；验证见 `tasks.md` 7.1 与 `decision-memo.md`「## 待确认项」。

@@ -6,10 +6,13 @@ use super::*;
 /// `FrozenDefinitions.abilities()` 的 `levels`；缺表 / 无 `levels` /
 /// 无波次真值（与 D1 同门控）返回 `None`，消费点 MUST 逐字节回落
 /// `combat.chain_bounce_damage_per_tick` 常量的 C16 链。命中时复用
-/// `settled_wave_amount()` 的 Q47.16 整数均分与建筑减伤，受益者数与
+/// `settled_wave_amount_shaped()` 的 Q47.16 整数均分与建筑减伤，受益者数与
 /// C15 `wave_settled_damage()` 同一 `wave_beneficiary_count()` 出口，
-/// 建筑分类只取既有 `FactionUnitRole.is_building`。纯只读派生、零新增
-/// 权威字段 / 帧阶段 / 独立随机源、不引 `f64` / 墙钟 / `tick(dt)` 秒制。
+/// 建筑分类只取既有 `FactionUnitRole.is_building`。C31 B1 起按主消费点
+/// 同口径接线运行时三乘子形状：波心几何由既有 `ZoneState` 稳定 `EntityId`
+/// 序派生、目标最大生命与坐标由既有 `UnitState` 派生；缺表 / 未登记 code /
+/// 中性夹具返回 `None`、逐字节回落 C30 链。纯只读派生、零新增权威字段 /
+/// 帧阶段 / 独立随机源、不引 `f64` / 墙钟 / `tick(dt)` 秒制。
 fn wave_hop_amount(
     defs: &FrozenDefinitions,
     gameplay: &WorldGameplayState,
@@ -38,7 +41,33 @@ fn wave_hop_amount(
         .get(&chain.target)
         .and_then(|unit| defs.faction_unit_roles().get(&unit.def_id))
         .is_some_and(|role| role.is_building);
-    Some(crate::ability_wave_field::settled_wave_amount(&field, beneficiaries, is_building).max(0))
+    // C31 B1：每跳结算与主消费点同源接线，波心几何由既有 `ZoneState`
+    // 按稳定 `EntityId` 序派生；缺表 / 未登记 code / 中性夹具返回
+    // `None`，逐字节回落 C30 链（零新增权威字段 / 帧阶段）。
+    let (center_x, center_y, target_radius) = super::combat::wave_center(
+        &gameplay.abilities.zones,
+        chain.ability,
+        defs.ability_system().constants.point_radius_raw,
+    );
+    let shape = units.get(&chain.target).and_then(|unit| {
+        crate::ability_wave_settlement_shapes::wave_settlement_shape(
+            chain.ability,
+            level,
+            unit.max_hp,
+            unit.x.raw().saturating_sub(center_x),
+            unit.y.raw().saturating_sub(center_y),
+            target_radius,
+        )
+    });
+    Some(
+        crate::ability_wave_field::settled_wave_amount_shaped(
+            &field,
+            beneficiaries,
+            is_building,
+            shape.as_ref(),
+        )
+        .max(0),
+    )
 }
 
 impl RtsMatch {

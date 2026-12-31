@@ -15,9 +15,12 @@
 //!
 //! [取舍] `artPerWave`（DataC）/ `dot.dps`（DataE）/ `SHARD_GAP=0.05` /
 //! `SHARD_FALL=0.8` 秒制、`fieldArt` / `fieldLoop` 表现字段，
-//! 以及 `stun` / `halfRing` / `pctOfMax` / `spellTypeMult` 等玩法盲区、
-//! `Math.hypot` / `api.rng()` / `WaveImpact` 对象展开 / `SpellApi` 状态
-//! 依赖属固有盲区，不承接；编译期静态结构按 C9 先例不进
+//! 以及 `stun` 等玩法盲区、`Math.hypot` / `api.rng()` / `WaveImpact`
+//! 对象展开 / `SpellApi` 状态依赖属固有盲区，不承接；
+//! `halfRing` / `pctOfMax` / `spellTypeMult` 三项已由 C31 承接形状
+//! （`:23854 → :23856 → :23857` 落在同一结算点），数值真值仍 `[待核]`、
+//! 运行时由本机合法导出表注入不冻结（ADR 0004）；
+//! 编译期静态结构按 C9 先例不进
 //! `compute_defs_hash`。均分用 Q47.16 域整数除法
 //! 向零截断、不引浮点；`building_reduction_raw > 0` 门控沿用上游
 //! `world.ts:23847`，`raw == 0` MUST 无条件不乘，保证缺表 / 中性夹具
@@ -36,6 +39,7 @@
 use crate::ability_conditional::MAX_CHAIN_LENGTH;
 use crate::ability_system::ChainState;
 use crate::ability_targeting::{area_radius_raw, wave_schedule};
+use crate::ability_wave_settlement_shapes::WaveSettlementShape;
 use crate::fixed::{SCALE, SimFixed};
 use crate::gameplay::AbilityLevelDef;
 
@@ -95,6 +99,22 @@ pub fn wave_radius_fallback(level: Option<&AbilityLevelDef>, fallback: i64) -> i
 /// 且 `is_building` 为真，才用 `SimFixed::from_raw()` 的 Q47.16 定点乘
 /// 施加建筑减伤；`raw == 0` / 缺表 / 非建筑 MUST 无条件不乘。
 pub fn settled_wave_amount(field: &WaveField, beneficiaries: usize, is_building: bool) -> i64 {
+    settled_wave_amount_shaped(field, beneficiaries, is_building, None)
+}
+
+/// C31：同一结算点按 `:23850 → :23854 → :23856 → :23857` 顺序追加
+/// 三乘子形状（纯函数派生、零新增权威运行态字段）。
+///
+/// `:23829` 均摊与 `:23850` 建筑减伤保持既有 C30 链逐字节口径；
+/// `shape` 为 `None`（缺表 / 未登记 code / 中性夹具）时无条件
+/// 逐字节回落该链。三乘子只由 `wave_shaped_amount()` 单一形状链
+/// 施加，不造第二结算点 / 第二套查表口径 / 新帧阶段。
+pub fn settled_wave_amount_shaped(
+    field: &WaveField,
+    beneficiaries: usize,
+    is_building: bool,
+    shape: Option<&WaveSettlementShape>,
+) -> i64 {
     let count = beneficiaries.max(1) as i128;
     let damage = field.damage_per_wave.max(0) as i128;
     let max_damage = field.max_damage_per_wave.max(0) as i128;
@@ -103,12 +123,17 @@ pub fn settled_wave_amount(field: &WaveField, beneficiaries: usize, is_building:
     } else {
         field.damage_per_wave.max(0)
     };
-    if is_building && field.building_reduction_raw > 0 {
+    let base = if is_building && field.building_reduction_raw > 0 {
         let reduction = SimFixed::from_raw(field.building_reduction_raw);
         let product = (each as i128).saturating_mul(reduction.raw() as i128);
-        return (product / (SCALE as i128)).clamp(0, i64::MAX as i128) as i64;
+        (product / (SCALE as i128)).clamp(0, i64::MAX as i128) as i64
+    } else {
+        each
+    };
+    match shape {
+        Some(shape) => crate::ability_wave_settlement_shapes::wave_shaped_amount(base, shape),
+        None => base,
     }
-    each
 }
 
 /// 结算点单一门控：无 `maxDamage` 声明 / 无受益者 / 缺表 / 中性夹具
@@ -122,6 +147,18 @@ pub fn settled_wave_damage(
     beneficiaries: usize,
     is_building: bool,
 ) -> i64 {
+    settled_wave_damage_shaped(field, effect_amount, beneficiaries, is_building, None)
+}
+
+/// C31：同一门控出口的三乘子形状变体（`shape` 为 `None` 时与
+/// `settled_wave_damage()` 逐字节同值、回落 C30 链）。
+pub fn settled_wave_damage_shaped(
+    field: Option<&WaveField>,
+    effect_amount: i64,
+    beneficiaries: usize,
+    is_building: bool,
+    shape: Option<&WaveSettlementShape>,
+) -> i64 {
     let fallback = effect_amount.max(0);
     let Some(field) = field else {
         return fallback;
@@ -129,7 +166,7 @@ pub fn settled_wave_damage(
     if field.max_damage_per_wave <= 0 || beneficiaries == 0 {
         return fallback;
     }
-    settled_wave_amount(field, beneficiaries, is_building).max(0)
+    settled_wave_amount_shaped(field, beneficiaries, is_building, shape).max(0)
 }
 
 /// C17 D1：波数 / 间隔真值门控的单一入口（缺表 / 合成夹具返回 `None`）。

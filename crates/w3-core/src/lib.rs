@@ -31,6 +31,7 @@ pub mod ability_system;
 pub mod ability_targeting;
 pub mod ability_wave_budget_reentry;
 pub mod ability_wave_field;
+pub mod ability_wave_settlement_shapes;
 pub mod angle;
 pub mod command;
 pub mod creep;
@@ -116,7 +117,12 @@ pub use ability_wave_budget_reentry::{
 };
 pub use ability_wave_field::{
     WaveField, chain_hop_count, chain_hop_frames, is_wave_frame, settled_wave_amount,
-    settled_wave_damage, wave_chain_field, wave_chain_frames, wave_field, wave_radius_fallback,
+    settled_wave_amount_shaped, settled_wave_damage, settled_wave_damage_shaped, wave_chain_field,
+    wave_chain_frames, wave_field, wave_radius_fallback,
+};
+pub use ability_wave_settlement_shapes::{
+    WAVE_SETTLEMENT_SHAPE_RULES, WaveRing, WaveSettlementRule, WaveSettlementShape, wave_half_ring,
+    wave_settlement_rule, wave_settlement_shape, wave_shaped_amount,
 };
 pub use angle::{ANGLE_SCALE, Angle, slope_speed_scale};
 pub use command::{Command, CommandError, CommandKind, CommandQueue};

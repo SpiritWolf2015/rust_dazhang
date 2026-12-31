@@ -118,6 +118,26 @@ pub(super) fn wave_beneficiary_count(
     ids.len()
 }
 
+/// C31 B1：由既有 `ZoneState` 按稳定 `EntityId` 序派生波心几何。
+///
+/// 波心取同技能首个区域（与 `apply_extended_ability_effect()` 的
+/// `context.target.point()` / `zone_radius_raw()` 同源）的
+/// `(x, y, radius_raw)`；无区域时回落到中性原点与冻结常量半径。
+/// 纯只读派生、零新增权威运行态字段 / 帧阶段 / `f64` / 独立随机源，
+/// 不触四处同步与三版本号。
+pub(super) fn wave_center(
+    zones: &BTreeMap<EntityId, ZoneState>,
+    ability: DefId,
+    fallback_radius: i64,
+) -> (i64, i64, i64) {
+    zones
+        .values()
+        .find(|zone| zone.ability == ability)
+        .map_or((0, 0, fallback_radius.max(0)), |zone| {
+            (zone.x, zone.y, zone.radius_raw.max(0))
+        })
+}
+
 /// C15：三结算点同源的 `landWave` 均分 / 建筑减伤文件级 helper。
 ///
 /// `WaveField` 只由既有等级真值派生，建筑分类只取既有
@@ -134,6 +154,7 @@ fn wave_settled_damage(
     level: Option<&AbilityLevelDef>,
     target: EntityId,
     ability: DefId,
+    center: (i64, i64, i64),
 ) -> i64 {
     let field = level.map(|level| {
         crate::ability_wave_field::wave_field(
@@ -146,11 +167,27 @@ fn wave_settled_damage(
         .get(&target)
         .and_then(|unit| defs.faction_unit_roles().get(&unit.def_id))
         .is_some_and(|role| role.is_building);
-    crate::ability_wave_field::settled_wave_damage(
+    // C31 B1：形状只由既有权威状态（等级真值 / 单位坐标 / 最大生命 /
+    // 波心几何）派生，零新增权威字段；缺表 / 未登记 code / 中性夹具
+    // 返回 `None`，`shape=None` 分支逐字节回落 C30 链。
+    let (center_x, center_y, target_radius) = center;
+    let shape = level.and_then(|level| {
+        let unit = units.get(&target)?;
+        crate::ability_wave_settlement_shapes::wave_settlement_shape(
+            ability,
+            level,
+            unit.max_hp,
+            unit.x.raw().saturating_sub(center_x),
+            unit.y.raw().saturating_sub(center_y),
+            target_radius,
+        )
+    });
+    crate::ability_wave_field::settled_wave_damage_shaped(
         field.as_ref(),
         effect.amount,
         beneficiaries,
         is_building,
+        shape.as_ref(),
     )
 }
 
@@ -1089,6 +1126,7 @@ impl RtsMatch {
                 );
                 // C15：与 `Wave` 结算点同源的 `landWave` 均分 / 建筑减伤；
                 // 无真值 / 中性夹具由 helper 逐字节回落 C14 链。
+                let center = wave_center(&runtime.zones, ability, constants.point_radius_raw);
                 let amount = wave_settled_damage(
                     &self.defs,
                     &self.units,
@@ -1097,6 +1135,7 @@ impl RtsMatch {
                     level,
                     target,
                     ability,
+                    center,
                 );
                 let Some(unit) = self.units.get_mut(&target) else {
                     return EffectOutcome::Applied;
@@ -1131,6 +1170,7 @@ impl RtsMatch {
                 // 未注入 / 无 MetaData 槽位时该 amount 由既有派生路径给出。
                 // C15：与 `AreaDamage` 结算点同源的 `WaveField` 真值派生，
                 // 按既有区域受益者数均分并仅对建筑施加定点减伤。
+                let center = wave_center(&runtime.zones, ability, constants.point_radius_raw);
                 let amount = wave_settled_damage(
                     &self.defs,
                     &self.units,
@@ -1139,6 +1179,7 @@ impl RtsMatch {
                     level,
                     target,
                     ability,
+                    center,
                 );
                 let Some(unit) = self.units.get_mut(&target) else {
                     return EffectOutcome::Applied;

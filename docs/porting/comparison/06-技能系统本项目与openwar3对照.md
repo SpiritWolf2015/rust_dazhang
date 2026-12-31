@@ -366,6 +366,8 @@ sequenceDiagram
 | A1 / A2 / B 三类拆分 / `ACbc` 数据依据 / 确定性契约零影响（C29 D2 / D4 / D5 / D6） | `HeroAbilityLevelSkip` 是 `[Misc]` INI 键（`openwar3/src/data/gameplayConstants.ts:5-8,129-130`；`openwar3/docs/wc3-data-formats.md:112-117`）、0.5 与 6 是 tooltip / patch note 派生硬编码（`openwar3/src/sim/spells.ts:856-873`）、`code` 分派键与解码环（`openwar3/tools/data-readme.md:175,179-184`）、`SPELL_HANDLERS` 无 `ACbc` 独立键（`openwar3/src/sim/spells.ts:897,1696`） | A1 槽位 ADR 0004 消法 / A2 范围前提 `【待确认】` / B 参考缺口 `【待确认】` / `ACbc` 只登记数据依据且结论待人工拍板（`openspec/changes/ability-export-truth-reconciliation/design.md:36,45`）；零新增权威状态 / 三版本号仍 29 / 四处同步零改动 / `compute_defs_hash` 内容身份不变（`crates/w3-core/src/snapshot.rs:269-270`；`crates/w3-net/src/packet.rs:133`；`docs/decisions/0002-determinism.md:194`） | `[取舍]` + `[待核]` + `【待确认】` |
 | `api.rng()` 单流口径 / C26 整数帧等价承接 / `emitEffect` 只读派生边界（C30 D1 / D2） | `SpellApi.rng()` 仅接口声明、零 handler 消费（`openwar3/src/sim/spells.ts:36-37,1696`）；`spellApi.rng` 委托 `SimWorld` 单一 LCG（`openwar3/src/sim/world.ts:24544-24545,5146-5154,25625-25643`）；`rngDraws` 进回放校验、`rngState` 不进 `stateHash` / `stateDump`（`openwar3/src/game/replayHash.ts:26,50-66`）；`tick(dt)` / `Math.hypot` 站点（`openwar3/src/sim/world.ts:25873-25880,4751,5536,20683,23856`）；`emitEffect` / `drainSpellEffects()` 只读消费队列（`openwar3/src/sim/spells.ts:193-199,1491-1495`） | **不引 per-handler 独立随机源**：`AbilityRngDraw` / `mix_ability_rng` / `rng_draws` / `next_rng_seq` 与 8g 唯一主 LCG 后继零改动（`crates/w3-core/src/ability_system.rs:1102,1126-1129,1158,1164,1300-1315,1353-1363`；`crates/w3-core/src/sim_match_frame.rs:418-425,489`）；**C26 已由 `wave_front_step` / `within_wave_sweep` / `wave_q47_mul` 等价承接形状、数值路线不借**（`crates/w3-core/src/ability_wave_budget_reentry.rs:327-331,333-340,354-363`）；表现层只读派生、不进权威状态 / 哈希 / 快照（`docs/decisions/0002-determinism.md:25,47,49-53`），静态表按 C9 先例不进 `compute_defs_hash`（`crates/w3-core/src/gameplay.rs:526`）、MUST NOT 新增 `EffectKind` 码与 proto 变体 | `[已核]` 上游结构 + `[取舍]` 落点；不借 `dt` 参数传播 / `elapsed += dt` / `auraClock -= dt` / `1/20f` / `Math.sqrt` / `Math.pow` / `libm` / T2 `double`（`docs/references/UPSTREAM.md:99`） |
 | `ACbc` 数据表分组 / 两套预算机制区分 / 契约零影响（C30 D2 / D3 / D4） | `ACbc` 只在 `breath()` 家族注释（`openwar3/src/sim/spells.ts:897`）、`SPELL_HANDLERS` 无键（`:1696`）、`KNOWN_ABILITIES` 只有 `ANbf` / `ACbf`（`openwar3/src/data/abilities.ts:819-820`）；真实归属 `DIRECTIONAL_WAVES`（`:524-529`，`:527`）与 `Ucs1..4` 的 `useSpecific` 组（`:544`；`openwar3/src/ai/casting.ts:968`）；`AUim` 无预算、`api.launchWave` 恰 4 处（`openwar3/src/sim/spells.ts:2409-2433,925,2363,2386,2428`）；`healWave` 均摊（`openwar3/src/sim/world.ts:23795-23813,23802,23818`）与 `spendWave` 伤害预算（`openwar3/src/sim/spells.ts:886-894`）两套分离 | 只登记数据依据与证据锚、不静默归并、不写成 handler 归并 / `KNOWN_ABILITIES` 键 / 「新覆盖」/ 第二套查表口径；结论按 `docs/references/UPSTREAM.md:114` 回人拍板（`openspec/changes/ability-wave-budget-reentry/decision-memo.md:43`）；零新增权威状态 / 三版本号仍 29（`crates/w3-core/src/snapshot.rs:288-289`；`crates/w3-net/src/packet.rs:141`）/ 四处同步与 `compute_defs_hash` 布局零改动（`crates/w3-core/src/gameplay.rs:532-571`）/ golden hash 不重取、244 条 ≠ 213 code 不冒充逐项对齐、三态「部分落地」不升级 | `[已核]` 上游结构 + `[取舍]` + `【待确认】` 归并 / `healWave` |
+| 三乘子结算顺序与逐 code 规则组（C31 D1） | `landWave` 的 `:23850` 建筑减伤 → `:23854` 按受害者 `maxHp` 的 `pctOfMax` → `:23855-23856` 内环全额 / 外环 `factor` 的 `halfRing` → `:23857` `dmg * spellTypeMult(t)` 护甲类倍率（`openwar3/src/sim/world.ts:23850,23854,23856,23857,24473-24476`）；`halfRing` 定义 / `damagePctOfMax` 实例（`openwar3/src/sim/spells.ts:553-557,567-570,2970,3118-3119`） | 既有 `settled_wave_amount()` / `settled_wave_damage()` 单一 Q47.16 结算点按同顺序追加三乘子（`crates/w3-core/src/ability_wave_field.rs:90-133`），`wave_shaped_amount()` 单一形状链（`crates/w3-core/src/ability_wave_settlement_shapes.rs:260-282`），`WAVE_SETTLEMENT_SHAPE_RULES` 按 `code_id` 升序 / 唯一 / 全在 213 白名单（`:73-128`），缺表 / 未登记 code 逐字节回落 C30 链 | `[取舍]` 只借形状、B 类真值 `[待核]` |
+| 两环判据 / 同名 `pctOfMax` 区分 / 同源原语链（C31 D1 / D2 / D3） | `Math.hypot - t.radius > fullRadius` 到体边缘距离（`openwar3/src/sim/world.ts:23855-23856`）；光环回复侧按 `maxMana` / `maxHp`（`:18179-18180`）与波次侧按 `maxHp`（`:23854`）是两机制；`healWave` 与 `spendWave` 两套预算分离（`openwar3/src/sim/spells.ts:880-894`；`openwar3/src/sim/world.ts:23795-23813`） | `wave_half_ring()` 复用 `within_wave_sweep` 整数平方 `d2<=r2`（`crates/w3-core/src/ability_wave_budget_reentry.rs:354-363`；`crates/w3-core/src/ability_wave_settlement_shapes.rs:240-252`），判定只落 falling wave field 侧、不落 travelling wave front 侧（`crates/w3-core/src/sim_match_wave_fronts.rs:1-22`）；`q47_mul` / `wave_q47_mul` / `WaveField` / `AuraDeepLedger` 同源复用（`crates/w3-core/src/ability_aura_deep_effects.rs:541-545`） | `[取舍]` 不合并两机制 / 不误用 mana 池 / 不重复登记为「新覆盖」 |
 
 | 合规 | 只排除暴雪资产文件（`openwar3/README.md:48`） | ADR 0001 2026-12-26 同口径 | `[已核]` |
 
@@ -1290,6 +1292,98 @@ flowchart TD
 `【待确认】` `ACbc` 归并是否登记独立 code 与 `healWave` 治疗波承接按 `docs/references/UPSTREAM.md:114` 回人拍板、不拿沉默当授权（`openspec/changes/ability-runtime-mechanism-reconciliation/decision-memo.md:34`）；`[待核]` 只留两类并写清「谁、用什么、怎么消」：① 数值真值由 `content-owner` + 人工用玩家本机合法导出表与原版客户端核对后运行时注入、不冻结（ADR 0004，`openwar3/src/data/abilities.ts:1966-1972`）；② 真窗口人工验收 / CI 双平台 `verify_all.py` 归人工或 VM、AI 不代签（`openspec/changes/ability-runtime-mechanism-reconciliation/tasks.md:30`）。`CODEBUDDY.md:52` / `openspec/config.yaml:13,75` 的 12 vs 29、`docs/references/EXPORT-YAML-SCHEMA.md:95` 计数口径、critic R1 的 21 处锚漂移与 R7 同源 10 行口径按既有登记交独立 change、C30 不收敛（`openspec/changes/ability-runtime-mechanism-reconciliation/decision-memo.md:16`）。
 
 
+### 5.15 三乘子结算顺序 / 两环判据 / 同源原语链 → 单一 Q47.16 结算点对照（C31 D1 / D2 / D3，带锚）
+
+`[已核]` 上游**实现结构**（`git show f66d2830:<path> | nl -ba` 实测，固定提交 `docs/references/UPSTREAM.md:15`；结论 R1–R7 / K1–K22 见 `openspec/changes/ability-wave-settlement-shapes/design.md:56-101`）：`landWave` 的结算顺序为 `openwar3/src/sim/world.ts:23825-23829` 均摊 `each` → `:23850` 建筑减伤 → `:23854` `pctOfMax` → `:23855-23856` `halfRing` 两环 → `:23857` `spellTypeMult` 落 `landDamage`，`WaveImpact` 22 字段接口见 `:37982`、`spellTypeMult` 定义见 `:24473-24476`，光环回复侧同名 `pctOfMax` 见 `:18179-18180`，`halfRing` 定义见 `openwar3/src/sim/spells.ts:553-557`。**只作推导示意、不贴上游代码片段、复用 01 篇 §5.18.4 既有已核锚**（`docs/porting/00-索引.md:71-76`）；[取舍] 本项目只承接形状、B 类倍率真值仍 `[待核]`（`openwar3/tools/verify-gameplay-constants.mjs:20,94,179`）。
+
+图前溯源锚（结算顺序并列泳道与 C30 链回落）：`openwar3/src/sim/world.ts:23817,23825-23829,23850,23854,23856,23857,24473-24476,37982`；`openwar3/src/sim/spells.ts:536-538,553-557,567-570,1004,1696`；`crates/w3-core/src/ability_wave_field.rs:90-133`；`crates/w3-core/src/ability_wave_settlement_shapes.rs:73-128,260-282`。`[取舍]` 图 5.15.1 讲清上游五段顺序与本项目单一结算点的并列对照、逐 code 规则组双门控与回落（结论 K2 / K8 / K9 / K12 / K17）。
+
+```mermaid
+flowchart LR
+  subgraph UPF["上游 landWave 顺序 虚线仅对照"]
+    U1["WaveImpact 与 unitsInAreaInternal"] --> U2["each 与 maxDamagePerWave"]
+    U2 --> U3["buildingReduction 仅建筑"]
+    U3 --> U4["pctOfMax 按目标 maxHp"]
+    U4 --> U5["halfRing 内环全额 外环 factor"]
+    U5 --> U6["spellTypeMult 护甲类倍率"]
+    U6 --> U7["landDamage"]
+  end
+  subgraph OWNF["本项目单一 Q47.16 结算点 符号名"]
+    C1["WaveField 与 settled_wave_amount_shaped"] --> C2["wave_settlement_rule 与 WAVE_SETTLEMENT_SHAPE_RULES"]
+    C2 --> C3{"shape 为 None"}
+    C3 -->|"缺表 未登记 code 中性夹具"| C4["逐字节回落 C30 链"]
+    C3 -->|"命中"| C5["wave_shaped_amount"]
+    C5 --> C6["q47_mul 与 wave_q47_mul"]
+    C6 --> C7["wave_half_ring 与 WaveRing"]
+    C7 --> C8["spell_type_mult_raw"]
+    C8 --> C9["30 Hz 整数帧 与 SimFixed Q47.16"]
+    C9 --> C10["FNV-1a 状态哈希 与 四处同步"]
+  end
+  U1 -.->|"只借命中集与均分口径"| C1
+  U3 -.->|"已承接 不重复登记为新覆盖"| C2
+  U4 -.->|"按目标 max_hp 不误用 mana 池"| C5
+  U5 -.->|"整数平方等价判据"| C7
+  U6 -.->|"护甲类倍率 raw 槽 非护甲数值"| C8
+  C4 -.->|"不造第二结算点"| C10
+```
+
+| 图节点 / 虚线 | 对应符号 | 复核锚 | 状态 |
+|---|---|---|---|
+| 上游五段顺序 | `each` / `buildingReduction` / `pctOfMax` / `halfRing` / `spellTypeMult` / `landDamage` | `openwar3/src/sim/world.ts:23825-23829,23850,23854,23856,23857`；`openwar3/src/sim/spells.ts:536-538,553-557,567-570` | `[已核]` |
+| 护甲类倍率定义 | `damageMultiplier(AttackType.Spells, t.armorType)` / `WaveImpact` 22 字段 | `openwar3/src/sim/world.ts:24473-24476,37982` | `[已核]` 非护甲数值 |
+| 单一结算点与形状链 | `settled_wave_amount_shaped` / `wave_shaped_amount` | `crates/w3-core/src/ability_wave_field.rs:90-133`；`crates/w3-core/src/ability_wave_settlement_shapes.rs:260-282` | `[取舍]` |
+| 逐 code 规则组与分派缝 | `WAVE_SETTLEMENT_SHAPE_RULES` / `semantics_by_code` / `SPELL_HANDLERS` / `WAVE_FIELDS` | `crates/w3-core/src/ability_wave_settlement_shapes.rs:73-128`；`openwar3/src/sim/spells.ts:1004,1696` | `[取舍]` 不造第二套查表口径 |
+| 确定性边界 | 30 Hz 整数帧 / `SimFixed` Q47.16 / FNV-1a / 四处同步 | `docs/decisions/0002-determinism.md:22-28,44-47,194-199`；`crates/w3-core/src/sim_match_frame.rs:487-495` | `[取舍]` 不触碰 ADR 0002 契约 |
+
+图前溯源锚（两环整数平方判据、两侧边界与同源原语链）：`openwar3/src/sim/world.ts:23855-23856,23420-23443,23501-23506,18179-18180,23795-23813`；`openwar3/src/sim/spells.ts:5279,5336-5338,880-894,3118-3119`；`crates/w3-core/src/ability_wave_budget_reentry.rs:327-340,354-363,469-481`；`crates/w3-core/src/ability_aura_deep_effects.rs:434-449,539-562`；`crates/w3-core/src/sim_match_wave_fronts.rs:1-22`；`crates/w3-core/src/ability_wave_settlement_shapes.rs:190-231,240-252`。`[取舍]` 图 5.15.2 讲清两环「到体边缘距离」的整数平方等价判据、falling wave field 侧与 travelling wave front 侧不混用、同名 `pctOfMax` 两机制区分与同源原语复用（结论 R2 / K3 / K4 / K7 / K8）。
+
+```mermaid
+flowchart TD
+  subgraph RING["两环判据 整数平方 d2 小于等于 r2"]
+    H1["dx 与 dy 与 target_radius"] --> H2["edge 等于 half_ring_full_radius 加 target_radius"]
+    H2 --> H3["within_wave_sweep"]
+    H3 --> H4{"WaveRing 判定"}
+    H4 -->|"为真"| H5["Inner 内环全额"]
+    H4 -->|"为假"| H6["Outer 外环 factor"]
+    H6 --> H7["half_ring_factor_raw 与 wave_q47_mul"]
+    H3 -.->|"不借"| H8["Math.hypot 与 Math.sqrt 与 f64 开方比例"]
+  end
+  subgraph AURA["C25 光环回复侧已承接"]
+    A1["AuraEffect.pctOfMax"] --> A2["t.maxHp 或 t.maxMana"]
+    A2 --> A3["aura_deep_amount 与 AuraDeepLedger"]
+  end
+  subgraph WAVE["C31 波次伤害侧形状"]
+    B1["WaveImpact.pctOfMax"] --> B2["target_max_hp 不含 mana 池"]
+    B2 --> B3["pct_of_max_raw 与 wave_shaped_amount"]
+  end
+  subgraph SHARED["同源原语链 不造第二套查表口径"]
+    S1["q47_mul 与 wave_q47_mul"] --> S3["i128 中间量 乘后右移 16 饱和到 i64"]
+    S2["WaveField 与 AuraDeepLedger"] --> S3
+  end
+  subgraph SIDE["两侧不混用"]
+    F1["falling wave field 每波独立均摊"] -.->|"两环判定只落此侧"| RING
+    F2["travelling wave front 顺序预算扣减"] -.->|"不与均摊侧混用 两套预算分离"| F1
+  end
+  AURA -.->|"同名两机制 不合并"| WAVE
+  AURA --> SHARED
+  WAVE --> SHARED
+  RING --> SHARED
+```
+
+| 图节点 / 虚线 | 对应符号 | 复核锚 | 状态 |
+|---|---|---|---|
+| 上游到体边缘距离 | `Math.hypot - t.radius > fullRadius` / `halfRing.fullRadius` / `halfRing.factor` | `openwar3/src/sim/world.ts:23855-23856`；`openwar3/src/sim/spells.ts:553-557,3118-3119` | `[已核]` |
+| 整数平方等价判据 | `within_wave_sweep` / `wave_half_ring` / `WaveRing::Inner` / `WaveRing::Outer` | `crates/w3-core/src/ability_wave_budget_reentry.rs:354-363`；`crates/w3-core/src/ability_wave_settlement_shapes.rs:240-252` | `[取舍]` 不借浮点几何 |
+| falling wave field 侧 | `WaveImpact` 装配 / 每帧单一消费点 / `landWave` | `openwar3/src/sim/world.ts:23420-23443,23501-23506` | `[已核]` |
+| travelling wave front 侧 | `WaveFront` / `wave_front_step` / `spend_wave_budget` / `retain` | `crates/w3-core/src/sim_match_wave_fronts.rs:1-22`；`crates/w3-core/src/ability_wave_budget_reentry.rs:327-340`；`openwar3/src/sim/spells.ts:880-894` | `[取舍]` 不重复登记为「新覆盖」 |
+| 同名 `pctOfMax` 两机制 | `AuraEffect.pctOfMax` / `WaveImpact.pctOfMax` / `AuraDeepLedger` / `q47_mul` | `openwar3/src/sim/world.ts:18179-18180,23854`；`openwar3/src/sim/spells.ts:5279,5336-5338`；`crates/w3-core/src/ability_aura_deep_effects.rs:434-449,539-562` | `[已核]` + `[取舍]` 不误用 mana 池 |
+| 运行时真值注入与回落 | `wave_settlement_shape` / `dataCell` 两种无值 / `d()` NaN-safe / C30 链 | `crates/w3-core/src/ability_wave_settlement_shapes.rs:190-231`；`openwar3/src/data/abilities.ts:2251-2278`；`docs/decisions/0004-frozen-coordinates.md:22-27,55-59` | `[取舍]` 不冻结、不静默降级 |
+
+`[取舍]` **逐维结论**（`openspec/changes/ability-wave-settlement-shapes/design.md:22-55`）：C31 属**已知限制收口 + 玩法形状承接**、增量仅三乘子形状 + 逐 code 规则组；零新增权威运行态字段、三版本号仍 29（`crates/w3-core/src/snapshot.rs:288-289`；`crates/w3-net/src/packet.rs:141`）、四处同步与 `compute_defs_hash` 布局零改动（`docs/decisions/0002-determinism.md:194-199`；`crates/w3-core/src/gameplay.rs:532-571`）、golden hash 沿用 29 基线、244 条 ≠ 213 code 不冒充逐项对齐（`crates/w3-core/src/ability_spellapi_rules.rs:197`）、三态「部分落地」不升级；`each` / `buildingReduction` / `maxDamagePerWave` / `WaveFront` 预算重入 / 光环回复侧 `pctOfMax` / `healWave` 与 `spendWave` 已承接、不重复登记为「新覆盖」；语义权威性按 `docs/references/UPSTREAM.md:106` 不作 WC3 格式 / 玩法 / 数值 / 规则事实源。
+
+`【待确认】`（不写成确定结论）：B 类倍率真值（`spellTypeMult` / `halfRing.factor` / `pctOfMax` 比例 / `POLARITY_DAMAGE_SHARE=0.5` / `CREEP_HERO_RESIST_LEVEL=6`）无 SLK 导出列可核、按 `docs/references/UPSTREAM.md:114` 回人拍板、只承接形状（`openspec/changes/ability-wave-settlement-shapes/decision-memo.md:32-39`）；`ACbc` 归并是否登记独立 code 与 `healWave` 治疗波承接属 C26/C29 待确认项、不静默归并、不拿沉默当授权；`defs_hash` / `content_hash` 无同口径答案与 D1–D5 详细取舍一律回人拍板。`[待核]` 只留两类并写清「谁、用什么、怎么消」：① 数值真值由 `content-owner` + 人工用玩家本机合法导出表与原版客户端核对后运行时注入、不冻结（ADR 0004，`openwar3/src/sim/spells.ts:856-873`；`openspec/changes/ability-wave-settlement-shapes/tasks.md:70`）；② 真窗口人工验收 / CI 双平台 `verify_all.py` 归人工或 VM、AI 不代签（`openspec/changes/ability-wave-settlement-shapes/tasks.md:93,96-97`）。`CODEBUDDY.md:52` / `openspec/config.yaml:13,75` 的 12 vs 29、`docs/references/EXPORT-YAML-SCHEMA.md:95` 计数口径与 critic residual 按既有登记交独立 change、C31 不收敛。
+
+
 ## 6. 为什么
 
 `[取舍]` 本项目定义层与运行态严格分离是 ADR 0002 §5-8 与 ADR 0004 的要求：内容身份进 `defs_hash` / `content_hash` 快照头，权威运行态进状态哈希四处同步；上游 `SimWorld` 无等价契约，故只借鉴分派与组合语义、不借鉴状态模型（`docs/decisions/0002-determinism.md`；`crates/w3-core/src/gameplay.rs:47`）。
@@ -1330,6 +1424,8 @@ flowchart TD
 
 `[取舍]` **确定性契约零影响与诚实边界**（`openspec/changes/ability-runtime-mechanism-reconciliation/design.md:35,39,44`）：C30 属**已知限制收口、不是新增 code 承接**，零新增权威状态、三版本号仍 29（`crates/w3-core/src/snapshot.rs:288-289`；`crates/w3-net/src/packet.rs:141`）、四处同步与 `compute_defs_hash` 布局零改动（`docs/decisions/0002-determinism.md:194`；`crates/w3-core/src/gameplay.rs:532-571`）、golden hash 不重取 / 沿用 29 基线、实现状态仍三态「部分落地」不升级、244 条 ≠ 213 code 不冒充逐项对齐（`crates/w3-core/src/ability_spellapi_rules.rs:197`）、C24 后 213 真 code 全部有明确承接与「剩 0 个固有盲区」结论不变；真窗口人工验收 / CI 双平台归人工或 VM、AI 不代签（`openspec/changes/ability-runtime-mechanism-reconciliation/tasks.md:30`）。`CODEBUDDY.md:52` / `openspec/config.yaml:13,75` 的 12 vs 29、`docs/references/EXPORT-YAML-SCHEMA.md:95` 计数口径、critic R1 的 21 处锚漂移与 R7 同源 10 行口径按既有登记交独立 change、C30 不收敛（`openspec/changes/ability-runtime-mechanism-reconciliation/decision-memo.md:16`）；`[待核]` 只留数值真值需本机合法导出表 / 原版客户端核对与真窗口人工验收 / CI 双平台两类并写清「谁、用什么、怎么消」（`openspec/changes/ability-runtime-mechanism-reconciliation/design.md:68`）。
 
+
+`[取舍]` C31 就地承接 C26 §7 剩余结算形状（**已知限制收口、口径推进非翻案**，`openspec/changes/ability-wave-settlement-shapes/design.md:22-24,36-41`）：§5 逐维表补 C31 两行登记 `openwar3/src/sim/world.ts:23850,23854,23856,23857` 结算顺序、`halfRing` 两环整数平方判据与同名 `pctOfMax` 两机制区分，新增 §5.15 两张 mermaid 图与逐锚说明表；本项目落点为 `crates/w3-core/src/ability_wave_field.rs:90-133` 单一 Q47.16 结算点 + `crates/w3-core/src/ability_wave_settlement_shapes.rs:73-128,260-282` 按 `code_id` 稳定序规则组，复用 `q47_mul` / `wave_q47_mul` / `within_wave_sweep` / `WaveField` / `AuraDeepLedger` 同源口径（`crates/w3-core/src/ability_aura_deep_effects.rs:541-545`；`crates/w3-core/src/ability_wave_budget_reentry.rs:328-331,354-363`），缺表 / 未登记 code 逐字节回落 C30 链、不造第二套查表口径；`each` / `buildingReduction`（DataD）/ `maxDamagePerWave`（DataF）/ `WaveFront` 预算重入 / 光环回复侧 `pctOfMax` / `healWave` 与 `spendWave` 两套机制已承接、不重复登记为「新覆盖」（`openwar3/src/sim/world.ts:18179,23795-23813`；`crates/w3-core/src/sim_match_wave_fronts.rs:1-22`）。**确定性契约零影响与诚实边界**：零新增权威状态、三版本号仍 29（`crates/w3-core/src/snapshot.rs:288-289`；`crates/w3-net/src/packet.rs:141`）、四处同步与 `compute_defs_hash` 布局零改动（`docs/decisions/0002-determinism.md:194-199`）、golden hash 沿用 29 基线、244 条 ≠ 213 code 不冒充逐项对齐（`crates/w3-core/src/ability_spellapi_rules.rs:197`）、三态「部分落地」不升级；剩余已知限制（`healWave` 治疗波、`ACbc` 归并、B 类真值、`dot` / `stun` / `hitArt` / `healField` / `magicImmune` / `provoke` / 编译期静态表不进 `compute_defs_hash`）如实登记、不冒充已消除；**§5.8.7 图 5.8.7 与正文 C30 已就地订正为「不引 per-handler 独立随机源（上游其实是单流 + roll count 校验）」、保持不动**，C30 历史同步段零改写、不追加订正段、不重编号。
 
 ## 8. 迁移提示
 
@@ -1387,3 +1483,6 @@ flowchart TD
 - 上游（C30）：`openwar3/src/sim/spells.ts:36-37,193-199,641-643,886-894,897,925,1491-1495,1696,2363,2386,2409-2433,2428,1127,1136-1138,1160,2266,5042`；`openwar3/src/sim/world.ts:4751,5536,17365,17391-17395,17405-17406,18081,18450-18460,20683,20731-20774,23795-23813,23802,23818,23856,24544-24545,5146-5154,24655-24659,5201,25548-25551,25625-25643,25873-25880`；`openwar3/src/data/abilities.ts:524-529,544,819-820`；`openwar3/src/ai/casting.ts:968`；`openwar3/src/game/replayHash.ts:8,26,50-66`；固定提交 `f66d2830`（`docs/references/UPSTREAM.md:15`）实测记录 `openspec/changes/ability-runtime-mechanism-reconciliation/design.md:58,62-92`、`openspec/changes/ability-runtime-mechanism-reconciliation/tasks.md:5,11,12,13`；语义权威性边界 `docs/references/UPSTREAM.md:106`、参考缺口 `docs/references/UPSTREAM.md:114`、工作树口径差 `docs/references/UPSTREAM.md:38`；`vera20k/src/sim/rng.rs:1-5` / `src/sim/world/world_hash.rs:596,741-743` 与 `WarsmashModEngine` `CSimulation.java:682-684` 只作单流语义互证、不复制代码
 - 本项目（C30）：`crates/w3-core/src/ability_system.rs:1102,1126-1129,1158,1164,1300-1315,1353-1363`；`crates/w3-core/src/sim_match_state.rs:175-191`；`crates/w3-core/src/sim_match_frame.rs:418-425,489`；`crates/w3-core/src/ability_wave_budget_reentry.rs:327-331,333-340,354-363`；`crates/w3-core/src/sim_match_wave_fronts.rs:1-20,22-55`；`crates/w3-core/src/snapshot.rs:288-289`；`crates/w3-net/src/packet.rs:141`；`crates/w3-core/src/gameplay.rs:526,532-571`；`crates/w3-core/src/effect_kind.rs:9,11,50-75`；`crates/w3-core/src/ability_spellapi_rules.rs:197`；`crates/w3-client/src/app.rs:504`；`docs/decisions/0002-determinism.md:25,44-47,49-53,194`；`docs/decisions/0005-protobuf-payload.md:34-44`；规格门 `status: approved`、四件套指纹 `c47487287dfc29f7bb69d5f23a2c7dab222979d5f5e70ab71e943b96bcc5c28f`（`openspec/changes/ability-runtime-mechanism-reconciliation/decision-memo.md:65`）
 - C30 就地订正与归口（**已知限制收口、口径推进非翻案**、不新造 `[待核]`、不改四件套正文、两层标记不变）：06 篇 §5.8.7 图 5.8.7 节点 `N3` 与正文、§5 逐维表补 C30 两行 / 新增 §5.14 两张 mermaid 图与逐锚说明表 / §7 就地订正结论 / §9 补锚；01 篇同步新增 §5.24 三张 mermaid 图与 §7 / §9；总入口 [`../00-索引.md`](../00-索引.md) C29 段之后追加 C30 段、[`../reports/00-索引.md`](../reports/00-索引.md) 第 **36** 条顺延 C29 第 35 条、[`../openwar3/00-索引.md`](../openwar3/00-索引.md) 与 [`00-索引.md`](00-索引.md) 顺延登记，四份索引 `updated: 2026-12-31`；C20–C29 历史同步段零改写、不追加订正段、不重编号、不虚构报告文件、`docs/INDEX.md` 篇目数不变（`openspec/changes/ability-runtime-mechanism-reconciliation/tasks.md:36`）；`python3 tools/scripts/check_porting_docs.py` `violations=0` / `selftest=ok`、`python3 tools/scripts/check_encoding.py` 通过、`git diff --check -- docs/porting` 干净
+- 上游（C31）：`openwar3/src/sim/world.ts:23817,23825-23829,23850,23854,23855-23856,23857,23420-23443,23501-23506,37982,24473-24476,18179-18180,23795-23813`；`openwar3/src/sim/spells.ts:553-557,567-570,536-538,641-643,856-873,880-894,1004,1696,2970,3118-3119,5279,5336-5338`；`openwar3/src/data/abilities.ts:524-529,544,2251-2278`；`openwar3/tools/verify-gameplay-constants.mjs:20,74,94,138,161,179`；固定提交 `f66d2830`（`docs/references/UPSTREAM.md:15`）实测记录 `openspec/changes/ability-wave-settlement-shapes/design.md:60-101`。
+- 本项目（C31）：`crates/w3-core/src/ability_wave_field.rs:47-64,90-133`；`crates/w3-core/src/ability_wave_settlement_shapes.rs:73-128,155-172,190-231,240-252,260-282`；`crates/w3-core/src/ability_wave_budget_reentry.rs:216-254,312-363,469-481`；`crates/w3-core/src/ability_aura_deep_effects.rs:434-449,539-562`；`crates/w3-core/src/sim_match_wave_fronts.rs:1-22`；`crates/w3-core/src/sim_match_frame.rs:487-495`；`crates/w3-core/src/snapshot.rs:288-289`；`crates/w3-net/src/packet.rs:141`；`docs/decisions/0002-determinism.md:22-28,44-47,194-199`；`docs/decisions/0004-frozen-coordinates.md:22-27,55-59`；`docs/decisions/0005-protobuf-payload.md:34-44`。
+- C31 就地登记与归口（**已知限制收口、口径推进非翻案**、不新造 `[待核]`、不改四件套正文、两层标记不变）：06 篇 §5 逐维表补 C31 两行 / 新增 §5.15 两张 mermaid 图与逐锚说明表 / §7 就地结论 / §9 补锚；01 篇同步新增 §5.25 三张图 / §7 / §9；总入口 [`../00-索引.md`](../00-索引.md) C30 段之后追加 C31 段、[`../reports/00-索引.md`](../reports/00-索引.md) 第 **37** 条顺延 C30 第 36 条、[`../openwar3/00-索引.md`](../openwar3/00-索引.md) 与 [`00-索引.md`](00-索引.md) 顺延登记，四份索引 `updated: 2026-12-31`；`docs/INDEX.md` 分层索引篇目数不变、C20–C30 历史同步段零改写、不重编号、不虚构报告文件（`openspec/changes/ability-wave-settlement-shapes/tasks.md:95`）；`python3 tools/scripts/check_porting_docs.py` `violations=0` / `selftest=ok` / `Porting docs OK`、`python3 tools/scripts/check_encoding.py` 通过、`git diff --check -- docs/porting` 干净。

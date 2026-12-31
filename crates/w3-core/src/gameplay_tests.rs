@@ -1,5 +1,4 @@
 use super::*;
-use crate::creep::DropSet;
 
 fn unit_def() -> UnitDef {
     UnitDef {

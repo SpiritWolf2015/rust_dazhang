@@ -8,11 +8,11 @@
 
 | 项目 | 本地路径 | 固定提交 | 上游 | 许可证 |
 |---|---|---|---|---|
-| `vera20k` | `C:/open_rts/vera20k` | `305ea3a75` | https://github.com/YuriPlanet/vera20k | GPLv3 + Section 7 附加条款 |
-| `godot_warcraft3` | `C:/open_rts/godot_warcraft3` | `18b7a70` | https://github.com/LiGameAcademy/godot_warcraft3 | MIT |
-| `rts_kernel_cs` | `C:/open_rts/rts_kernel_cs` | `edb8790` | https://github.com/LiGameAcademy/rts_kernel_cs | MIT |
-| `WarsmashModEngine` | `C:/open_rts/WarsmashModEngine` | `f9e0aeed4be372d6016519d0e97b384aa873f374` | https://github.com/Retera/WarsmashModEngine | AGPLv3 |
-| `openwar3` | `C:/open_rts/openwar3` | `f66d2830` | https://github.com/elevchyt/openwar3.git | MIT |
+| `vera20k` | `D:/gzcData/learn/projects/rust/open_rts/vera20k/` | `305ea3a75` | https://github.com/YuriPlanet/vera20k | GPLv3 + Section 7 附加条款 |
+| `godot_warcraft3` | `D:/gzcData/learn/projects/rust/open_rts/godot_warcraft3/` | `18b7a70` | https://github.com/LiGameAcademy/godot_warcraft3 | MIT |
+| `rts_kernel_cs` | `D:/gzcData/learn/projects/rust/open_rts/rts_kernel_cs/` | `edb8790` | https://github.com/LiGameAcademy/rts_kernel_cs | MIT |
+| `WarsmashModEngine` | `D:/gzcData/learn/projects/rust/open_rts/WarsmashModEngine/` | `f9e0aeed4be372d6016519d0e97b384aa873f374` | https://github.com/Retera/WarsmashModEngine | AGPLv3 |
+| `openwar3` | `D:/gzcData/learn/projects/rust/open_rts/openwar3/` | `f66d2830` | https://github.com/elevchyt/openwar3.git | MIT |
 
 `godot_warcraft3` 与 `rts_kernel_cs` 是 2026-11-07 记录时的本地 HEAD，`WarsmashModEngine` 是 2026-11-08 克隆时的本地 HEAD（提交日期 2025-12-08），三者均未变动；`vera20k` 已于 2026-11-17 升级复核后更新（见下「2026-11-17 升级复核」小节）。这些提交仅用于定位参考；升级时显式更新本表并重新核对相关文档。`openwar3` 是 2026-12-18 准入复核时记录的本地 HEAD（末次提交 2026-12-17，Release 0.4.50），详见下「2026-12-18 准入复核」小节。
 

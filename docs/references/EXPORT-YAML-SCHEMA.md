@@ -94,7 +94,9 @@ records:
 
 ### 12 张必需表
 
-| 目录 | 8 张 | 来源 |
+生产必需表契约由 `crates/w3-export/src/export/mod.rs` 的 `REQUIRED_UNITS`（8 张 Units SLK）与 `REQUIRED_MISC`（4 张 Misc 自定义结构表）定义，共 **12 张**；下表按测试夹具 `REQUIRED` 的 16 条全量口径列出 `Units` 8 张 + `Misc` 8 张，其中后 4 张 Misc 表属夹具额外口径、不进生产 `REQUIRED_MISC` 契约（C29 critic R7：4-MPQ 产物覆盖 12 张生产必需表、16 张夹具口径未全部产出，标题 12 与生产代码一致）。
+
+| 目录 | 8 张（夹具 / 全量口径） | 来源 |
 |---|---|---|
 | `Units/*.yaml` | `UnitData` / `UnitBalance` / `UnitWeapons` / `UnitAbilities` / `AbilityData` / `ItemData` / `UpgradeData` / `AbilityBuffData` | 真实 SLK 表经 SYLK 解析 |
 | `Misc/*.yaml` | `MechanismValues` / `UnitRoles` / `ShopShelves` / `CampScripts` / `DropTables` / `NeutralCategories` / `UnitCombatTypes` / `DefIdAliases` | 内容层自定义结构表，War3 客户端不导出 |

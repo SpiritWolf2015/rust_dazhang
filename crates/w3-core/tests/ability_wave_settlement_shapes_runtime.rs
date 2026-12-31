@@ -4,7 +4,7 @@
 //!
 //! 与 `ability_wave_settlement_shapes.rs` 的纯函数专项互补：本文件只走
 //! 生产接缝（`submit_command` / `submit_gameplay_command` / `step()` /
-//! 阶段 7 的 `advance_gameplay_timers()` 与阶段 11 唯一随机流提交 /
+//! 阶段 8 的 `advance_gameplay_timers()` 与阶段 11 唯一随机流提交 /
 //! `apply_ability_effects()` → `apply_ability_effect()` →
 //! `wave_settled_damage()`），不直调形状纯函数
 //! 代替结算链；纯函数只用来给出同口径的期望金额。形态①第二证据
@@ -249,7 +249,7 @@ fn wiring_ok(combat_src: &str, items_src: &str, frame_src: &str) -> bool {
 fn step_chain_some_shape_takes_effect_and_none_falls_back_to_c30() {
     let mut active = build(SHAPE_CODE, true, 0);
     let mut neutral = build(SHAPE_CODE, false, 0);
-    // 固定帧阶段链：阶段 7 的 `advance_gameplay_timers()` 消费施法效果链，
+    // 固定帧阶段链：阶段 8 的 `advance_gameplay_timers()` 消费施法效果链，
     // 阶段 11 恰好提交一次主 LCG；先施法再交错推进同一帧。
     neutral.step();
     active.step();

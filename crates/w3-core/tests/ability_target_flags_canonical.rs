@@ -13,7 +13,7 @@ use w3_core::{
     AbilityDef, AbilityLevelDef, Command, CommandKind, DefId, EffectDef, EffectKind, EntityId,
     FactionSlot, FactionUnitRole, Frame, FrozenDefinitions, GameplayCommand, GameplayCommandKind,
     MatchConfig, RtsMatch, SIM_VERSION, SNAPSHOT_VERSION, SimFixed, StaticWorld, TARGS_WORD_BITS,
-    TargetWord, admits, allows, has_targs_word, target_admitted, targs_word_bit,
+    admits, allows, has_targs_word, target_admitted, targs_word_bit,
 };
 
 const ABILITY: DefId = 9701;

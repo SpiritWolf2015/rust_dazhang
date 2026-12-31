@@ -333,7 +333,7 @@ fn run() -> Result<(), String> {
         writeln!(stdout, "extracted {} bytes", data.len()).expect("reason=stdout_write_failed");
         return Ok(());
     }
-    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir> [--melee-opening] | --assets-dir <dir> [--include <substring> ...] | (--fdf-dir <dir> | --fonts-dir <dir>) [--include <substring> ...]] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
+    Err("usage: w3-export (--mpq <archive> ... [--defs-dir <dir> [--melee-opening] | --txt-dir <dir> | --assets-dir <dir> [--include <substring> ...] | (--fdf-dir <dir> | --fonts-dir <dir>) [--include <substring> ...]] | --map <file> --map-dir <dir>) (--list | --verify-pkware | --extract <name> --out <path>)".into())
 }
 
 /// FDF / 字体导出模式编排：冲突检查、导出、逐条报告与显式非零退出。

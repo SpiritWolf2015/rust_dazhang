@@ -1534,3 +1534,17 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 
 - **WHEN** 回归核对表中形状集合
 - **THEN** 至少两类形状 MUST 有代表键，且结论为 `[取舍]` 本项目回归夹具口径、不冒充上游语义真值一一对应
+
+### Requirement: 汇总验收与总纲归档收口形状分类与精确查表
+
+系统 SHALL 以 `docs/roadmap/1.0-gameplay-milestones.md` §4 M4 / §6 验收线、`openspec/specs/ability-system/spec.md` 合并结果 为只读对照，把十个子模块汇总验收的完成登记登记为按 code 字面量稳定序的 `CLOSURE_STAGES` 静态表，每项 MUST 带 `ClosureStage` 形状之一，并提供 `closure_stage()` 精确查表（缺表显式回落）；MUST NOT 复制 TypeScript 源文件、不新增权威运行态字段、不进状态哈希 / 快照、不 bump 三版本号、不冻结数值真值。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S3` / `S4`；ADR 0001 / 0002 / 0004；`docs/references/UPSTREAM.md`「参考优先级」小节。
+
+#### Scenario: 稳定序与精确查表
+
+- **WHEN** 回归遍历 `CLOSURE_STAGES` 并调用 `closure_stage`
+- **THEN** 表 MUST 无重复、按 code 字面量稳定序，每个 code MUST 命中唯一形状，未知 code MUST 显式回落 `None`
+
+#### Scenario: 形状分区
+
+- **WHEN** 回归核对表中形状集合
+- **THEN** 至少两类形状 MUST 有代表键，且结论为 `[取舍]` 本项目回归夹具口径、不冒充上游语义真值一一对应

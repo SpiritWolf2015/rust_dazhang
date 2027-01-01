@@ -34,7 +34,7 @@ updated: 2027-01-01
 | `gameplay` | `AiState` 四字段权威运行态（v30 有序目标集合） | `crates/w3-core/src/gameplay.rs:1832` |
 | `ai_difficulty_injection_tests` | 三档日程形状 / 中性不变 / 反例元断言 | `crates/w3-core/src/ai_difficulty_injection_tests.rs:315` |
 
-`[已核]` `AiState` 仍是四字段，第一项由 v18 的 `Option<PlayerId>` 改形为 v30 的 `BTreeSet<PlayerId>`「零 / 一 / 两个有序目标」，决策日程 / 周期 / 待处理状态由全部目标共享一份；注释要求四处同步：`WorldGameplayState::hash`（显式长度 + 稳定席位序码）、帧提交后快照（整体 clone）、恢复（整体 clone）与 `AiState::first_difference()`（`ai_targets` 独立诊断名）；日程派生只改既有 `decision_period` / `next_decision_frame` 的值，不扩字段（`crates/w3-core/src/gameplay.rs:1820`；`crates/w3-core/src/gameplay.rs:1824`；`crates/w3-core/src/gameplay.rs:1834`；`crates/w3-core/src/gameplay.rs:1854`；`crates/w3-core/src/gameplay.rs:2799`；`crates/w3-core/src/sim_match_state.rs:578`；`crates/w3-core/src/sim_match_state.rs:792`）。
+`[已核]` `AiState` 仍是四字段，第一项由 v18 的 `Option<PlayerId>` 改形为 v30 的 `BTreeSet<PlayerId>`「零 / 一 / 两个有序目标」，决策日程 / 周期 / 待处理状态由全部目标共享一份；注释要求四处同步：`WorldGameplayState::hash`（显式长度 + 稳定席位序码）、帧提交后快照（整体 clone）、恢复（整体 clone）与 `AiState::first_difference()`（`ai_targets` 独立诊断名）；日程派生只改既有 `decision_period` / `next_decision_frame` 的值，不扩字段（`crates/w3-core/src/gameplay.rs:1820`；`crates/w3-core/src/gameplay.rs:1824`；`crates/w3-core/src/gameplay.rs:1834`；`crates/w3-core/src/gameplay.rs:1854`；`crates/w3-core/src/gameplay.rs:2535`；`crates/w3-core/src/sim_match_state.rs:578`；`crates/w3-core/src/sim_match_state.rs:792`）。
 
 `[已核]` `sim_match.rs` 用 `#[path]` 把 `ai_difficulty_schedule.rs` / `ai_decision_pass.rs` / `ai_multi_target_pass.rs` 挂成同模块私有子模块，故 `super::difficulty_schedule::*`、`super::decision_pass::*`、`super::multi_target_pass::*` 可访问 `RtsMatch` 私有项而不需改 `pub` 边界（`crates/w3-core/src/sim_match.rs:897`；`crates/w3-core/src/sim_match.rs:901`；`crates/w3-core/src/sim_match.rs:906`；`crates/w3-core/src/ai_decision_pass.rs:18`；`crates/w3-core/src/ai_multi_target_pass.rs:14`）。
 
@@ -117,7 +117,7 @@ flowchart TD
 | `SETAI` / `CHECK` | 按席 insert 或 remove、错席不动其它目标 | `crates/w3-core/src/sim_match_world.rs:258` |
 | `PERIOD` | 注入态首帧周期派生 | `crates/w3-core/src/ai_difficulty_schedule.rs:28` |
 | `DP` / `NDF` | 既有两字段的值被改写（全目标共享） | `crates/w3-core/src/sim_match_world.rs:266` |
-| `HASH` / `DIFF` | 四处同步中的两处（v30 目标段编码） | `crates/w3-core/src/gameplay.rs:2799` |
+| `HASH` / `DIFF` | 四处同步中的两处（v30 目标段编码） | `crates/w3-core/src/gameplay.rs:2535` |
 | `SNAP` / `RESTORE` | 四处同步中的另两处 | `crates/w3-core/src/sim_match_state.rs:583` |
 
 ## 5. 算法语义

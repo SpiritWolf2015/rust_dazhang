@@ -45,6 +45,8 @@ pub mod ability_wave_settlement_shapes;
 pub mod ai_build_array_rules;
 pub mod ai_build_order_rules;
 pub mod ai_captain_rules;
+pub mod ai_captain_state;
+pub mod ai_captain_state_rules;
 pub mod ai_casting_rules;
 pub mod ai_difficulty_rules;
 pub mod ai_economy_rules;
@@ -160,6 +162,7 @@ pub use ability_wave_settlement_shapes::{
     WAVE_SETTLEMENT_SHAPE_RULES, WaveRing, WaveSettlementRule, WaveSettlementShape, wave_half_ring,
     wave_settlement_rule, wave_settlement_shape, wave_shaped_amount,
 };
+pub use ai_captain_state::{CAPTAIN_HASHED_FIELDS, CaptainGroup, CaptainState};
 pub use ai_difficulty_rules::{
     AiDifficulty, DIFFICULTY_RULES, DifficultyRule, MELEE_INSANE, MELEE_NEWBIE, MELEE_NORMAL,
     difficulty_code, difficulty_rule, engine_privilege, script_guard,

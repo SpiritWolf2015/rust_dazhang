@@ -474,12 +474,12 @@ fn reverse_validation_four_sync_and_old_version_are_red_on_defect() {
                 StaticWorld::open_world(16, 16, SimFixed::ONE),
                 content
             ),
-            Err(SnapshotError::UnsupportedVersion { found: 31 })
+            Err(SnapshotError::UnsupportedVersion { found: 32 })
         ),
         "reason=old_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_32");
-    assert_eq!(SIM_VERSION, 32, "reason=sim_version_32");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_32");
+    assert_eq!(SIM_VERSION, 33, "reason=sim_version_32");
     let src = include_str!("../src/gameplay_command_hash.rs");
     assert_eq!(
         src.matches("hasher.write_u8(43)").count(),

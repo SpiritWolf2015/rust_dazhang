@@ -283,8 +283,8 @@ fn build_array_pass_is_deterministic_across_twins_and_replay() {
     let snapshot = left.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=no_version_bump");
     assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_stays_32");
-    assert_eq!(SIM_VERSION, 32, "reason=sim_version_stays_32");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_stays_32");
+    assert_eq!(SIM_VERSION, 33, "reason=sim_version_stays_32");
     assert_eq!(snapshot.tick, ADVANCE_FRAMES, "reason=integer_frame_clock");
     assert!(
         stream_is_clean(&snapshot),

@@ -1389,6 +1389,10 @@ impl RtsMatch {
         // `PlayerEconomy.lumber`；追加在既有阶段 8 末尾（同一阶段、
         // 不新增帧阶段 / 独立随机源），既有施工推进语义不变。
         self.advance_lumber_harvest();
+        // [取舍] v33 captain 作业推进不挂在本阶段：由 `step()` 阶段 5d
+        // 的攻击汇入点推进，攻击对汇入阶段 6 的同一结算序列，避免本阶段
+        // 二次调用 `resolve_attacks` 造成 `R6.4` 冷却双减与死亡通知延后。
+        // 既有采木 / 施工 / 波前递减语义不变（ADR 0002）。
     }
 
     /// C23：以当前 `auras` 为唯一输入，每帧重算 14 类光环 Buff 广播。

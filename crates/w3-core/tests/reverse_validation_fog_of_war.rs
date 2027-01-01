@@ -174,6 +174,6 @@ fn old_version_cannot_be_accepted_as_current() {
         ),
         "reason=old_snapshot_silently_accepted"
     );
-    assert_eq!(SNAPSHOT_VERSION, 32);
-    assert_eq!(SIM_VERSION, 32);
+    assert_eq!(SNAPSHOT_VERSION, 33);
+    assert_eq!(SIM_VERSION, 33);
 }

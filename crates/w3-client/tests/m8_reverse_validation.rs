@@ -407,7 +407,7 @@ fn assert_criterion_is_not_tautological() {
         !criterion_holds(&reference, &make_match(), &[], &[], &stable, &pretend),
         "reason=criterion_can_fail_on_degrade_contract"
     );
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_frozen");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_frozen");
 }
 
 /// 四类真值合成身份非平凡且互不相同的元断言（防恒真 / 防退化成空指纹）。

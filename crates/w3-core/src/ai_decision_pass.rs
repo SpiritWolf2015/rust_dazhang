@@ -39,14 +39,12 @@
 //! 门，不新增权威字段 / 帧阶段 / 随机流 / 命令排序键 / 第二决策源，
 //! 建筑未完工 MUST 拒单（R4.1 / R4.2 / R6.3 / R12.7 / ADR 0002 §3-8）。
 
+use super::captain::CaptainDecisionView;
 use super::*;
 use crate::ai_build_array_rules::{
-    BuildBudget, BuildLoopInput, attack_period_frames, build_pass_due, census_race_code,
-    rebuild_census, run_build_loop,
+    BuildBudget, BuildLoopInput, build_pass_due, census_race_code, rebuild_census, run_build_loop,
 };
-use crate::ai_captain_rules::{
-    captain_rules, first_wave_frames, target_ladder, target_step, wave_gap_frames,
-};
+use crate::ai_captain_state_rules::{captain_wave_due, pick_target};
 use crate::ai_casting_rules::{
     CAST_COMMAND_CARD_ORDER, CAST_DECISION_ORDER, CAST_PASSES, CastAdmission, CastGate,
     cast_admission,
@@ -56,7 +54,7 @@ use crate::ai_economy_rules::{
     ECONOMY_PASSES, EconomyPass, expansion_delay_frames, repair_applies,
 };
 use crate::ai_hero_training_rules::{TrainingView, hero_training_commands};
-use crate::ai_insane_rules::{KnowledgeQuestion, deposit_bonus_numerator, knows_gate, privileges};
+use crate::ai_insane_rules::deposit_bonus_numerator;
 use crate::ai_race_profiles::{RaceProfile, race_profile};
 use crate::ai_worker_assignment_rules::{
     WorkerAssignmentInput, accumulate_harvest_plan, assign_workers, expansion_gather,
@@ -77,8 +75,10 @@ pub(super) struct DecisionView {
     pub bound_gold_workers: Vec<EntityId>,
     /// 既有 `LumberHarvestState.workers` 键序（只读消费）。
     pub harvesting_workers: Vec<EntityId>,
-    /// 波次形状基址（合成中性形状）。
+    /// 波次形状基址（合成中性形状，v33 起不再驱动 `SpawnWave` 计数器）。
     pub wave_id: u32,
+    /// v33 captain 四态机 / 六级 ladder 的 owned 只读投影（不反写权威态）。
+    pub captain: CaptainDecisionView,
     /// 四族建造表消费的只读输入（含按单位类型重建的 census 与运行预算）。
     pub build_input: BuildLoopInput,
     /// 英雄 / 兵营训练、技能点与祭坛复活的只读投影（不新增权威字段）。
@@ -194,52 +194,24 @@ fn push_build(
     }
 }
 
-/// 波次 pass：整数帧首波延迟 / 波间隔、captain 相位与六级 ladder 稳定短路。
-fn push_wave(
-    commands: &mut Vec<GameplayCommand>,
-    view: &DecisionView,
+/// 波次 pass（v33）：整数帧首波延迟 / 波间隔 + captain 四态机 + 六级
+/// `pickTarget` ladder 稳定短路，产出**纯函数决策计划**而非 `SpawnWave`
+/// 计数器。计划经 `run_decision_pass` 落到 `apply_captain_plan` 权威接缝，
+/// 由既有 `assign_move` / `chase_target` / `order_attack` 编组出动 /
+/// 进攻 / 撤退；MUST NOT 入队 / 注入重放 / 进联机 `CommandBatch`。
+///
+/// `bypassFog` 只经 `LadderKnowledge` 只读知识门消费 `R10.5` 权威迷雾
+/// 分槽，MUST NOT 反写迷雾权威态或另立第二套网格。
+fn captain_plan(
     frame: Frame,
-    target: u8,
     difficulty: AiDifficulty,
-) {
-    let Some(first) = first_wave_frames(difficulty) else {
-        return;
-    };
-    if frame.value() < first || captain_rules(difficulty).next().is_none() {
-        return;
+    view: &DecisionView,
+) -> Option<(u8, EntityId)> {
+    if !captain_wave_due(frame.value(), difficulty) {
+        return None;
     }
-    let gap = wave_gap_frames(difficulty).unwrap_or(0);
-    let period = if gap > 0 {
-        u32::try_from(gap).unwrap_or_else(|_| attack_period_frames())
-    } else {
-        attack_period_frames()
-    }
-    .max(1);
-    if frame.value() % u64::from(period) != 0 {
-        return;
-    }
-    // INSANE 只读知识门放宽「是否有塔」一问后可选 `DenyExpansion` 阶梯；
-    // 其余档走兜底主基地。门只读消费权威迷雾分槽，不反写 `RtsMatch`。
-    let knowledge = privileges(difficulty).any(|privilege| {
-        knows_gate(privilege)
-            .is_some_and(|questions| questions.contains(&KnowledgeQuestion::ExpansionTowered))
-    });
-    let step = if knowledge {
-        target_step(2)
-    } else {
-        target_ladder().last()
-    };
-    let Some(step) = step else {
-        return;
-    };
-    commands.push(internal_command(
-        frame,
-        target,
-        GameplayCommandKind::SpawnWave {
-            id: view.wave_id.saturating_add(u32::from(step.code)),
-            period,
-        },
-    ));
+    let pick = pick_target(&view.captain.buckets, &view.captain.knowledge)?;
+    Some((pick.step_code, pick.candidate.entity))
 }
 
 /// 施法 pass 形状守卫：MUST 先问 legality gate，实际 `Cast` 命令仍由
@@ -270,10 +242,12 @@ pub(super) fn casting_pass_is_legality_first() -> bool {
 
 /// 纯函数编排：只在注入态产出，按六段稳定顺序组装既有命令变体。
 ///
-/// 优先 `Gather` / `Train` / `Research` / `Build` / `UpgradeTownHall`，波次用
-/// 既有 `SpawnWave`；`Cast` 由 `run_decision_pass` 末尾复用既有
-/// `run_ai_casting` 接缝产出。所有命令都是内部命令（`arrival() == 0`），
-/// 调用侧 MUST NOT 写回队列 / 注入重放。
+/// 优先 `Gather` / `HarvestLumber` / `Train` / `Research` / `Build` /
+/// `UpgradeTownHall`；v33 起波次 pass 不再发 `SpawnWave` 计数器，改由
+/// `captain_plan` 的六级 ladder 计划经权威接缝驱动军队；`Cast` 由
+/// `run_decision_pass` 末尾复用既有 `run_ai_casting` 单一接缝产出。
+/// 所有命令都是内部命令（`arrival() == 0`），调用侧 MUST NOT 写回队列 /
+/// 注入重放。
 pub(super) fn decision_commands(
     defs: &FrozenDefinitions,
     frame: Frame,
@@ -307,8 +281,9 @@ pub(super) fn decision_commands(
     );
     // 4 建造 / 训练 / 升级：四族真实族码的有序建造表经运行预算消费。
     push_build(&mut commands, defs, view, frame, target, difficulty);
-    // 5 波次：整数帧波次时钟 + 六级 ladder + INSANE 只读知识门。
-    push_wave(&mut commands, view, frame, target, difficulty);
+    // 5 波次：整数帧波次时钟 + captain 四态机 + 六级 ladder 的纯函数
+    // 决策计划（`captain_plan`）由 `run_decision_pass` 在同一 pass 位置
+    // 落到权威接缝；此处不再产出任何 `SpawnWave` 计数器命令。
     // 6 施法：形状守卫已在本函数开头问过，命令由既有单一接缝产出。
     commands
 }
@@ -455,6 +430,7 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
             .copied()
             .collect(),
         wave_id: 1,
+        captain: sim.captain_decision_view(target),
         build_input: BuildLoopInput {
             // 伞 change 第 7 项：研发 / tier 链只消费既有权威态的 owned
             // 键序投影，不新增权威字段 / 随机流 / 第二决策源。
@@ -537,14 +513,27 @@ pub(super) fn run_decision_pass(sim: &mut RtsMatch, frame: Frame, target: u8) ->
     if sim.defs.ai_difficulty().is_none() {
         return false;
     }
-    let commands = {
+    let (commands, plan) = {
         let view = decision_view(sim, target);
-        decision_commands(&sim.defs, frame, target, &view)
+        let commands = decision_commands(&sim.defs, frame, target, &view);
+        // 波次 pass 仍处六段稳定顺序中的第 5 段位置，只把形状表
+        // `SpawnWave` 计数器换成 captain 状态机 + ladder 的纯函数计划。
+        let plan = sim
+            .defs
+            .ai_difficulty()
+            .and_then(|difficulty| captain_plan(frame, difficulty, &view));
+        (commands, plan)
     };
+    // 玩法命令逐条经同一 `validate_gameplay_command` + `apply_gameplay` 门；
+    // captain 计划走既有内部接缝（与 `run_creep_ai` 同构），不入队、
+    // 不注入重放，也不进联机 `CommandBatch` / 回放字节。
     for command in commands {
         if sim.validate_gameplay_command(&command).is_ok() {
             sim.apply_gameplay(command, frame);
         }
+    }
+    if let Some((step_code, ladder_target)) = plan {
+        sim.apply_captain_plan(target, step_code, ladder_target);
     }
     sim.run_ai_casting(frame, target);
     true

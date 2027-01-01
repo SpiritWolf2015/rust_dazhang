@@ -338,7 +338,11 @@ fn zero_human_observer_session_only_uplinks_frame_zero_opening_batch() {
     while let Some((_, bytes)) = relay.recv().unwrap() {
         uplinks.push(Packet::decode(&bytes).unwrap());
     }
-    assert!(uplinks.iter().any(|packet| packet.kind == PacketKind::Ready));
+    assert!(
+        uplinks
+            .iter()
+            .any(|packet| packet.kind == PacketKind::Ready)
+    );
     assert!(
         uplinks
             .iter()

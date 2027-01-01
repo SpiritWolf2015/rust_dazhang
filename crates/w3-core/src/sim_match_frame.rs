@@ -445,6 +445,13 @@ impl RtsMatch {
         //     统一结算射程 / 伤害 / 死亡（不新增权威字段，ADR 0002）。
         self.run_defense_ai(&mut attacks);
 
+        // 5d. v33 captain 四态机 / 编组、进攻、撤退权威态作业推进：整数帧
+        //     时钟与既有内部接缝同族于 5a–5c，产出的攻击对汇入本帧同一
+        //     `attacks` 序列，由阶段 6 的 `resolve_attacks` 每帧唯一结算
+        //     一次（R6.4 冷却门控不双减、野怪死亡通知不延后一帧）。
+        //     MUST NOT 在阶段 8 再次推进或二次调用结算面（ADR 0002）。
+        self.advance_captain_waves(frame, &mut attacks);
+
         // 6. 同帧攻击结算，按稳定顺序、带存活复核。
         self.resolve_attacks(frame, &attacks);
 

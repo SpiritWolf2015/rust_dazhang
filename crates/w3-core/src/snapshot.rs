@@ -337,8 +337,28 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝，不提供跨版本迁移、
 // 不静默降级；golden hash 与分层哈希链基线按 v32 新实现连跑两次实跑
 // 重取，不沿用 v31 基线（ADR 0002 §6-8 / ADR 0005 §3 / `CODEBUDDY.md §5`）。
-pub const SNAPSHOT_VERSION: u32 = 32;
-pub const SIM_VERSION: u32 = 32;
+// v33 由子 change `ai-captain-and-waves` 引入：新增
+// `WorldGameplayState.captains` 权威运行态（captain 四态机 / 六级
+// `pickTarget` ladder 的编组、进攻、撤退；按稳定 `PlayerId` 分槽的
+// `BTreeMap` / `BTreeSet`，全整数帧、无浮点秒波次周期）。四处同步：
+// `CaptainState::hash` 显式小端编码经 `WorldGameplayState::hash` 接入
+// `compute_state_hash()` 的 FNV-1a 链 / 本快照 `Snapshot.gameplay`
+// 整体 clone / `restore_snapshot()` 整体恢复 / `first_difference()`
+// 的九枚独立诊断名（captain_phases 等）。波浪计数器
+// `GameplayCommandKind::SpawnWave` 在 `ai_decision_pass` 的波次 pass
+// 被 captain 状态机 + ladder 计划替换，作业推进挂既有阶段 8 末尾、
+// 复用 `assign_move` / `chase_target` / `order_attack` 内部接缝，
+// 不新增帧阶段 / 独立随机流 / 命令排序键、不新增玩法命令变体、不进
+// 联机 `CommandBatch` / 回放字节；`bypassFog` 只作基于 `R10.5`
+// 权威迷雾分槽的只读知识门，不反写迷雾权威态、不另立第二套网格。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` 32→33 与 `PROTOCOL_VERSION`
+// 32→33 全套同步，旧 v32 及更早快照 / 回放 / 网络包按
+// `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch`
+// 明确拒绝，不提供跨版本迁移、不静默降级；golden hash 与分层哈希链
+// 基线按 v33 新实现连跑两次实跑重取，不沿用 v32 基线
+// （ADR 0002 §6-8 / ADR 0005 §3 / `CODEBUDDY.md §5` / R12.7 / R10.5）。
+pub const SNAPSHOT_VERSION: u32 = 33;
+pub const SIM_VERSION: u32 = 33;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
@@ -463,6 +483,9 @@ pub struct Snapshot {
     /// v32：整体克隆亦含 `lumber_harvest` 的木材工人往返（资源点 /
     /// 携木量 / 剩余整数帧 / 相位）与按 `DefId` 稳定序的拒单计数，
     /// 恢复后从 N+1 继续、不重复入账 `PlayerEconomy.lumber`。
+    /// v33：整体克隆亦含 `captains` 的 captain 四态机相位 / ladder 目标 /
+    /// 阶梯码 / 编组成员 / 归巢落点 / 剩余整数帧 / 波次与撤退计数，
+    /// 恢复后从 N+1 继续不重复出动、不重复迁移相位。
     /// v31：整体克隆同时含 `building_placements` 的施工占位（单位定义 /
     /// 工人 / 归属 / 整数格 / 剩余整数帧）与已完工占地集合，帧 N 提交后
     /// 的完整状态 MUST 含两者，恢复后从 N+1 继续不重复施工 / 不重复占地。

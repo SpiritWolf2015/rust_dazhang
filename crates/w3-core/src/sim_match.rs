@@ -913,6 +913,10 @@ mod build_placement;
 #[path = "sim_match_lumber_harvest.rs"]
 mod lumber_harvest;
 
+// v33 captain 四态机 / 六级 ladder 权威态唯一结算点外置，守单文件代码预算。
+#[path = "sim_match_captain.rs"]
+mod captain;
+
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;

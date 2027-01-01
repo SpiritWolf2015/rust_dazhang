@@ -107,6 +107,7 @@ fn fixture_view() -> DecisionView {
         bound_gold_workers: Vec::new(),
         harvesting_workers: Vec::new(),
         wave_id: 1,
+        captain: super::captain::CaptainDecisionView::default(),
         build_input: BuildLoopInput {
             census: rebuild_census(&producers, &FrozenDefinitions::empty()),
             budget: BuildBudget::default(),
@@ -260,7 +261,7 @@ fn neutral_fallback_is_byte_identical() {
     assert_eq!(snap_a, snap_b, "reason=interleaved_neutral_snapshot");
     assert_eq!(snap_a.defs_hash, frozen.content_hash(), "reason=defs_hash");
     assert_eq!(snap_a.version, SNAPSHOT_VERSION, "reason=no_version_bump");
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=version_stays_29");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=version_stays_29");
     assert!(
         snap_a.gameplay.ai.pending_tasks.is_empty(),
         "reason=no_script_decision_items"
@@ -314,8 +315,25 @@ fn reverse_validation_form_one_counterexamples() {
     let mut reversed = fixed.clone();
     reversed.reverse();
     assert_ne!(reversed, fixed, "reason=reversal_defect_is_non_trivial");
+    // v33 形态①：正式态不再有 `SpawnWave` 计数器；把它接回首部即
+    // 破坏六段稳定 pass 顺序，MUST 被同一稳定序判据判红。
     assert!(
-        !pass_order_is_stable(&reversed),
+        !fixed
+            .iter()
+            .any(|command| matches!(command.kind, GameplayCommandKind::SpawnWave { .. })),
+        "reason=spawn_wave_counter_is_removed"
+    );
+    let mut shape_table_return = fixed.clone();
+    shape_table_return.insert(
+        0,
+        internal_command(
+            Frame::new(0),
+            2,
+            GameplayCommandKind::SpawnWave { id: 1, period: 30 },
+        ),
+    );
+    assert!(
+        !pass_order_is_stable(&shape_table_return),
         "reason=unstable_order_defect_must_be_rejected"
     );
     assert_eq!(
@@ -472,6 +490,7 @@ fn truth_view(defs: &FrozenDefinitions) -> DecisionView {
         bound_gold_workers: Vec::new(),
         harvesting_workers: Vec::new(),
         wave_id: 1,
+        captain: super::captain::CaptainDecisionView::default(),
         build_input: BuildLoopInput {
             census: rebuild_census(&producers, defs),
             budget: BuildBudget {

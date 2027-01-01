@@ -638,12 +638,12 @@ fn reverse_validation_form_one_counterexamples() {
 /// 三版本号 32/32/32 与 golden hash 口径未变；决策不改命令面身份。
 #[test]
 fn version_numbers_and_frozen_identity_are_unchanged() {
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_stays_32");
-    assert_eq!(SIM_VERSION, 32, "reason=sim_version_stays_32");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_stays_32");
+    assert_eq!(SIM_VERSION, 33, "reason=sim_version_stays_32");
     // 只读源码身份断言（编译期 `include_str!`），不构成 crate 依赖。
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 32;"),
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 33;"),
         "reason=protocol_version_stays_32"
     );
     let gameplay_src = include_str!("../src/gameplay.rs");

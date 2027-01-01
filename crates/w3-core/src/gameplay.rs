@@ -32,6 +32,7 @@ use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
     AbilitySystemConstants, AbilitySystemDefinitions, AbilitySystemState, BuffCategory,
 };
+use crate::ai_captain_state::CaptainState;
 use crate::ai_difficulty_rules::AiDifficulty;
 use crate::building_placement::BuildingPlacementState;
 use crate::creep::{
@@ -2526,6 +2527,12 @@ pub struct WorldGameplayState {
     /// `Snapshot.gameplay` 整体克隆恢复四处同步进 FNV-1a 状态哈希与
     /// 由 `SNAPSHOT_VERSION` 定义的快照（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
     pub lumber_harvest: LumberHarvestState,
+    /// v33：captain 四态机 / 六级 ladder 目标的编组、进攻、撤退权威运行态。
+    /// 全落 `BTreeMap` / `BTreeSet` 稳定键序，经本容器 `hash` /
+    /// `first_difference` 与 `Snapshot.gameplay` 整体克隆恢复四处同步
+    /// 进 FNV-1a 状态哈希与由 `SNAPSHOT_VERSION` 定义的快照
+    /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    pub captains: CaptainState,
     pub commands: GameplayCommandQueue,
 }
 
@@ -2627,6 +2634,10 @@ impl WorldGameplayState {
         // 计数进入同一条 FNV-1a 链，字段顺序与
         // LumberHarvestState::first_difference 一致；漏接任一字段 MUST 验红。
         self.lumber_harvest.hash(hasher);
+        // v33：编组 / 进攻 / 撤退（相位 / 目标 / 阶梯码 / 成员 / 落点 /
+        // 整数帧 / 波次 / 撤退计数）进入同一条 FNV-1a 链，字段顺序与
+        // CaptainState::first_difference 一致；漏接任一字段 MUST 验红。
+        self.captains.hash(hasher);
         self.commands.hash(hasher);
     }
 
@@ -2693,6 +2704,11 @@ impl WorldGameplayState {
         // v32：工人 / 目标 / 携木量 / 帧数 / 相位 / 拒单计数各有独立
         // 诊断名（lumber_carried 等），漏接任一字段 MUST 验红。
         if let Some(field) = self.lumber_harvest.first_difference(&other.lumber_harvest) {
+            return Some(field);
+        }
+        // v33：captain_phases / captain_targets / captain_members 等九枚
+        // 独立诊断名同容器返回，漏接任一字段 MUST 在反向验证中验红。
+        if let Some(field) = self.captains.first_difference(&other.captains) {
             return Some(field);
         }
         if self.commands != other.commands {

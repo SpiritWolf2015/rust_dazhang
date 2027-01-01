@@ -278,8 +278,8 @@ fn three_tiers_two_endpoints_match_frame_hashes_and_snapshots() {
         let snapshot = left.capture_snapshot();
         assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=no_version_bump");
         assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
-        assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_stays_29");
-        assert_eq!(SIM_VERSION, 32, "reason=sim_version_stays_29");
+        assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_stays_29");
+        assert_eq!(SIM_VERSION, 33, "reason=sim_version_stays_29");
         assert_eq!(
             snapshot.defs_hash,
             frozen.content_hash(),
@@ -545,7 +545,7 @@ fn neutral_fallback_is_byte_identical_without_builder() {
         "reason=snapshot_version"
     );
     assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=no_snapshot_version_bump");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=no_snapshot_version_bump");
 }
 
 /// Scenario 3（形态①之一）：决策进帧流 / 三档定义混用 / 注入未进身份哈希 /

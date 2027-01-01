@@ -1066,6 +1066,26 @@
 //!   全平台确定性达成（ADR 0002 复核记录）。分层哈希链基线按同一新实现
 //!   连跑两次重取为 `0x03fd004ea799a00a`，不沿用 v31 的
 //!   `0xe1964f09f062840a`。
+//! 复核（v33 captain 四态机 / 编组、进攻、撤退权威态，子 change
+//! `ai-captain-and-waves`）：`WorldGameplayState` 追加 `captains`
+//! （按稳定 `PlayerId` 分槽的 `CaptainState`，全为整数与
+//! `BTreeMap` / `BTreeSet` 稳定键序），经 `WorldGameplayState::hash`
+//! → `CaptainState::hash` 显式小端编码追加到 `compute_state_hash()`
+//! 的 FNV-1a 链；`SNAPSHOT_VERSION` / `SIM_VERSION` 32→33，
+//! `PROTOCOL_VERSION` 32→33 同步，无新增玩法命令变体 / proto tag。
+//! 逐帧哈希布局实质变化，故基线必变、不沿用 v32 值、不声称可免跑。
+//! 本 example 不启用 AI、编组容器为空，命令 / 定义层 / 帧阶段 /
+//! 随机流不变，变化只来自编码段本身；输出格式未变、`GOLDEN_SCHEMA`
+//! 仍为 `golden-hash/1`。同一生产入口 `cargo run -q -p w3-core
+//! --example golden_hash` 连跑两次实跑重取（`diff -q` 无差异）：
+//! - 41 行 / 1371 字节，`final_hash=0x005cec7bd6a5ed81`、整份文本
+//!   sha256 `4f28530bffde2faa4ea6d734573bbf5d2456af81cf6726177e1f7ba92b14f3a9`；
+//! - 上文 v32 的 `final_hash=0x2c8ca6a04f24c921` 作为历史沿革保留、不沿用；
+//! - 本记录为 Debian13 VM（rustc 1.101.0 / x86_64）一侧实跑值，Windows
+//!   逐字节比对与 macOS / ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称
+//!   全平台确定性达成（ADR 0002 复核记录）。分层哈希链基线按同一新实现
+//!   连跑两次重取为 `0x9dbeaaf4cb5fce0a`，不沿用 v32 的
+//!   `0x03fd004ea799a00a`。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

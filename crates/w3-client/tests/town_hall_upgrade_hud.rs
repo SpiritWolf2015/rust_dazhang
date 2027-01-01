@@ -637,7 +637,7 @@ fn upgrade_command_is_accepted_in_real_assembly_and_builds_state() {
 
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=snapshot_v29");
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_30");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_30");
     // `Some(TownHallUpgradeState)`：v11 快照携带已填充的顶层权威状态。
     let state: TownHallUpgradeState = snapshot.town_hall.clone();
     let item = state

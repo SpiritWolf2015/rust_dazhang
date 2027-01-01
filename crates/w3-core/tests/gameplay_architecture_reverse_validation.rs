@@ -620,7 +620,11 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
         // 字段追加进 `WorldGameplayState::hash` 的 FNV-1a 链，布局
         // 实质变化；按新实现两次实跑重取（0x03fd004ea799a00a），
         // 不沿用 v31 值、不声称逐字节不变。
-        0x03fd004ea799a00a,
+        // v33（ai-captain-and-waves）：captain 四态机 / 编组、进攻、
+        // 撤退权威容器 `captains` 追加进同一条 FNV-1a 链，布局实质
+        // 变化；按新实现两次实跑重取（0x9dbeaaf4cb5fce0a），
+        // 不沿用 v32 值、不声称逐字节不变。
+        0x9dbeaaf4cb5fce0a,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

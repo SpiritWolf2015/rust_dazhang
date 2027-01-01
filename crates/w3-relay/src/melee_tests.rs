@@ -335,7 +335,7 @@ fn non_melee_welcome_does_not_bind_and_ordinary_relay_path_is_unchanged() {
         None
     );
     assert_eq!(parse_welcome(&welcome.payload).unwrap().0, 1);
-    assert_eq!(PROTOCOL_VERSION, 32);
+    assert_eq!(PROTOCOL_VERSION, 33);
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
     assert_eq!(PacketKind::Ready.tag(), 10);
@@ -1180,7 +1180,7 @@ fn control_payloads_are_canonical_and_unknown_fields_are_dropped() {
 
 #[test]
 fn version_mismatch_is_rejected_in_both_directions() {
-    // 旧客户端 → 新 Relay：伪装旧 v31 的 Melee Hello，按版本回 Reject 前不解码载荷。
+    // 旧客户端 → 新 Relay：伪装旧 v32 的 Melee Hello，按版本回 Reject 前不解码载荷。
     let mut harness = Harness::new(2, 90);
     let mut stale = Packet::new(PacketKind::Hello, 0, 0, 0, payload_melee_hello(MELEE_MODE))
         .encode()
@@ -1202,8 +1202,8 @@ fn version_mismatch_is_rejected_in_both_directions() {
     assert!(harness.relay.lobby().players().is_empty());
     assert!(harness.relay.log().is_empty());
 
-    // 新客户端 → 旧 Relay：旧版 Welcome 的头版本字节为 31，客户端解码明确拒绝。
-    // 直接构造 version=31 的旧 Welcome；encode 会正确覆盖校验和，
+    // 新客户端 → 旧 Relay：旧版 Welcome 的头版本字节为 32，客户端解码明确拒绝。
+    // 直接构造 version=32 的旧 Welcome；encode 会正确覆盖校验和，
     // 保证触发的是「版本不匹配」而不是校验失败。
     let mut old_welcome = Packet::new(PacketKind::Welcome, 0, 0, 0, payload_welcome(1, 0));
     old_welcome.version = PROTOCOL_VERSION - 1;
@@ -1211,8 +1211,8 @@ fn version_mismatch_is_rejected_in_both_directions() {
     match Packet::decode(&old_welcome) {
         Err(NetError::VersionMismatch { expected, found }) => {
             assert_eq!(expected, PROTOCOL_VERSION);
-            assert_eq!(expected, 32);
-            assert_eq!(found, 31);
+            assert_eq!(expected, 33);
+            assert_eq!(found, 32);
         }
         other => panic!("old relay welcome must be rejected: {other:?}"),
     }

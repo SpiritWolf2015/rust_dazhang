@@ -312,7 +312,7 @@ fn neutral_fallback_is_byte_identical() {
         final_snap.gameplay.ai.pending_tasks.is_empty(),
         "reason=no_script_decision_items"
     );
-    assert_eq!(SNAPSHOT_VERSION, 32, "reason=no_snapshot_version_bump");
+    assert_eq!(SNAPSHOT_VERSION, 33, "reason=no_snapshot_version_bump");
 }
 
 /// 三档日程按难度码稳定序、无重复，且可被 `first_difference()` 诊断。

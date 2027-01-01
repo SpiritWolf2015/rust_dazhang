@@ -41,8 +41,9 @@ use w3_core::{
     RtsMatch, SCALE, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS,
     SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS,
     SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed,
-    StaticPlacement, StaticWorld, TomeBonus, TownHallConstants, UnitDef as CoreUnitDef,
-    UpgradeDef as CoreUpgradeDef, decode_effect_kind, synthetic_item_shop_definitions,
+    StaticPlacement, StaticWorld, TomeBonus, TownHallConstants, TownHallTier, UnitCostDef,
+    UnitDef as CoreUnitDef, UpgradeCostDef, UpgradeDef as CoreUpgradeDef, decode_effect_kind,
+    synthetic_item_shop_definitions,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
@@ -74,6 +75,11 @@ const FALLBACK_ABILITY_DAMAGE: i64 = 10;
 /// 坐标会比帧 0 单位大 64 倍，被迷雾与视锥剔除（2026-12-13 CPU 全链
 /// 诊断 `opening_entity_chain.rs` 实测）。
 const WORLD_COORDINATE_DIVISOR: i64 = 64;
+
+/// `UnitBalance.type` 列的主城分类词标签（引擎语义字符串，非单位名 /
+/// rawcode / 数值真值）。只用于在该类别列里按分类词识别主城身份；
+/// 缺列时集合为空、显式降级（ADR 0001 / 0004）。
+const TOWN_HALL_TYPE_TOKEN: &str = "TownHall";
 
 /// 冻结 `f64` 导出坐标并整数投影到玩法世界尺度。
 ///
@@ -352,6 +358,12 @@ fn build_ability_meta_slots(rows: &[AbilityMetaSlotRow]) -> BTreeMap<(DefId, u8)
 ///
 /// 上面的 `DEFAULT_*` 冻结常量已全部移除：内核有对应字段的取值一律来自
 /// 注入定义；缺列时由内容层的显式 0 / 空默认表达，不再用编译期常量冒充真值。
+///
+/// AI 定义层真值（`ai-truth-definitions`）：四类真值表 / 类别登记在 builder
+/// 链尾部经 [`CoreDefinitions::with_unit_costs`] / `with_upgrade_costs` /
+/// `with_production_options` / `with_hero_revive` / `with_town_hall_upgrade`
+/// 冻结，`gold_cost` 等导出列逐项同源进 `0xA2` 定义哈希尾段；缺列 / 无源
+/// 一律空表显式降级，既有合成夹具与中性路径逐字节不变（ADR 0002 / 0004）。
 pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, InjectError> {
     let ability_levels = build_ability_levels(defs);
     let units: Vec<(DefId, CoreUnitDef)> = defs
@@ -528,12 +540,127 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             // C10：MetaData 槽位规格只在非空时注入并追加定义哈希段，
             // 缺表时条件逻辑不激活、既有字节链逐字节不变。
             let meta_slots = build_ability_meta_slots(&defs.ability_meta_slots);
-            Ok(if meta_slots.is_empty() {
+            let core = if meta_slots.is_empty() {
                 core
             } else {
                 core.with_ability_meta_slots(meta_slots)
-            })
+            };
+            // AI 定义层真值接线（ai-truth-definitions）：单位 / 升级造价与
+            // 人口真值由导出列逐项冻结，非空表才追加 `0xA2` 定义哈希尾段；
+            // 合成夹具缺列时三张表全空、既有字节链逐字节不变。
+            let (unit_costs, upgrade_costs) = build_truth_costs(defs);
+            let (hero_defs, altar_defs, town_hall_defs, tier_requirements) =
+                build_truth_categories(defs);
+            let core = core
+                .with_unit_costs(unit_costs)
+                .with_upgrade_costs(upgrade_costs)
+                // 本机导出表尚无 trains / builds 列：本批保持空表显式降级
+                // （后续子 change 再接「谁能生产谁」），不伪造生产选项。
+                .with_production_options(BTreeMap::new());
+            // 类别登记只在确有类别列真值时注入，避免覆盖已注入的冻结常量；
+            // 祭坛 / tier 需求无对应类别列时为空集合，显式降级不编造。
+            let core = if hero_defs.is_empty() && altar_defs.is_empty() {
+                core
+            } else {
+                core.with_hero_revive(revive, altar_defs, hero_defs)
+            };
+            let core = if town_hall_defs.is_empty() && tier_requirements.is_empty() {
+                core
+            } else {
+                core.with_town_hall_upgrade(town_hall, town_hall_defs, tier_requirements)
+            };
+            Ok(core)
         })
+}
+
+/// 从内容层单位 / 升级定义冻结 AI 定义层造价与人口真值表。
+///
+/// 单位侧逐字段取 `goldcost` / `lumbercost` / `fused` / `fmade`（`i64`、
+/// 负值钳 0），升级侧取 `goldbase` / `lumberbase`；`required_tier` 在本机
+/// 导出表无对应 tier 需求列时显式取 `None`（不臆造门槛）。内容层缺列按
+/// 显式 0 表达，故「所有造价 / 人口列全 0」视为无真值列：整表回落空表、
+/// `0xA2` 段不追加、合成夹具逐字节不变（ADR 0001 / 0004）。
+fn build_truth_costs(
+    defs: &ContentDefinitions,
+) -> (
+    BTreeMap<DefId, UnitCostDef>,
+    BTreeMap<DefId, UpgradeCostDef>,
+) {
+    let mut unit_costs: BTreeMap<DefId, UnitCostDef> = BTreeMap::new();
+    let mut has_unit_truth = false;
+    for def in &defs.units {
+        let cost = UnitCostDef {
+            gold_cost: def.gold_cost.max(0),
+            lumber_cost: def.lumber_cost.max(0),
+            food_used: def.food_used.max(0),
+            food_made: def.food_made.max(0),
+        };
+        has_unit_truth |= cost.gold_cost != 0
+            || cost.lumber_cost != 0
+            || cost.food_used != 0
+            || cost.food_made != 0;
+        unit_costs.insert(definition_id(&def.id), cost);
+    }
+    let mut upgrade_costs: BTreeMap<DefId, UpgradeCostDef> = BTreeMap::new();
+    let mut has_upgrade_truth = false;
+    for def in &defs.upgrades {
+        let cost = UpgradeCostDef {
+            gold_cost_base: def.gold_cost_base.max(0),
+            lumber_cost_base: def.lumber_base.max(0),
+            // 缺 tier 需求列：显式 `None`（无 tier 门槛），不编造等级。
+            required_tier: None,
+        };
+        has_upgrade_truth |= cost.gold_cost_base != 0 || cost.lumber_cost_base != 0;
+        upgrade_costs.insert(definition_id(&def.id), cost);
+    }
+    if !has_unit_truth {
+        unit_costs.clear();
+    }
+    if !has_upgrade_truth {
+        upgrade_costs.clear();
+    }
+    (unit_costs, upgrade_costs)
+}
+
+/// 从本机导出类别列冻结英雄 / 祭坛 / 主城类别与 tier 需求链。
+///
+/// - 英雄：`isHero` 布尔列，或 `UnitAbilities.heroAbilList` 分类列非空
+///   （`""` / `"_"` / `"-"` 占位视为缺列，与 [`stable_def_id`] 同口径）。
+/// - 主城：`UnitBalance.type` 分类列含 [`TOWN_HALL_TYPE_TOKEN`] 分类词
+///   （逗号分隔、按导出原值精确比对分类词），不按单位名 / rawcode 判定。
+/// - 祭坛与 tier 需求：本机导出表无对应类别 / 需求列（`Misc/UnitRoles.yaml`
+///   无祭坛类别码、`UnitMetaData` 只描述 `Requires1..8` 字段名且按
+///   ADR 0002 不进哈希与快照），一律空集合 / 空表显式降级、不伪造。
+///   `tier_requirements` 返回类型保留后续子 change 接线空间。
+#[allow(clippy::type_complexity)]
+fn build_truth_categories(
+    defs: &ContentDefinitions,
+) -> (
+    BTreeSet<DefId>,
+    BTreeSet<DefId>,
+    BTreeSet<DefId>,
+    BTreeMap<DefId, TownHallTier>,
+) {
+    let mut hero_defs = BTreeSet::new();
+    let mut town_hall_defs = BTreeSet::new();
+    for unit in &defs.units {
+        let id = definition_id(&unit.id);
+        let hero_abil_list = unit.hero_abil_list.trim();
+        if unit.is_hero
+            || (!hero_abil_list.is_empty() && hero_abil_list != "_" && hero_abil_list != "-")
+        {
+            hero_defs.insert(id);
+        }
+        // `type` 列是逗号分隔的分类词串，只认分类词标签、不认单位身份。
+        if unit
+            .unit_type
+            .split(',')
+            .any(|token| token.trim() == TOWN_HALL_TYPE_TOKEN)
+        {
+            town_hall_defs.insert(id);
+        }
+    }
+    (hero_defs, BTreeSet::new(), town_hall_defs, BTreeMap::new())
 }
 
 /// 内容层席位码 → 内核 `FactionSlot`；非法码回落到中立。

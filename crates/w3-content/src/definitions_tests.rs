@@ -1377,3 +1377,364 @@ fn targs_mask_empty_and_neutral_fixture_is_zero() {
         "reason=neutral_fixture"
     );
 }
+
+// ---------------------------------------------------------------------------
+// ai-truth-definitions：造价 / 食物 / 建造时间 / 科技基础造价列同源回归。
+// 对应 specs/ai-player-lockstep/spec.md 的「真值注入后各端定义同源」/
+// 「缺源与资产边界」/「形态①反向验证」三个 Scenario 的内容层部分。
+// fixture 全为内联合成数据：不含导出真值 / 原版字段名 / rawcode / 资产。
+// ---------------------------------------------------------------------------
+
+/// 六个真值列的合成期望值，刻意互不相同以便逐列定位串列 / 伪造。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TruthColumns {
+    build_time: i64,
+    gold_cost: i64,
+    lumber_cost: i64,
+    food_made: i64,
+    food_used: i64,
+    gold_cost_base: i64,
+}
+
+const TRUTH: TruthColumns = TruthColumns {
+    build_time: 21,
+    gold_cost: 135,
+    lumber_cost: 40,
+    food_made: 6,
+    food_used: 3,
+    gold_cost_base: 100,
+};
+
+/// 按 `EXPORT-YAML-SCHEMA.md` 标量约定把六列写成带引号字符串，并附一个
+/// 未知列验证 schema 增长不破坏读取器。
+fn truth_tables() -> (SlkTable, SlkTable) {
+    let balance = slk(r#"{"recordCount":1,"records":[
+        {"unitBalanceID":"U001","bldtm":"21","goldcost":"135","lumbercost":"40",
+         "fmade":"6","fused":"3","futureColumn":"ignored"}
+    ]}"#);
+    let upgrade = slk(r#"{"recordCount":1,"records":[
+        {"upgradeid":"G001","goldbase":"100","futureColumn":"ignored"}
+    ]}"#);
+    (balance, upgrade)
+}
+
+/// 从两张真实导出口径合成表构造冻结定义。
+fn truth_definitions() -> FrozenDefinitions {
+    let (balance, upgrade) = truth_tables();
+    from_slk_tables(&DefinitionTables {
+        unit_balance: Some(&balance),
+        upgrade_data: Some(&upgrade),
+        ..Default::default()
+    })
+    .expect("reason=synthetic_truth_tables_parse")
+}
+
+/// 逐列一致性判据：六列 MUST 与合成 SLK 行完全相同、其余段保持中性。
+fn truth_columns_match(defs: &FrozenDefinitions) -> bool {
+    let [unit] = defs.units.as_slice() else {
+        return false;
+    };
+    let [upgrade] = defs.upgrades.as_slice() else {
+        return false;
+    };
+    unit.id == "U001"
+        && unit.build_time == TRUTH.build_time
+        && unit.gold_cost == TRUTH.gold_cost
+        && unit.lumber_cost == TRUTH.lumber_cost
+        && unit.food_made == TRUTH.food_made
+        && unit.food_used == TRUTH.food_used
+        && upgrade.id == "G001"
+        && upgrade.gold_cost_base == TRUTH.gold_cost_base
+        && defs.mechanisms == MechanismValues::default()
+}
+
+/// 六列各一个「改一列」变更器，供哈希敏感性判据使用。
+fn truth_mutations() -> [(&'static str, fn(&mut FrozenDefinitions)); 6] {
+    [
+        ("build_time", |defs| defs.units[0].build_time += 1),
+        ("gold_cost", |defs| defs.units[0].gold_cost += 1),
+        ("lumber_cost", |defs| defs.units[0].lumber_cost += 1),
+        ("food_made", |defs| defs.units[0].food_made += 1),
+        ("food_used", |defs| defs.units[0].food_used += 1),
+        ("gold_cost_base", |defs| {
+            defs.upgrades[0].gold_cost_base += 1
+        }),
+    ]
+}
+
+/// 六列各一个「把该列归一回基线」擦除器，用来模拟漏接该列的哈希器。
+fn truth_erasures() -> [(&'static str, fn(&mut FrozenDefinitions)); 6] {
+    [
+        ("build_time", |defs| {
+            defs.units[0].build_time = TRUTH.build_time
+        }),
+        ("gold_cost", |defs| {
+            defs.units[0].gold_cost = TRUTH.gold_cost
+        }),
+        ("lumber_cost", |defs| {
+            defs.units[0].lumber_cost = TRUTH.lumber_cost
+        }),
+        ("food_made", |defs| {
+            defs.units[0].food_made = TRUTH.food_made
+        }),
+        ("food_used", |defs| {
+            defs.units[0].food_used = TRUTH.food_used
+        }),
+        ("gold_cost_base", |defs| {
+            defs.upgrades[0].gold_cost_base = TRUTH.gold_cost_base
+        }),
+    ]
+}
+
+/// 哈希敏感性判据：六列任一改变 MUST 改变哈希，否则视为漏接哈希列。
+fn truth_columns_hashed(
+    hash: impl Fn(&FrozenDefinitions) -> u64,
+    baseline: &FrozenDefinitions,
+) -> bool {
+    let before = hash(baseline);
+    truth_mutations().iter().all(|(_, mutate)| {
+        let mut changed = baseline.clone();
+        mutate(&mut changed);
+        hash(&changed) != before
+    })
+}
+
+/// ① 解析往返：合成 SLK 行 → 内容层 `UnitDef` / `UpgradeDef` 逐项一致。
+#[test]
+fn truth_columns_round_trip_to_frozen_definitions() {
+    let defs = truth_definitions();
+    assert!(truth_columns_match(&defs), "reason=all_six_columns_match");
+    let unit = &defs.units[0];
+    assert_eq!(
+        unit.build_time, TRUTH.build_time,
+        "reason=bldtm_to_build_time"
+    );
+    assert_eq!(
+        unit.gold_cost, TRUTH.gold_cost,
+        "reason=goldcost_to_gold_cost"
+    );
+    assert_eq!(
+        unit.lumber_cost, TRUTH.lumber_cost,
+        "reason=lumbercost_to_lumber_cost"
+    );
+    assert_eq!(unit.food_made, TRUTH.food_made, "reason=fmade_to_food_made");
+    assert_eq!(unit.food_used, TRUTH.food_used, "reason=fused_to_food_used");
+    assert_eq!(
+        defs.upgrades[0].gold_cost_base, TRUTH.gold_cost_base,
+        "reason=goldbase_to_gold_cost_base"
+    );
+    // 未提供的列走显式默认，本层不解释游戏语义、不把浮点放进冻结定义。
+    assert_eq!(unit.max_hp, 0, "reason=unlisted_integer_defaults_to_zero");
+    assert_eq!(unit.speed, 0, "reason=unlisted_fixed_defaults_to_zero");
+    assert!(defs.abilities.is_empty(), "reason=no_fabricated_abilities");
+    assert!(defs.items.is_empty(), "reason=no_fabricated_items");
+}
+
+/// ① 旧合成列别名与 JSON 数字形式 MUST 解析出同一组真值与同一哈希。
+#[test]
+fn truth_columns_accept_legacy_aliases_and_number_forms() {
+    let balance = slk(r#"{"records":[
+        {"unitBalanceID":"U001","bldtm":21,"goldCost":135,"lumberCost":40,"fmade":"6","fused":"3"}
+    ]}"#);
+    let upgrade = slk(r#"{"records":[{"upgradeid":"G001","goldBase":100}]}"#);
+    let defs = from_slk_tables(&DefinitionTables {
+        unit_balance: Some(&balance),
+        upgrade_data: Some(&upgrade),
+        ..Default::default()
+    })
+    .expect("reason=alias_forms_parse");
+    assert!(
+        truth_columns_match(&defs),
+        "reason=alias_and_number_forms_agree"
+    );
+    assert_eq!(
+        defs.content_hash(),
+        truth_definitions().content_hash(),
+        "reason=same_truth_same_hash"
+    );
+}
+
+/// ② `content_hash()` 对六列逐列敏感，同值重复逐字节一致。
+#[test]
+fn content_hash_is_sensitive_to_each_truth_column_and_repeatable() {
+    let defs = truth_definitions();
+    let first = defs.content_hash();
+    assert_eq!(
+        defs.content_hash(),
+        first,
+        "reason=repeatable_on_same_value"
+    );
+    assert_eq!(
+        truth_definitions().content_hash(),
+        first,
+        "reason=repeatable_across_same_source"
+    );
+    for (column, mutate) in truth_mutations() {
+        let mut changed = defs.clone();
+        mutate(&mut changed);
+        assert_ne!(
+            changed.content_hash(),
+            first,
+            "reason={column}_enters_content_hash"
+        );
+    }
+    assert!(
+        truth_columns_hashed(FrozenDefinitions::content_hash, &defs),
+        "reason=all_six_columns_are_hashed"
+    );
+    // 元断言：哈希不是恒等常数，防「全绿」退化成恒真。
+    let mut unrelated = defs.clone();
+    unrelated.units[0].max_hp += 1;
+    assert_ne!(
+        unrelated.content_hash(),
+        first,
+        "reason=meta_hash_not_constant"
+    );
+}
+
+/// ③ 缺源 / 空表 / 空值哨兵时显式降级，既有中性夹具行为不变、不编造数值。
+#[test]
+fn missing_truth_sources_degrade_without_fabricating_values() {
+    let empty = from_slk_tables(&DefinitionTables::default()).expect("reason=no_sources");
+    assert_eq!(
+        empty,
+        FrozenDefinitions::default(),
+        "reason=no_source_is_neutral"
+    );
+
+    let blank_balance = slk(r#"{"recordCount":0,"records":[]}"#);
+    let blank_upgrade = slk(r#"{"recordCount":0,"records":[]}"#);
+    let blank = from_slk_tables(&DefinitionTables {
+        unit_balance: Some(&blank_balance),
+        upgrade_data: Some(&blank_upgrade),
+        ..Default::default()
+    })
+    .expect("reason=empty_tables_parse");
+    assert!(blank.units.is_empty(), "reason=empty_balance_no_units");
+    assert!(blank.upgrades.is_empty(), "reason=empty_upgrade_no_rows");
+    assert_eq!(
+        blank.content_hash(),
+        empty.content_hash(),
+        "reason=empty_tables_keep_neutral_hash"
+    );
+
+    let sentinel = slk(r#"{"records":[
+        {"unitBalanceID":"U001","bldtm":"-","goldcost":null,"lumbercost":"-",
+         "fmade":null,"fused":"-"}
+    ]}"#);
+    let sentinel_upgrade = slk(r#"{"records":[{"upgradeid":"G001","goldbase":"-"}]}"#);
+    let degraded = from_slk_tables(&DefinitionTables {
+        unit_balance: Some(&sentinel),
+        upgrade_data: Some(&sentinel_upgrade),
+        ..Default::default()
+    })
+    .expect("reason=sentinel_rows_parse");
+    assert_eq!(
+        degraded,
+        FrozenDefinitions {
+            units: vec![UnitDef {
+                id: "U001".to_owned(),
+                ..Default::default()
+            }],
+            upgrades: vec![UpgradeDef {
+                id: "G001".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        "reason=sentinel_degrades_to_explicit_defaults"
+    );
+    assert_eq!(
+        degraded.mechanisms,
+        MechanismValues::default(),
+        "reason=mechanisms_stay_neutral"
+    );
+
+    // 既有中性夹具不因本批回归改变：六列仍为 0、哈希编码版本不变。
+    let fixture = definitions(&full_tables()).expect("reason=legacy_fixture");
+    let unit = &fixture.units[0];
+    assert_eq!(unit.gold_cost, 0, "reason=fixture_gold_cost_neutral");
+    assert_eq!(unit.lumber_cost, 0, "reason=fixture_lumber_cost_neutral");
+    assert_eq!(unit.food_made, 0, "reason=fixture_food_made_neutral");
+    assert_eq!(unit.food_used, 0, "reason=fixture_food_used_neutral");
+    assert_eq!(unit.build_time, 0, "reason=fixture_build_time_neutral");
+    assert_eq!(
+        fixture.upgrades[0].gold_cost_base, 100,
+        "reason=fixture_upgrade_goldbase_unchanged"
+    );
+    assert_eq!(CONTENT_HASH_SCHEMA, 3, "reason=hash_schema_not_bumped");
+}
+
+/// ③ 上游未知列由 serde 忽略，schema 增长不破坏读取器 / 不改变哈希。
+#[test]
+fn unknown_export_columns_are_ignored_by_reader_and_hash() {
+    let with_extra = truth_definitions();
+    let balance = slk(r#"{"recordCount":1,"records":[
+        {"unitBalanceID":"U001","bldtm":"21","goldcost":"135","lumbercost":"40",
+         "fmade":"6","fused":"3"}
+    ]}"#);
+    let upgrade = slk(r#"{"recordCount":1,"records":[{"upgradeid":"G001","goldbase":"100"}]}"#);
+    let plain = from_slk_tables(&DefinitionTables {
+        unit_balance: Some(&balance),
+        upgrade_data: Some(&upgrade),
+        ..Default::default()
+    })
+    .expect("reason=plain_tables_parse");
+    assert_eq!(
+        plain, with_extra,
+        "reason=unknown_column_not_in_definitions"
+    );
+    assert_eq!(
+        plain.content_hash(),
+        with_extra.content_hash(),
+        "reason=unknown_column_not_in_hash"
+    );
+}
+
+/// ④ 形态①反例元断言：伪造数值 / 漏接哈希列的缺陷态必判红、修复态必判绿。
+#[test]
+fn fabricated_values_and_missing_hash_columns_are_detected() {
+    let defs = truth_definitions();
+    // 修复态：解析逐列判据与哈希敏感性判据都通过。
+    assert!(
+        truth_columns_match(&defs),
+        "reason=fixed_parse_state_passes"
+    );
+    assert!(
+        truth_columns_hashed(FrozenDefinitions::content_hash, &defs),
+        "reason=fixed_hash_state_passes"
+    );
+
+    // 缺陷态 A：读取器伪造数值（逐列 +1），逐列判据必判红。
+    for (column, mutate) in truth_mutations() {
+        let mut fabricated = defs.clone();
+        mutate(&mut fabricated);
+        assert_ne!(fabricated, defs, "reason=meta_fabrication_is_real_{column}");
+        assert!(
+            !truth_columns_match(&fabricated),
+            "reason=fabricated_{column}_would_be_caught"
+        );
+    }
+
+    // 缺陷态 B：哈希器漏接某一列（哈希前把该列归一回基线即等价不读该列），
+    // 敏感性判据必判红；六列逐一漏接，证明判据不是只覆盖单列。
+    for (column, erase) in truth_erasures() {
+        let defective = |candidate: &FrozenDefinitions| {
+            let mut erased = candidate.clone();
+            erase(&mut erased);
+            erased.content_hash()
+        };
+        assert!(
+            !truth_columns_hashed(&defective, &defs),
+            "reason=missing_hash_column_{column}_would_be_caught"
+        );
+        // 元断言：缺陷哈希不是恒等常数，防「判红」退化成恒真。
+        let mut unrelated = defs.clone();
+        unrelated.units[0].max_hp += 1;
+        assert_ne!(
+            defective(&unrelated),
+            defective(&defs),
+            "reason=meta_defect_hash_not_constant_{column}"
+        );
+    }
+}

@@ -1,0 +1,219 @@
+//! AI 定义层真值表：造价 / 人口 / 生产选项的冻结登记、只读查询与哈希尾段。
+//!
+//! 本模块是 `gameplay` 的子模块，可访问 [`FrozenDefinitions`] 的私有字段，
+//! 只承载**冻结定义层内容**，不持有任何每帧权威运行态、不新增命令面、
+//! 不改 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION`
+//! （ADR 0002 §6-8）。三张表运行时由本机合法导出表冻结进内核，数值一律
+//! `[待核]`，MUST NOT 用编译期默认常量伪造原版真值（ADR 0001 / 0004）。
+//!
+//! 与 `UnitDef` / `UpgradeDef` 的既有七字段 / 三字段结构体分开登记，是为了
+//! 让 `w3-client` / `w3-relay` / `w3-app` 中既有的全字段字面量构造夹具
+//! 零改动即可编译；真值表按 `DefId` 稳定键序独立查表，不静默回落常量。
+//! 本模块同时承接定义哈希**尾部**的统一外置入口（沿用
+//! `gameplay_meta_slots.rs` 先例）：既有 `0xA1` 难度段与新增 `0xA2` 真值段
+//! 按原顺序编码，字节链一字不改、空表逐字节不变。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::gameplay::{DefId, FrozenDefinitions, TownHallTier};
+use crate::state_hash::StateHasher;
+
+/// 定义哈希真值尾段的稳定 tag；与既有 `0xA1` AI 难度段不冲突
+/// （既有段均以长度 / 结构字段起头，无 `0xA2` 前缀）。
+pub const DEFS_TRUTH_TAIL_TAG: u8 = 0xA2;
+
+/// 单位 / 建筑的冻结造价与人口真值（全整数，运行时注入）。
+///
+/// 由本机合法导出表 `goldcost` / `lumbercost` / `fused` / `fmade` 列
+/// 冻结，缺省全 0 只表示「未注入」的中性夹具，MUST NOT 冒充经典规则数值、
+/// 不得编译期默认常量（ADR 0004）。后续决策器的费用校验 / 人口门控
+/// 只查本结构，未登记 `DefId` 由 [`FrozenDefinitions::unit_cost`] 显式
+/// 返回 `None`，不回落伪造常量。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct UnitCostDef {
+    /// 黄金造价。
+    pub gold_cost: i64,
+    /// 木材造价。
+    pub lumber_cost: i64,
+    /// 占用人口。
+    pub food_used: i64,
+    /// 提供人口。
+    pub food_made: i64,
+}
+
+/// 升级 / 科技的冻结基础造价与前置 tier（全整数，运行时注入）。
+///
+/// 由本机合法导出表 `goldbase` / `lumberbase` 基础价冻结，缺省全 0 /
+/// `None` 只表示「未注入」的中性夹具，不得编译期默认常量（ADR 0004）。
+/// `required_tier` 是定义层需求链，与主城升级的权威运行态
+/// `TownHallUpgradeState.tiers` 严格区分；当前导出表无对应真值列，
+/// 缺源显式降级 `None`（`[取舍]`），MUST NOT 从合成键推导假真值。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct UpgradeCostDef {
+    /// 一级升级黄金基础价。
+    pub gold_cost_base: i64,
+    /// 一级升级木材基础价。
+    pub lumber_cost_base: i64,
+    /// 研发所需最低主城等级；`None` 表示无 tier 门槛或缺源未注入。
+    pub required_tier: Option<TownHallTier>,
+}
+
+/// AI 定义层三张真值表的唯一冻结容器（全部按稳定 `DefId` 顺序）。
+///
+/// 运行时由本机合法导出表冻结进内核，缺省全空表只表示「未注入」的中性
+/// 夹具，数值 `[待核]`、不得编译期默认常量（ADR 0001 / 0004）。非空才
+/// 经 `compute_defs_hash` 末尾 `0xA2` 独立编码段进入 `defs_hash` /
+/// `content_hash` 快照头，空表逐字节不变、既有四参数
+/// [`FrozenDefinitions::new`] 与 golden hash 不受影响。联机两端不一致
+/// 按既有内容身份校验显式拒绝。这是**冻结定义层内容**，MUST NOT 进每帧
+/// `compute_state_hash()` 运行态 / 快照字段集合 / `first_difference()`
+/// （ADR 0002 §6-8，沿用 `jass_scripts` / `static_placements` 先例）。
+/// 当前导出表无「训练清单 / 前置 tier」真值列的两张槽位按缺源显式降级
+/// 为空表 / `None`（`[取舍]`），MUST NOT 从合成键或名字白名单推导假真值；
+/// 若后续需要真值列，属内容层 schema 变更，需单独 change 与规格门。
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct AiTruthDefinitions {
+    /// 单位 / 建筑 `DefId` → 造价与人口真值。
+    pub unit_costs: BTreeMap<DefId, UnitCostDef>,
+    /// 科技 `DefId` → 基础造价与前置 tier。
+    pub upgrade_costs: BTreeMap<DefId, UpgradeCostDef>,
+    /// 生产者 `DefId` → 可生产 / 训练单位 `DefId` 集合。
+    ///
+    /// 后续决策器按本表数据驱动判定「谁能生产谁」，MUST NOT 用建筑名 /
+    /// rawcode / `DefId` 数值白名单（R1.2 / R13.3）；导出表无对应真值列时
+    /// 显式降级为空表（`[取舍]`），不从合成键推导假真值。
+    pub production_options: BTreeMap<DefId, BTreeSet<DefId>>,
+}
+
+impl AiTruthDefinitions {
+    /// 三张表是否全空（空表不追加定义哈希字节）。
+    pub fn is_empty(&self) -> bool {
+        self.unit_costs.is_empty()
+            && self.upgrade_costs.is_empty()
+            && self.production_options.is_empty()
+    }
+}
+
+impl FrozenDefinitions {
+    /// 纯新增构造路径：注入「单位 / 建筑 `DefId` → 造价与人口真值」表，
+    /// 重算内容哈希。既有四参数 [`FrozenDefinitions::new`] 签名与
+    /// `UnitDef` 字面量构造路径零改动；空表时 `compute_defs_hash` 不追加
+    /// 字节、既有 `defs_hash` / `content_hash` 逐字节不变（ADR 0004）。
+    pub fn with_unit_costs(mut self, costs: BTreeMap<DefId, UnitCostDef>) -> Self {
+        self.truth.unit_costs = costs;
+        self.hash = crate::gameplay::compute_defs_hash(&self);
+        self
+    }
+
+    /// 纯新增构造路径：注入「科技 `DefId` → 基础造价与前置 tier」表，
+    /// 重算内容哈希；空表路径逐字节不变（ADR 0004）。
+    pub fn with_upgrade_costs(mut self, costs: BTreeMap<DefId, UpgradeCostDef>) -> Self {
+        self.truth.upgrade_costs = costs;
+        self.hash = crate::gameplay::compute_defs_hash(&self);
+        self
+    }
+
+    /// 纯新增构造路径：注入「生产者 `DefId` → 可生产 / 训练单位 `DefId`
+    /// 集合」表，重算内容哈希；空表路径逐字节不变（ADR 0004）。
+    pub fn with_production_options(mut self, options: BTreeMap<DefId, BTreeSet<DefId>>) -> Self {
+        self.truth.production_options = options;
+        self.hash = crate::gameplay::compute_defs_hash(&self);
+        self
+    }
+
+    /// 单位造价 / 人口真值表（只读，稳定 `DefId` 顺序）。
+    pub fn unit_costs(&self) -> &BTreeMap<DefId, UnitCostDef> {
+        &self.truth.unit_costs
+    }
+
+    /// 按 `DefId` 查单位造价与人口真值；未登记显式返回 `None`
+    /// （不静默回落全 0 常量，ADR 0004）。
+    pub fn unit_cost(&self, def_id: DefId) -> Option<UnitCostDef> {
+        self.truth.unit_costs.get(&def_id).copied()
+    }
+
+    /// 科技基础造价 / 前置 tier 表（只读，稳定 `DefId` 顺序）。
+    pub fn upgrade_costs(&self) -> &BTreeMap<DefId, UpgradeCostDef> {
+        &self.truth.upgrade_costs
+    }
+
+    /// 按 `DefId` 查科技基础造价与前置 tier；未登记显式返回 `None`。
+    pub fn upgrade_cost(&self, def_id: DefId) -> Option<UpgradeCostDef> {
+        self.truth.upgrade_costs.get(&def_id).copied()
+    }
+
+    /// 生产选项表（只读，稳定生产者 `DefId` 顺序与集合内顺序）。
+    pub fn production_options(&self) -> &BTreeMap<DefId, BTreeSet<DefId>> {
+        &self.truth.production_options
+    }
+
+    /// 按生产者 `DefId` 查可生产集合；未登记显式返回 `None`。
+    pub fn produced_units(&self, producer: DefId) -> Option<&BTreeSet<DefId>> {
+        self.truth.production_options.get(&producer)
+    }
+
+    /// 定义层驱动：该生产者能否生产该单位（数据驱动，不用白名单）。
+    pub fn can_produce(&self, producer: DefId, unit: DefId) -> bool {
+        self.truth
+            .production_options
+            .get(&producer)
+            .is_some_and(|options| options.contains(&unit))
+    }
+}
+
+/// 定义哈希尾部统一外置入口：按既有字节链顺序调用 C3 / C10 两段、
+/// `0xA1` AI 难度段与新增 `0xA2` AI 定义层真值段。既有段编码一字不改，
+/// 新段只在三张真值表至少一个非空时追加（ADR 0004）。
+pub fn hash_defs_tail(hasher: &mut StateHasher, defs: &FrozenDefinitions) {
+    crate::gameplay::meta_slots::hash_defs_tail(
+        hasher,
+        &defs.ability_behaviors,
+        &defs.ability_meta_slots,
+    );
+    if let Some(difficulty) = defs.ai_difficulty {
+        hasher.write_u8(0xA1);
+        hasher.write_u8(difficulty as u8);
+    }
+    hash_defs_truth_tail(hasher, &defs.truth);
+}
+
+/// 定义哈希真值尾段：三张表**只在至少一个非空时**于字节链末尾追加独立
+/// 编码，空表 / 中性夹具的既有 `defs_hash` / `content_hash` 逐字节不变；
+/// 非空才追加、注入变化即改变内容身份、联机两端不一致显式拒绝
+/// （ADR 0004，沿用 `static_placements` / `jass_scripts` /
+/// `meta_slots::hash_defs_tail` 先例）。
+///
+/// 编码按稳定 `DefId` 序、显式小端：`0xA2` tag → 单位造价表长度与
+/// 逐项四整数 → 科技造价表长度与逐项两整数加 tier 单字节码 →
+/// 生产选项表长度与逐生产者集合长度 / 成员。不递增
+/// `CONTENT_HASH_SCHEMA`、不改三版本号（沿用既有追加口径）。
+pub fn hash_defs_truth_tail(hasher: &mut StateHasher, truth: &AiTruthDefinitions) {
+    if truth.is_empty() {
+        return;
+    }
+    hasher.write_u8(DEFS_TRUTH_TAIL_TAG);
+    hasher.write_u64(truth.unit_costs.len() as u64);
+    for (&def_id, cost) in &truth.unit_costs {
+        hasher.write_u32(def_id);
+        hasher.write_i64(cost.gold_cost);
+        hasher.write_i64(cost.lumber_cost);
+        hasher.write_i64(cost.food_used);
+        hasher.write_i64(cost.food_made);
+    }
+    hasher.write_u64(truth.upgrade_costs.len() as u64);
+    for (&def_id, cost) in &truth.upgrade_costs {
+        hasher.write_u32(def_id);
+        hasher.write_i64(cost.gold_cost_base);
+        hasher.write_i64(cost.lumber_cost_base);
+        // tier 单字节码 1 / 2 / 3，`None` 用 0 显式表示，不与合法码冲突。
+        hasher.write_u8(cost.required_tier.map_or(0, TownHallTier::code));
+    }
+    hasher.write_u64(truth.production_options.len() as u64);
+    for (&producer, options) in &truth.production_options {
+        hasher.write_u32(producer);
+        hasher.write_u64(options.len() as u64);
+        for &unit in options {
+            hasher.write_u32(unit);
+        }
+    }
+}

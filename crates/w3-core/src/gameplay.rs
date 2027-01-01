@@ -14,8 +14,13 @@
 #[path = "gameplay_meta_slots.rs"]
 mod meta_slots;
 
+#[path = "gameplay_truth_tables.rs"]
+mod truth_tables;
+
 #[path = "ai_difficulty_injection.rs"]
 mod difficulty_injection;
+
+pub use truth_tables::{AiTruthDefinitions, UnitCostDef, UpgradeCostDef};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -503,6 +508,15 @@ pub struct FrozenDefinitions {
     /// `compute_state_hash()`（沿用 `jass_scripts` 字段注释口径）。注入变化
     /// 即改变内容身份，联机两端不一致按既有内容身份校验显式拒绝（ADR 0004）。
     ai_difficulty: Option<AiDifficulty>,
+    /// AI 定义层三张真值表（造价 / 人口 / 生产选项，`ai-truth-definitions`）。
+    /// 运行时由本机合法导出表冻结，数值 `[待核]`、MUST NOT 用编译期默认
+    /// 常量伪造真值（ADR 0001 / 0004）。非空才经 `compute_defs_hash`
+    /// 末尾 `0xA2` 独立编码段进入 `defs_hash` / `content_hash` 快照头；
+    /// 空表逐字节不变、既有四参数 `new` 与 golden hash 不受影响。
+    /// 与 `UnitDef` 分开登记，使下游既有全字段字面量夹具零改动编译。
+    /// 这是**冻结定义层内容**，MUST NOT 进每帧 `compute_state_hash()`
+    /// 运行态 / 快照字段集合 / `first_difference()`（ADR 0002 §6-8）。
+    truth: AiTruthDefinitions,
     hash: u64,
 }
 
@@ -671,23 +685,14 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     if !defs.jass_scripts.is_empty() {
         hash_jass_scripts(&mut hasher, &defs.jass_scripts);
     }
-    // C3 行为组合注册表与 C10 `useSpecific` 槽位规格：两张定义层表都只在
-    // 非空时追加编码段，空表路径逐字节不变；注入态变化即改变内容身份
-    // （ADR 0004），联机两端不一致显式拒绝。两段外置到子模块守代码预算。
-    meta_slots::hash_defs_tail(
-        &mut hasher,
-        &defs.ability_behaviors,
-        &defs.ability_meta_slots,
-    );
-    // AI 难度冻结输入段：只在非空时于字节链末尾追加独立编码，空段逐字节
-    // 不变、既有 golden hash 不受影响；`0xA1` 是稳定 tag、与既有段前缀
-    // 不冲突（既有段均以长度 / 结构字段起头，无 0xA1 前缀）。注入变化即
-    // 改变内容身份、联机两端不一致显式拒绝（ADR 0004），不递增
-    // `CONTENT_HASH_SCHEMA` / `SNAPSHOT_VERSION`。
-    if let Some(difficulty) = defs.ai_difficulty {
-        hasher.write_u8(0xA1);
-        hasher.write_u8(difficulty as u8);
-    }
+    // 定义哈希尾部统一外置到子模块守代码预算：C3 行为组合注册表 / C10
+    // `useSpecific` 槽位规格 / `0xA1` AI 难度段按原顺序编码、字节链一字
+    // 不改；新增 `0xA2` AI 定义层真值段在既有字节链**末尾**只在三张表
+    // 至少一个非空时追加，空表逐字节不变、既有 golden hash 不受影响。
+    // 按稳定 `DefId` 序显式小端编码，注入变化即改变内容身份、联机两端
+    // 不一致按既有内容身份校验显式拒绝（ADR 0004），不递增
+    // `CONTENT_HASH_SCHEMA` / `SNAPSHOT_VERSION`，不改权威运行态。
+    truth_tables::hash_defs_tail(&mut hasher, defs);
     hasher.finish()
 }
 
@@ -745,6 +750,9 @@ impl FrozenDefinitions {
             // AI 难度默认未注入（`None`），由可选 builder 注入；空段不追加
             // `compute_defs_hash` 字节，既有四参数调用点逐字节不变。
             ai_difficulty: None,
+            // AI 定义层真值表默认全空，由可选 builder 注入；空表不追加
+            // `compute_defs_hash` 字节，既有四参数调用点逐字节不变。
+            truth: AiTruthDefinitions::default(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;

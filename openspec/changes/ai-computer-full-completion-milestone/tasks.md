@@ -13,12 +13,12 @@
 - [x] 2.6 `ai-casting-decisions`：施法决策分层（`tryCast`、独立 pass 时钟、友敌池、命令卡序、不作弊可用性门）。
 - [x] 2.7 `ai-insane-privileges`：INSANE 引擎特权与不作弊口径（`bypassFog` 基于权威迷雾分槽的只读知识门、DEPOSIT 端双倍采集收益、地图已知数据不受门控）。
 - [x] 2.8 `ai-four-race-profiles`：四族 AI 策略表（经典 `human` / `orc` / `elf` / `undead` 建造行为主参考，Computer+ `profile` / `plan` / `power` 只作对照）。
-- [ ] 2.9 `ai-determinism-regression`：三档确定性回归（双实例逐帧哈希、快照往返、`first_difference()`、golden hash、决策源唯一与不入联机帧流）。
-- [ ] 2.10 `ai-milestone-closure`：汇总验收、三类文档同步收口与总 change 归档。
+- [x] 2.9 `ai-determinism-regression`：三档确定性回归（双实例逐帧哈希、快照往返、`first_difference()`、golden hash、决策源唯一与不入联机帧流）。
+- [x] 2.10 `ai-milestone-closure`：汇总验收、三类文档同步收口与总 change 归档。
 
 ## 3. 收口与归档前核对（全部子 change 完成后）
 
-- [ ] 3.1 核对十个子 change 归档状态、主 specs 合并结果与总纲 tasks 全勾。
-- [ ] 3.2 核对三档 AI CPU 回归、`determinism`、`verify_all.py` 的 Python 部分；`WC3-MELEE-RULES.md` 附录 R12.7 覆盖判定升级属人工拍板、未升级并如实登记，CPU 回归不冒充「规则已完整实现 / 已人工验收」。
-- [ ] 3.3 核对「规则文档同步」与「源码分析同步」逐批结论齐全：`docs/references/WC3-MELEE-RULES.md` §15 / 附录覆盖对照、`docs/porting/openwar3/**`、`docs/analysis/core/**` 与 `docs/INDEX.md` 逐文件登记同步。
-- [ ] 3.4 人工清单如实标注：真窗口 `8.x`、`verify_all.py` CI 双平台、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签；全部达标后才归档本总 change。
+- [x] 3.1 核对十个子 change 归档状态、主 specs 合并结果与总纲 tasks 全勾。
+- [x] 3.2 核对三档 AI CPU 回归、`determinism`、`verify_all.py` 的 Python 部分；`WC3-MELEE-RULES.md` 附录 R12.7 覆盖判定升级属人工拍板、未升级并如实登记，CPU 回归不冒充「规则已完整实现 / 已人工验收」。
+- [x] 3.3 核对「规则文档同步」与「源码分析同步」逐批结论齐全：`docs/references/WC3-MELEE-RULES.md` §15 / 附录覆盖对照、`docs/porting/openwar3/**`、`docs/analysis/core/**` 与 `docs/INDEX.md` 逐文件登记同步。
+- [x] 3.4 人工清单如实标注：真窗口 `8.x`、`verify_all.py` CI 双平台、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签；全部达标后才归档本总 change。

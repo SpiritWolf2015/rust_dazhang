@@ -24,6 +24,13 @@
 //!   真实模型键（P24 视口不退化）。复用 P24 视口 / 投影与既有 builder 链，
 //!   MUST NOT 反写权威状态 / 状态哈希 / 快照（ADR 0002）。
 //!
+//! 三档电脑 AI 难度由跨端同源的显式启动参数折进 [`LaunchConfig`]，只经
+//! `w3_app::real_melee::inject_real_melee_with_difficulty` 注入冻结定义；
+//! 菜单路径恒为 `None` 时完整委托旧注入器，内容身份逐字节不变，且后续
+//! `frozen` / `content_hash` / 创建接缝全部取同一份 `Injection`。难度是冻结
+//! 输入，不进权威运行态 / 状态哈希 / 快照，不改 `w3-net` 协议、不 bump
+//! 三版本号（ADR 0002 / ADR 0004 / ADR 0005）。
+//!
 //! 导出数据留玩家本机、绝不入库（ADR 0001）；三版本号 19。
 //! 真窗口 / 跨机 LAN / 打完整一局验收归人工，不标通过；push / CI 双平台
 //! 门禁与归档归人工（`CODEBUDDY.md §4`）。
@@ -45,6 +52,7 @@ use crate::runtime_models::{
     bind_classic_opening_entities, faction_model_keys,
 };
 use w3_content::load_map;
+use w3_core::AiDifficulty;
 use w3_net::ClientSession;
 use w3_net::melee::{MeleeConfig, MeleeOpening, ReadyClaim, SEAT_ONE, SEAT_TWO};
 use w3_net::transport::{Endpoint, Transport, UdpTransport};
@@ -66,6 +74,33 @@ const WELCOME_POLL_INTERVAL: Duration = Duration::from_millis(33);
 /// Relay 对同端点重复 Hello 返回同一席位并重发等同 Welcome，客户端
 /// `MeleeSeatBinding::accept_welcome` 对等同 Welcome 不覆盖已绑定身份。
 const WELCOME_HELLO_RESEND_POLLS: u64 = 10;
+/// 三档 AI 难度的显式启动参数名；跨端同源、不放 gitignored 本机配置，
+/// 避免两端内容身份因单机配置分叉（ADR 0001 / ADR 0004）。
+pub const AI_DIFFICULTY_ENV: &str = "W3_AI_DIFFICULTY";
+
+/// 把跨端同源的显式启动参数解析成三档 AI 难度（纯函数，可 CPU 回归）。
+///
+/// `None` 表示未注入，装配链路完整委托既有中性回落；`newbie` / `normal` /
+/// `insane` 大小写不敏感精确映射，不做裁剪或前缀匹配。任何其它取值 MUST
+/// 以英文 `key=value` 显式失败，不静默回落中性档；解析结果只作冻结输入，
+/// 不进权威运行态 / 状态哈希 / 快照，不改 `w3-net` 协议、`MeleeConfig`
+/// 与三版本号（ADR 0002 / ADR 0005）。
+pub fn parse_launch_difficulty(value: Option<&str>) -> Result<Option<AiDifficulty>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let difficulty = match value.to_ascii_lowercase().as_str() {
+        "newbie" => AiDifficulty::Newbie,
+        "normal" => AiDifficulty::Normal,
+        "insane" => AiDifficulty::Insane,
+        _ => {
+            return Err(format!(
+                "reason=invalid_ai_difficulty value={value} expected=newbie|normal|insane"
+            ));
+        }
+    };
+    Ok(Some(difficulty))
+}
 
 /// 资产装配前的启动握手：参数化 UDP 绑定 → Hello → 有效 Welcome 绑定本席。
 ///
@@ -261,8 +296,11 @@ fn verify_export_identity(launch: &LaunchConfig, map_dir: &Path, defs_dir: &Path
 /// 开局实体权威血量、team 冻结进定义层常量段供胜负 / 索敌只读消费
 /// （经 `defs_hash` / Ready 摘要同源核对，不新增权威运行态字段、不 bump
 /// 三版本号）。装配前还核对房主权威导出身份摘要。
-/// 起始资源 / 游戏速度 / 观察者三档仍为未接线会话参数，UI 显式禁用；
-/// 跨机 LAN / 完整一局 / 真窗口人工验收未做，不冒充已通过（ADR 0002）。
+/// [`LaunchConfig::ai_difficulty`] 只作跨端同源的显式启动冻结输入，经
+/// `inject_real_melee_with_difficulty` 进同一份 `Injection`；菜单路径缺省
+/// `None` 时中性回落逐字节不变。起始资源 / 游戏速度 / 观察者三档仍为
+/// 未接线会话参数，UI 显式禁用；跨机 LAN / 完整一局 / 真窗口人工验收
+/// 未做，不冒充已通过（ADR 0002）。
 pub fn run_match(launch: &LaunchConfig) {
     // 菜单路径带房主会话票据；CLI 开发夹具（无票据）沿用默认人族开局键，
     // 两种入口共用经典布局，选族来源不同；relay 仍校验完整开局批。
@@ -310,10 +348,20 @@ pub fn run_match(launch: &LaunchConfig) {
     });
 
     // 权威注入：FNV 冻结定义 + 组合内容身份 + 冻结静态摆放登记段，两端同源。
-    let injection = w3_app::real_melee::inject_real_melee(&parsed, defs_dir, assembly.teams)
-        .unwrap_or_else(|error| {
-            panic!("lan_melee: reason=real_melee_injection_failed error={error}")
-        });
+    // 三档 AI 难度只在这里作为可选冻结输入注入；`None` 时 `w3-app` 完整
+    // 委托 `inject_real_melee`，`defs_hash` / `content_hash` 逐字节不变。
+    log::info!(
+        target: "w3_client",
+        "ai difficulty injection: difficulty={:?} scope=frozen_definitions_only",
+        launch.ai_difficulty,
+    );
+    let injection = w3_app::real_melee::inject_real_melee_with_difficulty(
+        &parsed,
+        defs_dir,
+        assembly.teams,
+        launch.ai_difficulty,
+    )
+    .unwrap_or_else(|error| panic!("lan_melee: reason=real_melee_injection_failed error={error}"));
     let frozen = &injection.definitions;
     let params = w3_content::melee_opening::load(defs_dir).unwrap_or_else(|error| {
         panic!("lan_melee: reason=opening_parameters_failed error={error}")

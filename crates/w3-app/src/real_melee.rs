@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use w3_content::{ParsedMap, SlkTable, load_table};
-use w3_core::{FactionSlot, FrozenDefinitions};
+use w3_core::{AiDifficulty, FactionSlot, FrozenDefinitions};
 
 use crate::inject::{
     Injection, combine_content_hash, definition_id, inject_map_with_definitions,
@@ -51,6 +51,30 @@ pub fn inject_real_melee(
         injection.world.identity(),
         injection.definitions.content_hash(),
     );
+    Ok(injection)
+}
+
+/// 联机装配入口：在既有真实 Melee 注入之上显式注入三档 AI 难度（可选冻结输入）。
+///
+/// `None` 时完整委托 [`inject_real_melee`]、`defs_hash` / `content_hash` 逐字节不变；
+/// `Some` 时经 `FrozenDefinitions::with_ai_difficulty` 重算内容身份并同步刷新
+/// `content_hash`，使各端以同一冻结定义构造 `RtsMatch`（ADR 0004 内容身份同源）。
+/// 难度只作冻结输入，不进权威运行态 / 状态哈希 / 快照，不 bump 三版本号；
+/// 房间 UI 选难度仍属后续待确认项，本入口不改变 `w3-net` 协议 / `MeleeConfig`。
+pub fn inject_real_melee_with_difficulty(
+    map: &ParsedMap,
+    directory: &Path,
+    teams: [u8; 2],
+    difficulty: Option<AiDifficulty>,
+) -> Result<Injection, String> {
+    let mut injection = inject_real_melee(map, directory, teams)?;
+    if let Some(difficulty) = difficulty {
+        injection.definitions = injection.definitions.with_ai_difficulty(difficulty);
+        injection.content_hash = combine_content_hash(
+            injection.world.identity(),
+            injection.definitions.content_hash(),
+        );
+    }
     Ok(injection)
 }
 

@@ -8,6 +8,7 @@
 
 use crate::melee::Race;
 use crate::menu::map_identity::MapIdentity;
+use w3_core::AiDifficulty;
 
 /// 房间槽位数：1.0 联机 Melee 的 Relay 只接纳 1 或 2 名真人，故经典
 /// 多槽房间收敛为两席，不冒充支持更多真人席位。
@@ -507,6 +508,9 @@ pub struct LaunchConfig {
     pub room_slot: u8,
     /// 房主权威导出身份摘要；装配前与本机导出数据逐项核对，CLI 夹具为 0。
     pub expected_identity: MapIdentity,
+    /// 三档 AI 难度的显式启动参数（跨端同源冻结输入）；菜单路径恒为 `None`，
+    /// 房间 UI 选难度仍属后续待确认项，不改 `w3-net` 协议 / `MeleeConfig`。
+    pub ai_difficulty: Option<AiDifficulty>,
 }
 
 /// 菜单状态机：所有字段都是表现层 / 会话参数。
@@ -856,6 +860,8 @@ impl MenuState {
             session_id: self.session_id,
             room_slot: self.local_slot as u8,
             expected_identity: self.expected_identity,
+            // 菜单路径无显式启动难度，保持未注入态的内容身份逐字节不变。
+            ai_difficulty: None,
         }
     }
 

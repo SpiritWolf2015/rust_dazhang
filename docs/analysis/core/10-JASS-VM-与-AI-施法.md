@@ -21,6 +21,8 @@ updated: 2027-01-01
 
 `[取舍]` 任务键用独立键基址与稳定键序，避免与命令 / 实体 ID 空间碰撞；VM 步预算钉住每帧工作量，属「整数帧 + 稳定排序」契约在脚本侧的延伸（`crates/w3-core/src/jass_vm.rs:38`；`crates/w3-core/src/jass_vm.rs:40`；`crates/w3-core/src/order_behavior.rs:28`）。
 
+`[已核]` AI 三档批次的施法形状层不新增第二套施法决策源：`ai_casting_rules.rs` 登记 `CAST_PASSES` / `CAST_DECISION_ORDER` / `CAST_COMMAND_CARD_ORDER` 与 `cast_admission` 不作弊可用性门，`ai_decision_pass.rs` 的 `casting_pass_is_legality_first` 只做形状守卫，实际 `Cast` 命令仍由 `run_ai_casting` 单一接缝产出；细目见 [18-AI形状表与决策编排.md](18-AI形状表与决策编排.md)（`crates/w3-core/src/ai_casting_rules.rs:68`；`crates/w3-core/src/ai_casting_rules.rs:144`；`crates/w3-core/src/ai_decision_pass.rs:198`；`crates/w3-core/src/ai_decision_pass.rs:331`；`crates/w3-core/src/sim_match_world.rs:1611`）。
+
 ## 3. 模块与状态所有权
 
 | 模块 | 职责 | 锚 |
@@ -30,6 +32,7 @@ updated: 2027-01-01
 | `sim_match_world` | JASS 视图与触发器探测 | `crates/w3-core/src/sim_match_world.rs:1693` |
 | `ability_conditional` | 条件规则与效果链（AI 与玩家共用） | `crates/w3-core/src/ability_conditional.rs:78` |
 | `sim_match_state` | 权威状态只读视图 | `crates/w3-core/src/sim_match_state.rs:195` |
+| `ai_casting_rules` | 施法 pass 形状表与 legality gate | `crates/w3-core/src/ai_casting_rules.rs:93` |
 
 `[已核]` AI 与玩家走同一套可用性门与效果链装配，AI 只负责「选谁 / 何时施法」的决策层，不另立模拟状态；决策结果仍按稳定键序提交（`crates/w3-core/src/ability_conditional.rs:201`；`crates/w3-core/src/sim_match_ai_casting.rs:39`）。
 
@@ -83,3 +86,5 @@ flowchart TD
 | 触发器探测 | `crates/w3-core/src/sim_match_world.rs:1701` |
 | AI 施法决策 | `crates/w3-core/src/sim_match_ai_casting.rs:39` |
 | AI 施法决策分层与友敌池（子 change 2.3） | `crates/w3-core/src/ability_ai_casting_rules.rs:1` |
+| AI 三档施法形状与 legality 守卫 | `crates/w3-core/src/ai_casting_rules.rs:93` |
+| 决策 pass 复用施法单一接缝 | `crates/w3-core/src/ai_decision_pass.rs:331` |

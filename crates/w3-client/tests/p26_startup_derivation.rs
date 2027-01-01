@@ -259,7 +259,7 @@ fn startup_order_is_hello_first(src: &str) -> bool {
     let valid_config = token_position(src, "config.validate()");
     let load_map = token_position(src, "load_map(map_dir)");
     let assemble = token_position(src, "assemble_for_lan(&parsed");
-    let inject = token_position(src, "inject_real_melee(&parsed");
+    let inject = token_position(src, "inject_real_melee_with_difficulty(");
     let classic = token_position(src, "classic_opening::assemble(");
     let seat_one = token_position(src, "if seat == SEAT_ONE");
     let uplink = token_position(src, ".uplink_canonical(&mut session)");

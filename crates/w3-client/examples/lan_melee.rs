@@ -1,26 +1,53 @@
 //! 局域网 Melee 联机 CLI 入口（保留 p26 验收命令形态）。
 //!
-//! 用法：`cargo run -p w3-client --example lan_melee -- <bind-address> <relay-addr> <player-id> <map-dir> <defs-dir>`
+//! 用法：`cargo run -p w3-client --example lan_melee -- <bind-address> <relay-addr> <player-id> <map-dir> <defs-dir> [ai-difficulty]`
+//! 可选难度也可由环境变量 `W3_AI_DIFFICULTY` 提供，取值 `newbie` / `normal` / `insane`
+//! （大小写不敏感）；命令行第 6 参数优先，两者皆缺省时不注入、行为与既有中性回落一致。
+//! 非法值以英文 `key=value` 显式失败，不静默回落；难度是跨端同源显式启动参数，
+//! 不放 gitignored 本机配置，避免两端内容身份分叉（ADR 0001 / ADR 0004）。
 //! Relay：`cargo run -p w3-relay -- 0.0.0.0:9000 2 --melee`
 //! 菜单总入口见 `war3_lan`；两者共用 `melee::lan_launch::run_match`。
 
 use w3_client::melee::Race;
-use w3_client::melee::lan_launch::run_match;
+use w3_client::melee::lan_launch::{AI_DIFFICULTY_ENV, parse_launch_difficulty, run_match};
 use w3_client::menu::{
     DEFAULT_PLAYER_NAME, Handicap, LaunchConfig, MapIdentity, PlayerColor, RoomSlot,
 };
+use w3_core::AiDifficulty;
+
+/// 解析可选命令行参数 / 环境变量中的三档 AI 难度；命令行优先，缺省不注入。
+fn launch_difficulty(args: &[String]) -> Option<AiDifficulty> {
+    let explicit = args
+        .get(6)
+        .cloned()
+        .or_else(|| std::env::var(AI_DIFFICULTY_ENV).ok());
+    parse_launch_difficulty(explicit.as_deref()).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "ai difficulty parse failed: error={}", error);
+        panic!("lan_melee: {error}");
+    })
+}
 
 fn main() {
     w3_net::init_logging();
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 6 {
-        eprintln!("usage: lan_melee <bind-address> <relay-addr> <player-id> <map-dir> <defs-dir>");
+        eprintln!(
+            "usage: lan_melee <bind-address> <relay-addr> <player-id> <map-dir> <defs-dir> [ai-difficulty]"
+        );
         std::process::exit(2);
+    }
+    if args.len() > 7 {
+        log::error!(target: "w3_client", "too many arguments: count={}", args.len() - 1);
+        panic!(
+            "lan_melee: reason=too_many_arguments count={} expected=5|6",
+            args.len() - 1
+        );
     }
     let label: u8 = args[3].parse().unwrap_or_else(|error| {
         log::error!(target: "w3_client", "player id parse failed: error={}", error);
         panic!("lan_melee: reason=player_id_invalid error={error}");
     });
+    let difficulty = launch_difficulty(&args);
     let config = LaunchConfig {
         bind: args[1].clone(),
         relay: args[2].clone(),
@@ -39,6 +66,8 @@ fn main() {
         room_slot: label.saturating_sub(1),
         // CLI 夹具无房主权威摘要：装配前同源校验豁免。
         expected_identity: MapIdentity::default(),
+        // 显式启动参数（命令行 / 环境变量）折进只读装配配置；缺省为 None。
+        ai_difficulty: difficulty,
     };
     run_match(&config);
 }

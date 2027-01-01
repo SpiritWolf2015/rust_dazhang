@@ -50,5 +50,5 @@
 ## 验证记录
 
 - **成文期**：`openspec validate ai-determinism-regression` → valid；`python tools/scripts/check_encoding.py`、规格门指纹与「## 规格门」一致；`verify_all.py` 的 Python 部分（决策纪要 / 规格门 / 规则文档同步 / 源码分析同步）结构门禁通过。
-- **实施期待办**：`cargo fmt --all -- --check`、`cargo test -p w3-core --lib`、重跑 `cargo test -p w3-core --test determinism -- --nocapture`、形态①反例回归验红 / 修复态命令输出、`python3 tools/scripts/verify_all.py` 在 Debian13 VM 侧执行并回传结论；未完成项一律保持未勾选，不冒充完成。
+- **Debian13 VM 实施批次实测（2027-01-01）**：新增 `crates/w3-core/tests/ai_three_tier_determinism.rs`（crate 根集成测试，5 个测试）：`cargo test -p w3-core --test ai_three_tier_determinism -- --nocapture` 5 passed（三档双实例 120 帧逐帧哈希 / 快照 / `first_difference()` 一致、决策源唯一不入帧流、未注入态逐字节不变、两组形态①反例元断言）；A-B 改坏验红：右实例改 Insane 得 `reason=interleaved_state_hash frame=0 diff=Some("content_hash")`、恢复后 5 passed；`cargo fmt --all -- --check` OK、`cargo test -p w3-core --lib` 139 passed、`determinism` 35 passed、`cargo test --workspace` 与 `python3 tools/scripts/verify_all.py` → `Verification OK`。**三类文档同步核对**：规则文档 §15 / 附录覆盖对照由 `docs-owner` 已同步、`docs/porting/openwar3/**` 由 `port-doc-syncer` 已同步、`docs/analysis/core/**` 由 `analysis-doc-syncer` 已同步，三个知识库门禁 `violations=0`。
 - **如实登记**：真窗口 `8.x` 人工清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签（`CODEBUDDY.md §10`）。

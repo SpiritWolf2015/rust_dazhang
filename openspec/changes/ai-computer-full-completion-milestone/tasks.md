@@ -5,7 +5,7 @@
 
 ## 2. 子 change 序列（逐个新建 / 实施 / 归档，完成后勾选）
 
-- [ ] 2.1 `ai-difficulty-semantics`：三档难度语义注册表（`MELEE_NEWBIE` / `MELEE_NORMAL` / `MELEE_INSANE`、脚本守卫 / 引擎特权分账、newbie 首波延迟 / 波间隔 / 升级上限的形状列），Rust 静态表 + 精确查表 + 形态①反例元断言；静态表只登记三档枚举 / 难度码与合成中性形状，`[待核]` 倍率与波次秒数按 ADR 0004 运行时注入。
+- [x] 2.1 `ai-difficulty-semantics`：三档难度语义注册表（`MELEE_NEWBIE` / `MELEE_NORMAL` / `MELEE_INSANE`、脚本守卫 / 引擎特权分账、newbie 首波延迟 / 波间隔 / 升级上限的形状列），Rust 静态表 + 精确查表 + 形态①反例元断言；静态表只登记三档枚举 / 难度码与合成中性形状，`[待核]` 倍率与波次秒数按 ADR 0004 运行时注入。
 - [ ] 2.2 `ai-difficulty-injection`：难度档注入接缝（形态二选一由本子 change 规格门拍板：冻结定义只读分派，或权威字段四处同步 + `SNAPSHOT_VERSION` 29→30 + golden hash 重取；各端重算可读，不进联机帧流）。
 - [ ] 2.3 `ai-build-order-decisions`：建造 / 训练 / 升级决策（build array、`SetBuildUnit` / `SetBuildUpgr` / `SetBuildExpand`、newbie 只研 1 级与塔 / 二三级生产 / 第二英雄门槛）。
 - [ ] 2.4 `ai-economy-decisions`：采集 / 维修 / 扩张决策（harvest slices 累积有序、`SetPeonsRepair` 全难度、INSANE 收益只在 DEPOSIT 入账乘一次且仍穿维护费 / 税收）。

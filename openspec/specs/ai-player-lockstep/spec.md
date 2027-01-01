@@ -21,17 +21,17 @@
 
 ### Requirement: AI 决策状态为权威状态并进入哈希与快照（ADR 0002 / R12.4）
 
-AI 目标 SHALL 是零或一个非中立 `PlayerId`，与 `AiState` 生效的决策日程和待处理状态均为模拟权威状态。目标的存在性及其值、日程与待处理状态 MUST 同步覆盖 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`（18）定义的快照、快照恢复和 `first_difference()`；快照/模拟/协议版本升为 18，回放版本升为 2，旧版显式拒绝（R12.4 / R12.7 / ADR 0002 / ADR 0005）。
+AI 目标 SHALL 是按稳定 `PlayerId` 序的**多个**非中立 `PlayerId`（由子 change `ai-multi-target-authority` 承接，取代原「零或一个目标」口径），与 `AiState` 生效的决策日程和待处理状态均为模拟权威状态。目标的存在性及其值、日程与待处理状态 MUST 同步覆盖 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION`（30）定义的快照、快照恢复和 `AiState::first_difference()` 独立诊断名；快照 / 模拟 / 协议版本升为 30，旧版（含 29 与历史 18）显式拒绝（R12.4 / R12.7 / ADR 0002 / ADR 0005）。
 
 #### Scenario: 状态哈希与 v8 快照覆盖 AI 决策状态（R12.4 / ADR 0002 §6-8）
 
-- **WHEN** 以 `SetAi{enabled:true}` 开启一个目标，推进到非零帧，捕获 v18 快照，恢复新实例后继续
-- **THEN** 目标和待处理状态保持，按 `next_decision_frame` 继续，无重复决策；主随机流仍按每帧一次的既有规则，后续逐帧哈希一致、无首差异
+- **WHEN** 以冻结开局批的两条 `SetAi{enabled:true}` 开启两个不同目标，推进到非零帧，捕获 v30 快照，恢复新实例后继续
+- **THEN** 两目标和待处理状态保持，按 `next_decision_frame` 继续，无重复决策；主随机流仍按每帧一次的既有规则，后续逐帧哈希一致、无首差异
 
 #### Scenario: 新增字段漏进哈希或快照被拦截（ADR 0002 §8 / Q1）
 
-- **WHEN** 构造只改变 AI 目标或日程的两状态，再在缺陷路径漏掉新增目标的哈希、快照、恢复或诊断之一（R12.4 / R12.7）
-- **THEN** 正式实现哈希/字段判据能区分不同状态且恢复正确；覆盖漏项的回归在缺陷态验红，旧快照不能误加载为无 AI
+- **WHEN** 构造只改变第二 AI 目标或日程的两状态，再在缺陷路径漏掉新增目标的哈希、快照、恢复或诊断之一（R12.4 / R12.7）
+- **THEN** 正式实现哈希 / 字段判据能区分不同状态且恢复正确；覆盖漏项的回归在缺陷态验红，旧快照不能误加载为单 AI 或无 AI
 
 ### Requirement: AI 席位与真人席位对称（R12.7 / R11.4 / R1.1）
 
@@ -263,6 +263,229 @@ Melee 真人对 AI SHALL 只以冻结开局帧 0 的 `SetAi{enabled:true}` 启�
 
 - **WHEN** 提出归档本总 change
 - **THEN** MUST 逐项核对十个子 change 的归档状态、总纲 tasks 勾选、主 specs 合并结果、三类文档同步结论与人工验收清单，缺一项即不得归档
+
+#### Scenario: 人工验收不代签
+
+- **WHEN** CPU 回归与门禁给出全绿结果
+- **THEN** 真窗口 `8.x` 清单与 CI 双平台 MUST 保持如实标注状态，未标通过的一律不冒充通过
+
+### Requirement: 协议零真人数 `[Ai, Ai]` 席位表与同源校验
+
+系统 SHALL 让 `w3-net::MeleeConfig::new(0)` 产出稳定序 `[Ai, Ai]` 双 AI 席位表，并以 `ai_targets()` 给出按 `PlayerId` 升序的有序多目标；`digest_input` / `parse_welcome_melee` / `ReadyClaim::new` / `validate` MUST 共用同一合法值域校验，零真人数与既有 1|2 真人数形态各自确定性、非法值 MUST 显式失败、MUST NOT 静默降级或新增权威运行态字段。席位表属冻结开局输入，MUST NOT 进入每帧 `compute_state_hash()` 或由 `SNAPSHOT_VERSION` 定义的快照（当前 29，本批由子 change 2 bump 30）。AI 决策 MUST 落在 `w3-core` 既有 `run_ai` 各端重算接缝内，MUST NOT 作为独立命令注入联机 `CommandBatch` / 回放字节、MUST NOT 新增第二套 AI 决策源 / 随机流；协议值域变化触发的三版本号 29→30 全套 MUST 由子 change `ai-multi-target-authority` 统一处理。业务规则 `R12.7` / `R12.2` / `R12.4` / `R1.1`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`vera20k/docs/Networking.md:113-118`、`openwar3/src/net/lobbySetup.ts:520-559`（固定提交 `305ea3a75` / `f66d2830`）作只读对照。
+
+#### Scenario: 零真人席位表与同源校验
+
+- **WHEN** 以 `MeleeConfig::new(0)` 构造并分别经 `digest_input` / `parse_welcome_melee` / `ReadyClaim::new` / `validate` 往返
+- **THEN** `roles` MUST 为 `[Ai, Ai]`、`ai_targets()` MUST 为按 `PlayerId` 升序的两个目标，四条路径摘要一致、既有 1|2 真人数形态逐字节不变；非法 `human_count` 与非同源描述符 MUST 显式失败（`R12.2` / `R12.4`）
+
+#### Scenario: 决策源唯一与帧流只承载真人命令
+
+- **WHEN** 零真人房间开局并推进若干整数帧
+- **THEN** 联机 `CommandBatch` / 回放字节 MUST 不含 AI 决策或脚本字节，各端 `run_ai` 重算同一两席、逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`，不出现第二套随机流（`R12.7` / §0.3 T5）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「`ai_targets()` 顺序不稳定」「四路径值域不共用」「零真人数静默降级为 1 真人」「AI 决策注入 `CommandBatch`」缺陷态
+- **THEN** 对应回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4` / `R12.7`），证据可重现，不另建测试模拟代替验红
+
+### Requirement: 多 AI 目标权威态四处同步与三版本号 29→30 全套
+
+系统 SHALL 把 `w3-core::AiState` 由「零或一个 AI 目标」扩为按稳定 `PlayerId` 序的多目标权威运行态；新增权威状态字段 MUST 声明进入 FNV-1a 状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（当前 29，本批 bump 30），且 MUST 同时进入 `restore_snapshot()` 恢复与 `AiState::first_difference()` 独立诊断名四处同步。`PROTOCOL_VERSION` / `SNAPSHOT_VERSION` / `SIM_VERSION` MUST 29→30 全套、旧版本 MUST 显式拒绝，golden hash MUST 按新实现连跑两次实跑重取、反向验证 MUST 改坏验红（`CODEBUDDY.md §5` 形态①）。两 AI 决策 MUST 沿用 `w3-core` 既有 `run_ai` 各端重算接缝与单一 `next_decision_frame` / `decision_period` + 稳定席位序，MUST NOT 作为独立命令注入联机 `CommandBatch` / 回放字节、MUST NOT 新增第二套 AI 决策源 / 随机流、MUST NOT 按墙钟补帧或改 `step()` 帧阶段。本 change MUST 以 `## MODIFIED Requirements` 就地收口主 `openspec/specs/ai-player-lockstep/spec.md` 的「零或一个目标」与 v18 版本号措辞。业务规则 `R12.7` / `R12.2` / `R12.4` / `R10.5`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`openwar3/src/game/rts.ts:1215-1255`、`vera20k/docs/Networking.md:120-125`（固定提交 `f66d2830` / `305ea3a75`）作只读对照。
+
+#### Scenario: 多目标四处同步与快照恢复
+
+- **WHEN** 以冻结开局批的两条 `SetAi` 启用两个不同 `player_id` 的目标，推进到非零帧，捕获 v30 快照、恢复新实例后继续
+- **THEN** 两目标的存在性与值、日程与待处理状态 MUST 同步覆盖 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION` 定义的快照（当前 29，本批 bump 30）、`restore_snapshot()` 恢复与 `first_difference()` 独立诊断名；按 `next_decision_frame` 继续、无重复决策、主随机流仍按每帧一次既有规则（`R12.4` / `CODEBUDDY.md §5`）
+
+#### Scenario: 三版本号全套与 golden hash 重取
+
+- **WHEN** 应用版本变更后运行 `cargo test -p w3-core --test determinism -- --nocapture`，并以旧 29 版本快照 / 会话描述符尝试加载
+- **THEN** `PROTOCOL_VERSION` / `SNAPSHOT_VERSION` / `SIM_VERSION` MUST 同为 30，旧版本 MUST 显式拒绝、不误加载为单 AI 或无 AI；golden hash MUST 按新实现连跑两次实跑重取且两跑逐字节一致，30 Hz / Q47.16 / 稳定排序 / FNV-1a 不变（ADR 0002 §6-8 / ADR 0005）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「只改第二目标却漏进哈希 / 快照 / 恢复 / 诊断之一」「两目标日程不稳定序」「AI 决策注入联机 `CommandBatch`」「新增第二套随机流」缺陷态
+- **THEN** 正式实现 MUST 能区分不同多目标状态且恢复正确；覆盖漏项与决策源退化的回归在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4` / `R12.7`），证据可重现
+
+### Requirement: 房间电脑席位三档难度与会话扩码及 `LaunchConfig` 折入
+
+系统 SHALL 让 `w3-client::RoomSlot` 承载与 `w3_core::AiDifficulty` 同口径的三档难度，`put_slot` / `read_slot` 会话描述符 MUST 扩码并让旧码显式失败、不静默降级；菜单 `launch_config()` MUST 把房间难度折进 `LaunchConfig.ai_difficulty`，沿用 `FrozenDefinitions::with_ai_difficulty` 的 `0xA1`+码段口径进 `defs_hash` / `content_hash` 内容身份、各端同源，双 AI 共用全对局难度档。难度属冻结开局输入，MUST NOT 新增权威运行态字段、MUST NOT 进入由 `SNAPSHOT_VERSION` 定义的快照（当前 29，经子 change 2 bump 30）之外的每帧运行态哈希、MUST NOT 冻结数值真值进编译期常量（`[待核]` 按 ADR 0004 运行时读本机合法导出表）。AI 决策 MUST 仍在 `w3-core` 既有 `run_ai` 接缝内、不注入联机 `CommandBatch`。业务规则 `R12.7` / `R12.2` / `R12.4` / `R9.3`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`openwar3/src/ui/playerSlots.ts:63-79`、`vera20k/src/net/lan_messages/setup.rs:163-169` 作只读对照。
+
+#### Scenario: 三档难度与会话扩码同源
+
+- **WHEN** 在房间两个电脑槽位均选「令人发狂」，经 `put_slot` 写入、`read_slot` 读出并构造 `LaunchConfig`
+- **THEN** 三档 MUST 两两可区分、`put_slot` / `read_slot` 往返稳定、`LaunchConfig.ai_difficulty` 与 `with_ai_difficulty` 注入态一致，旧码 / 非法码 MUST 显式失败；`defs_hash` / `content_hash` 与两端同源（`R12.4` / `R9.3`）
+
+#### Scenario: 冻结输入边界与决策源唯一
+
+- **WHEN** 以三档分别推进到决策帧并对比未注入态
+- **THEN** 难度只经 `FrozenDefinitions` 只读分派既有 `AiState` 日程字段、未注入态逐字节不变；联机 `CommandBatch` MUST 不含难度决策命令或脚本字节，不新增第二套随机流（`R12.7` / §0.3 T5）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「旧码被静默接受」「难度写成逐帧权威运行态」「注入未进 `defs_hash`」「菜单路径与会话码不一致」缺陷态
+- **THEN** 对应回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4`），证据可重现
+
+### Requirement: 随机种族会话码 5 与冻结 seed + 席位纯整数确定性派生
+
+系统 SHALL 在装配层为 `Race` 增 `Random` 形态并给会话码 `race_code=5`，旧 1–4 四族码与非法码 MUST 显式拒绝 / 保持、不静默降级；两个 AI 席位选 Random 时，实际种族 MUST 由 `MeleeOpening.seed` 冻结 seed + 席位号经纯整数确定性派生，各端同源、MUST 进 `defs_hash` / `content_hash` 内容身份与 Welcome / Ready 摘要核对，MUST NOT 按墙钟 / 本机状态 / 各端本地 RNG 决定、MUST NOT 新增第二套随机流、MUST NOT 冻结数值真值进编译期默认常量（`[待核]` 按 ADR 0004 运行时读本机合法导出表）。已解析种族 MUST 只在开局身份侧一次派生、下游只接具体族；派生结果属冻结开局输入，MUST NOT 新增权威运行态字段或进入由 `SNAPSHOT_VERSION` 定义的快照（当前 29，经子 change 2 bump 30）之外的每帧运行态哈希。AI 决策 MUST 仍在 `w3-core` 既有 `run_ai` 接缝内、不注入联机 `CommandBatch` / 回放字节。业务规则 `R12.7` / `R12.2` / `R12.4` / `R9.3`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`openwar3/src/net/lobbySetup.ts:509-559`、`vera20k/src/net/lan_messages/setup.rs:171-199` 作只读对照。
+
+#### Scenario: 冻结 seed + 席位派生两端同源
+
+- **WHEN** 以同一 `MeleeOpening.seed` 与两席位号分别在同源两端执行派生并计算 `defs_hash` / `content_hash`
+- **THEN** 两席派生出的具体族 MUST 逐字节一致、按席位稳定序可复现、落在既有四族集合内；注入值 MUST 改变内容身份且与 Welcome / Ready 摘要核对一致（`R12.4` / `R9.3`）
+
+#### Scenario: 会话码 5 与旧码显式拒绝
+
+- **WHEN** 以 `race_code=5` 与非法码分别经会话描述符往返
+- **THEN** `race_code=5` MUST 映射 `Race::Random` 并触发派生、旧 1–4 码逐字节不变、非法码 MUST 显式失败、不静默降级为默认族（`R12.2`）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「各端本地 RNG / 墙钟决定」「派生未进 `defs_hash`」「新增第二套随机流」「Random 值作为逐帧联机命令发送」「数值冻结进编译期常量」缺陷态
+- **THEN** 对应回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4` / `R12.7`），联机 `CommandBatch` 与回放字节 MUST 与既有基线逐字节一致
+
+### Requirement: 房主裁判位只读观战与 `can_start` 放宽
+
+系统 SHALL 把 `ObserverMode::Referees` 接线为房主裁判位形态，`can_start()` MUST 放宽为按非观战参战席位（两个 AI）判据而非要求本席 `Open`；裁判客户端 MUST NOT 占权威席、MUST NOT 绑定本席、MUST NOT 提交输入，只经既有帧流只读消费、不产生 checksum / 不反写权威状态。迷雾 / 视野仍是按玩家视角分槽的权威状态（`R10.5`），`bypassFog` MUST 只作基于权威分槽的只读知识门、不反写、不另立网格；裁判观战 MUST NOT 新增权威运行态字段、MUST NOT 进入 FNV-1a 状态哈希或由 `SNAPSHOT_VERSION` 定义的快照（当前 29，经子 change 2 bump 30）。AI 决策 MUST 落在 `w3-core` 既有 `run_ai` 各端重算接缝内、MUST NOT 注入联机 `CommandBatch` / 回放字节、MUST NOT 新增第二套 AI 决策源 / 随机流。业务规则 `R12.7` / `R12.2` / `R12.4` / `R10.5` / `R1.1`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`openwar3/src/net/lobbySetup.ts:90-102`、`vera20k/docs/Networking.md:336-359` 作只读对照。
+
+#### Scenario: 裁判位接线与 can_start 放宽
+
+- **WHEN** 房主选 `ObserverMode::Referees`、房间两个电脑席位就绪后请求开局
+- **THEN** `can_start()` MUST 按非观战参战席位（两 AI）判据放行、不要求本席 `Open`；`ObserverMode::Referees` MUST 不再是「未接线」标注，观战席位不进参战 slots / 不带种族 / 队伍 / 起点（`R12.7` / `R12.5`）
+
+#### Scenario: 观战客户端只读消费与权威迷雾边界
+
+- **WHEN** 裁判客户端接入既有帧流并推进若干帧，同时试图提交输入 / 绑定本席 / 改写迷雾分槽
+- **THEN** 裁判 MUST 不占权威席、不绑定本席、不提交输入、不产生 checksum；迷雾 / 视野仍为按玩家视角分槽的权威状态，`bypassFog` 只作只读知识门、不反写、不另立网格；两端逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`（`R10.5` / `R12.4`）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「裁判端占一个 `Human` 席并空输入」「观战端产生 checksum / 反写权威状态」「`bypassFog` 另立网格」「AI 决策注入 `CommandBatch`」缺陷态
+- **THEN** 对应回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.7`），联机 `CommandBatch` 与回放字节 MUST 与既有基线逐字节一致
+
+### Requirement: 零真人 relay 大厅与观战令牌及帧 0 封存
+
+系统 SHALL 让 `MeleeRelay` / `Lobby::with_capacity(0)` 支持零真人大厅，移除 `invalid melee player count: value=0 expected=1|2` 的显式拒绝但保持其它非法值显式失败；观战令牌与启动期限 MUST 只承载只读接收者登记、MUST NOT 占权威席 / 绑定本席 / 提交输入 / 产生 checksum。冻结开局 MUST 只封存一次完整帧 0，帧 0 之后联机命令帧流 MUST 只承载真人命令、不含 AI 决策或脚本字节、不新增第二套命令队列 / 随机流。本 change MUST NOT 新增权威运行态字段、MUST NOT 进入 FNV-1a 状态哈希或由 `SNAPSHOT_VERSION` 定义的快照（当前 29，经子 change 2 bump 30）；`PROTOCOL_VERSION` 29→30 bump 由子 change 2 统一处理。业务规则 `R12.7` / `R12.2` / `R12.4` / `R12.1` / `R10.5`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`vera20k/docs/Networking.md:343-350,352-359`、`openwar3/server/rooms.mjs:80-82,243-248` 作只读对照。
+
+#### Scenario: 零真人大厅与帧 0 封存
+
+- **WHEN** 以 `Lobby::with_capacity(0)` 与 `MeleeRelay` 建立只有观战令牌的房间并推进到开局
+- **THEN** `human_players=0` MUST 被允许、其它非法值仍显式失败；冻结开局 MUST 只封存一次完整帧 0，之后各端 `run_ai` 重算两席、逐帧 `compute_state_hash()` 相等、`first_difference()` 为 `None`（`R12.1` / `R12.4`）
+
+#### Scenario: 观战令牌只读边界与单一命令流
+
+- **WHEN** 观战令牌持有人在启动期限内接入既有帧流并尝试提交输入 / 绑定本席 / 产生 checksum
+- **THEN** 观战者 MUST 不占权威席、不绑定本席、不提交输入、不产生 checksum；relay MUST 仍是一条不可变 command stream、不新增第二套命令队列 / 随机流，联机 `CommandBatch` 与回放字节只含真人命令（`R12.7` / §0.3 T5）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「零真人仍被显式拒绝」「帧 0 封存两次」「观战令牌占权威席 / 产生 checksum」「relay 新增旁路命令队列」缺陷态
+- **THEN** 对应回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4` / `R12.7`），证据可重现
+
+### Requirement: 双 AI 开局批两条 `SetAi` 与房间路径接线
+
+系统 SHALL 让冻结开局批在帧 0 一次性携带两条 `SetAi`（两条不同 `player_id`、稳定 `ExecuteFrame` / `PlayerId` / `Sequence`），`lan_launch` / `war3_lan` 房间路径 MUST 把这两条命令与已解析种族 / 难度 / seed 的冻结开局身份同源装配；未分配 / 中立目标 MUST NOT 开启、错席关闭 MUST NOT 清除他席，双真人形态 MUST NOT 发 `SetAi`。两条 `SetAi` MUST 沿用既有 `SetAi` 目标校验与 `validate_gameplay_command` 同源校验，MUST NOT 绕过 `step()` 旁路写入、MUST NOT 把 AI 决策作为独立命令注入联机 `CommandBatch` / 回放字节、MUST NOT 新增第二套 AI 决策源 / 随机流；多目标权威态的哈希 / 快照 / 恢复 / `first_difference()` 四处同步与 `SNAPSHOT_VERSION`（当前 29，本批由子 change 2 bump 30）由该子 change 承接。业务规则 `R12.7` / `R12.2` / `R12.4` / `R1.1`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`openwar3/docs/melee-ai.md:365-387`、`vera20k/src/net/lockstep.rs:454-484` 作只读对照。
+
+#### Scenario: 两条 SetAi 稳定序与同源校验
+
+- **WHEN** 以 `lan_launch` / `war3_lan` 房间路径装配双 AI 开局并读取帧 0 冻结批
+- **THEN** 帧 0 MUST 只含两条 `SetAi`、两条 `player_id` 不同且按 `ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序，经既有 `SetAi` 目标校验与 `validate_gameplay_command` 同源校验；未分配 / 中立目标 MUST NOT 开启、错席关闭 MUST NOT 清除他席（`R12.7` / `R12.4`）
+
+#### Scenario: 决策源唯一与回放一致
+
+- **WHEN** 两端以同一冻结开局批推进若干帧并回放同一命令序列
+- **THEN** 各端 `run_ai` 重算两席、逐帧 `compute_state_hash()` 与 `capture_snapshot()` 相等、`first_difference()` 为 `None`；联机 `CommandBatch` / 回放字节 MUST 不含 AI 决策或脚本字节，双真人形态 MUST 无 AI 目标（§0.3 T5 / `R12.2`）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「两条 `SetAi` 同一 `player_id`」「顺序不稳定」「AI 决策注入 `CommandBatch`」「错席关闭清除他席」「绕过 `step()` 旁路写入」缺陷态
+- **THEN** 对应回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4` / `R12.7`），证据可重现
+
+### Requirement: 裁判双 AI 逐帧确定性与随机种族四族回归验收
+
+系统 SHALL 以同源两端构造「房主裁判位 + 双 AI + 随机种族」对局，逐帧验证 `compute_state_hash()` / `capture_snapshot()` / `AiState::first_difference()` / golden hash 一致，并覆盖随机种族派生的四族形态回归；回归 MUST 证明 AI 决策落在 `w3-core` 既有 `run_ai` 各端重算接缝内、联机 `CommandBatch` / 回放字节不含 AI 决策或脚本字节、无第二套 AI 决策源 / 随机流、裁判客户端只经既有帧流只读消费。新增 / 修改的权威状态、帧序、命令排序、哈希编码或快照回归 MUST 按 `CODEBUDDY.md §5` 证明缺陷态失败、修复态通过（形态①反例元断言或 A-B 改坏验红），经过同一生产接缝、不另建测试模拟代替验红；权威状态字段 MUST 仍在 FNV-1a 状态哈希、由 `SNAPSHOT_VERSION` 定义的快照（当前 29，本批由子 change 2 bump 30）、恢复与 `first_difference()` 四处同步内。本 change MUST NOT 新增权威运行态字段、MUST NOT 再 bump 三版本号。业务规则 `R12.7` / `R12.2` / `R12.4` / `R10.5` / `R9.3`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`vera20k/src/net/live_commands/sequenced.rs:515-533`、`openwar3/docs/melee-ai.md:514-526` 作只读对照。
+
+#### Scenario: 双 AI 逐帧哈希 / 快照 / 首差异一致
+
+- **WHEN** 同源两端以同一冻结开局批（两条 `SetAi`）与已解析种族推进若干逻辑帧，中途在帧 N 捕获 v30 快照、恢复后继续到帧 M
+- **THEN** 逐帧 `compute_state_hash()` 与 `capture_snapshot()` MUST 逐字节相等、`first_difference()` 为 `None`、golden hash 与重取基线一致；快照恢复从 N+1 继续无重复决策、无重复执行（`R12.4` / `R12.7`）
+
+#### Scenario: 随机种族四族回归与内容身份
+
+- **WHEN** 以不同冻结 seed / 席位号派生出的四族形态分别构造同源对局并计算 `defs_hash` / `content_hash`
+- **THEN** 四族形态 MUST 各自两端同源、按席位稳定序可复现、注入值只改变内容身份、未注入态中性回落逐字节不变；`bypassFog` 只作基于权威迷雾分槽的只读知识门、不反写（`R10.5` / `R9.3` / ADR 0004）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「多目标漏进哈希 / 快照 / 恢复 / 诊断之一」「AI 决策注入 `CommandBatch` / 回放字节」「第二套 AI 决策源或随机流」「派生未进 `defs_hash`」「观战端反写权威状态」缺陷态
+- **THEN** 对应生产路径回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4`），证据可重现；`cargo test -p w3-core --test determinism -- --nocapture` 全绿且 30 Hz / Q47.16 / 稳定排序 / FNV-1a 不变
+
+### Requirement: EI 地图房间路径实跑一局 VM 验收与人工清单
+
+系统 SHALL 在 Debian13 VM 以 EI（Echo Isles）地图走 `lan_launch` / `war3_lan` 房间路径实跑一局「房主裁判位 + 2 个令人发狂电脑 + 双随机种族」，并如实登记 VM 验收记录与日志证据（命令 / 退出码 / 输出要点）；实跑 MUST 沿用既有 EI 地图身份与既有导出读取、MUST NOT 改地图解析 / 导出 schema（T3 不命中）、MUST NOT 把 MPQ 派生数据 / 真实导出 JSON / 任何游戏资产写进仓库（ADR 0001）。真窗口 `8.x` 人工清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性 MUST 一律「待人工 / 待 VM」、AI 不代签（`CODEBUDDY.md §10`）；CPU / VM 判据 MUST NOT 冒充「规则已完整实现 / 已人工验收」，`WC3-MELEE-RULES.md` 附录覆盖判定升级属人工拍板、未升级如实登记。实跑 MUST NOT 新增权威运行态字段、MUST NOT 改 FNV-1a 状态哈希或由 `SNAPSHOT_VERSION` 定义的快照（当前 29，本批由子 change 2 bump 30）。业务规则 `R12.7` / `R12.2` / `R12.4` / `R10.5`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`godot_warcraft3/docs/design/game/ROADMAP.md:10,12,74-93`、`UPSTREAM.md:63-84` 作只读对照。
+
+#### Scenario: EI 房间路径实跑一局与日志证据
+
+- **WHEN** 在 Debian13 VM 以 EI 地图启动裁判位 + 双 AI 房间并跑完一局（双 AI 对战、房主只观战）
+- **THEN** VM 验收记录 MUST 登记命令 / 退出码 / 输出要点与逐帧哈希一致的日志证据，房间路径 MUST 沿用既有 EI 地图身份 / 既有导出读取；导出 JSON / PNG 等 MPQ 派生数据 MUST 留在玩家本机、不入库（`R12.7` / ADR 0001）
+
+#### Scenario: 人工清单如实标注与不冒充验收
+
+- **WHEN** 收尾核对真窗口 `8.x` 清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、`WC3-MELEE-RULES.md` 附录覆盖判定
+- **THEN** 未由人工 / VM 给结论的一律 MUST 保持「待人工 / 待 VM」、不标通过；CPU / VM 判据 MUST NOT 冒充「规则已完整实现 / 已人工验收」，附录覆盖判定升级属人工拍板、未升级如实登记，AI 不代签（`CODEBUDDY.md §3 / §10`）
+
+#### Scenario: 形态①反例元断言（改坏验红）
+
+- **WHEN** 刻意构造「把 VM 日志当成人工验收已通过」「真窗口清单被 AI 代签」「导出数据入库」「实跑期间 AI 决策注入 `CommandBatch`」缺陷态
+- **THEN** 对应门禁 / 回归 MUST 在缺陷态验红、修复态通过（`CODEBUDDY.md §5` 形态① / `R12.4`），资产扫描与 `verify_all.py` 的 Python 部分通过
+
+### Requirement: 裁判观战里程碑汇总验收与三类文档同步收口
+
+系统 SHALL 按伞 change `referee-dual-ai-full-completion-milestone` 的 `tasks.md` §2 / §3 与 `proposal.md` 归档条件汇总验收十个子 change：收口时 MUST 核对十个子 change 归档状态与主 specs 合并结果（含主 `openspec/specs/ai-player-lockstep/spec.md`）、总纲 `tasks.md` §1 / §2 / §3 全勾、双 AI CPU 回归与 `cargo test -p w3-core --test determinism` / `cargo fmt --all -- --check` / 三个知识库门禁 / `python tools/scripts/verify_all.py` 全绿、决策源唯一与不入联机帧流及形态①反例元断言结论齐全；MUST NOT 以本 change 自身一条回归或一句「已完成」冒充十个子 change 已实施 / 已归档 / `R12.7` 规则已完整实现 / 人工验收已通过。收口 MUST 由对应 owner 完成三类文档同步：① `docs/references/WC3-MELEE-RULES.md` §15 变更记录与附录「规则 → 实现覆盖对照」按该文 §14 第 5 条只追加实现状态、不改 `R-x.y` 条文正文 / `S1`–`S6` / 参考项目数量；② `docs/porting/**` 按上游 token 就地刷新 details 条目 / 最近 `00-索引.md` 登记 / 对照表（九段结构、front matter、编号不重排）；③ `docs/analysis/**` 按 `F:` owner 映射回写七段结构篇目与分组 `00-索引.md` 登记，`docs/INDEX.md` 逐文件登记与「改名 / 重定向表」同步。人工清单 MUST 如实标注：真窗口 `8.x`、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，`WC3-MELEE-RULES.md` 附录覆盖判定升级属人工拍板、未升级如实登记，AI 不代签；全部达标后才 MUST 归档伞 change。收口只合并 delta specs 与文档结论，MUST NOT 改权威状态 / 帧序 / 命令排序 / 哈希编码 / 快照字段集合、MUST NOT 新增权威运行态字段、MUST NOT 再 bump 三版本号（29→30 由子 change 2 承接完成）；AI 决策 MUST 落在既有 `run_ai` 各端重算接缝内、MUST NOT 注入联机 `CommandBatch` / 回放字节、MUST NOT 新增第二套 AI 决策源 / 随机流。业务规则 `R12.7` / `R12.2` / `R12.4` / `R10.5` / `R1.1`，1.0 范围 `S1`；ADR 0001 / 0002 / 0004 / 0005；`UPSTREAM.md` 矩阵 T1 / T4 / T5 / T6 / T7 与「参考优先级」。
+
+#### Scenario: 十个子 change 归档与主 specs 合并核对
+
+- **WHEN** 收口时执行 `openspec list` / `openspec list --specs` 并核对十个子 change 归档状态、主 specs 合并结果与总纲 tasks 全勾
+- **THEN** 十个子 change MUST 全部归档、delta MUST 合并进主 specs、总纲 `tasks.md` §1 / §2 / §3 MUST 全勾，未完成项 MUST 保持未勾选并如实登记；双 AI CPU 回归、`determinism`、`verify_all.py` 的 Python 部分结论齐全（`R12.2` / `R12.4` / `R12.7`）
+
+#### Scenario: 三类文档同步收口与人工边界
+
+- **WHEN** 收口时按三类文档同步清单核对 `WC3-MELEE-RULES.md` §15 / 附录覆盖对照、`docs/porting/**`、`docs/analysis/**` 与 `docs/INDEX.md` 逐文件登记，并复查人工清单
+- **THEN** 三类结论 MUST 逐批齐全、就地更新且编号不重排，`check_porting_docs.py` / `check_analysis_docs.py` 与 `verify_all.py` 的 Python 部分通过；真窗口 `8.x` / CI 双平台 / 双平台 golden hash / macOS / ARM64 / 其它 rustc 一律「待人工 / 待 VM」、附录覆盖判定升级属人工拍板，AI 不代签；CPU 回归 MUST NOT 冒充「规则已完整实现 / 已人工验收」
+
+#### Scenario: 形态①反例元断言（收口不冒充完成 / 不入帧流）
+
+- **WHEN** 故意构造「十个子 change 未归档却判总 change 可归档」「三类文档同步结论缺失却判收口完成」「人工清单被 AI 代签」「AI 决策命令注入 `CommandBatch` / 回放字节」「第二套 AI 决策源或随机流」「未升级附录覆盖判定却标已升级」缺陷态
+- **THEN** 对应回归 / 门禁 MUST 验红、修复态 MUST 通过（`CODEBUDDY.md §5` 形态①）；联机 `CommandBatch` 与回放字节 MUST 与既有基线逐字节一致，收口只合并 delta specs 与文档结论、不触碰 ADR 0002 契约（`R12.2` / `R12.4` / `R12.7`）
+
+### Requirement: 裁判观战与双 AI 席位的子 change 序列与进度跟踪
+
+系统 SHALL 以本总 change 为伞，把「房主裁判位 + 2 个令人发狂电脑 + 随机种族 + EI 地图」分解为协议零真人数配置 / 多 AI 目标权威态 / 房间电脑难度 / 随机种族派生 / 裁判观战 / relay 零真人大厅 / 双 AI 开局批 / 确定性回归 / EI 实跑验收 / 汇总收口十类子功能模块，每类 MUST 由独立子 change 走四件套 + 规格门 + Rust 实现 + CPU 回归 + 形态①反向验证 + 三类文档同步结论并归档；总纲 `tasks.md` MUST 逐项跟踪子 change 完成状态、MUST NOT 以总 change 自身的单条回归冒充子模块完成。AI 决策 MUST 落在既有 `run_ai` 各端重算接缝内，MUST NOT 作为独立命令注入联机 `CommandBatch` / 回放字节、MUST NOT 新增第二套 AI 决策源 / 随机流；裁判客户端 MUST NOT 占权威席或反写权威状态；新增权威状态字段 MUST 按 `CODEBUDDY.md §5` 四处同步并 bump 三版本号、golden hash 重取。业务规则 `R12.7` / `R12.5` / `R12.2` / `R12.4` / `R10.5`，1.0 范围 `S1`；裁判只读消费迷雾权威态按 `R10.5` 分槽、不反写；ADR 0001 / 0002 / 0004 / 0005；`docs/references/UPSTREAM.md` 矩阵 T1 / T4 / T5 / T6 / T7 与「参考优先级」。
+
+#### Scenario: 子 change 逐个承接
+
+- **WHEN** 按总纲新建某个子 change
+- **THEN** 该 change MUST 声明所依据的参考项目固定提交逐锚对照、Rust 落点、CPU 回归与反向验证、三类文档同步结论，并在归档后由总纲 tasks 对应项勾选；子 change 2 MUST 以 `## MODIFIED Requirements` 就地更新主 spec「零或一个 AI 目标」与 v18 措辞为多目标 / v30，验收落点 `tasks.md` 3.1
+
+#### Scenario: 总纲不冒充实现
+
+- **WHEN** 总 change 自身只有总纲四件套与进度勾选
+- **THEN** 结论 MUST NOT 写成「裁判 + 双 AI 形态已完整实现」，未完成子 change MUST 保持未勾选并如实登记
+
+#### Scenario: 决策源唯一与裁判只读
+
+- **WHEN** 任一子 change 把 AI 决策或裁判观战接入对局
+- **THEN** 决策 MUST 经 `w3-core` 既有 `run_ai` 接缝按整数帧确定性重算，联机命令帧流 MUST 只承载真人命令、不含 AI 决策或脚本字节；裁判客户端 MUST 只读消费帧、不占权威席、不提交输入
+
+### Requirement: 裁判观战总 change 归档条件与验收
+
+系统 SHALL 仅在十个子 change 全部归档并合并主 specs、总纲 tasks 全勾、双 AI CPU 回归与 `cargo test -p w3-core --test determinism` 全绿、EI 地图房间路径实跑一局的日志证据齐全、`WC3-MELEE-RULES.md` 附录覆盖判定按人工拍板升级、真窗口 `8.x` 人工清单与 CI 双平台 / 双平台 golden hash 比对由人工 / VM 给出结论后，才允许归档本总 change；MUST NOT 以 CPU 回归 / 离屏截图 / 同机结果冒充「规则已完整实现 / 已人工验收」，AI 不代签。业务规则 `R12.7` / `R12.5` / `R12.2` / `R12.4`，1.0 范围 `S1`；`CODEBUDDY.md §3 / §5 / §8 / §9 / §10`。
+
+#### Scenario: 归档前核对
+
+- **WHEN** 提出归档本总 change
+- **THEN** MUST 逐项核对十个子 change 的归档状态、总纲 tasks 勾选、主 specs 合并结果、EI 实跑证据、三类文档同步结论与人工验收清单，缺一项即不得归档
 
 #### Scenario: 人工验收不代签
 

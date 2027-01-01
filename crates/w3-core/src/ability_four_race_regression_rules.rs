@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 四族回归分区静态表（按 code 字面量稳定序、无重复）。
 pub const RACE_REGRESSION_SLOTS: &[CodeShape] = &[
-    CodeShape { code: code_id("AHhb"), shape: RaceSlot::Human },
-    CodeShape { code: code_id("AOsh"), shape: RaceSlot::Orc },
-    CodeShape { code: code_id("AUdc"), shape: RaceSlot::Undead },
-    CodeShape { code: code_id("AEar"), shape: RaceSlot::NightElf },
-    CodeShape { code: code_id("AAns"), shape: RaceSlot::Neutral },
+    CodeShape {
+        code: code_id("AHhb"),
+        shape: RaceSlot::Human,
+    },
+    CodeShape {
+        code: code_id("AOsh"),
+        shape: RaceSlot::Orc,
+    },
+    CodeShape {
+        code: code_id("AUdc"),
+        shape: RaceSlot::Undead,
+    },
+    CodeShape {
+        code: code_id("AEar"),
+        shape: RaceSlot::NightElf,
+    },
+    CodeShape {
+        code: code_id("AAns"),
+        shape: RaceSlot::Neutral,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn race_slot(code: DefId) -> Option<RaceSlot> {
-    RACE_REGRESSION_SLOTS.iter().find(|r| r.code == code).map(|r| r.shape)
+    RACE_REGRESSION_SLOTS
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

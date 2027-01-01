@@ -30,7 +30,11 @@ fn every_variant_is_represented() {
 /// 反向验证（改坏验红）形态①：缺表 / 重复反例 MUST 被判据识别。
 #[test]
 fn reverse_validation_counterexamples() {
-    assert_eq!(field_tick_shape(code_id("ZZZZ")), None, "缺表 MUST 显式回落");
+    assert_eq!(
+        field_tick_shape(code_id("ZZZZ")),
+        None,
+        "缺表 MUST 显式回落"
+    );
     let mut broken = FIELD_TICK_SHAPES.to_vec();
     if broken.len() >= 2 {
         broken[1].code = broken[0].code;

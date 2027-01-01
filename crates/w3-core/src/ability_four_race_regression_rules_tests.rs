@@ -6,7 +6,9 @@ use super::*;
 fn shapes_are_stable_and_dispatchable() {
     assert!(!RACE_REGRESSION_SLOTS.is_empty(), "形状表不得为空");
     assert!(
-        RACE_REGRESSION_SLOTS.windows(2).all(|w| w[0].code != w[1].code),
+        RACE_REGRESSION_SLOTS
+            .windows(2)
+            .all(|w| w[0].code != w[1].code),
         "形状表 MUST 按 code 字面量稳定序且无重复"
     );
     for rule in RACE_REGRESSION_SLOTS {

@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 道具分发形状静态表（按 code 字面量稳定序、无重复）。
 pub const ITEM_DISPATCH_SHAPES: &[CodeShape] = &[
-    CodeShape { code: code_id("AAns"), shape: ItemDispatchShape::Instant },
-    CodeShape { code: code_id("ACbf"), shape: ItemDispatchShape::Aimed },
-    CodeShape { code: code_id("ANbf"), shape: ItemDispatchShape::Carried },
-    CodeShape { code: code_id("AOsh"), shape: ItemDispatchShape::Consumable },
-    CodeShape { code: code_id("AUcs"), shape: ItemDispatchShape::ShopPurchase },
+    CodeShape {
+        code: code_id("AAns"),
+        shape: ItemDispatchShape::Instant,
+    },
+    CodeShape {
+        code: code_id("ACbf"),
+        shape: ItemDispatchShape::Aimed,
+    },
+    CodeShape {
+        code: code_id("ANbf"),
+        shape: ItemDispatchShape::Carried,
+    },
+    CodeShape {
+        code: code_id("AOsh"),
+        shape: ItemDispatchShape::Consumable,
+    },
+    CodeShape {
+        code: code_id("AUcs"),
+        shape: ItemDispatchShape::ShopPurchase,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn item_dispatch_shape(code: DefId) -> Option<ItemDispatchShape> {
-    ITEM_DISPATCH_SHAPES.iter().find(|r| r.code == code).map(|r| r.shape)
+    ITEM_DISPATCH_SHAPES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

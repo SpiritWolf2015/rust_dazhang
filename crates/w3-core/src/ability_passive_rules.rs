@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 被动族形状静态表（按 code 字面量稳定序、无重复）。
 pub const PASSIVE_SHAPES: &[CodeShape] = &[
-    CodeShape { code: code_id("AEah"), shape: PassiveShape::Aura },
-    CodeShape { code: code_id("AEar"), shape: PassiveShape::BuffStat },
-    CodeShape { code: code_id("Aapl"), shape: PassiveShape::Thorns },
-    CodeShape { code: code_id("AOae"), shape: PassiveShape::DamagePct },
-    CodeShape { code: code_id("AUau"), shape: PassiveShape::Evasion },
+    CodeShape {
+        code: code_id("AEah"),
+        shape: PassiveShape::Aura,
+    },
+    CodeShape {
+        code: code_id("AEar"),
+        shape: PassiveShape::BuffStat,
+    },
+    CodeShape {
+        code: code_id("Aapl"),
+        shape: PassiveShape::Thorns,
+    },
+    CodeShape {
+        code: code_id("AOae"),
+        shape: PassiveShape::DamagePct,
+    },
+    CodeShape {
+        code: code_id("AUau"),
+        shape: PassiveShape::Evasion,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn passive_shape(code: DefId) -> Option<PassiveShape> {
-    PASSIVE_SHAPES.iter().find(|r| r.code == code).map(|r| r.shape)
+    PASSIVE_SHAPES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

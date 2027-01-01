@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 承认相位静态表（按 code 字面量稳定序、无重复）。
 pub const ADMISSION_STAGES: &[CodeShape] = &[
-    CodeShape { code: code_id("AAns"), shape: AdmissionStage::TargetError },
-    CodeShape { code: code_id("ACbf"), shape: AdmissionStage::TargsAdmit },
-    CodeShape { code: code_id("ANbf"), shape: AdmissionStage::AllegianceAdmits },
-    CodeShape { code: code_id("AOsh"), shape: AdmissionStage::AreaEffectAffects },
-    CodeShape { code: code_id("AUcs"), shape: AdmissionStage::UnitsInArea },
+    CodeShape {
+        code: code_id("AAns"),
+        shape: AdmissionStage::TargetError,
+    },
+    CodeShape {
+        code: code_id("ACbf"),
+        shape: AdmissionStage::TargsAdmit,
+    },
+    CodeShape {
+        code: code_id("ANbf"),
+        shape: AdmissionStage::AllegianceAdmits,
+    },
+    CodeShape {
+        code: code_id("AOsh"),
+        shape: AdmissionStage::AreaEffectAffects,
+    },
+    CodeShape {
+        code: code_id("AUcs"),
+        shape: AdmissionStage::UnitsInArea,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn admission_stage(code: DefId) -> Option<AdmissionStage> {
-    ADMISSION_STAGES.iter().find(|r| r.code == code).map(|r| r.shape)
+    ADMISSION_STAGES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

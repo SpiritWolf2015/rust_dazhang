@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 等级门形状静态表（按 code 字面量稳定序、无重复）。
 pub const LEVELING_SHAPES: &[CodeShape] = &[
-    CodeShape { code: code_id("AAns"), shape: LevelingShape::RankLookup },
-    CodeShape { code: code_id("ACbf"), shape: LevelingShape::UltimateGate },
-    CodeShape { code: code_id("ANbf"), shape: LevelingShape::LearnAllowed },
-    CodeShape { code: code_id("AOsh"), shape: LevelingShape::Downgrade },
-    CodeShape { code: code_id("AUcs"), shape: LevelingShape::SkillPoint },
+    CodeShape {
+        code: code_id("AAns"),
+        shape: LevelingShape::RankLookup,
+    },
+    CodeShape {
+        code: code_id("ACbf"),
+        shape: LevelingShape::UltimateGate,
+    },
+    CodeShape {
+        code: code_id("ANbf"),
+        shape: LevelingShape::LearnAllowed,
+    },
+    CodeShape {
+        code: code_id("AOsh"),
+        shape: LevelingShape::Downgrade,
+    },
+    CodeShape {
+        code: code_id("AUcs"),
+        shape: LevelingShape::SkillPoint,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn leveling_shape(code: DefId) -> Option<LevelingShape> {
-    LEVELING_SHAPES.iter().find(|r| r.code == code).map(|r| r.shape)
+    LEVELING_SHAPES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

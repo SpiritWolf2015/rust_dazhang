@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 决策相位 / 可用性门 / 友敌池静态表（按 code 字面量稳定序、无重复）。
 pub const AI_CAST_PHASES: &[CodeShape] = &[
-    CodeShape { code: code_id("AAns"), shape: AiCastPhase::CardOrder },
-    CodeShape { code: code_id("ACbf"), shape: AiCastPhase::DeliberateGate },
-    CodeShape { code: code_id("ANbf"), shape: AiCastPhase::PickTarget },
-    CodeShape { code: code_id("AOsh"), shape: AiCastPhase::Score },
-    CodeShape { code: code_id("AUcs"), shape: AiCastPhase::Commit },
+    CodeShape {
+        code: code_id("AAns"),
+        shape: AiCastPhase::CardOrder,
+    },
+    CodeShape {
+        code: code_id("ACbf"),
+        shape: AiCastPhase::DeliberateGate,
+    },
+    CodeShape {
+        code: code_id("ANbf"),
+        shape: AiCastPhase::PickTarget,
+    },
+    CodeShape {
+        code: code_id("AOsh"),
+        shape: AiCastPhase::Score,
+    },
+    CodeShape {
+        code: code_id("AUcs"),
+        shape: AiCastPhase::Commit,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn cast_phase(code: DefId) -> Option<AiCastPhase> {
-    AI_CAST_PHASES.iter().find(|r| r.code == code).map(|r| r.shape)
+    AI_CAST_PHASES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

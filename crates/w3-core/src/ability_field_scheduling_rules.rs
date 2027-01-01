@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 持续场调度形状静态表（按 code 字面量稳定序、无重复）。
 pub const FIELD_TICK_SHAPES: &[CodeShape] = &[
-    CodeShape { code: code_id("AHbz"), shape: FieldTickShape::SpellField },
-    CodeShape { code: code_id("ANrf"), shape: FieldTickShape::AreaEffect },
-    CodeShape { code: code_id("ACbf"), shape: FieldTickShape::WaveLanding },
-    CodeShape { code: code_id("ANbf"), shape: FieldTickShape::Drain },
-    CodeShape { code: code_id("Aapl"), shape: FieldTickShape::AuraReapply },
+    CodeShape {
+        code: code_id("AHbz"),
+        shape: FieldTickShape::SpellField,
+    },
+    CodeShape {
+        code: code_id("ANrf"),
+        shape: FieldTickShape::AreaEffect,
+    },
+    CodeShape {
+        code: code_id("ACbf"),
+        shape: FieldTickShape::WaveLanding,
+    },
+    CodeShape {
+        code: code_id("ANbf"),
+        shape: FieldTickShape::Drain,
+    },
+    CodeShape {
+        code: code_id("Aapl"),
+        shape: FieldTickShape::AuraReapply,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn field_tick_shape(code: DefId) -> Option<FieldTickShape> {
-    FIELD_TICK_SHAPES.iter().find(|r| r.code == code).map(|r| r.shape)
+    FIELD_TICK_SHAPES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

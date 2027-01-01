@@ -27,16 +27,34 @@ pub struct CodeShape {
 
 /// 子模块完成登记静态表（按 code 字面量稳定序、无重复）。
 pub const CLOSURE_STAGES: &[CodeShape] = &[
-    CodeShape { code: code_id("AAns"), shape: ClosureStage::Proposal },
-    CodeShape { code: code_id("ACbf"), shape: ClosureStage::Specs },
-    CodeShape { code: code_id("ANbf"), shape: ClosureStage::Implementation },
-    CodeShape { code: code_id("AOsh"), shape: ClosureStage::Verification },
-    CodeShape { code: code_id("AUcs"), shape: ClosureStage::Archive },
+    CodeShape {
+        code: code_id("AAns"),
+        shape: ClosureStage::Proposal,
+    },
+    CodeShape {
+        code: code_id("ACbf"),
+        shape: ClosureStage::Specs,
+    },
+    CodeShape {
+        code: code_id("ANbf"),
+        shape: ClosureStage::Implementation,
+    },
+    CodeShape {
+        code: code_id("AOsh"),
+        shape: ClosureStage::Verification,
+    },
+    CodeShape {
+        code: code_id("AUcs"),
+        shape: ClosureStage::Archive,
+    },
 ];
 
 /// 精确查表：缺表显式回落。
 pub fn closure_stage(code: DefId) -> Option<ClosureStage> {
-    CLOSURE_STAGES.iter().find(|r| r.code == code).map(|r| r.shape)
+    CLOSURE_STAGES
+        .iter()
+        .find(|r| r.code == code)
+        .map(|r| r.shape)
 }
 
 #[cfg(test)]

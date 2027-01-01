@@ -52,10 +52,10 @@
 
 ## 源码分析同步
 
-- **结论：已同步**。本批成文期触及 `crates/**`（实现型 change），按 `docs/analysis/00-索引.md` 的 `F:` owner 映射命中 `core/` 分组：由 `analysis-doc-syncer` 回查 4 个变更源码文件，纯行号平移 **215 个锚**（143 个行号真实改变、88 个不同 (路径, 旧→新) 对、`difflib` equal 块逐行断言），并放行内容层刷新。
+- **结论：已同步**。成文期四件套 `design.md` / `tasks.md` 引用 `crates/` 路径，故本 change 按 `verify_all.py::analysis_doc_sync_check()` 口径判为实现型 change；`crates/w3-core` 源码改动与 `docs/analysis/**` 锚平移发生在实施批次（提交 `6713ed5`，7 个 `crates/w3-core` 文件）。按 `docs/analysis/00-索引.md` 的 `F:` owner 映射命中 `core/` 分组：由 `analysis-doc-syncer` 回查 4 个变更源码文件，纯行号平移 **215 个锚**（143 个行号真实改变、88 个不同 (路径, 旧→新) 对、`difflib` equal 块逐行断言），并放行内容层刷新。
 - **回写落点**：`docs/analysis/core/18-AI形状表与决策编排.md` 就地刷新为「英雄 / 训练 / 复活稳定尾段」结论（`push_build` 在 `run_build_loop` 后追加 `hero_training_commands` 四段、`DecisionView.training`、`Train` → 生产队列 → `complete_production` 闭环、`LearnAbility` / `ReviveHero` 既有命令面与 `pass_tag` 建造 pass 登记；六段 pass 顺序不变、施法单一接缝、`run_jass_ai` 仍优先、不新增权威态 / 命令变体 / 三版本号不变）；`docs/analysis/core/00-索引.md` 覆盖模块登记就地更新。
 - **门禁**：`python tools/scripts/check_analysis_docs.py` → `files=49 violations=0 selftest=ok`（19/19）；`python tools/scripts/verify_all.py::analysis_doc_sync_check()` 为 True（只校验本小节存在且非空，结论真伪由 `critic` 复核）。
-- **边界**：`docs/analysis/` 是 L3' 推导层、非权威；锚刷新不冒充新实现或人工验收，无篇目增删 / 改名 / `status` 迁移，`docs/INDEX.md` 逐文件登记无需同步；本批不改 `crates/` / `openspec/` / `tools/scripts/` / `docs/porting/**`。
+- **边界**：`docs/analysis/` 是 L3' 推导层、非权威；锚刷新不冒充新实现或人工验收，无篇目增删 / 改名 / `status` 迁移，`docs/INDEX.md` 逐文件登记无需同步；本同步批次（`analysis-doc-syncer` 只写 `docs/analysis/**`）不改 `crates/` / `openspec/` / `tools/scripts/` / `docs/porting/**`，第一批收口只改 `openspec/changes/ai-hero-and-training/` 内 `decision-memo.md` 与 `tasks.md`。
 
 ## 规格门
 

@@ -81,6 +81,16 @@ const WORLD_COORDINATE_DIVISOR: i64 = 64;
 /// 缺列时集合为空、显式降级（ADR 0001 / 0004）。
 const TOWN_HALL_TYPE_TOKEN: &str = "TownHall";
 
+/// `DestructableData.targType` 列的树木分类词（引擎语义字符串，非单位名 /
+/// rawcode / 数值真值）。只用于按导出分类词识别采木资源点类别；缺列 /
+/// 无命中时集合为空、显式中性回落（ADR 0001 / 0004）。
+const LUMBER_RESOURCE_TARG_TYPE: &str = "tree";
+
+/// `doodads.yaml` 装饰物静态摆放的中立被动席位约定（WC3 地图席位约定，
+/// 不是本机导出的数值真值，MUST NOT 冒充导出列 / 冻结进权威定义真值表，
+/// ADR 0001 / 0004）。
+const NEUTRAL_PASSIVE_OWNER: i64 = 15;
+
 /// 冻结 `f64` 导出坐标并整数投影到玩法世界尺度。
 ///
 /// `freeze_f64` 只做 `f64 → Q47.16 raw` 位分解、不执行浮点算术；投影用
@@ -339,6 +349,40 @@ fn build_ability_meta_slots(rows: &[AbilityMetaSlotRow]) -> BTreeMap<(DefId, u8)
     out
 }
 
+/// 由 `DestructableData` 导出分类词派生采木资源点类别与冻结单位定义。
+///
+/// - 类别只认 `targType` 分类词 [`LUMBER_RESOURCE_TARG_TYPE`]，MUST NOT 按
+///   fourcc / 名字白名单判定（R1.2 / R1.5）；缺表 / 空表 / 无命中返回空集，
+///   不伪造资源点（ADR 0001 / 0004）。
+/// - `hp` 取导出行 `HP` 真值（`max(1)` 保证派生实体生命为正），
+///   `speed_raw: 0` 保证资源点不可移动（R1.4）；其余字段本机导出表无
+///   对应真值列，显式取 0、不臆造语义。
+/// - 键由 [`definition_id`] FNV 派生、`BTreeSet` / `BTreeMap` 稳定键序；
+///   既有单位定义与资源点定义同键时 keep-first，不产生重复 ID 冲突。
+fn lumber_resource_definitions(
+    defs: &ContentDefinitions,
+) -> (BTreeMap<DefId, CoreUnitDef>, BTreeSet<DefId>) {
+    let mut units = BTreeMap::new();
+    let mut resources = BTreeSet::new();
+    for row in &defs.destructibles {
+        if row.targ_type.trim() != LUMBER_RESOURCE_TARG_TYPE {
+            continue;
+        }
+        let id = definition_id(&row.id);
+        resources.insert(id);
+        units.entry(id).or_insert(CoreUnitDef {
+            hp: row.hp.max(1),
+            mana: 0,
+            speed_raw: 0,
+            damage: 0,
+            range_raw: 0,
+            supply: 0,
+            train_frames: 0,
+        });
+    }
+    (units, resources)
+}
+
 /// 把内容层中立冻结定义转换成内核冻结定义（真值注入边界）。
 ///
 /// 字段映射（内容层真实导出列 → 内核冻结字段）：
@@ -364,9 +408,15 @@ fn build_ability_meta_slots(rows: &[AbilityMetaSlotRow]) -> BTreeMap<(DefId, u8)
 /// `with_production_options` / `with_hero_revive` / `with_town_hall_upgrade`
 /// 冻结，`gold_cost` 等导出列逐项同源进 `0xA2` 定义哈希尾段；缺列 / 无源
 /// 一律空表显式降级，既有合成夹具与中性路径逐字节不变（ADR 0002 / 0004）。
+///
+/// 采木类别（`ai-harvest-lumber`）：`DestructableData.targType` 分类词派生
+/// 的资源点定义并入单位定义链，类别集合在 builder 链末尾经
+/// [`CoreDefinitions::with_lumber_resources`] 冻结、同源进 `0xA3` 尾段；
+/// 缺表 / 空集不追加字节、既有身份逐字节不变。
 pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, InjectError> {
     let ability_levels = build_ability_levels(defs);
-    let units: Vec<(DefId, CoreUnitDef)> = defs
+    let (lumber_units, lumber_resources) = lumber_resource_definitions(defs);
+    let mut units: BTreeMap<DefId, CoreUnitDef> = defs
         .units
         .iter()
         .map(|def| {
@@ -403,6 +453,12 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             )
         })
         .collect();
+    // 采木资源点定义并入同一收集链：既有单位定义 keep-first、稳定键序，
+    // 不与 `CoreDefinitions::new` 的重复 ID 校验冲突（ADR 0002）。
+    for (id, def) in lumber_units {
+        units.entry(id).or_insert(def);
+    }
+    let units: Vec<(DefId, CoreUnitDef)> = units.into_iter().collect();
     let abilities: Vec<(DefId, CoreAbilityDef)> = defs
         .abilities
         .iter()
@@ -569,7 +625,10 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             } else {
                 core.with_town_hall_upgrade(town_hall, town_hall_defs, tier_requirements)
             };
-            Ok(core)
+            // 采木类别在 builder 链末尾冻结：非空才追加 `0xA3` 尾段进
+            // `defs_hash` / `content_hash`，空集时重算结果逐字节不变；
+            // 必须在 `inject_map_with_definitions` 组合内容身份之前完成。
+            Ok(core.with_lumber_resources(lumber_resources))
         })
 }
 
@@ -1500,6 +1559,10 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
     // C10 可选元数据表：`useSpecific` 字段语义输入；缺表时槽位规格为空、
     // app 层不注入、条件逻辑不激活（ADR 0001 路径 A / ADR 0004）。
     let ability_meta = optional(dir, "Units/AbilityMetaData.yaml")?;
+    // 可选可破坏物数据表：`targType` 分类词驱动采木资源点类别、`HP` 作
+    // 资源点生命真值；缺表 / 空表为空向量、显式中性回落，身份由内核
+    // `0xA3` 尾段承载（ADR 0001 / 0004）。
+    let destructibles = optional(dir, "Units/DestructableData.yaml")?;
     // 旧版规范化合成表（兼容既有 defs-dir 夹具）。
     let units = optional(dir, "units.yaml")?;
     let abilities = optional(dir, "abilities.yaml")?;
@@ -1524,6 +1587,7 @@ pub fn load_export_definitions(dir: &Path) -> Result<ContentDefinitions, String>
         shop_shelves: Some(&shop_shelves),
         unit_combat_types: Some(&unit_combat_types),
         ability_meta: ability_meta.as_ref(),
+        destructibles: destructibles.as_ref(),
     };
     from_slk_tables(&tables).map_err(|error| format!("from_slk_tables failed: {error}"))
 }
@@ -1620,6 +1684,49 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
     })
 }
 
+/// 登记单条静态摆放：`f64` 导出坐标只在 [`world_fixed`] 冻结边界出现，
+/// 格坐标由 `StaticWorld::world_to_cell` 整数换算；缺冻结单位定义 / 非正
+/// 生命时只记录首个失败原因、不静默放行（口径与既有 `map.units` 段一致）。
+fn register_static_placement(
+    table: &mut BTreeMap<u32, StaticPlacement>,
+    failure: &mut Option<InjectError>,
+    world: &StaticWorld,
+    defs: &CoreDefinitions,
+    index: u32,
+    def_id: DefId,
+    owner: i64,
+    x: f64,
+    y: f64,
+) -> Result<(), InjectError> {
+    let Some(def) = defs.units().get(&def_id).copied() else {
+        if failure.is_none() {
+            *failure = Some(InjectError::StaticPlacementUnknownDef { index, def_id });
+        }
+        return Ok(());
+    };
+    if def.hp <= 0 {
+        if failure.is_none() {
+            *failure = Some(InjectError::StaticPlacementInvalidHp {
+                index,
+                def_id,
+                hp: def.hp,
+            });
+        }
+        return Ok(());
+    }
+    let cell = world.world_to_cell(world_fixed(x)?, world_fixed(y)?);
+    table.insert(
+        index,
+        StaticPlacement {
+            def_id,
+            owner: owner_to_player(owner),
+            cell_x: cell.x,
+            cell_y: cell.y,
+        },
+    );
+    Ok(())
+}
+
 /// 把本机合法导出地图的静态摆放转成纯整数登记段（p26 / D1）。
 ///
 /// - `def_id` 复用 [`definition_id`] 把 `typeId` String 主键映射到 FNV 权威
@@ -1629,6 +1736,11 @@ pub fn inject_map(map: &ParsedMap) -> Result<Injection, InjectError> {
 /// - 格坐标由已冻结 Q47.16 世界坐标经 `StaticWorld::world_to_cell` 换算，
 ///   `f64` 只作 [`freeze_f64`] 的冻结输入、不进登记段 / 哈希 / 快照。
 /// - 索引按 `map.units` 稳定枚举顺序，起始点标记只作元数据、不登记。
+/// - 采木类别（`ai-harvest-lumber`）：`map.doodads` 中 `id` 命中冻结定义层
+///   资源点类别的条目另起一段登记，索引 = `map.units.len() + position`，
+///   `owner` 用 [`NEUTRAL_PASSIVE_OWNER`] 中立被动席位约定；类别由导出
+///   `targType` 分类词驱动、不按 fourcc / 名字白名单（R1.2 / R1.5）。
+///   类别表为空时 doodads 段完全不参与登记 / 内容身份（显式中性）。
 ///
 /// 至少一条摆放可解析时，任何缺定义 / 非正生命 MUST 显式失败；一条都不可
 /// 解析时返回空表（无本机定义覆盖，沿用默认空表「派生不产生实体、既有
@@ -1644,35 +1756,35 @@ fn build_static_placements(
         if unit.type_id == START_LOCATION_METADATA_ID {
             continue;
         }
-        let index = position as u32;
-        let def_id = definition_id(&unit.type_id);
-        let Some(def) = defs.units().get(&def_id).copied() else {
-            if failure.is_none() {
-                failure = Some(InjectError::StaticPlacementUnknownDef { index, def_id });
-            }
-            continue;
-        };
-        if def.hp <= 0 {
-            if failure.is_none() {
-                failure = Some(InjectError::StaticPlacementInvalidHp {
-                    index,
-                    def_id,
-                    hp: def.hp,
-                });
-            }
+        register_static_placement(
+            &mut table,
+            &mut failure,
+            world,
+            defs,
+            position as u32,
+            definition_id(&unit.type_id),
+            unit.owner,
+            unit.position.x,
+            unit.position.y,
+        )?;
+    }
+    let unit_count = map.units.len() as u32;
+    for (position, doodad) in map.doodads.iter().enumerate() {
+        let def_id = definition_id(&doodad.id);
+        if !defs.is_lumber_resource(def_id) {
             continue;
         }
-        let cell =
-            world.world_to_cell(world_fixed(unit.position.x)?, world_fixed(unit.position.y)?);
-        table.insert(
-            index,
-            StaticPlacement {
-                def_id,
-                owner: owner_to_player(unit.owner),
-                cell_x: cell.x,
-                cell_y: cell.y,
-            },
-        );
+        register_static_placement(
+            &mut table,
+            &mut failure,
+            world,
+            defs,
+            unit_count.saturating_add(position as u32),
+            def_id,
+            NEUTRAL_PASSIVE_OWNER,
+            doodad.position.x,
+            doodad.position.y,
+        )?;
     }
     if !table.is_empty() {
         if let Some(error) = failure {

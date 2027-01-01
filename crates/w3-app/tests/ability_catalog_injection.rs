@@ -43,6 +43,7 @@ fn content(ability: Option<&SlkTable>, units: Option<&SlkTable>) -> ContentDefs 
     from_slk_tables(&DefinitionTables {
         ability_data: ability,
         unit_abilities: units,
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok")

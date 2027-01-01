@@ -223,6 +223,7 @@ fn slk_definitions_are_injected_and_settle_in_a_real_match() {
     let content_defs = from_slk_tables(&DefinitionTables {
         units: Some(&units),
         abilities: Some(&abilities),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -273,6 +274,7 @@ fn slk_definitions_are_injected_and_settle_in_a_real_match() {
     // 换一套内容定义（内容哈希变化）必须被恢复拒绝。
     let other_defs = from_slk_tables(&DefinitionTables {
         units: Some(&units),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -341,6 +343,7 @@ fn real_unit_columns_flow_load_table_to_core_definitions() {
         unit_balance: Some(&balance_table),
         unit_weapons: Some(&weapons_table),
         unit_abilities: Some(&abils_table),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -400,6 +403,7 @@ fn real_ability_item_upgrade_columns_flow_to_core_definitions() {
         ability_data: Some(&ability_data),
         item_data: Some(&item_data),
         upgrade_data: Some(&upgrade_data),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -488,6 +492,7 @@ fn unit_definitions(rows: &[(&str, i64)]) -> w3_content::FrozenDefinitions {
     .unwrap();
     from_slk_tables(&DefinitionTables {
         units: Some(&table),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap()

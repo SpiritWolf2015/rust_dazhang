@@ -38,9 +38,9 @@ pub use definitions::{
     AbilityBehaviorRow, AbilityCatalogRow, AbilityDef, AbilityLevelRow, AbilityMetaSlotRow,
     BEHAVIOR_BIT_AREA_DAMAGE, BEHAVIOR_BIT_CHANNEL, BEHAVIOR_BIT_DAMAGE, BEHAVIOR_BIT_DISPEL,
     BEHAVIOR_BIT_POINT_TARGET, BEHAVIOR_BIT_REVEAL, BEHAVIOR_BIT_SUMMON_UNIT, CONTENT_HASH_SCHEMA,
-    ConstantsPatch, DefinitionError, DefinitionKind, DefinitionTables, FrozenDefinitions, ItemDef,
-    MechanismValues, ShopShelfRow, UnitCombatTypeRow, UnitDef, UnitRoleRow, UpgradeDef,
-    from_slk_tables,
+    ConstantsPatch, DefinitionError, DefinitionKind, DefinitionTables, DestructableRow,
+    FrozenDefinitions, ItemDef, MechanismValues, ShopShelfRow, UnitCombatTypeRow, UnitDef,
+    UnitRoleRow, UpgradeDef, from_slk_tables,
 };
 pub use gltf::{
     GeosetFilter, GltfError, ModelMesh, SubMesh, Wc3Model, Wc3ModelPivot, Wc3ModelSource,

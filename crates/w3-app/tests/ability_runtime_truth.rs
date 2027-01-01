@@ -28,6 +28,7 @@ fn table(json: &str) -> SlkTable {
 fn freeze(misc: Option<&SlkTable>) -> FrozenDefinitions {
     let content = from_slk_tables(&DefinitionTables {
         misc,
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok");

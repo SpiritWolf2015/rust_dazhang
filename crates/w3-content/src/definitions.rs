@@ -117,6 +117,8 @@ pub enum DefinitionKind {
     UnitCombatType,
     /// 技能清单落位行（仅用于错误定位，不参与四类定义的哈希域分隔）。
     AbilityCatalog,
+    /// 可破坏物分类行（仅用于错误定位，不参与四类定义的哈希域分隔）。
+    Destructable,
 }
 
 impl DefinitionKind {
@@ -132,6 +134,7 @@ impl DefinitionKind {
             Self::ShopShelf => 7,
             Self::UnitCombatType => 11,
             Self::AbilityCatalog => 12,
+            Self::Destructable => 13,
         }
     }
 
@@ -147,6 +150,7 @@ impl DefinitionKind {
             Self::ShopShelf => "shop_shelf",
             Self::UnitCombatType => "unit_combat_type",
             Self::AbilityCatalog => "ability_catalog",
+            Self::Destructable => "destructable",
         }
     }
 }
@@ -1063,6 +1067,31 @@ pub const BEHAVIOR_BIT_AREA_DAMAGE: u64 = 1 << 4;
 pub const BEHAVIOR_BIT_POINT_TARGET: u64 = 1 << 5;
 pub const BEHAVIOR_BIT_CHANNEL: u64 = 1 << 6;
 
+/// 可破坏物分类行（由本机合法导出的 `Units/DestructableData.yaml` 派生）。
+///
+/// 只保留分类所需的四列：`DestructableID` 主键、`targType` 分类词、`HP`
+/// 生命、`lumberRep` 木材回报；列缺失 / `"-"` 空值哨兵 / 非数字字符串一律
+/// 走中性回落（空串 / 0），不让整张表加载失败、不臆造分类语义。本行属
+/// **定义层内容、非资产**，数值真值只在运行时由玩家本机合法导出表注入，
+/// 不冻结进编译期默认常量（ADR 0001 路径 A / ADR 0004）；与 `shop_shelves`
+/// 同口径，不纳入内容层 [`FrozenDefinitions::content_hash`]，注入态身份由
+/// `w3-core::compute_defs_hash` 消费本表保证。
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct DestructableRow {
+    /// 可破坏物稳定主键（导出表 `DestructableID`，运行时内存持有）。
+    #[serde(default, rename = "DestructableID", deserialize_with = "de_string")]
+    pub id: String,
+    /// 目标分类词（导出表 `targType`，保留原大小写）。
+    #[serde(default, rename = "targType", deserialize_with = "de_string")]
+    pub targ_type: String,
+    /// 生命值（导出表 `HP`，缺列 / 非法值回落 0）。
+    #[serde(default, rename = "HP", deserialize_with = "de_i64")]
+    pub hp: i64,
+    /// 木材回报（导出表 `lumberRep`，缺列 / 非法值回落 0）。
+    #[serde(default, rename = "lumberRep", deserialize_with = "de_i64")]
+    pub lumber_rep: i64,
+}
+
 /// SLK 表集合：四类规范化合成表（兼容既有 fixture）+ 真实导出可选表。
 #[derive(Clone, Debug, Default)]
 pub struct DefinitionTables<'a> {
@@ -1105,6 +1134,9 @@ pub struct DefinitionTables<'a> {
     /// 真实导出 `AbilityMetaData`（可选；`useSpecific` 字段语义输入）。
     /// 缺表时槽位规格为空、app 层不注入、条件逻辑不激活。
     pub ability_meta: Option<&'a SlkTable>,
+    /// 真实导出 `DestructableData`（可选；`targType` 分类列输入）。
+    /// 缺表时分类行向量为空、app 层不注入，既有行为逐字节不变。
+    pub destructibles: Option<&'a SlkTable>,
 }
 
 impl DefinitionTables<'_> {
@@ -1168,6 +1200,16 @@ pub struct FrozenDefinitions {
     /// `w3-core::compute_defs_hash` 消费保证；缺表时为空向量、app 层不注入、
     /// 条件逻辑不激活、既有行为逐字节不变。
     pub ability_meta_slots: Vec<AbilityMetaSlotRow>,
+    /// 可破坏物分类行（按 `id` 升序），来自可选本机导出表
+    /// `Units/DestructableData.yaml`；`targType` 分类词供 app 层在冻结边界
+    /// 派生木材资源集合。
+    ///
+    /// 与 `shop_shelves` 同口径：不纳入内容层
+    /// [`FrozenDefinitions::content_hash`]，注入态身份由
+    /// `w3-core::compute_defs_hash` 经 `with_lumber_resources` 消费本表
+    /// 保证；缺表 / 空表时为空向量、app 层不注入、既有行为逐字节不变
+    /// （ADR 0001 路径 A / ADR 0004）。
+    pub destructibles: Vec<DestructableRow>,
 }
 
 /// 转换 / 校验冻结定义时的边界错误（错误文本一律英文）。
@@ -1278,6 +1320,7 @@ pub fn from_slk_tables(
     let ability_levels = parse_ability_levels(tables.ability_data)?;
     let ability_behaviors = parse_ability_behaviors(&ability_levels);
     let ability_meta_slots = parse_ability_meta_slots(tables.ability_meta)?;
+    let destructibles = parse_destructibles(tables.destructibles)?;
     Ok(FrozenDefinitions {
         units,
         abilities,
@@ -1291,6 +1334,7 @@ pub fn from_slk_tables(
         ability_levels,
         ability_behaviors,
         ability_meta_slots,
+        destructibles,
     })
 }
 
@@ -1534,6 +1578,39 @@ fn parse_unit_combat_types(
             continue;
         }
         by_id.entry(def.unit_def).or_insert(def);
+    }
+    Ok(by_id.into_values().collect())
+}
+
+/// 把可选的可破坏物数据表转换成按 `id` 升序排列的行；缺表返回空清单。
+///
+/// 列名取自本机合法导出表 `DestructableData`，是真实导出列名而非内容层
+/// 自定义键；空主键行跳过、重复 `id` 按 keep-first 合并，缺列 / `"-"`
+/// 哨兵 / 非数字字符串统一走中性回落，不让整表加载失败、不伪造分类真值
+/// （ADR 0001 / 0004）。本表不纳入内容层 `content_hash`。
+fn parse_destructibles(table: Option<&SlkTable>) -> Result<Vec<DestructableRow>, DefinitionError> {
+    let Some(table) = table else {
+        return Ok(Vec::new());
+    };
+    table.validate().map_err(DefinitionError::InvalidTable)?;
+    let mut by_id: BTreeMap<String, DestructableRow> = BTreeMap::new();
+    for (row_index, row) in table.records.iter().enumerate() {
+        let object: Map<String, Value> = row
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let def: DestructableRow =
+            serde_json::from_value(Value::Object(object)).map_err(|error| {
+                DefinitionError::InvalidRow {
+                    kind: DefinitionKind::Destructable,
+                    row: row_index,
+                    message: error.to_string(),
+                }
+            })?;
+        if def.id.is_empty() {
+            continue;
+        }
+        by_id.entry(def.id.clone()).or_insert(def);
     }
     Ok(by_id.into_values().collect())
 }

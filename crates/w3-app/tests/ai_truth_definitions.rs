@@ -63,6 +63,7 @@ fn freeze_truth() -> FrozenDefinitions {
         unit_balance: Some(&balance),
         unit_abilities: Some(&abilities),
         upgrade_data: Some(&upgrades),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok");
@@ -74,6 +75,7 @@ fn freeze_neutral() -> FrozenDefinitions {
     let balance = table(NEUTRAL_UNIT_JSON);
     let content: ContentDefinitions = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&balance),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok");
@@ -252,6 +254,7 @@ fn category_registration_does_not_override_injected_constants() {
         unit_balance: Some(&balance),
         unit_abilities: Some(&abilities),
         misc: Some(&misc),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok");

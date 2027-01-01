@@ -31,6 +31,7 @@ fn definitions(
         abilities: Some(&tables.1),
         items: Some(&tables.2),
         upgrades: Some(&tables.3),
+        destructibles: None,
         ..Default::default()
     })
 }
@@ -75,11 +76,13 @@ fn explicit_null_matches_missing_field_defaults() {
         slk(r#"{"records":[{"unitID":"AAAA","Name":null,"hitPoints":null,"isHero":null}]}"#);
     let from_missing = from_slk_tables(&DefinitionTables {
         units: Some(&missing),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
     let from_nulls = from_slk_tables(&DefinitionTables {
         units: Some(&nulls),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -105,6 +108,7 @@ fn content_hash_is_stable_and_independent_of_input_order() {
         abilities: Some(&abilities),
         items: Some(&items),
         upgrades: Some(&upgrades),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -180,6 +184,7 @@ fn duplicate_id_in_same_kind_is_rejected() {
     let units = slk(r#"{"recordCount":2,"records":[{"unitID":"AAAA"},{"unitID":"AAAA"}]}"#);
     let error = from_slk_tables(&DefinitionTables {
         units: Some(&units),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap_err();
@@ -204,6 +209,7 @@ fn same_id_in_different_kinds_is_allowed() {
     let defs = from_slk_tables(&DefinitionTables {
         units: Some(&units),
         items: Some(&items),
+        destructibles: None,
         ..Default::default()
     })
     .expect("different kinds have independent id spaces");
@@ -216,6 +222,7 @@ fn missing_id_is_rejected() {
     let units = slk(r#"{"records":[{"unitID":"AAAA"},{"Name":"no id here"}]}"#);
     let error = from_slk_tables(&DefinitionTables {
         units: Some(&units),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap_err();
@@ -234,6 +241,7 @@ fn floating_point_integer_column_is_rounded_not_rejected() {
     let units = slk(r#"{"records":[{"unitID":"AAAA","hitPoints":1.5}]}"#);
     let defs = from_slk_tables(&DefinitionTables {
         units: Some(&units),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -248,6 +256,7 @@ fn fixed_point_conversion_boundaries_are_integer_only() {
         ]}"#);
     let defs = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&units),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -284,6 +293,7 @@ fn real_unit_tables_join_by_primary_key() {
         unit_balance: Some(&balance),
         unit_weapons: Some(&weapons),
         unit_abilities: Some(&abilities),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -323,6 +333,7 @@ fn real_unit_auxiliary_rows_do_not_create_units() {
         unit_balance: Some(&balance),
         unit_weapons: Some(&weapons),
         unit_abilities: Some(&abilities),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -342,6 +353,7 @@ fn missing_columns_take_explicit_defaults() {
     let balance = slk(r#"{"records":[{"unitBalanceID":"U001","HP":100}]}"#);
     let defs = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&balance),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -360,6 +372,7 @@ fn real_tables_win_over_synthetic_canonical_tables() {
     let defs = from_slk_tables(&DefinitionTables {
         units: Some(&canonical),
         unit_balance: Some(&balance),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -383,6 +396,7 @@ fn ability_and_item_real_columns_are_mapped() {
         ability_data: Some(&ability_data),
         item_data: Some(&item_data),
         upgrade_data: Some(&upgrade_data),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -425,6 +439,7 @@ fn mechanisms_default_and_override() {
         ]}"#);
     let defs = from_slk_tables(&DefinitionTables {
         misc: Some(&misc),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -446,6 +461,7 @@ fn mechanisms_damage_matrix_string_column_is_parsed() {
     );
     let defs = from_slk_tables(&DefinitionTables {
         misc: Some(&misc),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -458,6 +474,7 @@ fn mechanisms_damage_matrix_string_column_is_parsed() {
     assert!(
         from_slk_tables(&DefinitionTables {
             misc: Some(&bad),
+            destructibles: None,
             ..Default::default()
         })
         .is_err()
@@ -473,6 +490,7 @@ fn unit_roles_table_is_parsed_and_changes_content_hash() {
         ]}"#);
     let defs = from_slk_tables(&DefinitionTables {
         unit_roles: Some(&roles),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap();
@@ -502,6 +520,7 @@ fn invalid_record_count_is_rejected() {
     let units = slk(r#"{"recordCount":5,"records":[{"unitID":"AAAA"}]}"#);
     let error = from_slk_tables(&DefinitionTables {
         units: Some(&units),
+        destructibles: None,
         ..Default::default()
     })
     .unwrap_err();
@@ -540,6 +559,7 @@ fn shop_shelves_are_parsed_without_changing_content_layer_hash() {
     ]}"#);
     let injected = from_slk_tables(&DefinitionTables {
         shop_shelves: Some(&shelves),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .unwrap();
@@ -559,6 +579,7 @@ fn frozen_definitions_equality_distinguishes_shop_shelves() {
     let shelves = slk(r#"{"records":[{"shelfID": 42, "price": 7}]}"#);
     let injected = from_slk_tables(&DefinitionTables {
         shop_shelves: Some(&shelves),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .unwrap();
@@ -683,6 +704,7 @@ fn catalog_definitions(
     from_slk_tables(&DefinitionTables {
         ability_data,
         unit_abilities,
+        destructibles: None,
         ..Default::default()
     })
     .expect("reason=valid_catalog_tables")
@@ -918,6 +940,7 @@ fn ability_levels_do_not_change_content_hash() {
     let table = ability_level_table("2", false);
     let tables = DefinitionTables {
         ability_data: Some(&table),
+        destructibles: None,
         ..Default::default()
     };
     let mut derived = from_slk_tables(&tables).expect("reason=derive");
@@ -1040,6 +1063,7 @@ fn ability_behaviors_are_truthless_neutral_and_not_hashed() {
     let table = ability_level_table("2", false);
     let tables = DefinitionTables {
         ability_data: Some(&table),
+        destructibles: None,
         ..Default::default()
     };
     let mut derived = from_slk_tables(&tables).expect("reason=derive");
@@ -1424,6 +1448,7 @@ fn truth_definitions() -> FrozenDefinitions {
     from_slk_tables(&DefinitionTables {
         unit_balance: Some(&balance),
         upgrade_data: Some(&upgrade),
+        destructibles: None,
         ..Default::default()
     })
     .expect("reason=synthetic_truth_tables_parse")
@@ -1540,6 +1565,7 @@ fn truth_columns_accept_legacy_aliases_and_number_forms() {
     let defs = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&balance),
         upgrade_data: Some(&upgrade),
+        destructibles: None,
         ..Default::default()
     })
     .expect("reason=alias_forms_parse");
@@ -1607,6 +1633,7 @@ fn missing_truth_sources_degrade_without_fabricating_values() {
     let blank = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&blank_balance),
         upgrade_data: Some(&blank_upgrade),
+        destructibles: None,
         ..Default::default()
     })
     .expect("reason=empty_tables_parse");
@@ -1626,6 +1653,7 @@ fn missing_truth_sources_degrade_without_fabricating_values() {
     let degraded = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&sentinel),
         upgrade_data: Some(&sentinel_upgrade),
+        destructibles: None,
         ..Default::default()
     })
     .expect("reason=sentinel_rows_parse");
@@ -1677,6 +1705,7 @@ fn unknown_export_columns_are_ignored_by_reader_and_hash() {
     let plain = from_slk_tables(&DefinitionTables {
         unit_balance: Some(&balance),
         upgrade_data: Some(&upgrade),
+        destructibles: None,
         ..Default::default()
     })
     .expect("reason=plain_tables_parse");
@@ -1737,4 +1766,267 @@ fn fabricated_values_and_missing_hash_columns_are_detected() {
             "reason=meta_defect_hash_not_constant_{column}"
         );
     }
+}
+
+/// 真实形状的合成 `DestructableData` 表：三行、含未知列与非数字哨兵。
+/// 只由内联合成文本构造，不读本机导出文件（ADR 0001）。
+fn destructible_fixture() -> SlkTable {
+    slk(r#"{"recordCount":3,"records":[
+        {"DestructableID":"LTlt","targType":"tree","HP":"50","lumberRep":"0",
+         "armor":"Wood","category":"T","futureColumn":true},
+        {"DestructableID":"ATtr","targType":"tree","HP":25,"lumberRep":"10"},
+        {"DestructableID":"ZDoor","targType":"","HP":"-","lumberRep":"-"}
+    ]}"#)
+}
+
+/// 逐列判据：分类行必须与合成 fixture 的派生结果完全一致。
+fn destructible_expected_rows() -> Vec<DestructableRow> {
+    vec![
+        DestructableRow {
+            id: "ATtr".into(),
+            targ_type: "tree".into(),
+            hp: 25,
+            lumber_rep: 10,
+        },
+        DestructableRow {
+            id: "LTlt".into(),
+            targ_type: "tree".into(),
+            hp: 50,
+            lumber_rep: 0,
+        },
+        DestructableRow {
+            id: "ZDoor".into(),
+            targ_type: String::new(),
+            hp: 0,
+            lumber_rep: 0,
+        },
+    ]
+}
+
+/// 真实形状的列派生正确、按 `id` 升序、上游未知列由 serde 忽略。
+#[test]
+fn destructible_rows_follow_real_slk_columns_and_sort_by_id() {
+    let table = destructible_fixture();
+    let defs = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&table),
+        ..Default::default()
+    })
+    .expect("reason=destructible_table_must_parse");
+    assert_eq!(
+        defs.destructibles,
+        destructible_expected_rows(),
+        "reason=columns_derived_from_real_shape"
+    );
+    assert_eq!(
+        defs.destructibles
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ATtr", "LTlt", "ZDoor"],
+        "reason=sorted_by_id"
+    );
+    assert_eq!(
+        defs.content_hash(),
+        FrozenDefinitions::default().content_hash(),
+        "reason=destructibles_not_in_content_hash"
+    );
+}
+
+/// 重复主键 keep-first、空主键行跳过、未知列不改变结果。
+#[test]
+fn destructible_duplicate_ids_keep_first_and_empty_ids_are_skipped() {
+    let plain = slk(r#"{"recordCount":1,"records":[
+        {"DestructableID":"LTlt","targType":"tree","HP":"50","lumberRep":"0"}
+    ]}"#);
+    let noisy = slk(r#"{"recordCount":4,"records":[
+        {"DestructableID":"LTlt","targType":"tree","HP":"50","lumberRep":"0"},
+        {"DestructableID":"LTlt","targType":"fake","HP":"999","lumberRep":"999"},
+        {"DestructableID":"","targType":"tree","HP":"1","lumberRep":"1"},
+        {"targType":"tree","HP":"1","lumberRep":"1","futureColumn":"ignored"}
+    ]}"#);
+    let plain_defs = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&plain),
+        ..Default::default()
+    })
+    .expect("reason=plain_table_must_parse");
+    let noisy_defs = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&noisy),
+        ..Default::default()
+    })
+    .expect("reason=noisy_table_must_parse");
+    assert_eq!(
+        noisy_defs, plain_defs,
+        "reason=duplicates_and_empty_ids_ignored"
+    );
+    assert_eq!(noisy_defs.destructibles.len(), 1);
+    assert_eq!(noisy_defs.destructibles[0].targ_type, "tree");
+}
+
+/// 缺表 / 空表 / 缺列 / 空值哨兵一律中性回落，哈希逐字节不变，且坏表仍报错。
+#[test]
+fn destructible_missing_or_degraded_tables_keep_neutral_state_and_hash() {
+    let baseline = from_slk_tables(&DefinitionTables::default()).expect("reason=no_sources");
+    assert_eq!(baseline, FrozenDefinitions::default());
+    assert!(baseline.destructibles.is_empty());
+
+    let empty = slk(r#"{"recordCount":0,"records":[]}"#);
+    let blank_id = slk(r#"{"records":[{"targType":"tree","HP":"50","lumberRep":"0"}]}"#);
+    let missing_cols = slk(r#"{"records":[{"DestructableID":"LTlt","futureColumn":true}]}"#);
+    for table in [&empty, &blank_id, &missing_cols] {
+        let defs = from_slk_tables(&DefinitionTables {
+            destructibles: Some(table),
+            ..Default::default()
+        })
+        .expect("reason=degraded_table_must_parse");
+        assert_eq!(
+            defs.content_hash(),
+            baseline.content_hash(),
+            "reason=degraded_table_keeps_neutral_hash"
+        );
+    }
+    let empty_defs = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&empty),
+        ..Default::default()
+    })
+    .expect("reason=empty_table_must_parse");
+    assert!(
+        empty_defs.destructibles.is_empty(),
+        "reason=empty_table_no_rows"
+    );
+    assert_eq!(
+        empty_defs, baseline,
+        "reason=empty_table_keeps_neutral_state"
+    );
+
+    // 缺列不伪造真值：只保留主键，其余为显式中性默认。
+    let defs = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&missing_cols),
+        ..Default::default()
+    })
+    .expect("reason=missing_columns_must_parse");
+    assert_eq!(
+        defs.destructibles,
+        vec![DestructableRow {
+            id: "LTlt".into(),
+            ..Default::default()
+        }],
+        "reason=missing_columns_degrade_to_explicit_defaults"
+    );
+
+    // 元断言：哈希判据不是恒真（哈希确实依赖其它冻结定义）。
+    let mut unrelated = baseline.clone();
+    unrelated.units.push(UnitDef {
+        id: "U001".into(),
+        ..Default::default()
+    });
+    assert_ne!(
+        unrelated.content_hash(),
+        baseline.content_hash(),
+        "reason=meta_hash_is_not_constant"
+    );
+
+    // 边界校验仍生效：`recordCount` 不一致显式报错，不静默降级。
+    let malformed = slk(r#"{"recordCount":7,"records":[{"DestructableID":"LTlt"}]}"#);
+    let error = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&malformed),
+        ..Default::default()
+    })
+    .expect_err("reason=record_count_mismatch_must_fail");
+    assert_eq!(
+        error,
+        DefinitionError::InvalidTable(TableError::RecordCountMismatch {
+            declared: 7,
+            found: 1,
+        }),
+        "reason=boundary_validation_preserved"
+    );
+}
+
+/// 形态①反例元断言：伪造分类列 / 让分类行混入哈希的缺陷态必判红。
+#[test]
+fn destructible_fabrication_and_hash_leak_are_detected() {
+    let table = destructible_fixture();
+    let fixed = from_slk_tables(&DefinitionTables {
+        destructibles: Some(&table),
+        ..Default::default()
+    })
+    .expect("reason=fixed_state_must_parse");
+    // 修复态：逐列判据与「不纳入哈希」判据都通过。
+    assert_eq!(
+        fixed.destructibles,
+        destructible_expected_rows(),
+        "reason=fixed_parse_state_passes"
+    );
+    let absent = from_slk_tables(&DefinitionTables::default()).expect("reason=no_sources");
+    assert_eq!(
+        fixed.content_hash(),
+        absent.content_hash(),
+        "reason=fixed_hash_state_passes"
+    );
+
+    // 缺陷态 A：伪造任一分类列或凭空多一行，逐列判据必判红。
+    let mutations: Vec<(&str, Box<dyn Fn(&mut FrozenDefinitions)>)> = vec![
+        (
+            "targ_type",
+            Box::new(|defs: &mut FrozenDefinitions| {
+                defs.destructibles[1].targ_type = "wall".into();
+            }),
+        ),
+        (
+            "hp",
+            Box::new(|defs: &mut FrozenDefinitions| defs.destructibles[1].hp += 1),
+        ),
+        (
+            "lumber_rep",
+            Box::new(|defs: &mut FrozenDefinitions| defs.destructibles[1].lumber_rep += 1),
+        ),
+        (
+            "extra_row",
+            Box::new(|defs: &mut FrozenDefinitions| {
+                defs.destructibles.push(DestructableRow::default());
+            }),
+        ),
+    ];
+    for (column, mutate) in mutations {
+        let mut fabricated = fixed.clone();
+        mutate(&mut fabricated);
+        assert_ne!(
+            fabricated, fixed,
+            "reason=meta_fabrication_is_real_{column}"
+        );
+        assert_ne!(
+            fabricated.destructibles,
+            destructible_expected_rows(),
+            "reason=fabricated_{column}_would_be_caught"
+        );
+    }
+
+    // 缺陷态 B：假设实现把分类行纳入内容层哈希（等价泄漏哈希模拟）。
+    // 「注入后哈希不变」的判据在缺陷态必判红，且泄漏哈希不是恒等常数。
+    let leaked_hash = |defs: &FrozenDefinitions| {
+        let mut hash = defs.content_hash();
+        for row in &defs.destructibles {
+            for byte in row.id.bytes().chain(row.targ_type.bytes()) {
+                hash = (hash ^ byte as u64).wrapping_mul(FNV_PRIME);
+            }
+            hash = (hash ^ row.hp as u64).wrapping_mul(FNV_PRIME);
+            hash = (hash ^ row.lumber_rep as u64).wrapping_mul(FNV_PRIME);
+        }
+        hash
+    };
+    assert_ne!(
+        leaked_hash(&fixed),
+        leaked_hash(&absent),
+        "reason=meta_hash_leak_would_be_caught"
+    );
+    let mut unrelated = absent.clone();
+    unrelated.units.push(UnitDef {
+        id: "U001".into(),
+        ..Default::default()
+    });
+    assert_ne!(
+        leaked_hash(&unrelated),
+        leaked_hash(&absent),
+        "reason=meta_leak_hash_not_constant"
+    );
 }

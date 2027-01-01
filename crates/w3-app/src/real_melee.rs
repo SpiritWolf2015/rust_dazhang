@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use w3_content::{ParsedMap, SlkTable, load_table};
-use w3_core::{AiDifficulty, FactionSlot, FrozenDefinitions};
+use w3_core::{AiDifficulty, DefId, FactionSlot, FrozenDefinitions};
 
 use crate::inject::{
     Injection, combine_content_hash, definition_id, inject_map_with_definitions,
@@ -161,7 +161,22 @@ fn freeze_classes(
             role.is_worker = workers.contains(key);
         }
     }
-    if defs.units().len() != classified.len() {
+    // 树木 / 木材资源点类别由 `Units/DestructableData.yaml` 的 `targType` 分类词
+    // 派生，不在 `Units/UnitData.yaml` 的 `race` 分类域内，属合法的非战斗 /
+    // 不可移动实体段（R1.4）；其定义也并入冻结 `units()`。这里显式承认它是
+    // `classified` 之外的唯一合法分类段，不改变四族开局 / 建筑 / 拔根 /
+    // 工人分类的任何既有校验。
+    let lumber = defs.lumber_resources();
+    let unit_ids: BTreeSet<DefId> = defs.units().keys().copied().collect();
+    // 类别表每个 DefId MUST 有冻结 UnitDef，不静默放行悬空类别。
+    if !lumber.is_subset(&unit_ids) {
+        return Err("melee definitions: reason=unclassified_lumber_resource".into());
+    }
+    // 两段互不相交且恰好覆盖全部冻结单位定义：任何既不属于 `classified`
+    // 也不属于 `lumber` 的冻结单位定义仍 MUST 显式失败，不静默放行。
+    if !classified.is_disjoint(lumber)
+        || classified.len().saturating_add(lumber.len()) != unit_ids.len()
+    {
         return Err("melee definitions: reason=unclassified_frozen_units".into());
     }
     for ((race, _), [base, worker, fighter]) in RACES.into_iter().zip(OPENING_IDS) {

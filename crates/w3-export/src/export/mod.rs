@@ -66,13 +66,17 @@ pub const REQUIRED_UNITS: &[&str] = &[
     "Units/AbilityBuffData.slk",
 ];
 
-/// 7 张 `Units/*MetaData.slk` 元数据表（归档内逻辑路径 → 输出路径）。
+/// 8 张 `Units/*` 元数据 / 可破坏物数据表（归档内逻辑路径 → 输出路径）。
 ///
-/// `UnitMetaData.slk` 等定义 `ureq`/`urqa`/`urqc`/`urq1..8` →
+/// 其中 7 张 `Units/*MetaData.slk`：`UnitMetaData.slk` 等定义
+/// `ureq`/`urqa`/`urqc`/`urq1..8` →
 /// `Requires`/`Requiresamount`/`Requirescount`/`Requires1..8` 的字段 ID 映射
 /// （Warsmash `CUnitData.java:176-179` 同口径），是内容层
-/// `w3_content::metadata::MetaData` 合并层的输入；与 16 张玩法定义表分开
-/// 列出，不撑大 `load_export_definitions` 的必需表口径。缺表为可选（中性），
+/// `w3_content::metadata::MetaData` 合并层的输入；第 8 张
+/// `Units/DestructableData.slk` 提供 `DestructableID` / `targType` / `HP` /
+/// `lumberRep` 分类列，供内容层 `DestructableRow` 派生可破坏物类别表，
+/// 不携带任何资产字节。与 16 张玩法定义表分开列出，不撑大
+/// `load_export_definitions` 的必需表口径。缺表为可选（中性），
 /// 解析 / 读取错误仍显式上报。
 pub const REQUIRED_METADATA: &[(&str, &str)] = &[
     ("Units/UnitMetaData.slk", "Units/UnitMetaData.yaml"),
@@ -91,6 +95,7 @@ pub const REQUIRED_METADATA: &[(&str, &str)] = &[
         "Units/DestructableMetaData.slk",
         "Units/DestructableMetaData.yaml",
     ),
+    ("Units/DestructableData.slk", "Units/DestructableData.yaml"),
 ];
 
 /// 3 张表现层映射表（归档内逻辑路径 → 相对 `defs_dir` 的输出路径）。

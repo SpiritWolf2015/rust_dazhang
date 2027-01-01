@@ -225,6 +225,7 @@ fn from_slk_tables_derives_meta_slot_rows() {
     let table = meta_table();
     let defs = from_slk_tables(&DefinitionTables {
         ability_meta: Some(&table),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok");

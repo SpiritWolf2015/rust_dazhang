@@ -7,9 +7,33 @@ use super::{
 
 #[test]
 fn metadata_tables_contract_is_separate_from_required_definitions() {
-    assert_eq!(REQUIRED_METADATA.len(), 7, "reason=seven_metadata_tables");
+    assert_eq!(
+        REQUIRED_METADATA.len(),
+        8,
+        "reason=seven_metadata_tables_plus_destructable_data"
+    );
     assert!(REQUIRED_METADATA.contains(&("Units/UnitMetaData.slk", "Units/UnitMetaData.yaml",)));
+    // 第 8 张是可破坏物分类表，不属于 *MetaData.slk 命名族，单独守其路径对。
+    let destructable = ("Units/DestructableData.slk", "Units/DestructableData.yaml");
+    assert!(
+        REQUIRED_METADATA.contains(&destructable),
+        "reason=destructable_data_table_must_be_exported"
+    );
+    assert_eq!(
+        REQUIRED_METADATA
+            .iter()
+            .filter(|&&(logical, _)| logical.ends_with("MetaData.slk"))
+            .count(),
+        7,
+        "reason=seven_metadata_tables_unchanged"
+    );
     for &(logical, relative) in REQUIRED_METADATA {
+        if logical == "Units/DestructableData.slk" {
+            assert!(logical.starts_with("Units/"));
+            assert_eq!(relative, "Units/DestructableData.yaml");
+            assert!(should_export(logical), "reason=should_export_{logical}");
+            continue;
+        }
         assert!(logical.starts_with("Units/") && logical.ends_with("MetaData.slk"));
         assert!(relative.ends_with("MetaData.yaml"));
         assert!(should_export(logical), "reason=should_export_{logical}");

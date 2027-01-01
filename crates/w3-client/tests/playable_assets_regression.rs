@@ -474,7 +474,12 @@ fn assert_start_mine_visible_in_opening_day_sight(
     ];
     let mut mine: Option<(u64, [f64; 2], f64)> = None;
     for (id, index) in derived_sources.pairs() {
-        let unit = &parsed.units[index];
+        // `w3-app` 的 doodads 静态摆放段索引恒 `>= parsed.units.len()`，
+        // 属树木 / 装饰物权威实体，只读表现层由 `map.doodads` 标记消费；
+        // 金矿判据只遍历 `map.units` 段，不把越界索引当合法摆放。
+        let Some(unit) = parsed.units.get(index) else {
+            continue;
+        };
         if unit.type_id != "ngol" {
             continue;
         }

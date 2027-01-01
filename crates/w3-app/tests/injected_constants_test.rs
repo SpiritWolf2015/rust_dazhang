@@ -39,6 +39,7 @@ fn table(json: &str) -> SlkTable {
 fn freeze(misc: Option<&SlkTable>) -> FrozenDefinitions {
     let content = from_slk_tables(&DefinitionTables {
         misc,
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok");
@@ -383,6 +384,7 @@ fn unit_combat_types_table_is_injected_into_frozen_definitions() {
     let tbl = table(COMBAT_JSON);
     let content = from_slk_tables(&DefinitionTables {
         unit_combat_types: Some(&tbl),
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_with_combat_types_ok");

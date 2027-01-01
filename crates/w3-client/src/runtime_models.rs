@@ -254,6 +254,32 @@ impl DerivedPlacementSources {
     }
 }
 
+/// `map.doodads` 派生段在登记键序列中的起始下标（`None` 表示登记非法）。
+///
+/// `w3-app::inject::build_static_placements` 用 `BTreeMap<u32, StaticPlacement>`
+/// 登记静态摆放，键升序分两段：`map.units` 段索引 `< placements.len()`；
+/// `map.doodads` 中命中冻结定义层树木资源点类别（`targType=tree`）的条目
+/// 另起一段，索引 = `map.units.len() + position`，恒 `>= placements.len()`。
+/// 后者是地图装饰物 / 树木权威实体，不是经典开局单位：只读表现层由
+/// `map.doodads` 标记消费，不参与 `LAN_OPENING_SEAT_KEYS` /
+/// `OpeningModelKeys` 绑定，MUST NOT 反写权威状态（ADR 0002 §5）。
+///
+/// 因此只把「严格递增且全部 `>= placements.len()` 的尾段」当作合法跳绑段；
+/// 乱序 / 尾段混回 `map.units` 段等非 doodads 越界登记返回 `None`，由调用方
+/// 显式报错，MUST NOT 把「缺 `placements` 映射」静默当成合法路径。
+fn doodad_segment_start(indices: &[usize], unit_count: usize) -> Option<usize> {
+    let start = indices
+        .iter()
+        .position(|&index| index >= unit_count)
+        .unwrap_or(indices.len());
+    for (position, &index) in indices.iter().enumerate().skip(start) {
+        if index < unit_count || (position > start && index <= indices[position - 1]) {
+            return None;
+        }
+    }
+    Some(start)
+}
+
 /// 开局 frame-0 命令流 → 精确 `EntityId → 模型键` 绑定（纯表现层只读派生）。
 ///
 /// ## 为什么 frame-0 的 `EntityId` 可精确推导（不凭猜）
@@ -341,8 +367,22 @@ fn bind_opening_models(
     let mut workers = 0usize;
     let mut bound = 0usize;
     let mut start_locations = BTreeSet::new();
+    let doodad_start = doodad_segment_start(&derived.placement_indices, placements.len())
+        .ok_or_else(|| {
+            format!(
+                "bind_opening_entities: reason=derived_registration_order_mismatch unit_count={} registered={}",
+                placements.len(),
+                derived.placement_indices.len()
+            )
+        })?;
     // 派生静态摆放：登记段索引 ↔ 实际已生成实体 ID，纯只读绑定模型键。
-    for (entity_id, placement_index) in derived.pairs() {
+    for (slot, (entity_id, placement_index)) in derived.pairs().enumerate() {
+        // `w3-app` 的 doodads 静态摆放段是树木 / 装饰物权威实体，非经典
+        // 开局单位：只读表现层由 `map.doodads` 标记消费，不进
+        // `LAN_OPENING_SEAT_KEYS` / `OpeningModelKeys` 绑定、不反写权威状态。
+        if slot >= doodad_start {
+            continue;
+        }
         let placement = placements.get(placement_index).ok_or_else(|| {
             format!(
                 "bind_opening_entities: reason=derived_source_missing entity={entity_id} index={placement_index}"
@@ -470,14 +510,30 @@ pub(crate) fn verify_opening_models(
     }
     let first_opening_id = derived.first_opening_entity_id()?;
     let mut verified = 0usize;
+    let doodad_start = doodad_segment_start(&derived.placement_indices, placements.len())
+        .ok_or_else(|| {
+            format!(
+                "verify_opening_bindings: reason=derived_registration_order_mismatch unit_count={} registered={}",
+                placements.len(),
+                derived.placement_indices.len()
+            )
+        })?;
     // 派生段：实际已生成实体 ID 与登记段索引同序，并核对只读模型绑定。
+    // `derived_count` 仍是全部派生实体数（含 doodads 段），
+    // `opening_entities` 切片与 `entity_count_mismatch` 口径不变。
     for (slot, (entity_id, placement_index)) in derived.pairs().enumerate() {
         let entity = entities[slot];
+        // 实体 ID 同序校验对所有派生段（含 doodads 段）仍 MUST 成立。
         if entity.id != entity_id {
             return Err(format!(
                 "verify_opening_bindings: reason=derived_entity_mismatch slot={slot} entity={} expected={entity_id}",
                 entity.id
             ));
+        }
+        // doodads 段只由 `map.doodads` 表现层标记消费，不核对开局模型键；
+        // `derived_model_key_mismatch` 与 `verified` 只覆盖 `map.units` 段。
+        if slot >= doodad_start {
+            continue;
         }
         let placement = placements.get(placement_index).ok_or_else(|| {
             format!(
@@ -1034,5 +1090,146 @@ mod tests {
                 "reason=missing_placeholder key={key}"
             );
         }
+    }
+
+    /// 合成 `map.units` 段摆放（金矿 / 树木），不含 `map.doodads` 段。
+    fn unit_placements_fixture() -> Vec<w3_content::UnitPlacement> {
+        ["ngol", "nftt"]
+            .iter()
+            .enumerate()
+            .map(|(index, type_id)| w3_content::UnitPlacement {
+                type_id: (*type_id).to_string(),
+                variation: 0,
+                position: w3_content::Position3 {
+                    x: index as f64,
+                    y: index as f64,
+                    z: 0.0,
+                },
+                angle: 0.0,
+                owner: 15,
+                flags: 0,
+                creation_number: index as i64 + 1,
+            })
+            .collect()
+    }
+
+    /// 与 `map.units` 段逐项对应的烘焙模型键表（表现层只读）。
+    fn unit_models_fixture(
+        placements: &[w3_content::UnitPlacement],
+    ) -> BTreeMap<String, BakedModel> {
+        placements
+            .iter()
+            .map(|placement| {
+                (
+                    map_unit_model_key(&placement.type_id),
+                    BakedModel::default(),
+                )
+            })
+            .collect()
+    }
+
+    /// 派生段 + 帧 0 开局命令段的只读视图（实体 ID 稳定升序）。
+    fn chained_view(count: u64) -> WorldView {
+        WorldView {
+            tick: 1,
+            rng: 0,
+            entities: (1..=count).map(bound_view).collect(),
+        }
+    }
+
+    /// p26 / B1 联动：doodads 派生段跳过开局模型绑定，但实体 ID 同序校验
+    /// 仍覆盖全部派生段；`map.units` 段逐项绑定 / 核对不变。
+    #[test]
+    fn doodad_derived_segment_skips_binding_but_keeps_entity_id_order() {
+        let placements = unit_placements_fixture();
+        let models = unit_models_fixture(&placements);
+        let commands = opening_fixture_commands();
+        // 索引 `2` / `5` 模拟 `w3-app` 的 `map.units.len() + doodad.position`。
+        let derived = DerivedPlacementSources {
+            entity_ids: vec![1, 2, 3, 4],
+            placement_indices: vec![0, 1, 2, 5],
+        };
+        let mut library = ModelLibrary::default();
+        library.insert("default", w3_render::Model::default());
+        let (bound, starts) =
+            bind_opening_entities(&mut library, &commands, &placements, &models, &derived)
+                .expect("reason=doodad_segment_must_not_block_opening_binding");
+        assert_eq!(bound, 8);
+        assert!(starts.is_empty());
+        // `map.units` 段逐项绑定不变，帧 0 命令从最后一个派生实体 ID + 1 起。
+        assert_eq!(library.entity_binding(1), Some("map-unit:ngol"));
+        assert_eq!(library.entity_binding(2), Some("map-unit:nftt"));
+        // doodads 段不进 `LAN_OPENING_SEAT_KEYS` / `OpeningModelKeys` 绑定。
+        assert_eq!(library.entity_binding(3), None);
+        assert_eq!(library.entity_binding(4), None);
+        assert_eq!(library.entity_binding(5), Some("town-hall"));
+        for id in 6..=10 {
+            assert_eq!(library.entity_binding(id), Some("peasant"));
+        }
+        // `derived_count` 仍是全部 4 个派生实体，核对数为 2 + 6。
+        let view = chained_view(10);
+        assert_eq!(
+            verify_opening_bindings(&library, &commands, &view, &placements, &derived),
+            Ok(8)
+        );
+        // 元断言：doodads 段（slot=2）实体 ID 失配仍显式报同序错误。
+        let mut mismatched = view.clone();
+        mismatched.entities[2].id = 2;
+        mismatched.entities.sort_by_key(|entity| entity.id);
+        let error =
+            verify_opening_bindings(&library, &commands, &mismatched, &placements, &derived)
+                .expect_err("reason=doodad_slot_entity_id_must_still_be_checked");
+        assert!(
+            error.contains("reason=derived_entity_mismatch"),
+            "error={error}"
+        );
+        assert!(error.contains("slot=2"), "error={error}");
+        // 元断言：`map.units` 段模型键核对未因跳绑被一并跳过。
+        library.bind_entity(1, "map-unit:wrong");
+        let error = verify_opening_bindings(&library, &commands, &view, &placements, &derived)
+            .expect_err("reason=unit_segment_model_key_must_still_be_checked");
+        assert!(
+            error.contains("reason=derived_model_key_mismatch slot=0"),
+            "error={error}"
+        );
+    }
+
+    /// 反例 / 元断言：越界索引来自非 doodads 尾段时 MUST 显式报错；
+    /// 同一越界索引放进合法尾段则成功，证明判据不是恒真也不静默跳过。
+    #[test]
+    fn out_of_range_index_outside_doodad_segment_fails_explicitly() {
+        let placements = unit_placements_fixture();
+        let models = unit_models_fixture(&placements);
+        let commands = opening_fixture_commands();
+        let valid = DerivedPlacementSources {
+            entity_ids: vec![1, 2, 3],
+            placement_indices: vec![0, 1, 97],
+        };
+        let mut library = ModelLibrary::default();
+        library.insert("default", w3_render::Model::default());
+        assert_eq!(
+            bind_opening_entities(&mut library, &commands, &placements, &models, &valid)
+                .expect("reason=valid_doodad_tail_must_bind")
+                .0,
+            8
+        );
+        // 越界索引 97 混进 `map.units` 段（不再是严格递增尾段）。
+        let invalid = DerivedPlacementSources {
+            entity_ids: vec![1, 2, 3],
+            placement_indices: vec![97, 0, 1],
+        };
+        let error = bind_opening_entities(&mut library, &commands, &placements, &models, &invalid)
+            .expect_err("reason=invalid_registration_must_fail");
+        assert!(
+            error.contains("reason=derived_registration_order_mismatch"),
+            "error={error}"
+        );
+        let error =
+            verify_opening_bindings(&library, &commands, &chained_view(9), &placements, &invalid)
+                .expect_err("reason=invalid_registration_must_fail_in_verify");
+        assert!(
+            error.contains("reason=derived_registration_order_mismatch"),
+            "error={error}"
+        );
     }
 }

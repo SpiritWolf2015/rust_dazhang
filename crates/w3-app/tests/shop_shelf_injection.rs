@@ -42,6 +42,7 @@ fn table(json: &str) -> SlkTable {
 fn content_defs(shelves: Option<&SlkTable>) -> ContentDefs {
     from_slk_tables(&DefinitionTables {
         shop_shelves: shelves,
+        destructibles: None,
         ..DefinitionTables::default()
     })
     .expect("reason=from_slk_tables_ok")
@@ -447,6 +448,7 @@ fn string_item_id_aligns_shelf_to_fnv_definition_space() {
     let defs = freeze_tables(&DefinitionTables {
         items: Some(&items),
         shop_shelves: Some(&shelves),
+        destructibles: None,
         ..DefinitionTables::default()
     });
     // 货架 / 登记集合键统一到 FNV 权威定义空间（与 defs.items() 同空间）。
@@ -484,6 +486,7 @@ fn missing_alignment_tables_fall_back_to_neutral() {
     );
     let defs = freeze_tables(&DefinitionTables {
         shop_shelves: Some(&shelves),
+        destructibles: None,
         ..DefinitionTables::default()
     });
     assert_eq!(

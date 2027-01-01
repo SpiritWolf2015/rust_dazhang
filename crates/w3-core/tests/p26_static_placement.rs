@@ -375,8 +375,8 @@ fn nonzero_frame_v19_snapshot_roundtrip_continues_identically() {
         original.step();
     }
     let snapshot = original.capture_snapshot();
-    assert_eq!(snapshot.version, 30, "reason=snapshot_version_26");
-    assert_eq!(snapshot.sim_version, 30, "reason=sim_version_26");
+    assert_eq!(snapshot.version, 31, "reason=snapshot_version_26");
+    assert_eq!(snapshot.sim_version, 31, "reason=sim_version_26");
     assert_eq!(snapshot.static_placement, original.static_placement_state());
     let mut restored = restore(snapshot.clone(), content).unwrap();
     assert_eq!(original.compute_state_hash(), restored.compute_state_hash());
@@ -421,8 +421,8 @@ fn nonzero_frame_v19_snapshot_roundtrip_continues_identically() {
 /// 旧 v18 快照以英文明确拒绝，不提供跨版本迁移。
 #[test]
 fn old_v18_snapshot_is_explicitly_rejected() {
-    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 30, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 31, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 31, "reason=sim_version_26");
     let content = defs().content_hash();
     let mut sim = make(content);
     sim.step();

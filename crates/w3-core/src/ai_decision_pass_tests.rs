@@ -235,7 +235,7 @@ fn neutral_fallback_is_byte_identical() {
     assert_eq!(snap_a, snap_b, "reason=interleaved_neutral_snapshot");
     assert_eq!(snap_a.defs_hash, frozen.content_hash(), "reason=defs_hash");
     assert_eq!(snap_a.version, SNAPSHOT_VERSION, "reason=no_version_bump");
-    assert_eq!(SNAPSHOT_VERSION, 30, "reason=version_stays_29");
+    assert_eq!(SNAPSHOT_VERSION, 31, "reason=version_stays_29");
     assert!(
         snap_a.gameplay.ai.pending_tasks.is_empty(),
         "reason=no_script_decision_items"

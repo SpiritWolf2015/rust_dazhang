@@ -281,8 +281,8 @@ fn old_v22_snapshot_and_sim_version_are_rejected() {
     let snapshot = sim.capture_snapshot();
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
     assert_eq!(snapshot.sim_version, SIM_VERSION);
-    assert_eq!(SNAPSHOT_VERSION, 30);
-    assert_eq!(SIM_VERSION, 30);
+    assert_eq!(SNAPSHOT_VERSION, 31);
+    assert_eq!(SIM_VERSION, 31);
 
     let mut old = snapshot.clone();
     old.version = 22;
@@ -296,7 +296,7 @@ fn old_v22_snapshot_and_sim_version_are_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), CONTENT),
         Err(SnapshotError::SimVersionMismatch {
             found: 22,
-            expected: 30
+            expected: 31
         })
     ));
     assert!(RtsMatch::restore_snapshot(snapshot, StaticWorld::default(), CONTENT).is_ok());

@@ -468,11 +468,11 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     }
     // 形态①：新增 `EffectKind` 码 21 的缺陷态必失败。
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_28");
-    assert_eq!(SIM_VERSION, 30, "reason=sim_version_28");
+    assert_eq!(SNAPSHOT_VERSION, 31, "reason=snapshot_version_28");
+    assert_eq!(SIM_VERSION, 31, "reason=sim_version_28");
     let snapshot_src = include_str!("../src/snapshot.rs");
     assert!(
-        snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 30;"),
+        snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;"),
         "reason=snapshot_source_version_28"
     );
     assert_eq!(
@@ -495,8 +495,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     );
     let (sim, _) = seeded(ability(HIT_CODE, vec![truth()]));
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 30, "reason=snapshot_header_version_28");
-    assert_eq!(snapshot.sim_version, 30, "reason=snapshot_header_sim_28");
+    assert_eq!(snapshot.version, 31, "reason=snapshot_header_version_28");
+    assert_eq!(snapshot.sim_version, 31, "reason=snapshot_header_sim_28");
     let first = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     let second = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     assert_eq!(first, second, "reason=defs_hash_identity_stable");
@@ -645,7 +645,7 @@ fn four_sync_intact(state_src: &str, snapshot_src: &str, module_src: &str) -> bo
         && state_src.contains("wave_fronts: self.wave_fronts.clone()")
         && state_src.contains("wave_fronts: snapshot.wave_fronts.clone()")
         && snapshot_src.contains("pub wave_fronts: WaveFrontRuntimeState")
-        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 30;")
+        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;")
         && module_src.contains("hasher.write_i64(front.budget)")
         && module_src.contains("return Some(\"wave_fronts\")")
         && module_src.contains("return Some(\"wave_front_next_id\")")
@@ -866,8 +866,8 @@ fn golden_hash_two_runs_agree() {
             "reason=same_frames"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 30);
-    assert_eq!(SIM_VERSION, 30);
+    assert_eq!(SNAPSHOT_VERSION, 31);
+    assert_eq!(SIM_VERSION, 31);
 }
 
 #[test]

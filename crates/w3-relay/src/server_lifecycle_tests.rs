@@ -10,8 +10,7 @@ use w3_core::{
 };
 use w3_net::apply_frame;
 use w3_net::melee::{
-    MeleeOpening, OBSERVER_SEAT, canonical_opening_batch, parse_welcome_melee,
-    payload_melee_hello,
+    MeleeOpening, OBSERVER_SEAT, canonical_opening_batch, parse_welcome_melee, payload_melee_hello,
     payload_ready,
 };
 use w3_net::packet::{HEADER_LEN, MAGIC, PROTOCOL_VERSION, parse_reject};
@@ -114,7 +113,7 @@ fn w3n1_header_is_intact(packet: &Packet) -> bool {
     if bytes[..4] != MAGIC || MAGIC != *b"W3N1" || bytes[4] != PROTOCOL_VERSION {
         return false;
     }
-    if PROTOCOL_VERSION != 30 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
+    if PROTOCOL_VERSION != 31 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
         return false;
     }
     if bytes[7..11] != packet.sequence.to_le_bytes()
@@ -590,7 +589,7 @@ fn server_turn_tick_does_not_drive_simulation() {
 fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
-    assert_eq!(PROTOCOL_VERSION, 30);
+    assert_eq!(PROTOCOL_VERSION, 31);
     assert_eq!(PacketKind::Ready.tag(), 10);
 
     let packet = Packet::new(
@@ -603,7 +602,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(w3n1_header_is_intact(&packet));
     let bytes = packet.encode().unwrap();
     assert_eq!(&bytes[..4], b"W3N1");
-    assert_eq!(bytes[4], 30);
+    assert_eq!(bytes[4], 31);
     assert_eq!(bytes[5], PacketKind::Frame.tag());
     assert_eq!(bytes[6], 0);
     assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
@@ -621,7 +620,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(matches!(
         Packet::decode(&bad_version),
         Err(NetError::VersionMismatch {
-            expected: 30,
+            expected: 31,
             found: 18
         })
     ));
@@ -653,8 +652,14 @@ fn zero_human_observer_token_gates_join_and_start() {
     assert_eq!(harness.config.ai_targets(), vec![1, 2]);
     let authorized = harness.relay.authorized_seats();
     assert_eq!(authorized.len(), 1);
-    assert_eq!(authorized[0], (SessionToken(w3_net::melee::OBSERVER_TOKEN), OBSERVER_SEAT));
-    assert_eq!(harness.relay.permitted_slot(SessionToken(0)), Some(OBSERVER_SEAT));
+    assert_eq!(
+        authorized[0],
+        (SessionToken(w3_net::melee::OBSERVER_TOKEN), OBSERVER_SEAT)
+    );
+    assert_eq!(
+        harness.relay.permitted_slot(SessionToken(0)),
+        Some(OBSERVER_SEAT)
+    );
     assert_eq!(harness.relay.joined_count(), 0);
     assert!(!harness.relay.start_permitted());
     assert!(!harness.relay.observer_joined());
@@ -674,22 +679,36 @@ fn zero_human_observer_token_gates_join_and_start() {
             .unwrap(),
         OBSERVER_SEAT
     );
-    assert_eq!(harness.relay.joined_count(), 0, "observer is not a human seat");
+    assert_eq!(
+        harness.relay.joined_count(),
+        0,
+        "observer is not a human seat"
+    );
     assert!(harness.relay.observer_joined());
     assert!(harness.relay.start_permitted());
     assert_eq!(
         harness.relay.session_token(&Endpoint::Loopback(10)),
         Some(SessionToken(0))
     );
-    assert_eq!(harness.relay.lobby().players(), vec![1], "session slot only");
+    assert_eq!(
+        harness.relay.lobby().players(),
+        vec![1],
+        "session slot only"
+    );
     assert_eq!(harness.relay.authorized_seats(), authorized);
     assert!(!zero_human_start_gate_violated(
         harness.relay.observer_joined(),
         harness.relay.joined_count(),
         harness.relay.start_permitted()
     ));
-    assert!(zero_human_start_gate_violated(false, 0, true), "defect: early start");
-    assert!(zero_human_start_gate_violated(true, 1, true), "defect: counted as human");
+    assert!(
+        zero_human_start_gate_violated(false, 0, true),
+        "defect: early start"
+    );
+    assert!(
+        zero_human_start_gate_violated(true, 1, true),
+        "defect: counted as human"
+    );
     let error = harness
         .relay
         .join(Endpoint::Loopback(11), SessionToken(0))
@@ -721,7 +740,10 @@ fn zero_human_observer_hello_binds_observer_seat() {
     assert!(harness.relay.start_permitted());
     assert!(harness.relay.observer_joined());
     let again = harness.hello(10);
-    assert_eq!(parse_welcome_melee(&again.payload).unwrap().0, OBSERVER_SEAT);
+    assert_eq!(
+        parse_welcome_melee(&again.payload).unwrap().0,
+        OBSERVER_SEAT
+    );
     harness.hello_without_drain(11);
     let reject = drain(harness.client(11))
         .into_iter()
@@ -761,7 +783,11 @@ fn zero_human_frame_zero_seals_from_observer_ready_and_opening_batch() {
     assert_eq!(harness.relay.server_turn_tick(), 1);
     let logged = harness.relay.log().from_frame(0);
     assert_eq!(logged, vec![expected.clone()]);
-    assert_eq!(logged[0].gameplay.len(), 2, "two set_ai only, no ai decision");
+    assert_eq!(
+        logged[0].gameplay.len(),
+        2,
+        "two set_ai only, no ai decision"
+    );
     for command in &logged[0].gameplay {
         assert!(matches!(
             command.kind,
@@ -787,15 +813,9 @@ fn zero_human_rejects_forged_sender_and_observer_runtime_input() {
     let value = opening(&harness.config);
     let claim = ReadyClaim::observer_ready(value.clone()).unwrap();
     // 包 sender 伪装成席 1：同源校验不认，观战者确认不被接受。
-    let forged = Packet::new(
-        PacketKind::Ready,
-        1,
-        0,
-        0,
-        payload_ready(&claim).unwrap(),
-    )
-    .encode()
-    .unwrap();
+    let forged = Packet::new(PacketKind::Ready, 1, 0, 0, payload_ready(&claim).unwrap())
+        .encode()
+        .unwrap();
     harness
         .client(10)
         .send(&Endpoint::Loopback(0), &forged)
@@ -811,6 +831,9 @@ fn zero_human_rejects_forged_sender_and_observer_runtime_input() {
     harness.send_runtime(10, OBSERVER_SEAT, 1, &[noop(1, 1, 1)]);
     assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
     let error = harness.relay.poll().unwrap_err().to_string();
-    assert!(error.contains("runtime input from observer rejected"), "{error}");
+    assert!(
+        error.contains("runtime input from observer rejected"),
+        "{error}"
+    );
     assert_eq!(harness.relay.log().len(), 1);
 }

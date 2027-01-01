@@ -1025,6 +1025,27 @@
 //!   逐字节比对与 macOS / ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称
 //!   全平台确定性达成（ADR 0002 复核记录）。
 
+//! 复核（v31 建筑放置 / 施工进度权威态，子 change
+//! `ai-build-placement-authority`）：`WorldGameplayState` 追加
+//! `building_placements`（施工占位 `BTreeMap` + 已完工占地 `BTreeSet`）
+//! 两条权威字段，经 `WorldGameplayState::hash` 显式小端编码追加到
+//! `compute_state_hash()` 的 FNV-1a 链；`GameplayCommandKind::Build`
+//! （kind 码 43）为唯一新增玩法命令变体，`SNAPSHOT_VERSION` /
+//! `SIM_VERSION` / `PROTOCOL_VERSION` 30→31 全套同步。逐帧哈希布局实质
+//! 变化，故基线必变、不沿用 v30 值、不声称可免跑。本 example 不提交
+//! `Build`、施工占位与占地集合为空，命令 / 定义层 / 帧阶段 / 随机流
+//! 不变，变化只来自编码段本身；输出格式未变、`GOLDEN_SCHEMA` 仍为
+//! `golden-hash/1`。同一生产入口 `cargo run -q -p w3-core --example
+//! golden_hash` 连跑两次实跑重取（`diff -u` 无差异）：
+//! - 41 行 / 1371 字节，`final_hash=0xcdff33aa71fa0e61`、整份文本 sha256
+//!   `bfffda532d192d50dedf244b12c076fcd896a3bdcaefb11473a546a0a628ca55`；
+//! - 上文 v30 的 `final_hash=0xe9778c94635978a1` 作为历史沿革保留、不沿用；
+//! - 本记录为 Debian13 VM（rustc 1.101.0 / x86_64）一侧实跑值，Windows
+//!   逐字节比对与 macOS / ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称
+//!   全平台确定性达成（ADR 0002 复核记录）。分层哈希链基线按同一新实现
+//!   连跑两次重取为 `0xe1964f09f062840a`，不沿用 v30 的
+//!   `0x7b8c8a0a2bd2680a`。
+
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,
 };

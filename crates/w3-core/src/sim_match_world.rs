@@ -36,6 +36,8 @@ fn jass_gameplay_entities(kind: &GameplayCommandKind) -> Vec<EntityId> {
             consumer, corpse, ..
         } => vec![consumer, corpse],
         GameplayCommandKind::BuybackHero { hero, tavern, .. } => vec![hero, tavern],
+        // v31：放置命令只带一个实体字段（工人），MUST 登记进稳定序派生。
+        GameplayCommandKind::Build { worker, .. } => vec![worker],
         GameplayCommandKind::Train { producer, .. }
         | GameplayCommandKind::CancelTrain { producer, .. }
         | GameplayCommandKind::BuyItem { unit: producer, .. }
@@ -689,6 +691,15 @@ impl RtsMatch {
             GameplayCommandKind::BuybackHero { hero, tavern } => {
                 self.submit_buyback(hero, tavern, player, frame)
             }
+            // v31 唯一新增变体穷尽分发：放置只带意图与整数格坐标，费用 /
+            // 时间 / 前置 / 可放置性由 `start_building_placement` 按冻结真值
+            // 推导，不新增帧阶段、不写回命令队列（ADR 0002 §3 / §6）。
+            GameplayCommandKind::Build {
+                worker,
+                unit_def,
+                cell_x,
+                cell_y,
+            } => self.start_building_placement(worker, unit_def, cell_x, cell_y, player),
         }
     }
 
@@ -1353,6 +1364,10 @@ impl RtsMatch {
         // 既有阶段 8 末尾（同一阶段、不新增帧阶段 / 独立随机源），既有
         // 波次 / 光环 / cast_actions 递减语义逐字节不变。
         self.advance_wave_fronts();
+        // v31：施工占位每帧递减、完工在指定格坐标生成建筑实体；追加在
+        // 既有阶段 8 末尾（同一阶段、不新增帧阶段 / 独立随机源），既有
+        // 生产 / 波次 / 光环 / 波前递减语义逐字节不变。
+        self.advance_building_placements();
     }
 
     /// C23：以当前 `auras` 为唯一输入，每帧重算 14 类光环 Buff 广播。
@@ -1389,6 +1404,8 @@ impl RtsMatch {
         self.settle_aura_deep_effects();
     }
 
+    /// 生产完成 → 生成单位（稳定 ID 顺序）。v31 起建筑产物走同一施工
+    /// 占位 / 指定格坐标口径，MUST NOT 再堆在生产者坐标。
     pub(super) fn complete_production(
         &mut self,
         producer: EntityId,
@@ -1396,53 +1413,18 @@ impl RtsMatch {
         unit_def: DefId,
         is_building: bool,
     ) {
-        let Some(def) = self.defs.units().get(&unit_def).copied() else {
-            return;
+        let (x, y) = if is_building {
+            let Some(cell) = self.complete_building_cell(producer, unit_def) else {
+                return;
+            };
+            self.world.cell_center(GridCell::new(cell.0, cell.1))
+        } else {
+            self.units
+                .get(&producer)
+                .map(|unit| (unit.x, unit.y))
+                .unwrap_or((SimFixed::ZERO, SimFixed::ZERO))
         };
-        let (x, y) = self
-            .units
-            .get(&producer)
-            .map(|unit| (unit.x, unit.y))
-            .unwrap_or((SimFixed::ZERO, SimFixed::ZERO));
-        let id = self.entities.spawn();
-        let mut unit = UnitState::new(
-            unit_def,
-            x,
-            y,
-            owner,
-            def.hp,
-            SimFixed::from_raw(def.speed_raw),
-            def.damage,
-            SimFixed::from_raw(def.range_raw),
-            0,
-        );
-        unit.gameplay.max_mana = def.mana;
-        unit.gameplay.mana = def.mana;
-        // 定义层英雄类别驱动：让英雄经既有 `Train` 生产路径诞生，
-        // `HeroState` 不再是死字段。未登记英雄类别的既有定义行为不变。
-        if self.defs.is_hero(unit_def) {
-            unit.gameplay.hero = Some(HeroState {
-                level: HERO_SPAWN_LEVEL,
-                xp: HERO_SPAWN_XP,
-            });
-            // P11：英雄初始技能点进入权威运行态，恢复后不重复发放。
-            self.gameplay
-                .abilities
-                .hero_skill_points
-                .insert(id, HERO_SPAWN_LEVEL.max(1));
-        }
-        self.insert_created_unit(id, unit);
-        // P8.5d：友方主城分类登记由定义层数据驱动（结论 7 / R1.2），
-        // 只按冻结 DefId 类别判定，MUST NOT 用建筑名白名单或 rawcode。
-        if self.defs.item_shop().is_town_hall_def(unit_def) {
-            self.item_shop.town_halls.insert(id, unit_def);
-        }
-        let economy = self.gameplay.players.entry(owner).or_default();
-        economy.produced = economy.produced.saturating_add(1);
-        economy.supply_used = economy.supply_used.saturating_add(def.supply);
-        if !is_building {
-            economy.supply_cap = economy.supply_cap.saturating_add(def.supply);
-        }
+        self.spawn_produced_unit(owner, unit_def, x, y, is_building);
     }
 
     pub(super) fn apply_upgrade(&mut self, player: u8, upgrade: DefId) {

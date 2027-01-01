@@ -307,8 +307,23 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
 // golden hash 按 v30 实现连跑两次如实重取，不沿用 v29 基线
 //（ADR 0002 §6-8 / ADR 0005 §3 / R12.4 / R12.7 / CODEBUDDY.md §5）。
-pub const SNAPSHOT_VERSION: u32 = 30;
-pub const SIM_VERSION: u32 = 30;
+// v31 由子 change `ai-build-placement-authority` 引入：新增唯一玩法命令
+// 变体 `GameplayCommandKind::Build`（kind 码 43，只带意图与整数格坐标）
+// 与 `WorldGameplayState.building_placements` 权威运行态（施工占位按
+// 目标格稳定键序的 `BTreeMap`、已完工占地按稳定键序 `BTreeSet`）。
+// 四处同步：`WorldGameplayState::hash` 显式小端编码进 FNV-1a 链 /
+// 本快照 `Snapshot.gameplay` 整体 clone / `restore_snapshot()` 整体恢复 /
+// `first_difference()` 的 `building_placements` 与
+// `building_occupied_cells` 独立诊断名。`Train { is_building: true }`
+// 与新增 `Build` 共用同一施工占位与指定格坐标口径，建筑未完工不产兵；
+// 施工推进挂在既有阶段 8 末尾，不新增帧阶段 / 独立随机源 / 排序键。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` 30→31 与 `PROTOCOL_VERSION` 30→31
+// 全套同步，旧 v30 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝，不提供跨版本迁移、
+// 不静默降级；golden hash 与分层哈希链基线按 v31 新实现连跑两次实跑
+// 重取，不沿用 v30 基线（ADR 0002 §6-8 / ADR 0005 §3 / `CODEBUDDY.md §5`）。
+pub const SNAPSHOT_VERSION: u32 = 31;
+pub const SIM_VERSION: u32 = 31;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
@@ -430,6 +445,9 @@ pub struct Snapshot {
     /// P11 技能权威运行态 / 玩法命令）。C25 整体克隆含 `AuraState`
     /// 三解 side / Q47.16 raw 半径 / 整数帧时效三字段，与
     /// `restore_snapshot` 对称（ADR 0002 四处同步）。
+    /// v31：整体克隆同时含 `building_placements` 的施工占位（单位定义 /
+    /// 工人 / 归属 / 整数格 / 剩余整数帧）与已完工占地集合，帧 N 提交后
+    /// 的完整状态 MUST 含两者，恢复后从 N+1 继续不重复施工 / 不重复占地。
     pub gameplay: WorldGameplayState,
     /// 英雄复活三组权威状态（死亡登记 / 复活队列 / 费用登记，v4 新增）。
     /// 帧 N 提交后的完整状态必须包含它们，恢复后从 N+1 继续不重复复活

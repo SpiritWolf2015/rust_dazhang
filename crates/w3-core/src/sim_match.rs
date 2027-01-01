@@ -905,6 +905,10 @@ mod decision_pass;
 #[path = "ai_multi_target_pass.rs"]
 mod multi_target_pass;
 
+// v31 建筑放置 / 施工进度唯一结算点外置，守单文件 2000 行代码预算。
+#[path = "sim_match_build_placement.rs"]
+mod build_placement;
+
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;

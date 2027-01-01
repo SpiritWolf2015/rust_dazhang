@@ -745,6 +745,48 @@ fn buyback_hero_payload(hero: u64, tavern: u64) -> Vec<u8> {
     payload
 }
 
+// ---- PROTOCOL_VERSION 31：AI 建造放置 Build 变体的线格式回归 ----
+
+/// v31 唯一新增变体的样本：worker / unit_def 覆盖边界值，cell_x /
+/// cell_y 覆盖负坐标与 i32::MIN / i32::MAX，证明 int32 定宽无损映射。
+fn sample_build_gameplay() -> Vec<GameplayCommand> {
+    vec![
+        GameplayCommand::new(
+            Frame::new(47),
+            1,
+            1,
+            GameplayCommandKind::Build {
+                worker: entity_from_raw(30),
+                unit_def: 43,
+                cell_x: -7,
+                cell_y: 9,
+            },
+        ),
+        GameplayCommand::new(
+            Frame::new(48),
+            2,
+            2,
+            GameplayCommandKind::Build {
+                worker: entity_from_raw(u64::MAX),
+                unit_def: u32::MAX,
+                cell_x: i32::MIN,
+                cell_y: i32::MAX,
+            },
+        ),
+    ]
+}
+
+/// 手工拼装 `GameplayBuild` 载荷（uint64 + uint32 + 两个 int32，仅测试用）；
+/// int32 负数按补码 u64 写 varint，与 prost 的 int32 编码一致。
+fn build_placement_payload(worker: u64, unit_def: u32, cell_x: i32, cell_y: i32) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend(field_varint(1, worker));
+    payload.extend(field_varint(2, u64::from(unit_def)));
+    payload.extend(field_varint(3, (cell_x as i64) as u64));
+    payload.extend(field_varint(4, (cell_y as i64) as u64));
+    payload
+}
+
 // ---- 任务 4.2：同脚本两实例 / 联机两端 / 回放逐帧一致 ----
 
 /// 联机与回放共用的 8 帧脚本长度；一端逐帧、另一端一次收齐 8 帧。
@@ -923,14 +965,16 @@ fn p19_three_command_variants_roundtrip_canonically() {
         );
     }
     // schema 约束：只追加 tag 17/18/19、reserved 11 to 16 与
-    // GameplayCommand reserved 段原样保留、tag 65 未使用。
+    // GameplayCommand reserved 段原样保留、tag 65 由 v31 只追加启用。
     let schema = include_str!("../proto/w3net.proto");
     assert!(schema.contains("PatrolCommand patrol = 17;"));
     assert!(schema.contains("HoldPosition hold_position = 18;"));
     assert!(schema.contains("AttackMoveCommand attack_move = 19;"));
     assert!(schema.contains("reserved 11 to 16;"));
     assert!(schema.contains("reserved 14 to 32;"));
-    assert!(!schema.contains("= 65;"));
+    assert!(schema.contains("GameplayBuild build = 65;"));
+    // 只追加：顶点之后下一个 tag 66 仍留空。
+    assert!(!schema.contains("= 66;"));
 }
 
 #[test]
@@ -940,7 +984,7 @@ fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
     // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
     // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
     // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 30);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 31);
     let schema = include_str!("../proto/w3net.proto");
     // v11 修订记录恰好一条（沿革只追加、不改写）。
     assert_eq!(
@@ -952,10 +996,11 @@ fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
         schema.contains("PROTOCOL_VERSION 12（P19"),
         "version 12 revision record must be present"
     );
-    // 既有 oneof tag 顶点仍是 64，reserved 14 to 32 原样保留，tag 65 未使用。
+    // 既有 tag 一字不动，v31 只把顶点追加到 65，reserved 14 to 32 原样保留。
     assert!(schema.contains("reserved 14 to 32;"));
     assert_eq!(schema.matches("= 64;").count(), 1);
-    assert!(!schema.contains("= 65;"));
+    assert!(schema.contains("GameplayBuild build = 65;"));
+    assert!(!schema.contains("= 66;"));
     // 禁 map / 禁 float / 禁 double 继续适用（只看去掉行内注释后的代码）。
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");
@@ -1500,7 +1545,7 @@ fn non_canonical_varint_is_rejected_or_normalized_never_echoed() {
 }
 
 #[test]
-fn schema_appends_only_tags_33_through_64_and_preserves_reserved() {
+fn schema_appends_only_tags_33_through_65_and_preserves_reserved() {
     let schema = include_str!("../proto/w3net.proto");
     assert!(schema.contains("reserved 14 to 32;"));
     assert!(schema.contains("message GameplayReviveHero {"));
@@ -1543,7 +1588,7 @@ fn schema_appends_only_tags_33_through_64_and_preserves_reserved() {
     assert!(schema.contains("uint32 batch = 2;"));
     // 只追加：解析玩法 oneof 的全部 tag，必须恰好是既有 4–13 加
     // 33 / 34 / 35 / 36、P8.5d 的 37–45、P9 的 46–58、P11 的 59–63，
-    // 再追加 P18 的 64（reserved 段跳过），既有 tag 编号与顺序一个不动。
+    // 再追加 P18 的 64 与 v31 的 65（reserved 段跳过），既有 tag 编号与顺序一个不动。
     let oneof = schema
         .split("oneof kind {")
         .nth(2)
@@ -1563,9 +1608,9 @@ fn schema_appends_only_tags_33_through_64_and_preserves_reserved() {
         tags,
         vec![
             4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
-            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65
         ],
-        "oneof tags must be append-only (4-13 + 33-36 + 37-45 + 46-58 + 59-63 + 64)"
+        "oneof tags must be append-only (4-13 + 33-36 + 37-45 + 46-58 + 59-63 + 64 + 65)"
     );
     // 新消息尾部保留 reserved；既有编号段零改动。
     assert!(schema.contains("reserved 5 to 8;"));
@@ -2041,4 +2086,5 @@ fn reserved_tag_rejects_seed_creep_camp_payload() {
     );
 }
 
+mod build_tests;
 mod roundtrip;

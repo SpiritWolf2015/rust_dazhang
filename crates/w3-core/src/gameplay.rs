@@ -33,6 +33,7 @@ use crate::ability_system::{
     AbilitySystemConstants, AbilitySystemDefinitions, AbilitySystemState, BuffCategory,
 };
 use crate::ai_difficulty_rules::AiDifficulty;
+use crate::building_placement::BuildingPlacementState;
 use crate::creep::{
     CampScript, CreepConstants, DropTable, NeutralCategory, SYNTHETIC_CREEP_CONSTANTS,
 };
@@ -2203,6 +2204,25 @@ pub enum GameplayCommandKind {
         hero: EntityId,
         tavern: EntityId,
     },
+    // -----------------------------------------------------------------------
+    // v31 唯一新增玩法命令变体（kind 码 43，既有码 1–42 一个不动）。
+    // -----------------------------------------------------------------------
+    /// 带整数格坐标的建筑放置命令（`ai-build-placement-authority`）。
+    ///
+    /// 放置命令只带意图与坐标：`worker` 是发起施工的权威实体，
+    /// `unit_def` 是待建成建筑的冻结定义 ID，`(cell_x, cell_y)` 是纯整数
+    /// 目标格。费用 / 施工时间 / 前置 / 可放置性**一律由权威侧按冻结真值
+    /// 推导**，MUST NOT 由命令面携带伪造数值（ADR 0004）。命令仍经
+    /// `GameplayCommand::new` 冻结 `(execute_frame, player_id, sequence)`、
+    /// 由队列冻结到达序号，按
+    /// `ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序执行；
+    /// 校验 / 哈希编码 / 穷尽分发三处同步（ADR 0002 §3 / §6）。
+    Build {
+        worker: EntityId,
+        unit_def: DefId,
+        cell_x: i32,
+        cell_y: i32,
+    },
 }
 
 /// 玩法命令。
@@ -2272,312 +2292,10 @@ fn hash_gameplay_command(hasher: &mut StateHasher, command: &GameplayCommand) {
     hash_gameplay_group_3(hasher, command.kind);
 }
 
-fn hash_gameplay_group_1(hasher: &mut StateHasher, kind: GameplayCommandKind) -> bool {
-    match kind {
-        GameplayCommandKind::Cast {
-            caster,
-            ability,
-            target,
-        } => {
-            hasher.write_u8(1);
-            hasher.write_u64(caster.value());
-            hasher.write_u32(ability);
-            hasher.write_u64(target.value());
-        }
-        GameplayCommandKind::Train {
-            producer,
-            unit_def,
-            is_building,
-        } => {
-            hasher.write_u8(2);
-            hasher.write_u64(producer.value());
-            hasher.write_u32(unit_def);
-            hasher.write_u8(u8::from(is_building));
-        }
-        GameplayCommandKind::CancelTrain { producer, index } => {
-            hasher.write_u8(3);
-            hasher.write_u64(producer.value());
-            hasher.write_u32(index);
-        }
-        GameplayCommandKind::Research { upgrade } => {
-            hasher.write_u8(4);
-            hasher.write_u32(upgrade);
-        }
-        GameplayCommandKind::BuyItem { unit, item } => {
-            hasher.write_u8(5);
-            hasher.write_u64(unit.value());
-            hasher.write_u32(item);
-        }
-        GameplayCommandKind::Gather { unit, mine } => {
-            hasher.write_u8(6);
-            hasher.write_u64(unit.value());
-            hasher.write_u64(mine.value());
-        }
-        GameplayCommandKind::RegisterBehavior { id, effect } => {
-            hasher.write_u8(7);
-            hasher.write_u32(id);
-            hasher.write_u8(effect_kind_code(effect.kind));
-            hasher.write_i64(effect.amount);
-            hasher.write_u32(effect.duration_frames);
-        }
-        GameplayCommandKind::SpawnWave { id, period } => {
-            hasher.write_u8(8);
-            hasher.write_u32(id);
-            hasher.write_u32(period);
-        }
-        GameplayCommandKind::SetAi { enabled } => {
-            hasher.write_u8(9);
-            hasher.write_u8(u8::from(enabled));
-        }
-        GameplayCommandKind::Leave { player } => {
-            hasher.write_u8(10);
-            hasher.write_u8(player);
-        }
-        GameplayCommandKind::ReviveHero {
-            hero,
-            altar,
-            altar_def,
-        } => {
-            hasher.write_u8(11);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(altar.value());
-            hasher.write_u32(altar_def);
-        }
-        GameplayCommandKind::CancelRevive { hero } => {
-            hasher.write_u8(12);
-            hasher.write_u64(hero.value());
-        }
-        GameplayCommandKind::UpgradeTownHall {
-            town_hall,
-            town_hall_def,
-            target_tier,
-            cancel,
-        } => {
-            // P8.5b：追加唯一编码 13；target_tier 用显式 code，不依赖枚举布局。
-            hasher.write_u8(13);
-            hasher.write_u64(town_hall.value());
-            hasher.write_u32(town_hall_def);
-            hasher.write_u8(target_tier.code());
-            hasher.write_u8(u8::from(cancel));
-        }
-        GameplayCommandKind::SeedCreepCamp { camp, script } => {
-            // P8.5c：追加唯一编码 14；camp / script 均显式小端编码，
-            // 不与既有 1–13 变体碰撞，且与校验 / 穷尽分发同步（Q5 / D6）。
-            hasher.write_u8(14);
-            hasher.write_u32(camp);
-            hasher.write_u32(script);
-        }
-        // P8.5d：追加唯一编码 15–23，既有码 1–14 一个不动；每个字段
-        // 显式小端编码，且与校验 / 穷尽分发三处同步（Q5 / D2）。
-        _ => return false,
-    }
-    true
-}
-
-fn hash_gameplay_group_2(hasher: &mut StateHasher, kind: GameplayCommandKind) -> bool {
-    match kind {
-        GameplayCommandKind::PickupGroundItem { hero, ground_item } => {
-            hasher.write_u8(15);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(ground_item.value());
-        }
-        GameplayCommandKind::BuyFromShop { hero, shop, shelf } => {
-            hasher.write_u8(16);
-            hasher.write_u64(hero.value());
-            hasher.write_u32(shop);
-            hasher.write_u32(shelf);
-        }
-        GameplayCommandKind::UseItem {
-            hero,
-            instance,
-            target,
-        } => {
-            hasher.write_u8(17);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(instance.value());
-            hasher.write_u64(target.value());
-        }
-        GameplayCommandKind::DropItem { hero, instance } => {
-            hasher.write_u8(18);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(instance.value());
-        }
-        GameplayCommandKind::TransferItem {
-            from_hero,
-            to_hero,
-            instance,
-        } => {
-            hasher.write_u8(19);
-            hasher.write_u64(from_hero.value());
-            hasher.write_u64(to_hero.value());
-            hasher.write_u64(instance.value());
-        }
-        GameplayCommandKind::SellItem {
-            hero,
-            instance,
-            shop,
-        } => {
-            hasher.write_u8(20);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(instance.value());
-            hasher.write_u32(shop);
-        }
-        GameplayCommandKind::UseTownPortal { hero, instance } => {
-            hasher.write_u8(21);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(instance.value());
-        }
-        GameplayCommandKind::CancelTownPortal { hero } => {
-            hasher.write_u8(22);
-            hasher.write_u64(hero.value());
-        }
-        GameplayCommandKind::RefreshMarket { shop, batch } => {
-            hasher.write_u8(23);
-            hasher.write_u32(shop);
-            hasher.write_u32(batch);
-        }
-        // P9：追加唯一编码 24–36，既有码 1–23 一个不动；每个字段显式
-        // 小端编码，且与校验 / 穷尽分发三处同步（Q5 / D2）。
-        GameplayCommandKind::SeedBlight {
-            source,
-            cell_x,
-            cell_y,
-        } => {
-            hasher.write_u8(24);
-            hasher.write_u64(source.value());
-            hasher.write_i64(i64::from(cell_x));
-            hasher.write_i64(i64::from(cell_y));
-        }
-        GameplayCommandKind::RaiseCorpse {
-            corpse,
-            decay_frames,
-        } => {
-            hasher.write_u8(25);
-            hasher.write_u64(corpse.value());
-            hasher.write_u32(decay_frames);
-        }
-        GameplayCommandKind::ConsumeCorpse { consumer, corpse } => {
-            hasher.write_u8(26);
-            hasher.write_u64(consumer.value());
-            hasher.write_u64(corpse.value());
-        }
-        GameplayCommandKind::HauntGoldMine { mine } => {
-            hasher.write_u8(27);
-            hasher.write_u64(mine.value());
-        }
-        GameplayCommandKind::EntangleGoldMine { mine } => {
-            hasher.write_u8(28);
-            hasher.write_u64(mine.value());
-        }
-        _ => return false,
-    }
-    true
-}
-
-fn hash_gameplay_group_3(hasher: &mut StateHasher, kind: GameplayCommandKind) -> bool {
-    match kind {
-        GameplayCommandKind::SetAncientRoot { ancient, rooted } => {
-            hasher.write_u8(29);
-            hasher.write_u64(ancient.value());
-            hasher.write_u8(u8::from(rooted));
-        }
-        GameplayCommandKind::BindMoonWell { well, restore } => {
-            hasher.write_u8(30);
-            hasher.write_u64(well.value());
-            hasher.write_i64(restore);
-        }
-        GameplayCommandKind::SetStealth { unit, cloaked } => {
-            hasher.write_u8(31);
-            hasher.write_u64(unit.value());
-            hasher.write_u8(u8::from(cloaked));
-        }
-        GameplayCommandKind::RegisterDetector { unit } => {
-            hasher.write_u8(32);
-            hasher.write_u64(unit.value());
-        }
-        GameplayCommandKind::SetNightCloak { unit, enabled } => {
-            hasher.write_u8(33);
-            hasher.write_u64(unit.value());
-            hasher.write_u8(u8::from(enabled));
-        }
-        GameplayCommandKind::MarkSightBlocker { blocker, blocking } => {
-            hasher.write_u8(34);
-            hasher.write_u64(blocker.value());
-            hasher.write_u8(u8::from(blocking));
-        }
-        GameplayCommandKind::SetCreepSleep {
-            creep,
-            sleeps_at_night,
-        } => {
-            hasher.write_u8(35);
-            hasher.write_u64(creep.value());
-            hasher.write_u8(u8::from(sleeps_at_night));
-        }
-        GameplayCommandKind::SetRegenCondition { unit, condition } => {
-            hasher.write_u8(36);
-            hasher.write_u64(unit.value());
-            hasher.write_u8(condition.code());
-        }
-        // P11：追加唯一编码 37–41，既有码 1–36 一个不动；每个字段显式
-        // 小端编码，且与校验 / 穷尽分发三处同步（D6 / Q3 / Q5）。
-        GameplayCommandKind::CastPoint {
-            caster,
-            ability,
-            x,
-            y,
-        } => {
-            hasher.write_u8(37);
-            hasher.write_u64(caster.value());
-            hasher.write_u32(ability);
-            hasher.write_i64(x);
-            hasher.write_i64(y);
-        }
-        GameplayCommandKind::CastArea {
-            caster,
-            ability,
-            x,
-            y,
-            radius_raw,
-        } => {
-            hasher.write_u8(38);
-            hasher.write_u64(caster.value());
-            hasher.write_u32(ability);
-            hasher.write_i64(x);
-            hasher.write_i64(y);
-            hasher.write_i64(radius_raw);
-        }
-        GameplayCommandKind::CastDirection {
-            caster,
-            ability,
-            dx,
-            dy,
-        } => {
-            hasher.write_u8(39);
-            hasher.write_u64(caster.value());
-            hasher.write_u32(ability);
-            hasher.write_i64(dx);
-            hasher.write_i64(dy);
-        }
-        GameplayCommandKind::LearnAbility { hero, ability } => {
-            hasher.write_u8(40);
-            hasher.write_u64(hero.value());
-            hasher.write_u32(ability);
-        }
-        GameplayCommandKind::LevelUpHero { hero } => {
-            hasher.write_u8(41);
-            hasher.write_u64(hero.value());
-        }
-        // P18：追加唯一编码 42，既有码 1–41 一个不动；两个实体字段显式
-        // 小端编码，且与校验 / 穷尽分发三处同步（D4 / Q1）。
-        GameplayCommandKind::BuybackHero { hero, tavern } => {
-            hasher.write_u8(42);
-            hasher.write_u64(hero.value());
-            hasher.write_u64(tavern.value());
-        }
-        _ => return false,
-    }
-    true
-}
+// 三组穷尽分派外置，守单文件 2000 行代码预算；既有字节编码一字不改。
+#[path = "gameplay_command_hash.rs"]
+mod command_hash;
+use command_hash::{hash_gameplay_group_1, hash_gameplay_group_2, hash_gameplay_group_3};
 
 /// 玩家与 AI 命令共用的实体合法性校验（同一校验入口的一部分）。
 pub(crate) fn validate_gameplay_entities(
@@ -2669,6 +2387,8 @@ pub(crate) fn validate_gameplay_entities(
         GameplayCommandKind::BuybackHero { hero, tavern } => {
             hero == EntityId::NONE || tavern == EntityId::NONE
         }
+        // v31 唯一新增变体：工人实体 MUST 非 `EntityId::NONE`（R1 / ADR 0002 §3）。
+        GameplayCommandKind::Build { worker, .. } => worker == EntityId::NONE,
     };
     if invalid {
         return Err(GameplayCommandError::InvalidEntity);
@@ -2763,6 +2483,12 @@ pub struct WorldGameplayState {
     /// `first_difference` 与 `Snapshot.gameplay` 克隆恢复四处同步
     /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
     pub cast_actions: CastActionRuntimeState,
+    /// v31：建筑放置 / 施工进度权威运行态（施工占位 + 已完工占地）。
+    /// 全落 `BTreeMap` / `BTreeSet` 稳定键序，经本容器 `hash` /
+    /// `first_difference` 与 `Snapshot.gameplay` 整体克隆恢复四处同步
+    /// 进 FNV-1a 状态哈希与由 `SNAPSHOT_VERSION` 定义的快照
+    /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    pub building_placements: BuildingPlacementState,
     pub commands: GameplayCommandQueue,
 }
 
@@ -2856,6 +2582,10 @@ impl WorldGameplayState {
         // 字段顺序与 CastActionRuntimeState::first_difference() 一致；
         // 漏接 MUST 在反向验证中验红（CODEBUDDY.md §5）。
         self.cast_actions.hash(hasher);
+        // v31：施工占位（含剩余整数帧）与已完工占地两条字段进入同一条
+        // FNV-1a 链，字段顺序与 BuildingPlacementState::first_difference
+        // 一致；漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6）。
+        self.building_placements.hash(hasher);
         self.commands.hash(hasher);
     }
 
@@ -2909,6 +2639,14 @@ impl WorldGameplayState {
         }
         // C24：新增权威运行态按同一稳定顺序返回首个差异字段。
         if let Some(field) = self.cast_actions.first_difference(&other.cast_actions) {
+            return Some(field);
+        }
+        // v31：施工进度 / 占地各有独立诊断名（building_placements /
+        // building_occupied_cells），漏接任一字段 MUST 验红。
+        if let Some(field) = self
+            .building_placements
+            .first_difference(&other.building_placements)
+        {
             return Some(field);
         }
         if self.commands != other.commands {

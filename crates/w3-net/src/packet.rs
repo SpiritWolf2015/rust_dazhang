@@ -145,7 +145,14 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// 与随动版本号变更；`SNAPSHOT_VERSION` / `SIM_VERSION` 因 `AiState` 多目标
 /// 权威态同步 29→30，旧 v29 及更早网络包按 `VersionMismatch` 明确拒绝、
 /// 不提供跨版本迁移，客户端与 relay 同步发布。
-pub const PROTOCOL_VERSION: u8 = 30;
+/// 31（AI 建造放置命令面，ADR 0002 §7 / ADR 0005 §3）：`w3net.proto`
+/// 只追加 `GameplayBuild` 消息与 `GameplayCommand.oneof` tag 65（kind 码
+/// 43），`GameplayTrain`、`reserved 14 to 32` 与既有 tag 4–13 / 33–64
+/// 一字不动；`SNAPSHOT_VERSION` / `SIM_VERSION` 因建造占位 / 施工进度
+/// 新增权威态同步 30→31，旧 v30 及更早网络包按 `VersionMismatch` 明确
+/// 拒绝、玩法命令字段绝不被静默当作 unknown field，不提供跨版本迁移，
+/// 客户端与 relay 同步发布。
+pub const PROTOCOL_VERSION: u8 = 31;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -528,9 +535,9 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=30"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=31"
         );
-        assert_eq!(PROTOCOL_VERSION, 30);
+        assert_eq!(PROTOCOL_VERSION, 31);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -765,7 +772,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 30);
+                assert_eq!(expected, 31);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -802,7 +809,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 30);
+                assert_eq!(expected, 31);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
@@ -824,7 +831,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 30);
+                assert_eq!(expected, 31);
                 assert_eq!(found, 17);
             }
             other => panic!("version=17 carrying melee descriptor must be rejected: {other:?}"),
@@ -856,7 +863,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 30);
+                assert_eq!(expected, 31);
                 assert_eq!(found, 18);
             }
             other => panic!("version=18 carrying melee control must be rejected: {other:?}"),
@@ -921,10 +928,55 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 30);
+                assert_eq!(expected, 31);
                 assert_eq!(found, 11);
             }
             other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),
+        }
+    }
+
+    /// PROTOCOL_VERSION 31（AI 建造放置命令面）：v30 端会把 tag 65 的
+    /// `GameplayBuild` 当 unknown field 静默丢弃，两端命令流不等 ->
+    /// desync 不可见。因此携带新变体的旧 v30 包 MUST 在解码 payload
+    /// 之前按 `VersionMismatch` 明确拒绝，不提供跨版本迁移、不静默兼容。
+    /// 形态①反例元断言：同一载荷只改回当前版本字节必须成功解码为
+    /// `Build`，证明拒绝仅来自版本不匹配而非载荷畸形；若把版本校验
+    /// 放宽成「静默接纳旧版」，缺陷态必判红（CODEBUDDY.md §5）。
+    #[test]
+    fn version_thirty_build_variant_is_rejected_before_payload_decode() {
+        use w3_core::{GameplayCommand, GameplayCommandKind};
+
+        let build = GameplayCommand::new(
+            Frame::new(3),
+            1,
+            1,
+            GameplayCommandKind::Build {
+                worker: entity_from_raw(20),
+                unit_def: 43,
+                cell_x: -7,
+                cell_y: 9,
+            },
+        );
+        let payload = encode_commands(&sample_commands(), &[build]).unwrap();
+        let mut bytes = Packet::new(PacketKind::Frame, 0, 7, 4, payload)
+            .encode()
+            .unwrap();
+        // 当前版本的同一载荷必须正确解码并还原 Build 四字段。
+        let current = Packet::decode(&bytes).unwrap();
+        assert_eq!(current.version, PROTOCOL_VERSION);
+        let (_, gameplay) = decode_commands(&current.payload).unwrap();
+        assert_eq!(gameplay.len(), 1);
+        assert_eq!(gameplay[0].kind, build.kind);
+
+        // 缺陷态：把包头版本字节伪装成旧 v30，新 tag 65 绝不被静默接纳。
+        bytes[4] = 30;
+        match Packet::decode(&bytes) {
+            Err(NetError::VersionMismatch { expected, found }) => {
+                assert_eq!(expected, PROTOCOL_VERSION);
+                assert_eq!(expected, 31);
+                assert_eq!(found, 30);
+            }
+            other => panic!("version=30 carrying build must be rejected decisively: {other:?}"),
         }
     }
 }

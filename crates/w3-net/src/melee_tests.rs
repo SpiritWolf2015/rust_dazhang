@@ -370,10 +370,10 @@ fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
 
 /// P26 / 2.1：v19 只追加修订记录注释，schema 一字不动；控制载荷 canonical
 /// 往返成立、unknown fields 丢弃不回显，帧头与 budget 常量不退化。
-/// PROTOCOL_VERSION 30（2027-01-01 零真人裁判观战 / 双 AI 席位描述符合法值域）。
+/// PROTOCOL_VERSION 31（AI 建造放置命令面只追加 tag 65，旧 v30 明确拒绝）。
 #[test]
 fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 30);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 31);
     assert_eq!(crate::packet::HEADER_LEN, 25);
     assert_eq!(MAX_OPENING_PAYLOAD, 1175);
     assert_eq!(MAX_UDP_PACKET_BYTES, 1200);
@@ -387,7 +387,9 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
     assert!(schema.contains("bytes opening_batch = 7;"));
     assert!(schema.contains("reserved 10 to 16;"));
     assert!(schema.contains("reserved 14 to 32;"));
-    assert!(!schema.contains("= 65;"));
+    // PROTOCOL_VERSION 31 只追加 tag 65 后，顶点之后下一个 tag 66 仍留空。
+    assert!(schema.contains("GameplayBuild build = 65;"));
+    assert!(!schema.contains("= 66;"));
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");
         for forbidden in ["map<", "float", "double"] {
@@ -421,7 +423,7 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
         .encode()
         .unwrap();
     assert_eq!(&packet[..4], b"W3N1");
-    assert_eq!(packet[4], 30);
+    assert_eq!(packet[4], 31);
     assert_eq!(&packet[19..21], &(bytes.len() as u16).to_le_bytes());
     assert_eq!(&packet[crate::packet::HEADER_LEN..], &bytes[..]);
 }
@@ -560,7 +562,10 @@ fn opening_batch_does_not_add_a_second_step() {
 fn zero_human_welcome_descriptor_roundtrip_is_canonical() {
     let zero = MeleeConfig::new(0).unwrap();
     let bytes = payload_welcome_melee(OBSERVER_SEAT, 0, &zero).unwrap();
-    assert_eq!(bytes, payload_welcome_melee(OBSERVER_SEAT, 0, &zero).unwrap());
+    assert_eq!(
+        bytes,
+        payload_welcome_melee(OBSERVER_SEAT, 0, &zero).unwrap()
+    );
     let (seat, frame, descriptor) = parse_welcome_melee(&bytes).unwrap();
     assert_eq!((seat, frame), (OBSERVER_SEAT, 0));
     assert_eq!(descriptor, Some(zero.clone()));
@@ -568,7 +573,9 @@ fn zero_human_welcome_descriptor_roundtrip_is_canonical() {
     assert_eq!(parse_welcome(&bytes).unwrap(), (0, 0));
     // 解码 → 再编码逐字节一致；0 是 uint32 默认值，prost 省略该字段。
     assert_eq!(
-        pb::Welcome::decode(bytes.as_slice()).unwrap().encode_to_vec(),
+        pb::Welcome::decode(bytes.as_slice())
+            .unwrap()
+            .encode_to_vec(),
         bytes
     );
     assert_eq!(OBSERVER_SEAT, 0);
@@ -621,9 +628,18 @@ fn zero_human_digest_binding_items_stay_frozen() {
     assert_eq!(take(base.batch.len()), base.batch);
     assert_eq!(offset, input.len(), "no extra digest binding item");
     assert_eq!(base.digest(), fnv1a64(&input));
-    assert_eq!(base.digest(), opening(MeleeConfig::new(0).unwrap()).digest());
-    assert_ne!(base.digest(), opening(MeleeConfig::new(1).unwrap()).digest());
-    assert_ne!(base.digest(), opening(MeleeConfig::new(2).unwrap()).digest());
+    assert_eq!(
+        base.digest(),
+        opening(MeleeConfig::new(0).unwrap()).digest()
+    );
+    assert_ne!(
+        base.digest(),
+        opening(MeleeConfig::new(1).unwrap()).digest()
+    );
+    assert_ne!(
+        base.digest(),
+        opening(MeleeConfig::new(2).unwrap()).digest()
+    );
 }
 
 /// 观战者开局批上行确认：只在 0 真人形态合法，canonical 往返一致、
@@ -685,16 +701,10 @@ fn zero_human_opening_batch_requires_one_set_ai_per_target() {
         canonical_opening_batch(&spawn_only, &[set_ai(0, 1, 1, true)]).unwrap(),
         canonical_opening_batch(&spawn_only, &[set_ai(0, 2, 1, true)]).unwrap(),
         canonical_opening_batch(&spawn_only, &[]).unwrap(),
-        canonical_opening_batch(
-            &spawn_only,
-            &[set_ai(0, 1, 1, true), set_ai(0, 1, 2, true)],
-        )
-        .unwrap(),
-        canonical_opening_batch(
-            &spawn_only,
-            &[set_ai(0, 1, 1, true), set_ai(0, 9, 2, true)],
-        )
-        .unwrap(),
+        canonical_opening_batch(&spawn_only, &[set_ai(0, 1, 1, true), set_ai(0, 1, 2, true)])
+            .unwrap(),
+        canonical_opening_batch(&spawn_only, &[set_ai(0, 1, 1, true), set_ai(0, 9, 2, true)])
+            .unwrap(),
         canonical_opening_batch(
             &spawn_only,
             &[set_ai(0, 1, 1, true), set_ai(0, 2, 2, false)],

@@ -50,6 +50,7 @@ pub mod ai_economy_rules;
 pub mod ai_insane_rules;
 pub mod ai_race_profiles;
 pub mod angle;
+pub mod building_placement;
 pub mod command;
 pub mod creep;
 pub mod effect_kind;
@@ -159,6 +160,9 @@ pub use ai_difficulty_rules::{
     difficulty_code, difficulty_rule, engine_privilege, script_guard,
 };
 pub use angle::{ANGLE_SCALE, Angle, slope_speed_scale};
+pub use building_placement::{
+    BUILD_PLACEMENT_HASHED_FIELDS, BuildingPlacement, BuildingPlacementState,
+};
 pub use command::{Command, CommandError, CommandKind, CommandQueue};
 pub use creep::{
     CREEP_RNG_SALT, CampScript, CampState, CreepCampState, CreepConstants, CreepDeathNotice,

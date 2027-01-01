@@ -28,6 +28,11 @@ impl StateHasher {
         self.write_bytes(&value.to_le_bytes());
     }
 
+    /// v31：整数格坐标的显式小端编码（与 `write_u32` 同口径，不依赖枚举布局）。
+    pub fn write_i32(&mut self, value: i32) {
+        self.write_bytes(&value.to_le_bytes());
+    }
+
     pub fn write_bytes(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.0 ^= u64::from(*byte);

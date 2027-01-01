@@ -612,7 +612,11 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
         // v30（2027-01-01 多 AI 目标）：`AiState.targets` 有序集合取代
         // Option tag 编码，逐帧哈希布局实质变化；按新实现两次实跑重取
         //（0x7b8c8a0a2bd2680a），不沿用 v29 值、不声称逐字节不变。
-        0x7b8c8a0a2bd2680a,
+        // v31（ai-build-placement-authority）：施工占位 / 已完工占地两条
+        // 权威字段追加进 `WorldGameplayState::hash` 的 FNV-1a 链，布局
+        // 实质变化；按新实现两次实跑重取（0xe1964f09f062840a），
+        // 不沿用 v30 值、不声称逐字节不变。
+        0xe1964f09f062840a,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

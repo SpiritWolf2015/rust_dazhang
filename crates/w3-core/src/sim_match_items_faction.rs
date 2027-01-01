@@ -118,6 +118,56 @@ impl RtsMatch {
                 }
             }
         }
+        // v31：真值注入才启用的权威门控；三张表全空（中性夹具）时按既有
+        // `is_actionable` 口径中性放行，MUST NOT 伪造费用 / 能力真值
+        //（ADR 0004）。费用与人口只读校验，不在此扣费。
+        if let Some(cost) = self.defs.unit_cost(unit_def) {
+            let (gold, lumber, supply_used, supply_cap) = self
+                .gameplay
+                .players
+                .get(&player)
+                .map(|economy| {
+                    (
+                        economy.gold,
+                        economy.lumber,
+                        economy.supply_used,
+                        economy.supply_cap,
+                    )
+                })
+                .unwrap_or((0, 0, 0, 0));
+            if gold < cost.gold_cost.max(0)
+                || lumber < cost.lumber_cost.max(0)
+                || supply_used.saturating_add(cost.food_used.max(0)) > supply_cap
+            {
+                return;
+            }
+            let producer_def = self
+                .units
+                .get(&producer)
+                .map(|unit| unit.def_id)
+                .unwrap_or(0);
+            if !self.defs.production_options().is_empty()
+                && !self.defs.can_produce(producer_def, unit_def)
+            {
+                return;
+            }
+            // 建筑未完工 MUST NOT 生产单位：同一发起者仍有进行中的施工
+            // 占位（新 `Build` 路径）或既有建筑生产队列项
+            //（`Train { is_building: true }` 路径）时显式拒单，
+            // 不生成队列项、不改经济、不登记部分状态。
+            let building_under_construction = self
+                .gameplay
+                .building_placements
+                .active
+                .values()
+                .any(|placement| placement.worker == producer)
+                || self.units.get(&producer).is_some_and(|unit| {
+                    unit.gameplay.production.iter().any(|item| item.is_building)
+                });
+            if building_under_construction {
+                return;
+            }
+        }
         // P8.5b：冻结 tier 需求链前置判据，未达 tier 显式拒绝、不生成队列项、
         // 不扣资源、不改变权威状态（MUST NOT 沿用「全量可训练」旧行为，C4）。
         if !self.tier_requirement_met(player, unit_def) {
@@ -129,6 +179,11 @@ impl RtsMatch {
             .get(&unit_def)
             .map(|def| def.train_frames)
             .unwrap_or(0);
+        // v31：`Train { is_building: true }` 保留既有生产队列项（施工进度
+        // 仍由 `advance_gameplay_timers` 逐帧递减 `remaining_frames`），
+        // 但完工时经 `complete_production` → `complete_building_cell`
+        // 走与 `Build` 相同的占地登记 / 指定格坐标口径，MUST NOT 再
+        // 把产物堆在生产者坐标。
         if let Some(unit) = self.units.get_mut(&producer) {
             unit.gameplay.production.push(ProductionItem {
                 unit_def,

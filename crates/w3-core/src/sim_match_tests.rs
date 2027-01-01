@@ -336,8 +336,8 @@ fn runtime_production_building_and_unit_speeds_are_observable() {
 /// 快照往返均不改变权威状态。
 #[test]
 fn readonly_speed_projection_has_zero_hash_and_snapshot_impact() {
-    assert_eq!(SNAPSHOT_VERSION, 30, "snapshot version must be 26");
-    assert_eq!(SIM_VERSION, 30, "sim version must be 20");
+    assert_eq!(SNAPSHOT_VERSION, 31, "snapshot version must be 26");
+    assert_eq!(SIM_VERSION, 31, "sim version must be 20");
 
     let (defs, _, _) = movability_defs();
     let config = MatchConfig {

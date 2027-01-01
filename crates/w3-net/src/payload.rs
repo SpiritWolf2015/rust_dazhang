@@ -36,6 +36,12 @@
 //! 由已有命令驱动、不进 proto 线格式，故玩法 oneof 无新增 tag、
 //! 无新增 message / 变体 / 字段 / reserved；旧 v10 明确拒绝，
 //! 既有 canonical 往返与双向穷尽映射逐字节不变（ADR 0002 / ADR 0005 §3）。
+//! `PROTOCOL_VERSION = 31` 只追加 `GameplayBuild` 一个变体（tag 65，
+//! kind 码 43，玩法变体累计 43 类）：worker 用 uint64 的 value()、
+//! unit_def 用 uint32 定宽、整数网格坐标 cell_x / cell_y 用 int32 定宽
+//! 无损承载并在解码时无损还原为 i32；`GameplayTrain` 与既有
+//! tag 4–13 / 33–64 编码逐字节不变，旧 v30 在解码 payload 之前按
+//! `VersionMismatch` 明确拒绝、无兼容垫片（ADR 0005 §3）。
 
 use prost::Message;
 use w3_core::{
@@ -358,10 +364,10 @@ fn from_pb_kind(kind: pb::command::Kind) -> CommandKind {
 }
 
 // ---------------------------------------------------------------------------
-// 玩法命令：to_pb_gameplay_kind / from_pb_gameplay_kind 双向穷尽映射（42 变体）
+// 玩法命令：to_pb_gameplay_kind / from_pb_gameplay_kind 双向穷尽映射（43 变体）
 // ---------------------------------------------------------------------------
 
-/// 把 42 类 `GameplayCommandKind` 映射为 protobuf `GameplayCommand.kind` oneof；穷尽匹配。
+/// 把 43 类 `GameplayCommandKind` 映射为 protobuf `GameplayCommand.kind` oneof；穷尽匹配。
 pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::Kind {
     to_pb_group_1(kind)
         .or_else(|| to_pb_group_2(kind))
@@ -679,11 +685,27 @@ fn to_pb_group_3(kind: &GameplayCommandKind) -> Option<pb::gameplay_command::Kin
                 tavern: tavern.value(),
             })
         }
+        // PROTOCOL_VERSION 31 唯一新增变体（tag 65，kind 码 43）：worker 用
+        // uint64 的 value()、unit_def 用 uint32 定宽、cell_x / cell_y 是
+        // i32 -> int32 无损定宽映射，不收窄、不猜测、不回退。语义合法性
+        //（worker 非 NONE、费用 / 人口 / 放置判据 / 玩家归属）由 w3-core
+        // 同源校验承担，线格式层只忠实传输（ADR 0005 §3 / §4）。
+        GameplayCommandKind::Build {
+            worker,
+            unit_def,
+            cell_x,
+            cell_y,
+        } => pb::gameplay_command::Kind::Build(pb::GameplayBuild {
+            worker: worker.value(),
+            unit_def,
+            cell_x,
+            cell_y,
+        }),
         _ => return None,
     })
 }
 
-/// 把 protobuf `GameplayCommand.kind` oneof 还原为 42 类 `GameplayCommandKind`；穷尽匹配。
+/// 把 protobuf `GameplayCommand.kind` oneof 还原为 43 类 `GameplayCommandKind`；穷尽匹配。
 /// 缺 `kind` / 缺 `effect` / 未知效果码 / 未知等级 / 数值溢出一律显式返回 `NetError`，
 /// 不猜测、不回退。
 pub fn from_pb_gameplay_kind(
@@ -745,19 +767,7 @@ pub fn from_pb_gameplay_kind(
         // EntityId 用 uint64 的 value()、DefId 用 uint32，均为无损定宽映射；
         // target_tier 先收窄到 u8（溢出显式拒绝），再按 from_code 校验合法性，
         // 非法等级绝不静默降级为某个默认 tier。
-        pb::gameplay_command::Kind::UpgradeTownHall(m) => {
-            let tier_code = u8::try_from(m.target_tier)
-                .map_err(|_| overflow_error("target_tier", m.target_tier))?;
-            let target_tier = TownHallTier::from_code(tier_code).ok_or_else(|| {
-                NetError::Malformed(format!("unknown town hall tier: code={tier_code}"))
-            })?;
-            GameplayCommandKind::UpgradeTownHall {
-                town_hall: entity_from_raw(m.town_hall),
-                town_hall_def: m.town_hall_def,
-                target_tier,
-                cancel: m.cancel,
-            }
-        }
+        pb::gameplay_command::Kind::UpgradeTownHall(m) => from_pb_upgrade_town_hall(m)?,
         // camp / script 均为 uint32 -> u32 无损定宽映射，无收窄转换，
         // 因此不存在数值溢出分支；语义合法性（camp / script 非 0、
         // player_id 为 NEUTRAL_OWNER）由 w3-core 同源校验承担，线格式层
@@ -910,7 +920,40 @@ pub fn from_pb_gameplay_kind(
             hero: entity_from_raw(m.hero),
             tavern: entity_from_raw(m.tavern),
         },
+        // PROTOCOL_VERSION 31 唯一新增变体（tag 65）：uint64 -> EntityId、
+        // uint32 -> DefId(u32)、int32 -> i32 均为无损定宽映射，无收窄
+        // 溢出分支；负数网格坐标按 protobuf int32 规范补码 varint 还原，
+        // 不猜测、不回退。语义合法性由 w3-core 同源校验承担。
+        pb::gameplay_command::Kind::Build(m) => from_pb_build(m),
     })
+}
+
+/// 主城升级变体的定宽字段还原：等级码先收窄到 u8（溢出显式拒绝），
+/// 再按 `from_code` 校验合法性；非法等级绝不静默降级为默认 tier。
+fn from_pb_upgrade_town_hall(
+    m: pb::GameplayUpgradeTownHall,
+) -> Result<GameplayCommandKind, NetError> {
+    let tier_code =
+        u8::try_from(m.target_tier).map_err(|_| overflow_error("target_tier", m.target_tier))?;
+    let target_tier = TownHallTier::from_code(tier_code)
+        .ok_or_else(|| NetError::Malformed(format!("unknown town hall tier: code={tier_code}")))?;
+    Ok(GameplayCommandKind::UpgradeTownHall {
+        town_hall: entity_from_raw(m.town_hall),
+        town_hall_def: m.town_hall_def,
+        target_tier,
+        cancel: m.cancel,
+    })
+}
+
+/// 建造放置变体的定宽字段还原；无收窄溢出分支，语义合法性由
+/// `w3-core` 同源校验承担，线格式层只忠实还原、不猜测、不回退。
+fn from_pb_build(m: pb::GameplayBuild) -> GameplayCommandKind {
+    GameplayCommandKind::Build {
+        worker: entity_from_raw(m.worker),
+        unit_def: m.unit_def,
+        cell_x: m.cell_x,
+        cell_y: m.cell_y,
+    }
 }
 
 fn to_pb_gameplay_command(command: &GameplayCommand) -> pb::GameplayCommand {

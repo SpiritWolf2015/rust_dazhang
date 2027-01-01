@@ -80,23 +80,31 @@ fn advance(sim: &mut RtsMatch, frames: u64) {
 }
 
 /// 纯函数编排夹具：稳定 `EntityId` / `DefId` 序，不依赖真实导出表。
+///
+/// 无角色 / 造价 / 生产选项真值，故四族建造表判据显式不产出（不回落形状表）；
+/// v32 真实树木资源点与经济采集切分仍按既有口径产出。
 fn fixture_view() -> DecisionView {
+    let producers = vec![
+        (EntityId::new(1).expect("reason=positive_entity_id"), 0u32),
+        (EntityId::new(2).expect("reason=positive_entity_id"), 0u32),
+    ];
     DecisionView {
         idle: (1..=8)
             .map(|value| EntityId::new(value).expect("reason=positive_entity_id"))
             .collect(),
-        producers: vec![
-            EntityId::new(1).expect("reason=positive_entity_id"),
-            EntityId::new(2).expect("reason=positive_entity_id"),
-        ],
-        unit_defs: vec![101, 102],
-        upgrade_defs: vec![201, 202],
         // v32：冻结定义层判据筛出的真实树木资源点（稳定 `EntityId` 序）。
         lumber_trees: vec![
             EntityId::new(90).expect("reason=positive_entity_id"),
             EntityId::new(91).expect("reason=positive_entity_id"),
         ],
         wave_id: 1,
+        build_input: BuildLoopInput {
+            census: rebuild_census(&producers, &FrozenDefinitions::empty()),
+            budget: BuildBudget::default(),
+            producers,
+            cells: Vec::new(),
+            town_hall_tier: TownHallTier::T1,
+        },
     }
 }
 
@@ -338,5 +346,178 @@ fn reverse_validation_form_one_counterexamples() {
             4,
         ),
         "reason=neutral_rewrite_defect_must_be_rejected"
+    );
+}
+
+/// 真值注入夹具：角色 / 类别 / 造价 / 生产选项 / tier 全为合成原创整数。
+fn build_truth_defs() -> FrozenDefinitions {
+    use crate::ability_system::FactionSlot;
+    use crate::faction_neutral::FactionUnitRole;
+    use crate::gameplay::{TownHallConstants, UnitCostDef, UnitDef, UpgradeCostDef};
+    let ids = [7u32, 9, 11, 12, 13, 14];
+    let units: Vec<(DefId, UnitDef)> = ids
+        .iter()
+        .map(|&id| {
+            (
+                id,
+                UnitDef {
+                    hp: 100,
+                    mana: 0,
+                    speed_raw: 1 << 16,
+                    damage: 1,
+                    range_raw: 1 << 16,
+                    supply: 1,
+                    train_frames: 1,
+                },
+            )
+        })
+        .collect();
+    let roles: std::collections::BTreeMap<DefId, FactionUnitRole> = ids
+        .iter()
+        .map(|&id| {
+            let is_building = id != 7 && id != 12;
+            (
+                id,
+                FactionUnitRole {
+                    slot: FactionSlot::First,
+                    is_building,
+                    requires_blight: false,
+                    uprootable: false,
+                    is_worker: id == 7,
+                    is_undead: false,
+                },
+            )
+        })
+        .collect();
+    let costs: std::collections::BTreeMap<DefId, UnitCostDef> = ids
+        .iter()
+        .map(|&id| {
+            (
+                id,
+                UnitCostDef {
+                    gold_cost: 0,
+                    lumber_cost: 0,
+                    food_used: 0,
+                    food_made: if id == 13 { 5 } else { 0 },
+                },
+            )
+        })
+        .collect();
+    FrozenDefinitions::new(units, vec![], vec![], vec![])
+        .expect("reason=definitions_valid")
+        .with_faction_unit_roles(roles)
+        .with_hero_revive(
+            crate::gameplay::SYNTHETIC_REVIVE_CONSTANTS,
+            std::collections::BTreeSet::from([11u32]),
+            std::collections::BTreeSet::from([12u32]),
+        )
+        .with_town_hall_upgrade(
+            TownHallConstants {
+                tier2_gold: 0,
+                tier2_lumber: 0,
+                price_delta_gold: 0,
+                price_delta_lumber: 0,
+                frames: 1,
+            },
+            std::collections::BTreeSet::from([9u32]),
+            std::collections::BTreeMap::new(),
+        )
+        .with_unit_costs(costs)
+        .with_upgrade_costs(std::collections::BTreeMap::from([(
+            9001u32,
+            UpgradeCostDef {
+                gold_cost_base: 0,
+                lumber_cost_base: 0,
+                required_tier: None,
+            },
+        )]))
+        .with_production_options(std::collections::BTreeMap::from([
+            (7u32, std::collections::BTreeSet::from([9u32, 11, 13, 14])),
+            (9u32, std::collections::BTreeSet::from([7u32])),
+            (11u32, std::collections::BTreeSet::from([12u32])),
+            (14u32, std::collections::BTreeSet::from([12u32])),
+        ]))
+        .with_ai_difficulty(AiDifficulty::Insane)
+}
+
+/// 真值注入态的决策投影：census 真实族码 + 稳定 `EntityId` / 整数格序。
+fn truth_view(defs: &FrozenDefinitions) -> DecisionView {
+    let producers = vec![
+        (EntityId::new(1).expect("reason=positive_entity_id"), 9u32),
+        (EntityId::new(2).expect("reason=positive_entity_id"), 7u32),
+        (EntityId::new(3).expect("reason=positive_entity_id"), 11u32),
+    ];
+    DecisionView {
+        idle: Vec::new(),
+        lumber_trees: Vec::new(),
+        wave_id: 1,
+        build_input: BuildLoopInput {
+            census: rebuild_census(&producers, defs),
+            budget: BuildBudget {
+                gold: 100,
+                lumber: 100,
+                supply_used: 0,
+                supply_cap: 100,
+            },
+            producers,
+            cells: vec![(2, 0), (0, 2)],
+            town_hall_tier: TownHallTier::T1,
+        },
+    }
+}
+
+/// 建造 pass 只发冻结真值驱动的命令，且只到整数帧周期（形态① A-B 判据）。
+#[test]
+fn build_pass_emits_truth_driven_commands_on_integer_frames() {
+    let frozen = build_truth_defs();
+    let view = truth_view(&frozen);
+    assert_eq!(
+        census_race_code(&view.build_input.census, &frozen),
+        Some(1),
+        "reason=race_from_frozen_roles"
+    );
+    let first = decision_commands(&frozen, Frame::new(0), 2, &view);
+    let build: Vec<GameplayCommandKind> = first
+        .iter()
+        .filter(|command| pass_tag(&command.kind) == 2)
+        .map(|command| command.kind)
+        .collect();
+    assert_eq!(build.len(), 2, "reason=two_truth_driven_rows");
+    assert!(
+        build.iter().any(
+            |kind| matches!(kind, GameplayCommandKind::Research { upgrade } if *upgrade == 9001)
+        ),
+        "reason=research_route_lands_on_frozen_truth"
+    );
+    assert!(
+        build.iter().any(|kind| matches!(
+            kind,
+            GameplayCommandKind::Build {
+                unit_def: 13,
+                cell_x: 2,
+                cell_y: 0,
+                ..
+            }
+        )),
+        "reason=place_route_lands_on_frozen_truth"
+    );
+    assert!(
+        !build
+            .iter()
+            .any(|kind| matches!(kind, GameplayCommandKind::Train { .. })),
+        "reason=rank_modulo_shape_dispatch_must_not_come_back"
+    );
+    // 浮点秒周期缺陷态会在 frame 2 也发建造命令；修复态只认 60 帧整数周期。
+    for frame in [2u64, 4, 30] {
+        let off = decision_commands(&frozen, Frame::new(frame), 2, &view);
+        assert!(
+            !off.iter().any(|command| pass_tag(&command.kind) == 2),
+            "reason=integer_frame_period frame={frame}"
+        );
+    }
+    let next = decision_commands(&frozen, Frame::new(60), 2, &view);
+    assert!(
+        next.iter().any(|command| pass_tag(&command.kind) == 2),
+        "reason=next_integer_frame_period"
     );
 }

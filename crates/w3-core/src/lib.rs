@@ -42,6 +42,7 @@ pub mod ability_targeting;
 pub mod ability_wave_budget_reentry;
 pub mod ability_wave_field;
 pub mod ability_wave_settlement_shapes;
+pub mod ai_build_array_rules;
 pub mod ai_build_order_rules;
 pub mod ai_captain_rules;
 pub mod ai_casting_rules;

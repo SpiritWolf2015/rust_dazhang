@@ -49,5 +49,5 @@
 ## 验证记录
 
 - **成文期**：`openspec validate ai-economy-decisions` → valid；`python tools/scripts/check_encoding.py`、规格门指纹与「## 规格门」一致；`verify_all.py` 的 Python 部分（决策纪要 / 规格门 / 规则文档同步 / 源码分析同步）结构门禁通过。
-- **实施期待办**：`cargo fmt --all -- --check`、`cargo test -p w3-core --lib`、`cargo test -p w3-core --test determinism -- --nocapture`、形态①反例回归验红 / 修复态命令输出、`python3 tools/scripts/verify_all.py` 在 Debian13 VM 侧执行并回传结论；未完成项一律保持未勾选，不冒充完成。
+- **Debian13 VM 实施批次实测（2027-01-01）**：`cargo fmt --all` 后 `cargo fmt --all -- --check` OK；`cargo test -p w3-core --lib` 139 passed；`cargo test -p w3-core --test determinism -- --nocapture` 35 passed（golden hash 未变、未注入态逐字节不变）；形态①反例元断言随模块回归验红/修复态通过；`python3 tools/scripts/verify_all.py` → `Verification OK`；`check_code_budget.py` 无超阈值文件/函数。
 - **如实登记**：真窗口 `8.x` 人工清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签（`CODEBUDDY.md §10`）。

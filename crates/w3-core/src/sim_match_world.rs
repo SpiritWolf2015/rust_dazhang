@@ -1575,6 +1575,13 @@ impl RtsMatch {
             return;
         }
 
+        // 注入态决策编排（形态①，外置以守代码预算）：六张形状表稳定序
+        // 产出内部命令，逐条经既有校验门；`None` 态返回 false、整条路径
+        // 不存在，下面既有中性 `Gather` 回落逐字节不变（R12.7 / ADR 0002）。
+        if super::decision_pass::run_decision_pass(self, frame, target) {
+            return;
+        }
+
         let ids: Vec<EntityId> = self.units.keys().copied().collect();
         // 目标过滤同样走统一结算服务。
         let alive = Settlement::filter_targets(&ids, |id| self.is_alive(id));

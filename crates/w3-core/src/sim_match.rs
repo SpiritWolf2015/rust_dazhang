@@ -897,6 +897,10 @@ mod state;
 #[path = "ai_difficulty_schedule.rs"]
 mod difficulty_schedule;
 
+// 三档 AI 决策编排：形态①唯一编排点外置以守单文件代码预算。
+#[path = "ai_decision_pass.rs"]
+mod decision_pass;
+
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;

@@ -20,6 +20,12 @@
 //! 本模块不写 `RtsMatch`、不新增权威运行态字段 / 随机流 / 帧阶段 / 命令变体，
 //! 不进 `compute_state_hash()` / `SNAPSHOT_VERSION` 快照 /
 //! `first_difference()`，不 bump 三版本号（ADR 0001 / 0002 / 0004）。
+//! 伞 change 第 7 项起，升级行 / `Research` / `UpgradeTownHall` 的真值准入
+//! 一律转交 `ai_research_tier_rules` 的纯函数规则：真实升级 ID、费用、
+//! 前置与主城 T1→T2→T3 链按冻结定义层查表，空需求链显式拒单。
+//! B1 修复：升级行经 `select_research` 消费 `ResearchAdmission` 的权威态
+//! 投影挑当前合格真值行，本行无合格研发只跳过（不 halt），避免首个
+//! 研发入槽 / 完成后永久停在升级行、后续建造与 tier 链不可达。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +34,10 @@ use crate::ai_build_order_rules::{allows_build_order, build_order_rule};
 use crate::ai_difficulty_rules::AiDifficulty;
 use crate::ai_economy_rules::SHAPED_LOGIC_FPS;
 use crate::ai_race_profiles::race_profile;
+use crate::ai_research_tier_rules::{
+    ResearchAdmission, research_admission, select_research, select_town_hall_upgrade,
+    tier_chain_is_registered,
+};
 use crate::entity::EntityId;
 use crate::gameplay::{DefId, FrozenDefinitions, GameplayCommandKind, TownHallTier};
 
@@ -352,22 +362,20 @@ fn target_matches(
     }
 }
 
-/// 按稳定 `DefId` 键序解析该行真正要生产的 `DefId`。
+/// 按稳定 `DefId` 键序解析该行真正要生产的单位 / 建筑 `DefId`。
 ///
 /// `rank` 只作 tier 需求上限，不作取模下标；未命中真值显式返回 `None`，
 /// 调用侧 MUST NOT 静默回落到形状表分派（ADR 0004 / R1.2）。
+/// 升级行（`RowTarget::Upgrade`）MUST NOT 走静态解析：真实升级 ID 由
+/// `resolve_build_row` 消费 `ResearchAdmission` 与运行预算经
+/// `select_research` 按当前合格行挑选，避免「固定首个登记 ID」退化。
 pub fn resolve_row_target(
     defs: &FrozenDefinitions,
     row: BuildArrayRow,
     race_code: u8,
 ) -> Option<DefId> {
     if row.target == RowTarget::Upgrade {
-        return defs.upgrade_costs().keys().copied().find(|&def_id| {
-            defs.upgrade_cost(def_id).is_some_and(|cost| {
-                cost.required_tier
-                    .is_none_or(|tier| tier.code() <= row.rank)
-            })
-        });
+        return None;
     }
     defs.units()
         .keys()
@@ -431,6 +439,8 @@ pub struct BuildLoopInput {
     pub cells: Vec<(i32, i32)>,
     /// 当前主城等级（无登记时为 T1）。
     pub town_hall_tier: TownHallTier,
+    /// 研发 / tier 链既有权威态的 owned 只读投影（不新增权威字段）。
+    pub research: ResearchAdmission,
 }
 
 /// 一次建造 pass 的 owned 结果（诊断 / 回归判据，不是权威状态）。
@@ -491,6 +501,50 @@ fn first_cell(cells: &[(i32, i32)], used: &BTreeSet<(i32, i32)>) -> Option<(i32,
     cells.iter().copied().find(|cell| !used.contains(cell))
 }
 
+/// 一行的解析结果：区分「本行暂无合格研发」与预算语义的 halt。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RowResolution {
+    /// 解析到冻结真值登记的 `DefId`。
+    Target(DefId),
+    /// 升级行当前无合格研发：显式跳过本行、继续后续行（MUST NOT halt）。
+    Skip,
+    /// 缺真值 / 未登记行：按 `runBuildLoop` 预算语义 halt。
+    Halt,
+}
+
+/// 建造行的生产解析：升级行 MUST 消费 `ResearchAdmission` 的权威态 owned
+/// 投影（已完成 / 进行中）、当前 tier 与运行预算，按冻结
+/// `upgrade_costs` × `tier_requirements` 的稳定 `DefId` 序挑**当前合格**
+/// 的真实升级 ID；其余行沿用 `resolve_row_target` 的静态真值解析。
+///
+/// 空链 / 缺前置 / 缺费用 / 已完成 / 进行中一律 `Skip`（不产出研发命令、
+/// 不回落形状表或 `Build` 放置），使 code 6 主城逐级升级与后续建造 /
+/// 训练行仍可达；命令层若仍被尝试，由权威侧同一门显式拒单。
+fn resolve_build_row(
+    defs: &FrozenDefinitions,
+    row: BuildArrayRow,
+    race_code: u8,
+    input: &BuildLoopInput,
+    budget: &BuildBudget,
+) -> RowResolution {
+    if row.target == RowTarget::Upgrade {
+        return match select_research(
+            defs,
+            input.town_hall_tier,
+            budget.gold,
+            budget.lumber,
+            &input.research,
+        ) {
+            Some(candidate) => RowResolution::Target(candidate.upgrade),
+            None => RowResolution::Skip,
+        };
+    }
+    match resolve_row_target(defs, row, race_code) {
+        Some(def_id) => RowResolution::Target(def_id),
+        None => RowResolution::Halt,
+    }
+}
+
 /// `setProduce` 四分派：训练 / 升级 / 放置 / 扩张各落既有命令面。
 ///
 /// 主城 tier 升级优先于新主城放置（K2 `:1102-1108` 的「TIER 属已有建筑升级」
@@ -500,6 +554,7 @@ fn set_produce(
     row: BuildArrayRow,
     def_id: DefId,
     input: &BuildLoopInput,
+    budget: &BuildBudget,
     used_producers: &BTreeSet<EntityId>,
     used_cells: &BTreeSet<(i32, i32)>,
 ) -> Option<ProducePlan> {
@@ -516,36 +571,49 @@ fn set_produce(
             })
         }
         ProduceRoute::Research => {
-            let cost = defs.upgrade_cost(def_id)?;
+            // 伞 change 第 7 项：与权威侧 `research` 共用同一真值准入门，
+            // 费用取 `UpgradeCostDef` 真值、前置取 `tier_requirements` 链与
+            // 当前 tier、预算取本 pass 运行预算；空链 / 缺前置 / 缺费用 /
+            // 已完成显式 `None`（拒单），且由 `resolve_build_row` 的
+            // `Skip` 保证不升级为整条建造循环的 halt。
+            let candidate = research_admission(
+                defs,
+                def_id,
+                input.town_hall_tier,
+                budget.gold,
+                budget.lumber,
+                &input.research,
+            )?;
             Some(ProducePlan {
-                kind: GameplayCommandKind::Research { upgrade: def_id },
+                kind: GameplayCommandKind::Research {
+                    upgrade: candidate.upgrade,
+                },
                 cost: RowCost {
-                    gold: cost.gold_cost_base,
-                    lumber: cost.lumber_cost_base,
+                    gold: candidate.gold_cost,
+                    lumber: candidate.lumber_cost,
                     ..RowCost::default()
                 },
             })
         }
         ProduceRoute::Place => place_structure(defs, def_id, input, used_producers, used_cells),
         ProduceRoute::Expand => {
-            let tier_upgrade = input
-                .census
-                .town_halls
-                .first()
-                .copied()
-                .zip(input.town_hall_tier.successor());
-            if let Some(((town_hall, town_hall_def), target_tier)) = tier_upgrade {
-                let cost = defs.town_hall_constants().cost(target_tier)?;
+            // 空需求链 MUST NOT 当恒 true 放行：显式拒单，不回落放置。
+            if !tier_chain_is_registered(defs) {
+                return None;
+            }
+            if let Some(candidate) =
+                select_town_hall_upgrade(defs, input.town_hall_tier, &input.research)
+            {
                 return Some(ProducePlan {
                     kind: GameplayCommandKind::UpgradeTownHall {
-                        town_hall,
-                        town_hall_def,
-                        target_tier,
+                        town_hall: candidate.town_hall,
+                        town_hall_def: candidate.town_hall_def,
+                        target_tier: candidate.target_tier,
                         cancel: false,
                     },
                     cost: RowCost {
-                        gold: cost.gold,
-                        lumber: cost.lumber,
+                        gold: candidate.gold_cost,
+                        lumber: candidate.lumber_cost,
                         ..RowCost::default()
                     },
                 });
@@ -601,15 +669,32 @@ pub fn run_build_loop(
     let mut used_producers = BTreeSet::new();
     let mut used_cells = BTreeSet::new();
     for row in build_array_rows(race_code, difficulty) {
-        let Some(def_id) = resolve_row_target(defs, row, race_code) else {
-            outcome.halted_at = Some(row.code);
-            break;
+        let def_id = match resolve_build_row(defs, row, race_code, input, &budget) {
+            RowResolution::Target(def_id) => def_id,
+            // 本行暂无合格研发 ≠ 买不起：显式跳过并继续后续行，
+            // 主城 T1→T2→T3 / 祭坛 / 人口 / 兵营 / 英雄 / 军队行仍可达。
+            RowResolution::Skip => {
+                outcome.consumed.push(row.code);
+                continue;
+            }
+            RowResolution::Halt => {
+                outcome.halted_at = Some(row.code);
+                break;
+            }
         };
         if input.census.count(def_id) >= u64::from(row.minimum_owned) {
             outcome.consumed.push(row.code);
             continue;
         }
-        let Some(plan) = set_produce(defs, row, def_id, input, &used_producers, &used_cells) else {
+        let Some(plan) = set_produce(
+            defs,
+            row,
+            def_id,
+            input,
+            &budget,
+            &used_producers,
+            &used_cells,
+        ) else {
             outcome.halted_at = Some(row.code);
             break;
         };

@@ -51,6 +51,7 @@ pub mod ai_economy_rules;
 pub mod ai_hero_training_rules;
 pub mod ai_insane_rules;
 pub mod ai_race_profiles;
+pub mod ai_research_tier_rules;
 pub mod ai_worker_assignment_rules;
 pub mod angle;
 pub mod building_placement;

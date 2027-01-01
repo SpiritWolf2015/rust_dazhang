@@ -115,7 +115,9 @@ fn truth_defs() -> FrozenDefinitions {
                 frames: 1,
             },
             BTreeSet::from([TOWN_HALL]),
-            BTreeMap::from([(ARMY, TownHallTier::T2)]),
+            // 伞 change 第 7 项：真值升级行必须登记进 tier 需求链，
+            // 空链按显式拒单处理；T2 解锁项驱动主城逐级升级。
+            BTreeMap::from([(UPGRADE, TownHallTier::T1), (ARMY, TownHallTier::T2)]),
         )
         .with_unit_costs(costs)
         .with_upgrade_costs(BTreeMap::from([(
@@ -151,9 +153,13 @@ fn input(defs: &FrozenDefinitions) -> BuildLoopInput {
             supply_used: 0,
             supply_cap: 100,
         },
-        producers: owned,
+        producers: owned.clone(),
         cells: vec![(2, 0), (0, 2), (-2, 0)],
         town_hall_tier: TownHallTier::T1,
+        research: ResearchAdmission {
+            town_halls: rebuild_census(&owned, defs).town_halls,
+            ..ResearchAdmission::default()
+        },
     }
 }
 
@@ -348,6 +354,23 @@ fn four_way_dispatch_lands_on_frozen_truth() {
     );
 }
 
+/// 真正的「买不起」行（非升级行）仍 halt 该 pass，与升级行 Skip 严格区分。
+#[test]
+fn unaffordable_unit_row_still_halts_the_pass() {
+    let defs = truth_defs();
+    let mut poor = input(&defs);
+    poor.budget.gold = 0;
+    poor.census.counts.remove(&WORKER);
+    let outcome = run_build_loop(&defs, 1, AiDifficulty::Insane, &poor);
+    assert_eq!(
+        outcome.halted_at,
+        Some(1),
+        "reason=halt_at_first_unaffordable_row"
+    );
+    assert!(outcome.consumed.is_empty(), "reason=no_later_row_consumed");
+    assert!(outcome.commands.is_empty(), "reason=no_later_row_commands");
+}
+
 /// 首个买不起的行 halt 该 pass，后续行 MUST NOT 被越过消费。
 #[test]
 fn first_unaffordable_row_halts_the_pass() {
@@ -358,10 +381,27 @@ fn first_unaffordable_row_halts_the_pass() {
     // 让农民行真正消费一次预算（census 未满足），复现「首个买不起行 halt」。
     poor.census.counts.remove(&WORKER);
     let outcome = run_build_loop(&defs, 1, AiDifficulty::Insane, &poor);
-    assert_eq!(outcome.consumed, vec![1], "reason=only_first_row_consumed");
-    assert_eq!(outcome.halted_at, Some(2), "reason=halt_at_upgrade_row");
-    assert_eq!(outcome.commands.len(), 1, "reason=no_later_row_commands");
-    assert_eq!(outcome.gold_left, 2, "reason=running_budget_decremented");
+    // B1 修复：升级行「当前无合格研发」（费用 5 > 剩余 2）只跳过本行，
+    // MUST NOT 永久 halt；后续祭坛 / 人口 / 主城行仍可达。真正的预算
+    // halt 仍由后续买不起 / 缺生产者的行承担。
+    assert_eq!(
+        &outcome.consumed[..2],
+        &[1, 2],
+        "reason=upgrade_row_skipped"
+    );
+    assert_ne!(outcome.halted_at, Some(2), "reason=upgrade_row_no_halt");
+    assert!(
+        outcome.consumed.len() > 2,
+        "reason=later_rows_still_reachable"
+    );
+    assert!(
+        !outcome
+            .commands
+            .iter()
+            .any(|kind| matches!(kind, GameplayCommandKind::Research { .. })),
+        "reason=no_unaffordable_research_command"
+    );
+    assert!(outcome.gold_left < 12, "reason=running_budget_decremented");
     let rich = run_build_loop(&defs, 1, AiDifficulty::Insane, &full);
     assert!(
         rich.consumed.len() >= 4 && rich.commands.len() >= 2,

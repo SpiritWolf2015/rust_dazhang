@@ -155,7 +155,9 @@ fn truth_defs() -> FrozenDefinitions {
                 frames: 1,
             },
             BTreeSet::from([HALL]),
-            BTreeMap::new(),
+            // 伞 change 第 7 项：真值升级行必须登记进 tier 需求链，
+            // 空链按显式拒单处理；T2 解锁项驱动主城逐级升级。
+            BTreeMap::from([(UPGRADE, TownHallTier::T1), (BARRACKS, TownHallTier::T2)]),
         )
         .with_unit_costs(costs)
         .with_upgrade_costs(BTreeMap::from([(
@@ -922,6 +924,7 @@ fn reverse_validation_form_one_counterexamples() {
         producers: owned,
         cells: Vec::new(),
         town_hall_tier: TownHallTier::T1,
+        research: Default::default(),
     };
     let training = TrainingView {
         altars: vec![(id(ALTAR_ID), ALTAR)],

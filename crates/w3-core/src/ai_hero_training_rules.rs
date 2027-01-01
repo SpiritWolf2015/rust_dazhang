@@ -86,7 +86,14 @@ fn race_matches(defs: &FrozenDefinitions, race_code: u8, def_id: DefId) -> bool 
 }
 
 /// 冻结 tier 需求链判据；未登记需求视为无门槛（与权威侧同口径）。
+///
+/// 伞 change 第 7 项：真值注入态（`upgrade_costs` 非空）下需求链为空
+/// MUST 显式拒单，不把空链当恒 true 放行；完全未注入的中性夹具沿用
+/// 既有回落、逐字节不变。
 fn tier_ok(defs: &FrozenDefinitions, tier: TownHallTier, def_id: DefId) -> bool {
+    if !defs.upgrade_costs().is_empty() && defs.tier_requirements().is_empty() {
+        return false;
+    }
     defs.tier_requirement(def_id)
         .is_none_or(|required| required <= tier)
 }

@@ -169,6 +169,7 @@ fn input(defs: &FrozenDefinitions, tier: TownHallTier) -> BuildLoopInput {
         producers: owned,
         cells: Vec::new(),
         town_hall_tier: tier,
+        research: Default::default(),
     }
 }
 

@@ -1130,6 +1130,15 @@ impl RtsMatch {
         if self.town_hall.queue.contains_key(&town_hall) {
             return;
         }
+        // 伞 change 第 7 项：真值注入态（`upgrade_costs` 非空）时，目标 tier
+        // MUST 有冻结需求链登记的解锁项；空链 / 无解锁项显式拒单，
+        // 不得把空需求链当恒 true 放行、不落部分写入（R4.1 / D2）。
+        // 完全未注入真值的中性夹具沿用既有结算、逐字节不变。
+        if !self.defs.upgrade_costs().is_empty()
+            && !crate::ai_research_tier_rules::tier_chain_unlocks(&self.defs, target_tier)
+        {
+            return;
+        }
         // 逐级递进：目标必须是当前登记 tier 的下一级（T1→T2→T3，禁止跳级）。
         let current = self
             .town_hall

@@ -113,6 +113,7 @@ fn fixture_view() -> DecisionView {
             producers,
             cells: Vec::new(),
             town_hall_tier: TownHallTier::T1,
+            research: Default::default(),
         },
         // 无英雄 / 祭坛 / 兵营 / 技能点真值时训练链显式不产出。
         training: TrainingView::default(),
@@ -431,7 +432,12 @@ fn build_truth_defs() -> FrozenDefinitions {
                 frames: 1,
             },
             std::collections::BTreeSet::from([9u32]),
-            std::collections::BTreeMap::new(),
+            // 伞 change 第 7 项：真值升级行必须登记进 tier 需求链，
+            // 空链按显式拒单处理；T2 解锁项驱动主城逐级升级。
+            std::collections::BTreeMap::from([
+                (9001u32, TownHallTier::T1),
+                (13u32, TownHallTier::T2),
+            ]),
         )
         .with_unit_costs(costs)
         .with_upgrade_costs(std::collections::BTreeMap::from([(
@@ -477,6 +483,7 @@ fn truth_view(defs: &FrozenDefinitions) -> DecisionView {
             producers,
             cells: vec![(2, 0), (0, 2)],
             town_hall_tier: TownHallTier::T1,
+            research: Default::default(),
         },
         training: TrainingView::default(),
     }

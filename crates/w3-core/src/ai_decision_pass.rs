@@ -456,6 +456,30 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
             .collect(),
         wave_id: 1,
         build_input: BuildLoopInput {
+            // 伞 change 第 7 项：研发 / tier 链只消费既有权威态的 owned
+            // 键序投影，不新增权威字段 / 随机流 / 第二决策源。
+            research: crate::ai_research_tier_rules::ResearchAdmission {
+                completed: sim
+                    .gameplay
+                    .players
+                    .get(&target)
+                    .map(|economy| {
+                        economy
+                            .upgrades
+                            .iter()
+                            .filter(|entry| *entry.1)
+                            .map(|(&def_id, _)| def_id)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                in_progress: sim
+                    .gameplay
+                    .players
+                    .get(&target)
+                    .and_then(|economy| economy.research.map(|(def_id, _)| def_id)),
+                town_halls: census.town_halls.clone(),
+                town_hall_queue: sim.town_hall.queue.keys().copied().collect(),
+            },
             census,
             budget,
             producers,

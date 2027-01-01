@@ -204,11 +204,69 @@ impl RtsMatch {
     }
 
     pub(super) fn research(&mut self, player: u8, upgrade: DefId) {
-        // P8.5b：冻结 tier 需求链前置判据，未达 tier 显式拒绝、不生成研究队列项、
-        // 不改变权威状态（R4.4 / C4 / D4）。
-        if !self.tier_requirement_met(player, upgrade) {
-            return;
-        }
+        // 伞 change 第 7 项：`upgrade_costs` 真值注入态走严格准入门，
+        // 与决策侧 `ai_research_tier_rules::research_admission` 同源；
+        // 缺需求链 / 缺前置 / 缺费用 / 重复研发 MUST 显式拒单，
+        // 不生成队列项、不扣费、不产生部分写入（R4.1 / R3.2 / D2）。
+        // 完全未注入真值的中性夹具沿用既有回落、逐字节不变。
+        // 真值注入态以 `upgrade_costs` 非空为标记：任何 `Research` 都须
+        // 命中双真值登记，未登记 ID 同样显式拒单、不回落到免费研发。
+        let truth_injected = !self.defs.upgrade_costs().is_empty();
+        let admission = crate::ai_research_tier_rules::ResearchAdmission {
+            completed: self
+                .gameplay
+                .players
+                .get(&player)
+                .map(|economy| {
+                    economy
+                        .upgrades
+                        .iter()
+                        .filter(|entry| *entry.1)
+                        .map(|(&def_id, _)| def_id)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            in_progress: self
+                .gameplay
+                .players
+                .get(&player)
+                .and_then(|economy| economy.research.map(|(def_id, _)| def_id)),
+            ..crate::ai_research_tier_rules::ResearchAdmission::default()
+        };
+        let charge = if truth_injected {
+            // 既有权威 `tier_requirement_met` 先按当前主城等级复核需求链，
+            // 再与决策侧同一真值准入门结算费用（同源校验、不旁路）。
+            if !self.tier_requirement_met(player, upgrade) {
+                return;
+            }
+            let candidate = crate::ai_research_tier_rules::research_admission(
+                &self.defs,
+                upgrade,
+                self.current_town_hall_tier(player),
+                self.gameplay
+                    .players
+                    .get(&player)
+                    .map(|economy| economy.gold)
+                    .unwrap_or(0),
+                self.gameplay
+                    .players
+                    .get(&player)
+                    .map(|economy| economy.lumber)
+                    .unwrap_or(0),
+                &admission,
+            );
+            match candidate {
+                Some(candidate) => (candidate.gold_cost, candidate.lumber_cost),
+                None => return,
+            }
+        } else {
+            // P8.5b：冻结 tier 需求链前置判据，未达 tier 显式拒绝、
+            // 不生成研究队列项、不改变权威状态（R4.4 / C4 / D4）。
+            if !self.tier_requirement_met(player, upgrade) {
+                return;
+            }
+            (0, 0)
+        };
         let frames = self
             .defs
             .upgrades()
@@ -216,6 +274,10 @@ impl RtsMatch {
             .map(|def| def.research_frames)
             .unwrap_or(0);
         let economy = self.gameplay.players.entry(player).or_default();
+        // 按运行时真值扣费与登记在同一事务里完成；准入门已在上面以
+        // 只读投影校验过足额，绝不半初始化权威经济。
+        economy.gold -= charge.0;
+        economy.lumber -= charge.1;
         economy.research = Some((upgrade, frames.max(1)));
     }
 

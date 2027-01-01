@@ -20,6 +20,7 @@ use w3_core::ai_build_array_rules::{
     build_pass_due, build_period_frames, census_race_code, census_role_code, rebuild_census,
     resolve_row_target, run_build_loop,
 };
+use w3_core::ai_research_tier_rules::{ResearchAdmission, select_research};
 use w3_core::{
     AiDifficulty, Command, CommandKind, DefId, EntityId, FactionSlot, FactionUnitRole, Frame,
     FrozenDefinitions, GameplayCommandKind, RtsMatch, SCALE, SIM_VERSION, SNAPSHOT_VERSION,
@@ -123,7 +124,9 @@ fn truth_defs() -> FrozenDefinitions {
                 frames: 1,
             },
             BTreeSet::from([HALL]),
-            BTreeMap::new(),
+            // 伞 change 第 7 项：真值升级行必须登记进 tier 需求链；
+            // T2 解锁项驱动建筑与科技逐级解锁、空链显式拒单。
+            BTreeMap::from([(UPGRADE, TownHallTier::T1), (BARRACKS, TownHallTier::T2)]),
         )
         .with_unit_costs(costs)
         .with_upgrade_costs(BTreeMap::from([(
@@ -251,9 +254,13 @@ fn build_input(defs: &FrozenDefinitions) -> BuildLoopInput {
             supply_used: 0,
             supply_cap: 100,
         },
-        producers: owned,
+        producers: owned.clone(),
         cells: vec![(2, 0), (0, 2)],
         town_hall_tier: TownHallTier::T1,
+        research: ResearchAdmission {
+            town_halls: rebuild_census(&owned, defs).town_halls,
+            ..ResearchAdmission::default()
+        },
     }
 }
 
@@ -384,11 +391,29 @@ fn four_race_rows_census_and_dispatch_agree() {
         );
         for row in build_array_rows(race, AiDifficulty::Insane) {
             routes.insert(row.route.code());
-            assert!(
-                resolve_row_target(&race_defs, row, race).is_some(),
-                "reason=truth_driven_resolution race={race} code={}",
-                row.code
-            );
+            if row.target == RowTarget::Upgrade {
+                // 升级行无静态目标：真实 ID 由 `select_research` 消费
+                // `ResearchAdmission` 按当前合格真值行挑选（B1 修复口径）。
+                assert!(resolve_row_target(&race_defs, row, race).is_none());
+                assert_eq!(
+                    select_research(
+                        &race_defs,
+                        race_input.town_hall_tier,
+                        race_input.budget.gold,
+                        race_input.budget.lumber,
+                        &race_input.research,
+                    )
+                    .map(|candidate| candidate.upgrade),
+                    Some(UPGRADE),
+                    "reason=admission_driven_upgrade_row race={race}"
+                );
+            } else {
+                assert!(
+                    resolve_row_target(&race_defs, row, race).is_some(),
+                    "reason=truth_driven_resolution race={race} code={}",
+                    row.code
+                );
+            }
         }
         kinds.extend(outcome.commands);
     }

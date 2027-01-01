@@ -32,14 +32,17 @@ tileset_dir = "local_data/textures/LordaeronSummer"
 # 未配置时水顶点回退半透明纯色；已配置但文件读取 / 解码失败会显式报错。
 water_texture = "local_data/textures/Water/A_Water00.png"
 
-# 可选：真实 glTF 模型根目录（含 .gltf/.bin 和关联贴图）。
+# 可玩入口必需：真实 glTF 模型根目录（含 .gltf/.bin 和关联贴图）。
 models_dir = "local_data/models"
 # 默认为 project；若整个目录是已核对的旧 Godot 静态子集，显式配置：
 # models_source = "godot-static"
 
-# 可选：SLK 表根目录（模型映射，需含 Units/unitUI.yaml 与
-# Doodads/Doodads.yaml）。models_dir 与 slk_dir 必须同时提供才装配真实模型；
-# 二者缺失时优雅降级到程序化几何、CI 无资产环境可跑。
+# 可玩入口必需：SLK 表根目录（模型映射，需含 Units/unitUI.yaml 与
+# Doodads/Doodads.yaml）。models_dir 与 slk_dir 必须同时提供；缺任一键、
+# 目录 / glTF / 贴图 / 经典开局必需模型键缺失时，装配期 MUST 显式报错并
+# 列出具体资源路径与补导命令，不降级到程序化几何（对玩家无法开局）。
+# 补导：`cargo run -p w3-export -- --mpq <war3.mpq> --assets-dir local_data
+#   --include <逻辑名子串>`（可重复 --include）。
 slk_dir = "local_data/tables"
 
 # 可选（M8 完整 UI 对齐）：FDF / 界面明文导出目录，由 `w3-export --fdf-dir`

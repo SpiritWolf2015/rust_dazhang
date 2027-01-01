@@ -7,6 +7,7 @@
 //!
 //! 本文件含两类证据：① 源码级入口判据与形态①元断言（不依赖本机资产，
 //! CI 必跑）；② 本机资产端到端装配（无导出数据时跳过，不冒充已验收）。
+//! 另含「缺 war3 导出资源 MUST 显式报错、不静默降级成几何体」的源码回归。
 
 use std::path::{Path, PathBuf};
 
@@ -65,6 +66,48 @@ fn asset_aware_entry(src: &str) -> bool {
 const MELEE_SRC: &str = include_str!("../examples/melee.rs");
 /// 联机装配入口（`lan_melee` example 主体已抽到 lib，菜单入口共用）。
 const LAN_MELEE_SRC: &str = include_str!("../src/melee/lan_launch.rs");
+/// 可玩表现层装配源码（缺资产口径的单一事实源）。
+const REAL_MAP_SRC: &str = include_str!("../src/real_map.rs");
+
+/// 缺 war3 导出资源 MUST 以英文结构化错误显式报出，并给出补导提示；
+/// 静默降级到顶点色几何的旧口径一律判失败。
+fn explicit_asset_failure_criterion(src: &str) -> bool {
+    src.contains("log::error!")
+        && src.contains("reason=missing_opening_models")
+        && src.contains("w3-export --assets-dir")
+        && src.contains("fallback=none")
+        && !src.contains("fallback=vertex_color")
+        && !src.contains("return assemble_map_geometry(parsed, dynamic_units)")
+}
+
+#[test]
+fn playable_assembly_reports_missing_assets_explicitly() {
+    assert!(
+        explicit_asset_failure_criterion(REAL_MAP_SRC),
+        "reason=explicit_failure_required"
+    );
+    // 形态①元断言：退回静默降级 / 删掉开局键校验 / 删掉补导提示必失败。
+    let silent = REAL_MAP_SRC.replace("fallback=none", "fallback=vertex_color");
+    assert_ne!(silent, REAL_MAP_SRC, "替换必须真的改到源码");
+    assert!(
+        !explicit_asset_failure_criterion(&silent),
+        "reason=silent_geometry_fallback_must_fail"
+    );
+    let no_validation =
+        REAL_MAP_SRC.replace("reason=missing_opening_models", "reason=models_loaded");
+    assert_ne!(no_validation, REAL_MAP_SRC, "替换必须真的改到源码");
+    assert!(
+        !explicit_asset_failure_criterion(&no_validation),
+        "reason=missing_opening_model_validation_must_fail"
+    );
+    // 源码内联 `mod tests` 也含该命令字符串，反例须替换所有出现才算删净提示。
+    let no_hint = REAL_MAP_SRC.replace("w3-export --assets-dir", "w3-export");
+    assert_ne!(no_hint, REAL_MAP_SRC, "替换必须真的改到源码");
+    assert!(
+        !explicit_asset_failure_criterion(&no_hint),
+        "reason=missing_reexport_hint_must_fail"
+    );
+}
 
 #[test]
 fn playable_entries_use_asset_aware_assembly() {

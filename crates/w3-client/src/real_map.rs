@@ -14,7 +14,8 @@
 //!   阶段 2 起从本机 `tileset_dir` / `minimap_image` 读取真实 BLP→PNG
 //!   地表贴图与小地图底图；阶段 3 起从 `models_dir` / `slk_dir` 经
 //!   [`crate::model_assembly`] 装配真实 glTF WC3 模型，把 2588 个静态摆放
-//!   与 6 类动态单位替换为真实网格（程序化几何仅无资产 / 缺键时回退）。
+//!   与 6 类动态单位替换为真实网格（可玩入口缺资产时显式报错，不回退
+//!   程序化几何；仅 [`assemble_from`] 的纯装配保留无资产几何）。
 //!   以上全部是纯表现层数据，不进权威状态 / 哈希 / 快照；逐帧骨骼动画与
 //!   逐像素 GPU 纹理过滤留后续阶段。
 //!
@@ -23,7 +24,7 @@
 //! 解析与 PNG 解码在 `w3-content` 内复用已有 `serde_json` / `image`，阶段 3
 //! 零新增 Cargo 依赖。仓库不含任何导出资产。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use w3_content::{
@@ -36,7 +37,7 @@ use w3_render::{
 };
 
 use crate::melee::lan_start::START_LOCATION_ID;
-use crate::model_assembly::{AssembledModels, ModelStats, assemble_models};
+use crate::model_assembly::{AssembledModels, ModelStats, assemble_models, map_unit_model_key};
 
 /// 上游导出的瓦片边长（Echo Isles `tileSize=128`）。
 const EXPORT_TILE_SIZE: f64 = 128.0;
@@ -377,6 +378,8 @@ pub enum RealMapError {
     Terrain { message: String },
     /// 已配置的贴图资源读取 / 解码失败（不静默回落）。
     Texture { path: PathBuf, message: String },
+    /// 可玩装配必需的模型配置键缺失（不静默降级到程序化几何）。
+    MissingModelConfig { key: &'static str },
     /// 已配置的模型目录 / 映射表读取失败（不静默回落）。
     Model { path: PathBuf, message: String },
 }
@@ -400,6 +403,10 @@ impl std::fmt::Display for RealMapError {
             Self::Texture { path, message } => {
                 write!(f, "cannot decode {}: {message}", path.display())
             }
+            Self::MissingModelConfig { key } => write!(
+                f,
+                "missing required model config: key={key} reason=playable_assets_required fallback=none"
+            ),
             Self::Model { path, message } => {
                 write!(f, "cannot load models at {}: {message}", path.display())
             }
@@ -646,8 +653,10 @@ pub struct RealMap {
 ///
 /// 资产路径由 `config.toml` 提供、地图数据由调用方传入，使表现层与权威
 /// `inject_map_with_definitions` 共用同一份 `ParsedMap`，不引入第二份地图真值。
-/// 未配置的资产键优雅跳过；已配置但读取 / 解码失败 MUST 显式报错，不静默
-/// 回落成色块 demo。全部是纯表现层数据，不进权威状态 / 哈希 / 快照。
+/// 装饰性资产（水贴图 / 小地图底图 / HUD 皮肤）未配置时优雅跳过；模型资产
+/// 例外：`models_dir` / `slk_dir` 缺省或已配置但读取 / 解码失败 MUST 显式
+/// 报错，联机装配还要校验经典开局必需模型键，绝不静默回落成色块 demo。
+/// 全部是纯表现层数据，不进权威状态 / 哈希 / 快照。
 pub fn assemble_with_assets(
     parsed: &ParsedMap,
     paths: &RealMapPaths,
@@ -694,26 +703,53 @@ fn assemble_map_assets(
             );
         }
     }
-    // 阶段 3：真实 glTF 模型。models_dir / slk_dir 未配置时优雅降级到程序化
-    // 几何（CI / 未转换模型）；已配置但目录读取失败 MUST 显式报错。
-    if let (Some(models_dir), Some(slk_dir)) = (&paths.models_dir, &paths.slk_dir) {
-        let catalog =
-            ModelCatalog::load(models_dir, slk_dir).map_err(|error| RealMapError::Model {
-                path: models_dir.clone(),
-                message: error.to_string(),
-            })?;
-        let assembled: AssembledModels = assemble_models(
-            parsed,
-            &map.terrain,
-            catalog,
-            dynamic_units,
-            paths.models_source,
+    // 阶段 3：真实 glTF 模型。两个配置键缺省 MUST 显式报错，不静默降级到
+    // 程序化几何（降级后的几何体对玩家无法开局）；已配置但目录读取失败同样报错。
+    let Some(models_dir) = paths.models_dir.as_ref() else {
+        log::error!(
+            target: "w3_client",
+            "model config key missing: key=models_dir reason=playable_assets_required fallback=none"
         );
-        map.static_model_vertices = assembled.static_vertices;
-        map.billboard_node_groups = assembled.billboard_node_groups;
-        map.entity_models = assembled.entity_models;
-        map.textures = assembled.textures;
-        map.model_stats = assembled.stats;
+        return Err(RealMapError::MissingModelConfig { key: "models_dir" });
+    };
+    let Some(slk_dir) = paths.slk_dir.as_ref() else {
+        log::error!(
+            target: "w3_client",
+            "model config key missing: key=slk_dir reason=playable_assets_required fallback=none"
+        );
+        return Err(RealMapError::MissingModelConfig { key: "slk_dir" });
+    };
+    let catalog = ModelCatalog::load(models_dir, slk_dir).map_err(|error| RealMapError::Model {
+        path: models_dir.clone(),
+        message: error.to_string(),
+    })?;
+    // 装配前先记下经典开局 fourcc 的期望 glTF 路径（catalog 随后被装配消费），
+    // 缺键报错时据此给出「该补导哪个 glTF」的可操作诊断。
+    let expected_opening_gltf: Vec<(&'static str, Option<PathBuf>)> = opening_model_ids()
+        .map(|fourcc| (fourcc, catalog.resolve_unit(fourcc)))
+        .collect();
+    let assembled: AssembledModels = assemble_models(
+        parsed,
+        &map.terrain,
+        catalog,
+        dynamic_units,
+        paths.models_source,
+    );
+    map.static_model_vertices = assembled.static_vertices;
+    map.billboard_node_groups = assembled.billboard_node_groups;
+    map.textures = assembled.textures;
+    map.model_stats = assembled.stats;
+    let failures = assembled.failures;
+    map.entity_models = assembled.entity_models;
+    // 联机入口 MUST 在装配期就覆盖经典开局必需模型键，不等到
+    // `bind_classic_opening_entities` 才抛无从排查的缺键错误。
+    if dynamic_units {
+        validate_classic_opening_models(
+            &map.entity_models,
+            &expected_opening_gltf,
+            &failures,
+            models_dir,
+        )?;
     }
     // 阶段 4（真 GPU 纹理管线）：把地表 tileset 与水面贴图追加到统一
     // `texture_2d_array`。模型顶点已引用 `textures` 的前 N 层，`push_image`
@@ -745,6 +781,100 @@ fn assemble_map_assets(
     Ok(map)
 }
 
+/// 错误文本里最多逐条列出的模型加载失败数（其余以计数汇总）。
+const MAX_REPORTED_MODEL_FAILURES: usize = 16;
+
+/// 经典开局必需的非空 FourCC，取自 `w3_app::real_melee::OPENING_IDS`。
+fn opening_model_ids() -> impl Iterator<Item = &'static str> {
+    w3_app::real_melee::OPENING_IDS
+        .into_iter()
+        .flatten()
+        .filter(|id| !id.is_empty())
+}
+
+/// 联机装配期校验经典开局必需模型键；缺任一键即返回 [`RealMapError::Model`]。
+///
+/// 错误文本（英文、结构化 `key=value`）同时给出缺失的 `map-unit:*` 键与
+/// fourcc、由 `ModelCatalog::resolve_unit` 得到的期望 glTF 路径（解析不到时
+/// 指明 `Units/unitUI.yaml` 缺 id 或 `models_dir` 下无对应 glTF）、模型加载
+/// 失败明细（glTF 路径 + 具体错误，含缺哪张贴图）与补导提示，便于一眼看出
+/// 要补导哪个资源。纯表现层诊断，不进权威状态 / 哈希 / 快照。
+fn validate_classic_opening_models(
+    entity_models: &BTreeMap<String, BakedModel>,
+    expected: &[(&'static str, Option<PathBuf>)],
+    failures: &[(PathBuf, String)],
+    models_dir: &Path,
+) -> Result<(), RealMapError> {
+    let missing: Vec<(&'static str, String, Option<PathBuf>)> = expected
+        .iter()
+        .filter(|(fourcc, _)| !entity_models.contains_key(&map_unit_model_key(fourcc)))
+        .map(|(fourcc, path)| (*fourcc, map_unit_model_key(fourcc), path.as_ref().cloned()))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let keys = missing
+        .iter()
+        .map(|(_, key, _)| key.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let fourccs = missing
+        .iter()
+        .map(|(fourcc, _, _)| *fourcc)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut message = format!(
+        "reason=missing_opening_models keys={keys} fourccs={fourccs} models_dir={}",
+        models_dir.display()
+    );
+    for (fourcc, key, expected_gltf) in &missing {
+        match expected_gltf {
+            Some(path) => message.push_str(&format!(
+                " expected_gltf fourcc={fourcc} key={key} path={}",
+                path.display()
+            )),
+            None => message.push_str(&format!(
+                " expected_gltf fourcc={fourcc} key={key} path=unresolved reason=missing_id_in_Units/unitUI.yaml_or_no_gltf_under_models_dir"
+            )),
+        }
+    }
+    // 与缺失键相关的失败明细优先输出，其余沿用装配期稳定顺序；稳定排序无随机源。
+    let relevant_paths: BTreeSet<PathBuf> = missing
+        .iter()
+        .filter_map(|(_, _, path)| path.as_ref().cloned())
+        .collect();
+    let mut ordered: Vec<&(PathBuf, String)> = failures.iter().collect();
+    ordered.sort_by_key(|item| !relevant_paths.contains(&item.0));
+    let mut reported = 0usize;
+    for (path, error) in ordered {
+        if reported >= MAX_REPORTED_MODEL_FAILURES {
+            break;
+        }
+        message.push_str(&format!(
+            " model_load_failure path={} error={}",
+            path.display(),
+            error
+        ));
+        reported += 1;
+    }
+    if failures.is_empty() {
+        message.push_str(" model_load_failures=none");
+    } else if failures.len() > reported {
+        message.push_str(&format!(
+            " model_load_failures_omitted={}",
+            failures.len() - reported
+        ));
+    }
+    message.push_str(
+        " hint=\"w3-export --assets-dir <dir> --include <substring>\" fix=reexport_from_local_mpq",
+    );
+    log::error!(target: "w3_client", "{}", message);
+    Err(RealMapError::Model {
+        path: models_dir.to_path_buf(),
+        message,
+    })
+}
+
 /// 从本机 `config.toml` 指向的导出目录装配真实地图（含本机资产）。
 ///
 /// 缺配置或导出数据无效时显式返回错误，MUST NOT 静默回落到合成 demo。
@@ -760,9 +890,9 @@ pub fn assemble(config_path: &Path) -> Result<(RealMap, RealMapPaths), RealMapEr
 /// 可玩入口的表现层装配：与权威装配共用调用方的 `ParsedMap`，只从本机
 /// `config.toml` 读取资产路径。
 ///
-/// 未配置或配置不可读时给出英文诊断并回退 [`assemble_from`]（无本机资产的
-/// CI / 未跑 convert 环境仍可运行）；已配置资产但解码失败由
-/// [`assemble_with_assets`] 显式报错，不静默降级。
+/// 未配置、配置不可读或缺少 war3 导出资产时一律以英文结构化错误显式返回，
+/// 由调用方报错便于排查具体缺哪个资源；MUST NOT 静默回退 [`assemble_from`]
+/// 的程序化顶点色几何（降级后的几何体对玩家无法开局）。
 pub fn assemble_for_playable(
     parsed: &ParsedMap,
     config_path: &Path,
@@ -783,8 +913,13 @@ fn assemble_playable_map(
     let paths = match load_paths(config_path) {
         Ok(paths) => paths,
         Err(error) => {
-            log::warn!(target: "w3_client", "local assets unavailable: error={} fallback=vertex_color", error);
-            return assemble_map_geometry(parsed, dynamic_units);
+            log::error!(
+                target: "w3_client",
+                "local assets unavailable: path={} error={} reason=config_required fallback=none",
+                config_path.display(),
+                error
+            );
+            return Err(error);
         }
     };
     assemble_map_assets(parsed, &paths, dynamic_units)
@@ -1022,10 +1157,11 @@ mod tests {
     }
 
     #[test]
-    fn assemble_with_assets_without_assets_matches_pure_assembly() {
-        // 资产键全 None 时，资产装配与纯装配逐字段一致（无本机资产环境不阻断）。
+    fn assemble_with_assets_requires_model_config_keys() {
+        // 资产键全 None 时纯装配仍稳定，但可玩资产装配 MUST 显式报出缺哪个
+        // 配置键，不再静默降级成程序化几何。
         let parsed = fixture();
-        let paths = RealMapPaths {
+        let mut paths = RealMapPaths {
             map_dir: PathBuf::from("unused"),
             tileset_table: None,
             minimap_image: None,
@@ -1038,16 +1174,19 @@ mod tests {
             fdf_dir: None,
             fonts_dir: None,
         };
-        let with_assets = assemble_with_assets(&parsed, &paths).unwrap();
+        let error = assemble_with_assets(&parsed, &paths).unwrap_err();
+        assert_eq!(
+            error,
+            RealMapError::MissingModelConfig { key: "models_dir" }
+        );
+        paths.models_dir = Some(PathBuf::from("unused_models"));
+        let error = assemble_with_assets(&parsed, &paths).unwrap_err();
+        assert_eq!(error, RealMapError::MissingModelConfig { key: "slk_dir" });
+        // 纯装配字段契约不受影响（旧回退路径确实存在且只给几何体）。
         let pure = assemble_from(&parsed).unwrap();
-        assert_eq!(with_assets.terrain.vertices, pure.terrain.vertices);
-        assert_eq!(with_assets.markers, pure.markers);
-        assert_eq!(with_assets.textures.layer_count, pure.textures.layer_count);
-        assert!(with_assets.terrain_texture_layers.is_none());
-        assert!(with_assets.terrain_tiles.is_none());
-        assert!(with_assets.minimap_image.is_none());
-        assert!(with_assets.static_model_vertices.is_empty());
-        assert!(with_assets.hud_skin_images.is_empty());
+        assert!(!pure.terrain.vertices.is_empty());
+        assert!(pure.entity_models.is_empty());
+        assert_eq!(pure.textures.layer_count, 0);
     }
 
     #[test]
@@ -1110,10 +1249,117 @@ mod tests {
             fdf_dir: None,
             fonts_dir: None,
         };
-        let map = assemble_with_assets(&parsed, &paths).unwrap();
-        assert!(map.hud_skin_images.is_empty());
+        // 皮肤自身逐项降级；资产装配仍按新口径对缺模型配置键显式报错，
+        // 不因皮肤目录存在而静默走几何降级。
+        let error = assemble_with_assets(&parsed, &paths).unwrap_err();
+        assert_eq!(
+            error,
+            RealMapError::MissingModelConfig { key: "models_dir" }
+        );
         paths.ui_texture_dir = None;
         let pure = assemble_from(&parsed).unwrap();
-        assert_eq!(map.terrain.vertices, pure.terrain.vertices);
+        assert!(pure.hud_skin_images.is_empty());
+        assert!(pure.entity_models.is_empty());
+    }
+
+    /// 可操作错误判据：必须同时给出缺失键 / fourcc / 期望 glTF 路径 /
+    /// 模型加载失败明细与补导提示。
+    fn opening_model_error_is_actionable(text: &str) -> bool {
+        [
+            "reason=missing_opening_models",
+            "key=map-unit:htow",
+            "fourcc=htow",
+            "TownHall.gltf",
+            "model_load_failure",
+            "w3-export --assets-dir",
+            "--include",
+        ]
+        .iter()
+        .all(|token| text.contains(token))
+    }
+
+    #[test]
+    fn playable_assembly_reports_config_failure_without_geometry_fallback() {
+        let parsed = fixture();
+        let missing = std::env::temp_dir()
+            .join("w3_client_missing_playable_config")
+            .join("config.toml");
+        // 几何装配本身可成功但只给不可玩的几何体：旧实现的静默降级会返回 Ok。
+        let geometry = assemble_from(&parsed).unwrap();
+        assert!(!geometry.terrain.vertices.is_empty());
+        assert!(geometry.entity_models.is_empty());
+        let entries: [fn(&ParsedMap, &Path) -> Result<RealMap, RealMapError>; 2] =
+            [assemble_for_playable, assemble_for_lan];
+        for entry in entries {
+            let error = entry(&parsed, &missing).unwrap_err();
+            assert!(
+                matches!(error, RealMapError::ConfigIo { .. }),
+                "reason=config_error_must_propagate error={error}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_opening_models_report_fourcc_gltf_path_and_failure_detail() {
+        let dir = std::env::temp_dir().join(format!(
+            "w3_client_opening_model_diag_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let models_dir = dir.join("models");
+        let slk_dir = dir.join("tables");
+        std::fs::create_dir_all(slk_dir.join("Units")).unwrap();
+        std::fs::create_dir_all(slk_dir.join("Doodads")).unwrap();
+        std::fs::create_dir_all(models_dir.join("Buildings/Human/TownHall")).unwrap();
+        std::fs::write(
+            slk_dir.join("Units/unitUI.yaml"),
+            r#"{"records":[{"unitUIID":"htow","file":"Buildings/Human/TownHall/TownHall"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(slk_dir.join("Doodads/Doodads.yaml"), r#"{"records":[]}"#).unwrap();
+        // 只导出 glTF、未导出其引用的贴图：对应真实案例中 TownHall.gltf 缺
+        // Textures/*.png 的情形；内容故意非法以便 CPU 测试稳定复现加载失败。
+        let gltf = models_dir.join("Buildings/Human/TownHall/TownHall.gltf");
+        std::fs::write(&gltf, "not-json").unwrap();
+        let paths = RealMapPaths {
+            map_dir: PathBuf::from("unused"),
+            tileset_table: None,
+            minimap_image: None,
+            tileset_dir: None,
+            models_dir: Some(models_dir.clone()),
+            models_source: Wc3ModelSource::Project,
+            slk_dir: Some(slk_dir),
+            water_texture: None,
+            ui_texture_dir: None,
+            fdf_dir: None,
+            fonts_dir: None,
+        };
+        let error = assemble_map_assets(&fixture(), &paths, true).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            matches!(error, RealMapError::Model { .. }),
+            "reason=model_error_required error={text}"
+        );
+        assert!(
+            opening_model_error_is_actionable(&text),
+            "reason=actionable_error_required error={text}"
+        );
+        assert!(
+            text.contains(&gltf.display().to_string()),
+            "reason=expected_gltf_path_required error={text}"
+        );
+        // 形态①元断言：旧静默降级 / 旧绑定错误文本必失败，判据不是恒真。
+        // 拼接而非字面量，避免反例自身在源码里重现旧降级标记。
+        let legacy = concat!(
+            "local assets unavailable: error=missing fallback=",
+            "vertex_color"
+        );
+        assert!(!opening_model_error_is_actionable(legacy));
+        assert!(!opening_model_error_is_actionable(
+            "opening binding: reason=missing_or_mismatched_model key=htow"
+        ));
+        // 非联机装配（dynamic_units=false）不校验开局键，既有烘焙语义零改动。
+        assert!(assemble_map_assets(&fixture(), &paths, false).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

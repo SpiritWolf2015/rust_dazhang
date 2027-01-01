@@ -12,7 +12,9 @@
 //! - 动态实体：`ENTITY_MODEL_FILES` 的类型键烘焙成 `BakedModel`，按实例位姿
 //!   每帧展开。
 //! - 同一 glTF 只解码一次（树占 1588 个摆放），用 `BTreeMap` 缓存保证稳定顺序。
-//! - 缺失 / 损坏的单个模型只记英文警告并跳过该摆放，其余照常；不静默冒充成功。
+//! - 缺失 / 损坏的单个模型只记英文警告并跳过该摆放，其余照常；失败原因同时
+//!   去重收集进 [`AssembledModels::failures`]，供可玩入口在缺经典开局模型键时
+//!   显式报出「缺哪个 glTF / 哪张贴图」，不静默冒充成功。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -57,7 +59,7 @@ pub struct ModelStats {
 }
 
 /// 装配产物：静态顶点流 + 逐帧 billboard 节点组 + 动态实体模型库 +
-/// 统一贴图数组 + 统计。
+/// 统一贴图数组 + 统计 + 失败明细。
 #[derive(Clone, Debug)]
 pub struct AssembledModels {
     pub static_vertices: Vec<SceneVertex>,
@@ -69,6 +71,11 @@ pub struct AssembledModels {
     /// 上传 GPU 的 `texture_2d_array` 数据。
     pub textures: TextureArray,
     pub stats: ModelStats,
+    /// 模型加载 / 烘焙失败明细（glTF 绝对路径 + 英文结构化原因），装配期按
+    /// 稳定遍历顺序去重收集，不改变烘焙结果、模型键与贴图层次。供可玩入口把
+    /// 「缺哪个 glTF / 哪张贴图」显式报错，纯表现层诊断数据，
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002）。
+    pub failures: Vec<(PathBuf, String)>,
 }
 
 impl AssembledModels {
@@ -166,6 +173,8 @@ struct ModelCache {
     tileset_name: Option<String>,
     source: Wc3ModelSource,
     hits: usize,
+    /// 加载 / 烘焙失败的去重明细，供 [`AssembledModels::failures`] 带出。
+    failures: Vec<(PathBuf, String)>,
 }
 
 impl ModelCache {
@@ -177,6 +186,19 @@ impl ModelCache {
             tileset_name,
             source,
             hits: 0,
+            failures: Vec::new(),
+        }
+    }
+
+    /// 记录一次失败；相同 `(路径, 原因)` 只留一条，避免错误文本随摆放数膨胀。
+    fn record_failure(&mut self, path: &Path, reason: impl Into<String>) {
+        let reason = reason.into();
+        if !self
+            .failures
+            .iter()
+            .any(|(known, message)| known == path && message == &reason)
+        {
+            self.failures.push((path.to_path_buf(), reason));
         }
     }
 
@@ -188,7 +210,8 @@ impl ModelCache {
         self.textures.build()
     }
 
-    /// 按 glTF 路径取烘焙模型（带缓存）；失败返回 `None` 并记录英文警告。
+    /// 按 glTF 路径取烘焙模型（带缓存）；失败返回 `None`、记录英文警告，
+    /// 并把「路径 + 具体原因」去重收集进 [`Self::failures`]。
     fn get(&mut self, path: &Path, dynamic: bool) -> Option<&BakedModel> {
         let key = (path.to_path_buf(), dynamic);
         if self.baked.contains_key(&key) {
@@ -199,12 +222,14 @@ impl ModelCache {
         let mesh = match loaded {
             Ok(model) => model.mesh,
             Err(error) => {
+                let reason = format!("reason=load_failed error={error}");
                 log::warn!(
                     target: "w3_client",
-                    "model skipped: path={} error={}",
+                    "model skipped: path={} {}",
                     path.display(),
-                    error
+                    reason
                 );
+                self.record_failure(path, reason);
                 return None;
             }
         };
@@ -228,15 +253,18 @@ impl ModelCache {
                 "model skipped: path={} reason=empty_mesh",
                 path.display()
             );
+            self.record_failure(path, "reason=empty_mesh");
             return None;
         }
         if baked.triangle_count() > MAX_TRIANGLES_PER_MODEL {
+            let reason = format!("reason=too_many_triangles count={}", baked.triangle_count());
             log::warn!(
                 target: "w3_client",
-                "model skipped: path={} reason=too_many_triangles count={}",
+                "model skipped: path={} {}",
                 path.display(),
-                baked.triangle_count()
+                reason
             );
+            self.record_failure(path, reason);
             return None;
         }
         Some(self.baked.entry(key).or_insert(baked))
@@ -457,6 +485,7 @@ pub fn assemble_models(
         entity_models,
         textures,
         stats,
+        failures: cache.failures,
     }
 }
 
@@ -546,6 +575,35 @@ mod tests {
         assert!(result.static_vertices.is_empty());
         assert!(result.entity_models.is_empty());
         assert_eq!(result.stats.placements, 0);
+        // 新增失败明细是纯诊断字段，不改变空目录的既有烘焙 / 键 / 贴图语义。
+        assert!(result.failures.is_empty());
+    }
+
+    /// 失败明细 MUST 带出 glTF 路径与具体原因（含贴图路径的 `load_failed`），
+    /// 且去重、不影响缓存命中统计。
+    #[test]
+    fn model_load_failures_are_reported_with_path_and_reason() {
+        let mut cache = ModelCache::new(ModelCatalog::default(), None, Wc3ModelSource::Project);
+        let missing = std::env::temp_dir()
+            .join("w3_client_missing_model")
+            .join("Buildings/Human/TownHall/TownHall.gltf");
+        assert!(cache.get(&missing, true).is_none());
+        assert_eq!(cache.failures.len(), 1, "reason=one_failure_per_path");
+        assert_eq!(cache.failures[0].0, missing);
+        assert!(
+            cache.failures[0].1.contains("reason=load_failed")
+                && cache.failures[0].1.contains(&missing.display().to_string()),
+            "reason=path_and_error_must_be_reported detail={}",
+            cache.failures[0].1
+        );
+        // 失败不入烘焙缓存：重复尝试仍返回 None，但明细只留一条。
+        assert!(cache.get(&missing, true).is_none());
+        assert_eq!(cache.failures.len(), 1, "reason=failures_must_be_deduped");
+        assert_eq!(cache.hits, 0, "reason=failed_load_is_not_a_cache_hit");
+        // 元断言：把路径换掉必须产生新明细，判据不是恒真。
+        let other = missing.with_file_name("Other.gltf");
+        assert!(cache.get(&other, true).is_none());
+        assert_eq!(cache.failures.len(), 2);
     }
 
     /// 岩石单独缩小的判据：只有 `Rock` 类严格小于原尺寸，树冠与其它类
@@ -1011,6 +1069,7 @@ mod tests {
                 pixels: Vec::new(),
             },
             stats: ModelStats::default(),
+            failures: Vec::new(),
         };
         assert_eq!(
             assembled.resident_slot_budget(),

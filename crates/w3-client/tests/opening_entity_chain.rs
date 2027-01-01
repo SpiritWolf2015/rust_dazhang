@@ -9,9 +9,10 @@
 //! 实例顶点与内容区屏幕盒。
 //!
 //! 本机无 `config.toml` / 导出数据时按 `real_map_e2e.rs` 口径显式跳过
-//! （`skip=... reason=no_export_data`），不冒充通过、不硬编码本机资产路径
-//! 进仓库断言。全部只读装配与表现层派生，不改权威状态 / 哈希 / 快照，
-//! 不改表现层常量与实现逻辑、不开 GPU 窗口。
+//! （`skip=... reason=no_export_data`）；导出资产不全时同样显式跳过并打印
+//! `assemble_for_lan` 给出的具体缺键 / glTF / 贴图原因，不冒充通过、
+//! 不硬编码本机资产路径进仓库断言。全部只读装配与表现层派生，
+//! 不改权威状态 / 哈希 / 快照，不改表现层常量与实现逻辑、不开 GPU 窗口。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -186,7 +187,16 @@ fn run_chain() -> Option<Chain> {
     let (root, paths, defs_dir) = local_export()?;
     let parsed = w3_content::load_map(&paths.map_dir).expect("reason=load_map_failed");
     let config = absolute_config(&root, &paths);
-    let map = assemble_for_lan(&parsed, &config).expect("reason=assemble_for_lan_failed");
+    // 缺 war3 导出资源时 `assemble_for_lan` 会显式报出缺哪个 glTF / 贴图 /
+    // 配置键；诊断链按既有「导出数据不全」口径打印完整原因后跳过，
+    // 不静默降级成几何体、也不让 panic 掩盖排查信息。
+    let map = match assemble_for_lan(&parsed, &config) {
+        Ok(map) => map,
+        Err(error) => {
+            eprintln!("skip=opening_entity_chain reason=incomplete_export_assets error={error}");
+            return None;
+        }
+    };
     let defs = w3_app::load_export_definitions(&defs_dir).expect("reason=load_definitions_failed");
     let injection =
         w3_app::inject_map_with_definitions(&parsed, &defs).expect("reason=inject_map_failed");

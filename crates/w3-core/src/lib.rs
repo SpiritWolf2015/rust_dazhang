@@ -36,6 +36,7 @@ pub mod ability_passive_rules;
 pub mod ability_item_shop_rules;
 pub mod ability_hero_leveling_rules;
 pub mod ability_four_race_regression_rules;
+pub mod ability_milestone_closure_rules;
 pub mod ability_system;
 pub mod ability_targeting;
 pub mod ability_wave_budget_reentry;
@@ -121,6 +122,7 @@ pub use ability_passive_rules::{PASSIVE_SHAPES, PassiveShape, CodeShape, passive
 pub use ability_item_shop_rules::{ITEM_DISPATCH_SHAPES, ItemDispatchShape, CodeShape, item_dispatch_shape};
 pub use ability_hero_leveling_rules::{LEVELING_SHAPES, LevelingShape, CodeShape, leveling_shape};
 pub use ability_four_race_regression_rules::{RACE_REGRESSION_SLOTS, RaceSlot, CodeShape, race_slot};
+pub use ability_milestone_closure_rules::{CLOSURE_STAGES, ClosureStage, CodeShape, closure_stage};
 pub use ability_system::*;
 pub use ability_targeting::{
     AREA_WAVE_RULES, AreaWaveRule, RuleTruthShape, SHARED_HANDLER_FROST_ARMOR, SHARED_HANDLER_NONE,

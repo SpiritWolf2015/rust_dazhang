@@ -14,7 +14,7 @@
 - [x] 2.7 `ability-item-shop-skills`：道具 / 商店 / 回城类技能效果。
 - [x] 2.8 `ability-hero-leveling`：技能点 / 等级 / 学习 / 升级与四族英雄技能全量。
 - [x] 2.9 `ability-four-race-regression`：四族技能全量 CPU 回归 + 反向验证。
-- [ ] 2.10 `ability-milestone-closure`：汇总验收、三类文档同步收口与总 change 归档。
+- [x] 2.10 `ability-milestone-closure`：汇总验收、三类文档同步收口与总 change 归档。
 
 ## 3. 收口与归档前核对（全部子 change 完成后）
 

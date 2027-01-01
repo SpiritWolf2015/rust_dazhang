@@ -24,21 +24,6 @@
 
 - **WHEN** 静态表新增一条使 `ABILITY_SEMANTICS.len()` 变 214，逐锚复核 `crates/w3-core/tests/ability_residual_action_shapes.rs:700`、`crates/w3-core/tests/ability_shared_handler_expansion.rs:743`、`crates/w3-core/tests/ability_spellapi_action_shapes.rs:994`、`crates/w3-core/tests/ability_spellapi_secondary_actions.rs:935`、`crates/w3-core/tests/ability_wave_settlement_shapes.rs:426-430`、`crates/w3-app/tests/ability_semantics_dispatch.rs:145,147` 的写死 213 断言，`ABILITY_SEMANTICS.len() - all.len() == 25`（`:722` / `:765` / `crates/w3-core/tests/ability_spellapi_secondary_actions.rs:949`）、`crates/w3-app/tests/ability_semantics_dispatch.rs:150` 的 `nonzero == 40`，以及 `:58` `take(32)` / `:70` `is_empty()` / `:144` `let table = ...` / `all_in_whitelist` 辅助是否受影响
 - **THEN** 系统 SHALL 把直接计数断言同步为 214 或按 `CODEBUDDY.md §3` / `UPSTREAM.md:38` Q10 口径定性化（只写定性结论 + `git diff --stat` / `--numstat` / `--shortstat` 复核入口、不写死可漂移计数为 `[已核]`），SHALL 如实登记「213 上游真 code 键 + 1 用户拍板条目 = 214」且 MUST NOT 把 `ACbc` 冒充上游 213 之一；相对量 / 槽位分布 / `take(32)` / `is_empty` / `all_in_whitelist` 逐项核后按实登记、不臆造未受影响的消费者；验证见 `tasks.md` 2.1 / 2.2。
-
-### Requirement: 权威字段四处同步与三版本号条件口径
-
-系统 SHALL 按「能自查先自查」以两套触发条件收敛：新增权威状态 MUST 同时进入状态哈希与由 `SNAPSHOT_VERSION`（当前 29）定义的快照及四处同步；零新增时 MUST 保持三版本号 29 不变。业务规则 `R12.2` / `R12.4` / `S4`，ADR 0002 / 0005；结论 K4，见 `design.md` D3。
-
-#### Scenario: 零新增权威字段收敛口径、29 不 bump（R12.2 / R12.4 / 结论 K4）
-
-- **WHEN** 自查收敛为只改编译期静态表 + 既有计数断言、零新增权威运行态字段（静态表按 C9 先例不进 `compute_defs_hash`，`docs/porting/00-索引.md:280`；`crates/w3-core/src/gameplay.rs:534`）
-- **THEN** 系统 SHALL 保持 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs:288-289`）/`PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:141`）仍 **29** 不 bump、`HEADER_LEN=25`，四处同步（`compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()`）、`compute_defs_hash` 布局与内容身份、ADR 0005 canonical 线格式、`sim_match_frame.rs` 单流拓扑、码表与计数、`w3-core` 分层依赖全部零改动；golden hash 沿用 29 基线、不重取（`docs/decisions/0002-determinism.md:194`）；`git diff -- crates/w3-core/src/gameplay.rs crates/w3-core/src/snapshot.rs crates/w3-net/src/packet.rs` 应为空；验证见 `tasks.md` 3.2 / 6.2。
-
-#### Scenario: 若新增权威字段则四处同步、29→30 全套（R12.4 / ADR 0002 / 结论 K4）
-
-- **WHEN** 实施期自查证明确需新增权威运行态字段
-- **THEN** 系统 SHALL 同时把该字段写入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()` 四处同步，三版本号 29→**30** 全套 bump、旧 v29 及更早按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝且不提供迁移、版本拒绝先于 payload 解码，ADR 0005 canonical 线格式随动显式登记、golden hash 按新实现两次实跑重取、按既有体例追加 `docs/decisions/0002-determinism.md` 复核记录；MUST 按 `CODEBUDDY.md §8` 同步回查四件套并**重走规格门 + 人拍板**，不静默放行；T6 线格式仍以 ADR 0005 为准、`rts_kernel_cs` 的 `double` 路线不采用（Q47.16 整数数学）；验证见 `tasks.md` 3.3。
-
 ### Requirement: 专项回归、反向验证（改坏验红）与 determinism 重跑
 
 系统 SHALL 对本批静态表与查表改动提供可构造缺陷态的专项回归，MUST 证明测试在缺陷态失败、修复后通过，MUST 重跑 `cargo test -p w3-core --test determinism`。业务规则 `R6` / `R12.2` / `R12.4` / `S3`，ADR 0002 / 0004；结论 K4 / `CODEBUDDY.md §5`，见 `design.md` D4。

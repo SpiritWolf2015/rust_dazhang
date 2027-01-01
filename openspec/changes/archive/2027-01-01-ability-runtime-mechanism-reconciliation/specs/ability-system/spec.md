@@ -57,17 +57,3 @@
 
 - **WHEN** 判定本批是否新增 `w3-core` 权威状态 / 帧序 / 命令排序 / 状态哈希 / 快照相关回归测试
 - **THEN** 若新增，系统 SHALL 按 `CODEBUDDY.md §5` 形态①双证据证明缺陷态失败、修复后通过（测试内反例元断言 + VM 刻意改坏被测代码 A-B 验红、保留命令输出）；若未新增，系统 SHALL 在 `design.md` D4 登记理由与替代证据（既有回归 + `determinism` 重跑 + 只读专项），MUST NOT 以「全绿」冒充反向验证；`[待核]` 只留数值真值需本机合法导出表 / 原版客户端核对与真窗口人工验收 / CI 双平台两类并写清「谁、用什么、怎么消」；C24 后 213 真 code 全部有明确承接、剩 0 个固有盲区结论不变，244 条 ≠ 213 code 不冒充逐项对齐、三态「部分落地」不升级、不冒充「规则已完整实现 / 已人工验收」；`R1.4` 特别校验编号（建筑 / 树木 / 金矿 / 资源点 MUST NOT 响应 `Move`、框选含建筑时只为可移动单位生成 `Move`）口径不变；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
-
-### Requirement: 规则与移植文档同步诚实边界
-
-系统 SHALL 按 `WC3-MELEE-RULES.md §14` 第 5 条给「## 规则文档同步」结论并收尾同步，MUST 按 `openspec/config.yaml` 的 `rules.tasks` 登记移植文档契约、MUST NOT 预填执行结论与验证数字。业务规则 `R6` / `R12.2` / `R12.4` / §14 第 5 条 / `S1` / `S3` / `S4`，相关 ADR 0001 / 0002 / 0004；结论 R7 与 K19，见 `design.md`「## 参考项目对照」。
-
-#### Scenario: 规则文档同步结论与收尾同步（R6 / R12.2 / §14 第 5 条 / 结论 R7）
-
-- **WHEN** 玩法 change 收尾回答是否需要同步 `docs/references/WC3-MELEE-RULES.md`
-- **THEN** 系统 SHALL 给「需同步」结论（成文期给结论、不预填执行数字），按 §14 第 5 条与 `CODEBUDDY.md §9` 更新 §15 变更记录（依据 §14 第 2 条注明日期 2026-12-31 与依据：用户拍板「口径订正收口」）与附录「规则 → 实现覆盖对照」R6 技能独立行 / R12 行末列、`docs/roadmap/1.0-gameplay-milestones.md` §8；结论写进 `decision-memo.md`「## 规则文档同步」，由 `verify_all.py::rule_doc_sync_check()` 把结构、`critic` 清单第 13 项复核语义（不把规则编号引用冒充已实现、真窗口人工清单未标通过）；MUST NOT 改 `R-x.y` 条文 / S1–S6 与 N1–N6 范围 / 参考项目数量 / 状态标记口径；验证见 `tasks.md` 6.1。
-
-#### Scenario: 移植文档同步契约与 C20–C29 零改动（R12.2 / R12.4 / ADR 0001 / 结论 K19）
-
-- **WHEN** 收尾按上游 token `openwar3` 登记并同步 `docs/porting/**`
-- **THEN** 系统 SHALL 声明移植文档契约：文档类别（推导层对照 / details 篇）、front matter（`status` / `owner` / `token` / `updated`，四份索引 `updated: 2026-12-31`）、最近 `docs/porting/00-索引.md` 登记位置（C29 段之后追加 C30 段、`docs/porting/reports/00-索引.md` 第 **36** 条顺延 C29 第 35 条）、落点 `docs/porting/openwar3/details/01-技能语义注册表与分派.md` 与 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md`（按 `config.yaml` context 的 token → 目录映射、不跨 token 堆放）、`python tools/scripts/check_porting_docs.py` 验证步骤；按 `CODEBUDDY.md §9` mermaid 规则（图按符号名定位、`路径:行号` 只作复核锚、图围栏 ≤80 行、逐锚说明表、不贴上游代码片段）由 `critic` 与 `check_porting_docs.py` 复核；tasks 全勾之后、归档之前 MUST 由 `port-doc-syncer` 完成同步并把「## 移植文档同步」结论写进 `decision-memo.md`；`docs/porting/**` 是 L3 推导层、非权威，不覆盖 `CODEBUDDY.md` / `WC3-MELEE-RULES.md` / ADR / `openspec/specs`；**C20–C29 十个 active change 与归档件 MUST 零改动、主 `openspec/specs/ability-system/spec.md` 成文期零改动**（归档时才合并 ADDED delta）；验证见 `tasks.md` 6.2 / 6.3。

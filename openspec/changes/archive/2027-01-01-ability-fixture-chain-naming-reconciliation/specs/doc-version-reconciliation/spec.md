@@ -24,16 +24,6 @@
 
 - **WHEN** 核 `grep -rn "neutral_fixture_falls_back_to_c14_chain" --exclude-dir=.git .` 仅 C34 memo `:42` / `:75` 两处历期叙述登记、无路径外函数名消费者，且 `git status --short -- openspec/specs/ openspec/changes/archive/` 为空
 - **THEN** 系统 SHALL 保留历期注记不追溯改写、主 specs 只在 archive 合并时复核；结论与 `git diff --stat` / `--numstat` / `--shortstat` 复核入口写进 `decision-memo.md`「## 移植文档同步」与「## 验证记录」；验证 `git diff --check` 干净 + `python tools/scripts/check_encoding.py` 通过
-
-### Requirement: 非玩法边界、零权威状态门禁与参考矩阵省略
-
-本批 SHALL 为非玩法 change 的 1 行测试标识符命名口径订正，MUST NOT 改 `docs/references/WC3-MELEE-RULES.md` 的条文 / 实现状态 / §15 变更记录 / 附录覆盖对照、不触及 S1–S6 与 N1–N6；MUST NOT 新增权威运行态字段（故无需进入状态哈希与由 `SNAPSHOT_VERSION`（当前 29）定义的快照）、MUST NOT bump 三版本号 / 引入资产 / 依赖 / 平台专属脚本；不命中 `UPSTREAM.md` 矩阵 T1–T7 时 SHALL 显式省略参考对照与考古对照报告。引用 ADR 0001 / ADR 0002 / ADR 0004 / ADR 0005 与 `CODEBUDDY.md §5 / §9`。
-
-#### Scenario: 非玩法 change 省略规则文档同步、参考与考古报告及移植文档同步
-
-- **WHEN** `design.md` 不引用 `R-x.y`、本批不命中矩阵 T1–T7 实现主题且 `docs/porting/**` 零触及
-- **THEN** 系统 SHALL 按 `verify_all.py::rule_doc_sync_check()` 豁免口径显式省略「## 规则文档同步」小节并在「## 移植文档同步」给依据（C32 `decision-memo.md:47` / C34 先例）；`design.md`「## 参考项目对照」SHALL 只给省略依据、不臆造 R/K 编号结论；按 `CODEBUDDY.md §9` 省略 `reference-researcher`、三个 `*-archaeologist` 与 `port-doc-syncer` 九段结构同步 / 新增 mermaid 图；五个参考项目只读、不复制代码，`WarsmashModEngine`（AGPLv3）仅借鉴语义、`openwar3`（MIT）自述不作已验证事实，固定提交 `f66d2830` 口径不变
-
 ### Requirement: 反向验证替代证据、成文期 pending 与 VM / 宿主机诚实边界
 
 本批零新增 / 零修改涉及 `w3-core` 权威状态 / 帧序 / 命令排序 / 状态哈希 / 快照的回归测试，`CODEBUDDY.md §5` 反向验证前提未触发、无法构造缺陷态，SHALL 在 `design.md` 登记理由与替代证据（形态①反例元断言优先 + 既有专项回归集合 + `cargo test -p w3-core --test determinism` 重跑 + 只读专项 + VM 全量验收）、MUST NOT 以「全绿」冒充反向验证；成文期规格门 `status: pending` SHALL 由 `spec_gate_check()` 如实报告、不冒充已通过。引用 ADR 0002 与 `CODEBUDDY.md §2 / §3 / §5 / §8 / §9 / §10`。

@@ -674,3 +674,751 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 
 - **WHEN** 缺表 / 空表 / 合成夹具推进，并核对固有盲区登记与真窗口清单
 - **THEN** 效果链与运行态 MUST 逐字节回落 C18 链；如实登记 `SpellApi` 运行时 `ctx` / `casting` / `WaveImpact` 对象展开 / art / `dot` / `stun` / `spellTypeMult` / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `SHARD_FALL` / `SHARD_GAP` / `magicImmune` / `provoke` / `ctx.wave` 预算重入 / field 捕获 team/targetFlags 与编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.2 / 4.3 / 5.1 / 6.1 / 6.3（主句「中性夹具逐字节回落 C18 链」由 3.2 / 4.3 / 5.1 承载，真窗口清单 / 文档同步由 6.1 / 6.3 承载）。
+
+### Requirement: `CastContext.wave` 预算重入与波前权威运行态承接
+
+系统 SHALL 逐 code 承接 `CastContext.wave` 预算重入与 `WaveImpact` 对象展开的运行时动作语义，把 244 条规则组的逐 code 波次链、冲击对象形状、按到达序预算消耗补齐；新增权威波前运行态字段 MUST 进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（26→27）四处同步，三版本号 26→27、ADR 0005 线格式随动。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。本批属已知限制收口、非新增 code 承接；244 条 ≠ 213 code 不冒充逐项对齐，三态「部分落地」不升级，C25 后「剩 0 个固有盲区」结论不变。
+
+#### Scenario: 4 条逐 code 波次链规则组与对象展开（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 按 `reference-researcher` 参考对照报告与 `openwar3-archaeologist` 考古对照报告的符号级调用链（`SPELL_HANDLERS[code]` `spells.ts:1696` → `SpellApi.launchWave` `world.ts:24553` → `spawnWaveProjectile`:20679 → `SimProjectile.wave`:20714,`:291-301` → `tickWaveProjectile`:20731/20801-20802 → `applySpellEffect`:20802 → 同一 handler 重入 `ctx={targetId,x,y,wave:w}` `:20758` → `waveAllowance`:886-887 → `spendWave`:889-892 → `spellDamage`）实测落编译期逐 code 波次链规则组
+- **THEN** 系统 SHALL 登记 **4 条 / 4 code**（**按 code 字面量升序、逐条唯一、全在 213 真 code 白名单内**：`ACbf ANbf AOsh AUcs`），逐条中文注释登记上游锚与金额形状（`AOsh` cap=`d(lvl,1,0)` / 每体 `d(lvl,0,75)` / `dmg>0` 才 `spellDamage` / `launchWave` `:2352-2357,2363`；`AUcs` cap=`d(lvl,1,300)` / 每体 `d(lvl,0,75)` / `dmg<=0 return` / `emitEffect(specialArt)` `:2373-2380,2386`；`ANbf` / `ACbf` 经 `breath()` 共享 cap=`d(lvl,1,0)` / 每体 `d(lvl,0,65)` / haze soak 门控 / burn buff 不占预算 `:2445,2456,902-927,925`）；`api.launchWave` 调用点恰 4 处 `:925,2363,2386,2428`；`AUim` **不读 `ctx.wave`、无预算**（`:2409-2433,2428`）MUST NOT 纳入预算规则组；`ACbc` 仅注释 `:897`、注册表无独立键，是否按 `ANbf` 族归并 MUST 回到人结合导出表拍板、列入待确认项、不臆造；系统 SHALL 按 `WaveOptions`(`spells.ts:696-706`) / `CastContext`(`:721-736`) / `SimProjectile.wave`(`world.ts:291-301`) / `WaveImpact`(`:37982`) 逐字段登记等价权威形状，算术 MUST 用 `SimFixed` Q47.16 整数（乘法 i64 乘后 `>>16`）、MUST NOT 引 `f64` / `HashMap` / 墙钟 / 独立随机源 / IO；`SPELLAPI_PRIMITIVE_RULES` **244 条 / 188 unique code**、`SpellApiAction` 37 变体、`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）MUST 逐字节不动；槽位真值 / 倍率 / 半径 / 预算 MUST NOT 冻结进编译期默认常量（ADR 0004）；规则组 / 新模块 SHALL 守 `check_code_budget.py` 单文件 2000 行 / 单函数 200 行；MUST NOT 复制 TS 源文件 / 引明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 依赖或子模块；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 权威波前对象字段、Q47.16 整数与稳定 EntityId 序（R6 / R12.2 / ADR 0002）
+
+- **WHEN** 承接 `WaveImpact` 对象展开与 `SimProjectile.wave` 的跨帧运行态（`world.ts:20714,20760,291-301,37982`）
+- **THEN** 系统 SHALL 新增**单一权威波前对象**，最少含 `ox,oy,dirX,dirY,travelled,dist,halfWidth,speed,budget`（一律 Q47.16 `SimFixed` 整数）、`hit`（稳定 `EntityId` 有序集合，替代上游 `hit:number[]`+`includes`）、`code/rank/abilityId/casterId`（`DefId` / 整数）；理由 MUST 如实登记：`settled_wave_amount()` 是「按受益者数均分」、无法表达 `spendWave` 的「按到达序逐个消费剩余额度」，且 `WaveField` 是编译期派生、明确不进四处同步（`crates/w3-core/src/ability_wave_field.rs:11-14,47-51`），预算与去重状态跨帧存活、影响伤害数值 → 按 ADR 0002 须进四处同步并 bump 版本号；新增字段 MUST 同时进入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()`（ADR 0002 `docs/decisions/0002-determinism.md:194`）；几何与额度 MUST 用 30 Hz 整数帧步长、FNV-1a 显式字节编码不变、单一权威字段无第二套口径；`trail.art` / `hitArt` / `hitAttach` / `dot.art` / `stun.art` / `healField` / `emitEffect` / `spawnedProjectiles` / `projectileImpacts` / `spellEffects` MUST 保持表现层只读派生、不承接、不进权威状态 / 哈希 / 快照；验证见 `tasks.md` 2.1 / 3.1 / 4.2。
+
+#### Scenario: 按到达序消费预算、跨 body 累计与耗尽后跑到 dist（R6 / R12.2 / ADR 0002 / ADR 0004）
+
+- **WHEN** 波前逐帧命中 body 并按到达序调用 `waveAllowance`:886-887 / `spendWave`:889-892 / `spellDamage`
+- **THEN** 系统 SHALL 按**到达序逐个消费剩余额度**：`cap<=0` 不封顶、`dealt=min(dmg,max(0,budget))`（`:890-891`）、预算**跨 body 累计、不跨波重置**；预算耗尽波 MUST 仍跑到 `dist`、仅伤害为 0（`:20734,20748-20757,20763`）；`travelled=min(dist,travelled+p.speed*dt)` MUST 改 **30 Hz 整数帧步长**、`halfWidth+WAVE_SWEEP_MARGIN` 取 `unitsInAreaInternal` 等价**整数平方**判据、`hit` 稳定 `EntityId` 序去重、`travelled>=dist` 即 `removeProjectile`（`:20763,20772,37925`），驱动在 projectile 循环 `:28814-28815`；`this.casting` 保存 / 恢复支撑嵌套重入 `:20821-20822` 与 `ctx.targetId && !ctx.wave` 把 Spell Shield 限定为施法 `:20815` MUST 有等价权威态、MUST NOT 引 `ctx.wave` 的 TS 对象就地回写；MUST NOT 引 `api.rng()`（`spells.ts:37`）/ `tick(dt)` 浮点秒制（`world.ts:25873`）/ `Math.hypot`（`:4751,5536,20683`）/ `emitEffect`（`spells.ts:199,1495`；`world.ts:24655`）表现层 / 新增帧阶段或独立随机源，`step()` 既有阶段顺序 MUST 不变、`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；金额真值 MUST 运行时读本机合法导出表、不冻结（ADR 0004）；验证见 `tasks.md` 2.2 / 3.1 / 4.2。
+
+#### Scenario: WaveImpact 均摊侧复用既有件、两套预算分离与槽位真值运行时注入（R6 / R12.2 / ADR 0002 / ADR 0004）
+
+- **WHEN** 波前落地走 `WaveImpact` 的 `landWave` 均摊侧（`world.ts:23829,23825`，`waveImpacts` 以 `w.t-=dt` 落地 `:23501-23506`），且 4 code 读取等级槽位真值
+- **THEN** 系统 SHALL **复用**既有 `WaveField` / `settled_wave_amount()` / `settled_wave_damage()` / `wave_radius_fallback()`（`crates/w3-core/src/ability_wave_field.rs:47-64,84,97,119`，文件头 `:1-7` 已自述承接 `world.ts:23817-23857` 即均摊 + 建筑减伤）、`WaveState{period,remaining,count}`(`gameplay.rs:1862-1866`) 与 `waves: BTreeMap<u32,WaveState>`(`:2708`) 整数帧波钟 + 稳定序、`wave_chain_field()`(`:143`) / `wave_chain_frames()`(`:160`) / `wave_schedule()` / `spellapi_effects()` 双门控(`ability_spellapi_rules.rs:1699`) / 244 条·188 code(`:21,177`) / `ability_conditional.rs:283-295` / `sim_match_combat.rs:159-178` / `sim_match_items_faction.rs:27-31`，MUST NOT 把均摊侧重复登记为「新覆盖」或造第二套查表 / 结算口径；**治疗预算 `maxHealPerWave` 走 `healWave` 同族均摊、与 `spendWave` 伤害预算不是同一机制**（`spells.ts:536-538,641-643,2652`；`world.ts:23818`）MUST 如实登记、MUST NOT 混入伤害预算；槽位真值 / 倍率 / 半径 / 预算 MUST 运行时读本机合法导出表注入、不冻结进编译期默认常量（ADR 0004），派生口径沿用 `level.data[slot]` 与既有 `AbilitySemantic.value_slot`；`SPELLAPI_PRIMITIVE_RULES` 244 条与 `spellapi_effects()` / `spellapi_rules_by_code()` / `conditional_effects()` 三函数体与签名逐字节不动、双门控 + 槽位配对语义与 C10 六条精确规则优先不变、无 `.or_else` 绕过、单一查表出口与单一追加点；数值真值 [待核] 只留需本机导出核对一类并写清消法；验证见 `tasks.md` 2.2 / 3.3 / 4.2。
+
+#### Scenario: 新权威字段进四处同步与三版本号 26→27（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 因对象展开 + 新权威波前运行态字段而同步确定性契约（`docs/decisions/0002-determinism.md:194` 四处同步口径、`docs/decisions/0005-protobuf-payload.md:34-44` canonical / `PROTOCOL_VERSION` 口径）
+- **THEN** 新增权威状态字段 MUST **同时**进入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照（帧提交后的完整状态、头部含 `defs_hash` / `content_hash`） / `restore_snapshot` / `first_difference()` 四处同步；三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs:231-232`） / `PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:117`） MUST 由 26 bump 到 **27**（`snapshot.rs:225-232` 记 25→26 全套同步先例），旧 v26 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；`compute_defs_hash` 布局与内容身份 MUST 不变，编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；ADR 0005 canonical 线格式随动（`字段编号只追加、不复用、不改名`、`repeated` + 显式顺序、禁止 unknown fields 透传、禁止非规范 varint），如需新增 proto tag / `GameplayCommandKind` MUST 显式登记并说明随动口径、回到人拍板、不臆造、列入待确认项；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）、`ABILITY_BEHAVIOR_BITS` 稳定位序、`waves` / `hit` 的 `BTreeMap` / 稳定 `EntityId` 序与 FNV-1a 显式字节编码逐字节不动；验证见 `tasks.md` 3.2 / 4.3 / 4.4 / 5.1。
+
+#### Scenario: 双实例逐帧哈希 / 快照一致与 first_difference()（R12.2 / R12.4 / ADR 0002）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含 4 条逐 code 波次链规则组、权威波前对象与按到达序预算结算的逐帧结算
+- **THEN** 双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 27）MUST 一致、`first_difference()` MUST 为 `None`、恢复一致；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C25「按新实现两次实跑复核同值」口径，因新增权威字段与结算取值可能变），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；跨平台确定性仍按 ADR 0002 复核记录口径、不声称全平台达成；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
+
+#### Scenario: 缺表 / 未登记 code / 合成 fixture 回落 C25 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含 4 code 命中 / 未命中帧
+- **THEN** 未命中 MUST 逐字节回落 **C25 链**；命中派生 MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（`R1.4` 特别校验，可移动性由定义层数据决定、MUST NOT 用名字 / 段位白名单，`R1.2`）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 3.3 / 4.2 / 4.3。
+
+#### Scenario: 已知限制收口与不新增 EffectKind 码 / proto 变体（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口 C24 / C25「`ctx.wave` 预算重入 / `WaveImpact` 对象展开属已知限制」并登记本批承接后的口径
+- **THEN** 系统 SHALL 如实登记本批为**已知限制收口、不是新增 code 承接**：C24 后 **213 真 code 全部有明确承接、剩 0 个固有盲区** 结论不变、`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code 与 `SpellApiAction` 37 变体不变、**244 条 ≠ 213 code 不冒充逐项对齐**；`docs/porting/**` 按 `feedback_porting_docs_stay_current` 就地订正 C24 / C25 正文与计数为「C26 已承接」、不追加订正段、不重编号，`00-索引.md` C25 历史同步段不追溯改写；知识库图形化表达 SHALL 按 `CODEBUDDY.md §9` mermaid 规则（图按符号名定位、`路径:行号` 只作复核锚、不贴上游代码片段）；MUST NOT 新增 `EffectKind` 码与 proto 变体（如需新增 `GameplayCommandKind` / proto tag MUST 显式登记并说明 ADR 0005 随动与 `PROTOCOL_VERSION` bump 口径、列入待确认项由人拍板）；实现状态仍按三态判定「部分落地」、不升级；不改 `R-x.y` 条文 / S1–S6 与 N1–N6 范围 / 参考项目数量；剩余已知限制（`getUnit` · `hostile` · `lv` 深层判据 / 编译期静态表不进 `compute_defs_hash`）MUST 如实登记、不冒充已消除；验证见 `tasks.md` 3.3 / 6.1 / 6.2。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_wave_budget_reentry.rs`（≥8 项）逐项核 4 条规则组升序 / 唯一 / 白名单、`AUim` 不纳入、槽位真值运行时注入不冻结、按到达序消费预算、权威波前字段与 Q47.16 整数 / 稳定 `EntityId` 序、新权威字段进四处同步与三版本号 26→27、双实例逐帧哈希 / 快照一致、`first_difference()` 为 `None`、golden hash 两次实跑、`R1.4` 不可移动性不动，并按 VM 全量测试失败输出逐项适配既有回归（只改期望、保留元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让表非稳定序 / 混入未登记 code / 新增 `EffectKind` 码 / 新权威字段漏进四处同步 / 预算跨波重置 / `hit` 用不稳定序 / `f64` 混入 /「每体均分」冒充「按到达序」等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 27）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 中性夹具、已知限制与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对参考对照两层标记、不借鉴清单与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C25 链；如实登记 `api.rng()` 独立随机流（`spells.ts:37`）/ `tick(dt)` 浮点秒制（`world.ts:25873`）/ `Math.hypot` 几何（`:4751,5536,20683`）/ `emitEffect`（`spells.ts:199,1495`；`world.ts:24655`）表现层 / `getUnit` · `hostile` · `lv` 深层判据 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；`[待核]` 只留两类并写清「谁、用什么、怎么消」：① 数值 / 键位 / 倍率真值需本机合法导出表（`Units/AbilityData.slk` + `AbilityMetaData.slk` + `WorldEditStrings.txt`）核对（ADR 0001 / 0004）；② 真窗口人工验收 / CI 双平台归人工或 VM（`CODEBUDDY.md §9 / §10`，不代签）；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.3 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: 三乘子形状单一 Q47.16 结算点承接
+
+系统 SHALL 在既有单一结算点按 `openwar3/src/sim/world.ts:23850 → :23854 → :23856 → :23857` 顺序承接 `pctOfMax` / `halfRing` / `spellTypeMult` 三个乘子形状，MUST 复用既有 Q47.16 整数原语与同源查表口径。业务规则 `R6` / `R12.2` / `R5.3` / `S3`，ADR 0002 / 0004；结论 R1 / R2 / R3 与 K1 / K2 / K3 / K4 / K7 / K10，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 三乘子顺序、门控与 Q47.16 整数边界（R6 / R12.2 / 结论 R1 / R2 / K1 / K2 / K7 / K10）
+
+- **WHEN** 在 `crates/w3-core/src/ability_wave_field.rs:90-133` 的 `settled_wave_amount()` / `settled_wave_damage()` 结算命中集 → 均摊 → 逐单位乘子 → 落伤害链
+- **THEN** 系统 SHALL 按 `pctOfMax`（按目标 `max_hp` 比例）→ `halfRing`（内环全额 / 外环 `factor`）→ `spellTypeMult`（护甲类倍率 Q47.16 raw 槽位、非护甲数值）顺序施加，复用 `q47_mul`（`ability_aura_deep_effects.rs:541-545`）/ `wave_q47_mul`（`ability_wave_budget_reentry.rs:328-331`）以 `i128` 中间量、乘后 `>>16`、饱和到 `i64`；MUST NOT 引入 `f64` / `libm` / `Math.hypot` / `Math.sqrt` / 独立随机源 / 第二结算点；`spellapi_effects()` 双门控与槽位配对语义不变；验证见 `tasks.md` 1.1 / 5.1。
+
+#### Scenario: halfRing 两环整数平方判据与 falling wave field 侧（R6 / R5.3 / 结论 R1 / R3 / K3 / K4 / K9）
+
+- **WHEN** 判定目标落在内环还是外环（上游 `Math.hypot(t.x-w.x,t.y-w.y)-t.radius > fullRadius` 的等价形状）
+- **THEN** 系统 SHALL 用 `within_wave_sweep`（`ability_wave_budget_reentry.rs:354-363`）同口径整数平方 `d2<=r2`（`i128` 防溢出）表达「到体边缘距离」，内环全额、外环乘 `factor`，且该判定 MUST 只落在 falling wave field（每波独立均摊）侧、MUST NOT 落在 travelling wave front（顺序预算扣减）侧；MUST NOT 把 `halfRing` 退化为单环或混入 `f64` 开方比例；01 篇 §5.18.4 既有已核锚按结论 K9 复用、不臆造新锚；验证见 `tasks.md` 1.2 / 5.1。
+
+#### Scenario: 缺表 / 未登记 code / 中性夹具逐字节回落 C30 链（R12.2 / ADR 0004 / 结论 R3 / K12 / K15 / K16）
+
+- **WHEN** 本机合法导出表缺列、逐 code 规则组未登记该 `code_id`、或合成 fixture 为中性值（`d()` NaN-safe 与 `dataCell` 两种「无值」区分，结论 K12）
+- **THEN** 系统 SHALL 无条件逐字节回落 **C30 链**（`effect.amount.max(0)` 与既有均摊 / 建筑减伤口径），MUST NOT 把上游编译期默认字面量（结论 K13 / K14）冻结进本项目常量（ADR 0004，结论 K16）、MUST NOT 用 B 类倍率真值（无 SLK 导出列可核，结论 K15 / R3）造真值、MUST NOT 让未登记 code 也承接；`[待核]` 真值写明「谁、用什么、怎么消」；验证见 `tasks.md` 2.2 / 5.1。
+
+### Requirement: 逐 code 规则组与同源查表口径
+
+系统 SHALL 按 `code_id` 稳定序提供编译期静态规则组，MUST 保证升序 / 唯一 / 全在 213 真 code 白名单内，且只复用既有分派缝与已承接形状。业务规则 `R6` / `R12.2` / `S3`，ADR 0001 / 0004；结论 R1 / R3 / R4 与 K8 / K9 / K11 / K17 / K18 / K19，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 静态表稳定序、白名单与运行时真值注入（R6 / R12.2 / 结论 R1 / K17 / K18 / K19）
+
+- **WHEN** 构造逐 code 规则组（沿用 C9 / C21 / C22 编译期静态表体例）并核 `SPELL_HANDLERS` / `DIRECTIONAL_WAVES` / `useSpecific` 三组 / `WAVE_FIELDS` 分派缝（结论 K17）
+- **THEN** 系统 SHALL 令静态表按 `code_id` 升序、唯一、全部落在 213 真 code 白名单内；槽位真值 / 倍率 / 半径 / 预算 MUST 由本机合法导出表运行时注入、不冻结进编译期默认常量（ADR 0004）；静态表按 C9 先例 MUST NOT 进 `compute_defs_hash`；244 条 ≠ 213 code 不冒充逐项对齐、C24 后 213 真 code 全部有明确承接与剩 0 个固有盲区结论不变；验证见 `tasks.md` 2.1 / 5.2。
+
+#### Scenario: 已承接形状不重复登记为新覆盖、不造第二套查表口径（R12.2 / R5.3 / 结论 R1 / R2 / K5 / K6 / K8 / K9 / K11 / K19）
+
+- **WHEN** 收口 `buildingReduction`（`WaveField.building_reduction_raw` = DataD / `data_fixed[3]`，结论 K11）、`maxDamagePerWave`（DataF）、`each` 均摊、`WaveFront` 预算重入、光环回复侧 `pctOfMax`（`ability_aura_deep_effects.rs:539-562`）、`healWave` / `spendWave` 两套预算（结论 K5 / K6）
+- **THEN** 系统 SHALL 复用 `WaveField` / `wave_field()` / `AuraDeepLedger` / `q47_mul` / `wave_q47_mul` 同源口径（结论 K8），MUST NOT 把 `each` / `buildingReduction` / 光环回复侧 `pctOfMax` / `WaveFront` 预算重入 / `healWave` 重复登记为「新覆盖」、MUST NOT 造第二套查表口径；同名两机制 `pctOfMax`（光环再生按 maxHp/maxMana、波次伤害按受害者 maxHp，结论 K7）按结论 K8 / K9 只借共用定点乘原语、不重复登记；严格落在结论 K19 的可承接增量边界；验证见 `tasks.md` 2.3 / 4.2。
+
+### Requirement: 权威字段四处同步与三版本号条件口径
+
+系统 SHALL 按「能自查先自查」收敛权威运行态字段口径：新增权威状态 MUST 同时进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照及四处同步；零新增时 MUST 保持三版本号 29 不变。业务规则 `R12.2` / `R12.4` / `S4`，ADR 0002 / 0005；结论 R4 / R5 / R6 与 K18 / K20 / K21 / K22，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 零新增权威字段收敛口径、29 不 bump（R12.2 / R12.4 / 结论 R4 / R5 / K20 / K22）
+
+- **WHEN** 自查收敛为纯函数派生 + 编译期静态表、零新增权威运行态字段
+- **THEN** 系统 SHALL 保持 `SNAPSHOT_VERSION` / `SIM_VERSION`（`snapshot.rs:288-289`）/`PROTOCOL_VERSION`（`packet.rs:141`）仍 **29** 不 bump，四处同步（`compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()`）与 `compute_defs_hash` 布局与内容身份、ADR 0005 canonical 线格式、`HEADER_LEN == 25` 与数值真值 25 全部零改动；golden hash 不重取 / 沿用 29 基线、不冒充逐字节不变也不冒充已换值；按 C23 先例「拍板选项 24→25 属自查前预估、按能自查先自查收敛，口径推进非翻案」如实登记并列入 `decision-memo.md` 待确认项；只借抽取计数作回放状态校验的动机旁证、不引数值路线（结论 K21 / K22）；验证见 `tasks.md` 3.1 / 6.1。
+
+#### Scenario: 若新增权威字段则四处同步、29→30 全套与版本明确拒绝（R12.4 / ADR 0002 / ADR 0005 / 结论 R5 / R6 / K18 / K20 / K21）
+
+- **WHEN** 实施期自查证明确需新增权威运行态字段（整数 / 布尔 / `BTreeMap` 稳定键序）
+- **THEN** 系统 SHALL 同时把该字段写入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()` 四处同步，三版本号 29→**30** 全套 bump、旧 v29 及更早按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝且不提供迁移、版本拒绝先于 payload 解码（结论 R5 / K18），ADR 0005 canonical 线格式随动显式登记（字段编号只追加、`repeated` + 显式顺序、禁 unknown fields 透传、禁非规范 varint；`w3net.proto` 无新增 tag / 变体则一字不动），golden hash 按新实现两次实跑复核、跨 crate 版本断言同口径适配；MUST 按 `CODEBUDDY.md §8` 同步回查四件套并**重走规格门 + 人拍板**，不静默放行；验证见 `tasks.md` 3.2 / 3.3 / 5.3。
+
+#### Scenario: 码表 / 计数 / 函数体零改动与单流哈希边界（R12.2 / R12.4 / 结论 R4 / R6 / K18 / K21）
+
+- **WHEN** 两种条件口径任一成立并核 `compute_state_hash` 首个 mix 与 `rngState` 不进 hash/dump 的对照口径（结论 K21）
+- **THEN** 系统 SHALL 保持 `EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()` 码 0–20、`ABILITY_BEHAVIOR_BITS` 稳定位序、`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code、`SpellApiAction` 37 变体、`DEEP_PREDICATE_RULES` 6 条、稳定 `EntityId` 序与 FNV-1a 显式字节编码、三函数体与签名（`spellapi_effects()` / `spellapi_rules_by_code()` / `conditional_effects()`）零改动；MUST NOT 借 `WaveImpact` 对象展开 / TS 就地回写作为本项目新增权威态形态（结论 K20）；`w3-content` 原始 `f64` 坐标仍是冻结输入、不进快照与哈希；验证见 `tasks.md` 3.3 / 4.1。
+
+### Requirement: 固定帧阶段唯一执行器与诚实边界
+
+系统 SHALL 保持既有 `step()` 阶段顺序与单一执行器、单流拓扑不变，MUST 如实登记剩余已知限制与三态判定。业务规则 `R6` / `R12.2` / `R5.3` / `R1.2.2` / `R1.4` / `S3` / `S4`，ADR 0001 / 0002；结论 R4 / R7 与 K5 / K6 / K19 / K20 / K21，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 帧阶段 / 单流拓扑 / 几何整数边界 / R1.4 特别校验（R1.2.2 / R1.4 / 结论 R4 / K20 / K21）
+
+- **WHEN** 三乘子形状与逐 code 规则组接入固定帧阶段执行器
+- **THEN** 系统 SHALL 保持 `step()` 既有阶段顺序、`Settlement` / `notify_creep_death` 单一死亡登记口径、`sim_match_frame.rs:487-495` 单流拓扑（8g 唯一主 LCG 后继、阶段 11 恰好一次消费、MUST NOT 新增 per-skill 独立流）零改动；MUST NOT 新增帧阶段 / 独立随机源 / 第二执行器 / 不可序列化闭包 / `f64` / `Math.hypot` / `Math.sqrt` / `libm` / `tick(dt)`；几何一律 Q47.16 整数（`i128` 中间量、乘后 `>>16`、整数平方 `d2<=r2`）、30 Hz 整数帧；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中、框选含建筑时只为可移动单位生成 `Move`（`R1.4` 特别校验，`R1.2.2` 可移动性由定义层数据决定、不用名字/段位白名单）；验证见 `tasks.md` 4.1 / 5.4。
+
+#### Scenario: 已知限制与三态不升级（R6 / R12.2 / 结论 R7 / K5 / K6 / K19）
+
+- **WHEN** 收尾登记本批相对 C30 的增量与「已知限制收口」性质
+- **THEN** 系统 SHALL 如实登记增量仅为三乘子形状 + 逐 code 规则组；C24 后 213 真 code 全部有明确承接与剩 0 个固有盲区结论不变、244 条 ≠ 213 code 不冒充逐项对齐、三态「部分落地」不升级；剩余已知限制（`healWave` 治疗波、`ACbc` 归并、B 类真值、`dot` / `stun` / `hitArt` / `healField` / `magicImmune` / `provoke` / 表现派生 / 编译期静态表不进 `compute_defs_hash`）MUST 如实登记、不冒充已消除；`healWave` 与 `spendWave` 两套预算机制分离、不重复登记为「新覆盖」（结论 K5 / K6）；`[待核]` 只留数值真值与真窗口人工验收 / CI 双平台两类并写清「谁、用什么、怎么消」；验证见 `tasks.md` 4.2 / 6.4。
+
+### Requirement: 专项回归与形态①双证据
+
+系统 SHALL 以 ≥8 项专项回归与 `CODEBUDDY.md §5` 形态①双证据证明三乘子形状在缺陷态失败、修复后通过，MUST 重跑 `cargo test -p w3-core --test determinism`。业务规则 `R6` / `R12.2` / `S3`，ADR 0002 / 0004；结论 R7 / R4 与 K19 / K22，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 专项 ≥8 项与形态①第一证据（元断言防退化）（R6 / R12.2 / 结论 R4 / R7 / K19）
+
+- **WHEN** 新增专项回归集合（Q47.16 整数乘与 `i128` 防溢出、两环整数平方判据、三乘子顺序与门控、静态表升序/唯一/全在 213 白名单、缺表/未登记 code/中性夹具逐字节回落 C30 链、双实例逐帧 `compute_state_hash()` / `capture_snapshot()` 一致与 `first_difference()` 为 `None`、golden hash 两次实跑（若 bump）、三版本号与旧版本明确拒绝（若 bump）、`R1.4` 不动）
+- **THEN** 系统 SHALL 在测试内构造反例并加元断言防退化，让「三乘子顺序错乱 / `halfRing` 退化为单环 / `pctOfMax` 误用 mana 池 / `spellTypeMult` 混入护甲数值 / `f64` 混入 / 槽位真值冻结 / 新权威字段漏进四处同步 / 三版本号只 bump 部分 / 第二执行器 / `EffectKind` 码新增 / 未登记 code 也承接」缺陷态必失败、新实现必通过；既有回归按 C27 / C28 先例只改期望、保留元断言与稳定序语义、不放宽校验口径；MUST NOT 以「全绿」冒充反向验证；验证见 `tasks.md` 5.1 / 5.2。
+
+#### Scenario: 形态①第二证据与 determinism 重跑（R12.2 / CODEBUDDY.md §5 / 结论 R7 / K22）
+
+- **WHEN** 在 Debian13 VM（`ssh vm-debian13-xfce-01`，`/srv/rust_dazhang`）刻意改坏被测代码做 A-B 验红并恢复
+- **THEN** 系统 SHALL 保留缺陷态 / 修复态命令输出与源码 md5（恢复后与备份一致），并重跑 **`cargo test -p w3-core --test determinism`**（涉及确定性代码硬门禁）；双实例逐帧 `compute_state_hash()` / `capture_snapshot()` 一致与 `first_difference()` 为 `None` 的专项结果回填 `decision-memo.md`「## 验证记录」；VM 单平台结构门禁通过 MUST NOT 冒充 CI 双平台 `verify_all.py` 或双平台 golden hash 逐字节比对通过、不得写成「已验证跨平台」；验证见 `tasks.md` 5.3 / 5.4 / 6.1。
+
+### Requirement: 规则与移植文档同步诚实边界
+
+系统 SHALL 按 `WC3-MELEE-RULES.md §14` 第 5 条给「## 规则文档同步」结论并收尾同步，MUST 按 `openspec/config.yaml` 的 `rules.tasks` 登记移植文档契约、MUST NOT 预填执行结论与验证数字。业务规则 `R6` / `R12.2` / `R12.4` / §14 第 5 条 / `S1` / `S3` / `S4`，ADR 0001 / 0002 / 0004；结论 R7 与 K19，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 规则文档同步结论与 C20–C30 零改动（R6 / R12.2 / §14 第 5 条 / 结论 R7）
+
+- **WHEN** 玩法 change 收尾回答是否需要同步 `docs/references/WC3-MELEE-RULES.md`
+- **THEN** 系统 SHALL 给「需同步」结论（成文期给结论、不预填执行数字），按 §14 第 5 条与 `CODEBUDDY.md §9` 更新 §15 变更记录（依据 §14 第 2 条注明日期 2026-12-31 与依据：用户拍板「承接 C26 剩余结算形状」）与附录「规则 → 实现覆盖对照」R6 技能独立行 / R12 行末列、`docs/decisions/0002-determinism.md` 复核记录、`docs/roadmap/1.0-gameplay-milestones.md` §8；结论写进 `decision-memo.md`「## 规则文档同步」，由 `verify_all.py::rule_doc_sync_check()` 把结构、`critic` 清单第 13 项复核语义；MUST NOT 改 `R-x.y` 条文 / S1–S6 与 N1–N6 范围 / 参考项目数量 / 状态标记口径；**C20–C30 十一个 active change 与归档件 MUST 零改动、主 `openspec/specs/ability-system/spec.md` 成文期零改动**（归档时才合并 ADDED delta）；验证见 `tasks.md` 6.2 / 6.5。
+
+#### Scenario: 移植文档同步契约与 mermaid 规则（R12.2 / R12.4 / ADR 0001 / 结论 K19）
+
+- **WHEN** 收尾按上游 token `openwar3` 登记并同步 `docs/porting/**`
+- **THEN** 系统 SHALL 声明移植文档契约：文档类别（推导层对照 / details 篇）、front matter（`status` / `owner` / `token` / `updated`，四份索引 `updated: 2026-12-31`）、最近 `docs/porting/00-索引.md` 登记位置（C30 段之后追加 **C31 段**、`docs/porting/reports/00-索引.md` 第 **37** 条顺延 C30 第 36 条）、`python tools/scripts/check_porting_docs.py` 验证步骤；按 `CODEBUDDY.md §9` mermaid 规则（图按符号名定位、`路径:行号` 只作复核锚、图围栏 ≤80 行、逐锚说明表、不贴上游代码片段）由 `critic` 与 `check_porting_docs.py` 复核；tasks 全勾之后、归档之前 MUST 由 `port-doc-syncer` 完成同步并把「## 移植文档同步」结论写进 `decision-memo.md`；`docs/porting/**` 是 L3 推导层、非权威，不覆盖 `CODEBUDDY.md` / `WC3-MELEE-RULES.md` / ADR / `openspec/specs`；真窗口人工验收 / CI 双平台 / 双平台 golden hash 一律「待人工 / 待 VM」、不标通过；验证见 `tasks.md` 6.3 / 6.5。
+
+### Requirement: 参考对照编号一致性
+
+系统 SHALL 令四件套的参考对照结论编号全局一致、逐条可打开、主题一一对应，MUST NOT 把结论编号错位或把参考项目结论冒充本项目已验证事实。业务规则 `R6` / `R12.2` / `R12.4`，ADR 0001 / 0002 / 0004；结论 R1–R7 与 K1–K22，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: R1–R7 与 K1–K22 逐条落点与许可证边界（R6 / R12.2 / 结论 R1–R7 / K1–K22）
+
+- **WHEN** 复核 `proposal.md` / 本 delta / `design.md` / `tasks.md` 的参考对照编号与主题对应关系
+- **THEN** 系统 SHALL 保持 R1「外环倍率与五类形状分界」、R2「同名 `pctOfMax` 共用定点乘原语」、R3「B 类倍率真值缺口」、R4「既有确定性契约承接边界」、R5「T1/T6 四处同步 + bump + 版本拒绝动机」、R6「T2/T3/T4 交叉、T5 不命中」、R7「三问判定 / 参考缺口 / 许可证 / 两类 `[待核]`」逐条一致；K1「`WaveImpact` 22 字段」、K2「`landWave` 结算顺序」、K3「`halfRing` 消费点形状」、K4「falling wave field 侧」、K5「两套预算分离」、K6「治疗侧 `healWave` 独立」、K7「同名两机制」、K8「不重复登记 / 复用同源原语」、K9「复用既有已核锚」、K10「护甲类倍率非护甲数值」、K11「`buildingReduction` 逐锚」、K12「两种无值区分」、K13「四保底编译期字面量」、K14「常量核对脚本范围」、K15「B 类参考缺口」、K16「字面量不进本项目常量」、K17「分派缝与逐 code 组」、K18「既有承接逐锚自查」、K19「可承接增量边界」、K20「不借对象展开 / 就地回写」、K21「`stateHash` 首个 mix 与 `rngState` 边界」、K22「抽取计数只作动机旁证」逐条一致；项目 / 路径:行 / 借鉴 / 不借鉴含许可证理由 / 两层标记 / 锚见 `design.md` 同编号条目（矩阵 `UPSTREAM.md:98-106,110-111,114`，固定提交 `f66d2830` 见 `:15`）；`WarsmashModEngine`（AGPLv3）禁止复制代码、`openwar3`（MIT）不作 WC3 玩法 / 数值 / 规则事实源（业务规则唯一权威 `WC3-MELEE-RULES.md`）；参考缺口按 `UPSTREAM.md:114` 回人拍板、不臆造；验证见 `tasks.md` 6.5 与 `decision-memo.md`「## 待确认项」。
+
+### Requirement: 共享 handler 展开后的逐 code 形状规则组与剩余 89 code 映射梳理
+
+系统 SHALL 按 code 字面量稳定序维护 221 条规则组（169+52、124+41=165 code、剩 48），52 条 SHALL 只映射既有 7 种 `EffectKind`、不新增 `SpellApiAction` 变体；系统 SHALL 把剩余 89 code 登记为「41 承接 / 14 `AURA_BUFFS` / 34 固有盲区」，MUST NOT 把 221 条冒充 213 code 逐项对齐；既有追加点查表与 `EffectDef` 派生链 MUST 不变，缺表 / 未登记 code / 合成 fixture MUST 逐字节回落 C20 链。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。零新增权威运行态字段 → 三版本号 24 与由 `SNAPSHOT_VERSION` 定义的快照不变。
+
+#### Scenario: 规则组稳定序、既有码表映射与 89 code 三类归属（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 展开 9 个共享 helper 定义体（一层 + `summonSpell`→`summonMany` 二层，33 code）与对象内 10 个 `XXXX: <Handler>,` 别名引用键（8 个产生规则），把 52 条新规则按 code 字面量升序插入既有 169 条正确位置、全表重排为 221 条 / 165 个 unique code
+- **THEN** 规则组 SHALL 按 code 字面量稳定序登记、同 code 多动作 MUST 多条且相邻成连续段（同 code 内按 `effect_kind_code` 升序再 action 名稳定序，`spellapi_rules_by_code()` 一次给出）；动作分布 MUST 为 `requestSummon` 20 / `applyBuff` 10 / `spellDamage` 6 / `claimCorpses` 5 / `revealArea` 5 / `addSpellField` 2 / `launchWave` 2 / `spellHeal` 2 = 52；52 条 SHALL 只映射到既有 `EffectKind`；`Zone`(4) 为 `addSpellField` 的未落地默认分支，本批 2 条均命中 `WAVE_FIELDS` 取 `Wave`(15)（`applyBuff`→`BuffStat`(2) / `spellHeal`→`Heal`(1) / `addSpellField`→`Zone`(4)，`WAVE_FIELDS={AHbz,ANrf}` 命中时取 `Wave`(15) / `launchWave`→`Wave`(15) / `requestSummon`→`Summon`(5)（20 个新 code 均无 `SummonUnit` 槽位真值）/ `spellDamage`→`Damage`(0) / `revealArea`→`Reveal`(16) / `claimCorpses`→`Resurrect`(18)），`Arpl` / `Arpm` 的 `replenishPulse` MUST 只取 `Heal`(1)、不混入 `applyBuff` / `spellDamage`；`SpellApiAction` MUST NOT 新增变体、`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）MUST 逐字节不动、无新增 (code, primitive) 重复（C20 的 4 处重复不变）；系统 SHALL 把剩余 89 code 登记为 41 承接 + 14 `AURA_BUFFS`（`AEah AEar AHab AHad AOac AOae AUau AUav Aabr Aakb Aapl Aarm Aasl Aoar`，已由既有定义层机制承接、光环每帧驱动属固有盲区）+ 34 固有盲区 / 表现层 / 已承接 targeting helper，剩余 48 code MUST NOT 冒充已覆盖；逐条中文注释登记 [取舍] 依据与「不新增 `EffectKind` 码」；MUST NOT 复制 TS 源文件 / 引入明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 新 `EffectKind` 或 proto 变体 / 依赖或子模块；静态表按 C9 先例不进 `compute_defs_hash` 并登记已知限制；规则组文件 SHALL 保持 ≤2000 行以守 `check_code_budget.py`；数值真值 MUST NOT 冻结进编译期默认常量（ADR 0004）；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 既有追加点消费与双门控槽位配对（R6 / R7.6 / R5.3 / ADR 0002 / ADR 0004）
+
+- **WHEN** 由 `spellapi_effects()` 的既有追加点对命中规则派生 `EffectDef` 追加段
+- **THEN** 查表与派生链 SHALL 语义不变（`semantics_by_code()` 白名单 + `wave_chain_field()` declared 门控双条件才激活、`amount` 由 `level.data[slot]` 与 `CODE_ACTION_SLOTS` 真值可表达部分派生、槽位优先同 `kind` 的 `ActionSlot.slot`、无配对回落 `AbilitySemantic.value_slot`、`duration_frames` 由 `level.duration_frames`），只因规则组扩充使 41 个新 code（89 中 32 个有槽位真值、其中 12 个属 41 承接 code；9 个命中 `AREA_WAVE_RULES` / `SHARED_HANDLER_SHAPES`、2 个命中 `CONDITIONAL_RULES`、2 个命中 `WAVE_FIELDS`）在注入真值后产出对应原语效果；`spellapi_effects()` / `spellapi_rules_by_code()` / `spellapi_rule()` / `conditional_effects()` 签名与函数体、双门控 + 槽位配对语义 MUST 不变、单一查表出口与单一追加点不变、`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过、稳定 `EntityId` 序不变、零新增权威运行态字段；验证见 `tasks.md` 3.1 / 4.2。
+
+#### Scenario: 命中 / 未命中回落 C20 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含新规则命中的施法帧
+- **THEN** 未命中 MUST 逐字节回落 C20 链，命中的附加 `EffectDef` MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 权威字段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（R1.4 特别校验）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；验证见 `tasks.md` 3.2 / 4.3。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_shared_handler_expansion.rs`（≥8 项）逐项核规则组 221 条 / 165 code 稳定 code 字面量序与同 code 连续段（含 `LITERALS` 期望表）、52 条新规则只映射既有 7 种 `EffectKind`、`spellapi_effects()` 双门控与槽位配对、命中 / 未命中回落 C20 链、`compute_defs_hash` 内容身份、双实例逐帧哈希 / 快照一致、R1.4 不可移动性不动，并适配 3 个既有专项与 `crates/w3-app/tests/` 效果链长度断言（只改期望、逐下标断言新增段、保留全部元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让规则组非稳定序 / 同 code 不连续 / helper 展开混入未登记 code / 双门控失效 / 槽位错配 / 新增 `EffectKind` 码等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，当前 24）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 确定性契约与内容身份（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含新规则命中的施法与逐帧结算
+- **THEN** `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `first_difference()` / 恢复四处同步 MUST 不变，三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 24、不 bump；`compute_defs_hash` 布局 MUST 不变、内容身份（注入态）MUST 不变，`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）逐字节不动、ADR 0005 canonical 线格式与快照形状不变；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C20「按新实现两次实跑复核同值」口径），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；验证见 `tasks.md` 4.3 / 5.1。
+
+#### Scenario: 中性夹具、固有盲区与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对 48 个未进规则组 code 的逐类登记与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C20 链；如实登记 14 个对象外 `AURA_BUFFS`（passive auras、每帧 `applyAuras` 驱动、无 handler）与 34 个固有盲区 / 表现层 / 已承接 targeting helper（2 个 `devourSpell` 别名键 + 32 个其它动作 code），以及 `SpellApi` 运行时 `ctx` / `CastContext.wave` 预算重入 / `WaveImpact` 对象展开 / art / `dot` / `stun` / `spellTypeMult` / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `Math.*` 几何 / `emitEffect` 表现层 / `getUnit`（已承接 targeting helper）/ 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.2 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: 八类次主要 `SpellApi` 动作逐 code 形状规则组与既有追加点消费
+
+系统 SHALL 按 code 字面量稳定序维护 169 条编译期动作规则组（既有 111 条 + 本批 58 条规则 / 52 code，27 重叠、25 新 code，合并 124 个 unique code、213 白名单剩余 89），把 8 类次主要 `SpellApi` 动作映射到**既有** 5 种 `EffectKind`；既有追加点查表与 `EffectDef` 派生链 MUST 不变，缺表 / 未登记 code / 合成 fixture MUST 逐字节回落 C19 链。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。零新增权威运行态字段，故不涉及新增状态进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（当前 24）的声明；四处同步与三版本号 24 不变。
+
+#### Scenario: 规则组稳定序与八类动作映射到既有码表（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 扩展 `SpellApiAction` 追加 8 变体并在 `crates/w3-core/src/ability_spellapi_rules.rs`（或新模块）追加 58 条规则 / 52 个 unique code，与既有 111 条合并为 169 条 / 124 个 unique code
+- **THEN** 规则组 SHALL 按 code 字面量稳定序登记、同 code 多动作 MUST 多条且相邻成连续段（同 code 内按 `primitive` 稳定字节序即 `effect_kind_code` 升序、同 primitive 按 action 名稳定序，`spellapi_rules_by_code()` 一次给出），8 类动作 SHALL 只映射到既有 `EffectKind`（`spellDamage` / `killUnit`→`Damage`(0)、`morphToggle` / `hexUnit` / `changeOwner`→`Transform`(8)、`emitLightning`→`ChainBounce`(11)、`revealArea`→`Reveal`(16)、`claimCorpses`→`Resurrect`(18)），逐条中文注释登记 [取舍] 映射依据与「不新增 `EffectKind` 码」；C2 码表与 `effect_kind_code()`（码 0–20）MUST 逐字节不动；合并表 4 处 (code, primitive) 重复（`AEmb` / `Adtn` / `Asds` / `Auco`）按稳定序产出多条同 kind 效果 MUST 登记为 [取舍]、派生链语义不变；MUST NOT 复制 TS 源文件 / 引入明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 新 `EffectKind` 或 proto 变体 / 依赖或子模块；严格对象内口径 58 条 MUST NOT 承接宽口径 59 条（对象外共享 helper `:5145/:5195` 的 `claimCorpses` 误归属 `Apxf`）；静态表按 C9 先例不进 `compute_defs_hash` 并登记已知限制；新增逻辑 SHALL 放新模块或保持规则组文件 ≤2000 行以守 `check_code_budget.py`；数值真值 MUST NOT 冻结进编译期默认常量（ADR 0004）；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 既有追加点消费与双门控槽位配对（R6 / R7.6 / R5.3 / ADR 0002 / ADR 0004）
+
+- **WHEN** 由 `spellapi_effects()` 的既有追加点对命中规则派生 `EffectDef` 追加段
+- **THEN** 查表与派生链 SHALL 语义不变（`semantics_by_code()` 白名单 + `wave_chain_field()` declared 门控双条件才激活、`amount` 由 `level.data[slot]` 与 `CODE_ACTION_SLOTS` 真值可表达部分派生、槽位优先同 `kind` 的 `ActionSlot.slot`、无配对回落 `AbilitySemantic.value_slot`、`duration_frames` 由 `level.duration_frames`），只因规则组扩充使 52 个 code（其中 32 个有槽位真值 / 20 个无）在注入真值后产出对应原语效果；`spellapi_effects()` / `spellapi_rules_by_code()` / `conditional_effects()` 签名与双门控 + 槽位配对语义 MUST 不变、单一查表出口与单一追加点不变、`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过、稳定 `EntityId` 序不变、零新增权威运行态字段；验证见 `tasks.md` 3.1 / 4.2。
+
+#### Scenario: 命中 / 未命中回落 C19 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含新规则命中的施法帧
+- **THEN** 未命中 MUST 逐字节回落 C19 链，命中的附加 `EffectDef` MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 权威字段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（R1.4 特别校验）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；验证见 `tasks.md` 3.2 / 4.3。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_spellapi_secondary_actions.rs`（≥8 项）逐项核规则组 169 条 / 124 code 稳定 code 字面量序与同 code 连续段、8 类动作映射到既有 5 种码表且 `effect_kind_code()` 不变、4 处 (code, primitive) 重复的多条同 kind 效果稳定序、命中 / 未命中回落 C19 链、`spellapi_effects()` 双门控与槽位配对、`compute_defs_hash` 内容身份不变、双实例逐帧哈希 / 快照一致、R1.4 不可移动性不动
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让规则组非稳定序 / 同 code 不连续、双门控失效、未登记 code 也追加、槽位错配、宽口径 59 条混入等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，当前 24）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.4 / 5.2。
+
+#### Scenario: 确定性契约与内容身份（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含新规则命中的施法与逐帧结算
+- **THEN** `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `first_difference()` / 恢复四处同步 MUST 不变，三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 24、不 bump；`compute_defs_hash` 布局 MUST 不变、内容身份（注入态）MUST 不变，`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）逐字节不动、ADR 0005 canonical 线格式与快照形状不变；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C19「按新实现两次实跑复核同值」口径），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；验证见 `tasks.md` 4.3 / 5.1。
+
+#### Scenario: 中性夹具与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对固有盲区登记与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C19 链；如实登记 `SpellApi` 运行时 `ctx` / `CastContext.wave` 预算重入 / `WaveImpact` 对象展开 / art / `dot` / `stun` / `spellTypeMult` / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `emitEffect` 表现层 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；`emitEffect` 56 code / `getUnit` 70 code（已承接 targeting helper）与 `raiseClaimed` / `possess` / `couple` / `decouple` 等单处运行时动作 MUST 留后续批次；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.2 / 4.3 / 5.1 / 6.1 / 6.3（主句「中性夹具逐字节回落 C19 链」由 3.2 / 4.3 / 5.1 承载，真窗口清单 / 文档同步由 6.1 / 6.3 承载）。
+
+### Requirement: 深层判据运行链接线（真实联盟矩阵 · 英雄等级门）
+
+系统 SHALL 把 C27 `derive_deep_predicate()` 出口所依赖的中性夹具换成权威真值：注入区分「未写入 / 明确拒绝」的有向联盟矩阵、在结算 / 学习入口读取 `cast.hero_level` 并让等级门不通过时显式失败，保持固定帧阶段唯一执行器消费拓扑与四处同步；新增权威字段 MUST 进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（28→29）。业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2.2` / `R12.2` / `R12.4`，`R1.4` 特别校验；相关 ADR 0001 / 0002 / 0003 / 0004 / 0005；本批属已知限制收口、三态「部分落地」不升级。
+
+#### Scenario: 真实联盟矩阵注入与有向裁决（R6 / R5.3 / R12.2 / ADR 0002 / ADR 0004）
+
+- **WHEN** 在 `crates/w3-core/src/sim_match_combat.rs:1377` 把空 `AllianceMatrix::default()` 换成由权威状态 / 冻结定义运行时注入的有向矩阵，并沿 `openwar3/src/sim/alliances.ts:61-67,98-102,114-117,142-163` 与 `src/game/rts.ts:2288-2293,2303-2304` 实测形状区分「未写入」与「明确拒绝」
+- **THEN** 系统 SHALL 令「未写入」回落到 team 比较（等价 `world.ts:15532-15533` 的 `playerPassive` 返回 null 才回落）、「明确拒绝」走 `AllianceMatrix` 有向裁决，MUST NOT 把二者混为一谈或静默吞掉矩阵结论；`hostile()` MUST 保持 `neutralPassive` 短路 → `AllianceMatrix` 有向裁决 → `TeamFallback` 三段顺序且不退化为无向 team 比较；`world.ts:1796-1803` `jassOwnerOf` / `world.ts:15540-15560` Neutral Hostile 普通玩家行 / `alliances.ts:98-102` 自身恒真仅作语义形状参照；MUST NOT 引入不可序列化闭包 / TS `Uint8Array` 回调注入（`world.ts:5091,5100,5104`、`rts.ts:1117,1121-1122` 只作分层对照），矩阵升为权威字段 MUST 是确定性数据并进四处同步（`vera20k/src/sim/world/world_hash.rs:531-537,687-689,1493-1503`、`src/sim/house_diplomacy.rs:85-96,145`、`src/sim/snapshot.rs:804-821`）；`WarsmashModEngine`（AGPLv3）`CBasePlayer.java:24,52-62,140-153` / `CSimulation.java:216-219` / `JassNative94_SetPlayerAlliance.java:273` / `CAbilityAttack.java:50-51` 仅作语义旁证、MUST NOT 复制代码；验证见 `tasks.md` 2.1 / 3.1 / 4.1。
+
+#### Scenario: 英雄等级门在结算 / 学习入口显式失败（R6 / R7.6 / R12.2 / ADR 0004）
+
+- **WHEN** 在施法结算 / 英雄技能学习入口读取 `cast.hero_level`（`sim_match_combat.rs:1390-1399` 已取权威英雄态）并消费 `required_hero_level()` / `learn_allowed()` / `downgrade_level()`
+- **THEN** 系统 SHALL 令等级门不通过时**显式失败**（英文 `reason=`，`DeepPredicateError` 同族）、MUST NOT 静默降级或只由测试消费；对照 `openwar3/src/data/abilities.ts:1969-1972`（skip 取 `levelSkip` 或 `gameNum("HeroAbilityLevelSkip")` → `gameplayConstants.ts:628-630`）全仓真实消费点仅 `world.ts:21841` 学技能门 / `world.ts:22134` 降级钳制 / `src/render/mapViewer.ts:16968` HUD 三处，`hero.level` 为 `SimUnit.level`（`world.ts:2450`）；**纠正预设**：AI `src/ai/casting.ts:605-620` 不调用 `requiredHeroLevel`，只消费已学等级（`ab.level<1` / `castUseError` / `def.levelData`），MUST NOT 把 AI 侧写成等级门消费点；`WarsmashModEngine`（AGPLv3）`CAbilityHero.java:180-192,222-223` / `AbstractCAbility.java:100-111` 借「等级门在结算链内一步、失败 `missingHeroLevelRequirement(...)` 显式回报」、禁止复制代码；`HeroAbilityLevelSkip` / `reqLevel` / `levelSkip` 真值属 [待核]，由 `content-owner` + 人工用玩家本机合法 `AbilityData.slk` / `AbilityMetaData.slk` / `MiscGame.txt` 或原版客户端核对后运行时注入、MUST NOT 冻结进编译期常量或入库（ADR 0001 / 0004，不据 `openwar3` 自述冒充已验证事实）；验证见 `tasks.md` 2.2 / 3.1 / 4.2。
+
+#### Scenario: 固定帧阶段唯一执行器与调用拓扑不变（R6 / R12.2 / R12.4 / ADR 0002）
+
+- **WHEN** 以同源冻结定义与命令帧流推进含真实联盟矩阵、等级门与新权威字段的逐帧结算
+- **THEN** 系统 SHALL 保持 `derive_deep_predicate()` 在固定帧阶段唯一执行器 `settle_deep_predicate()` 内被消费（`crates/w3-core/src/sim_match_combat.rs:1331` 调用 → `:1346` 定义 → `:1420-1421` 消费 → `:1425-1427` record 挂 `DeepPredicateRuntimeState.records`，现状 [已核]），**只换注入数据、不新建派生出口调用、不改调用拓扑**；执行器 MUST NOT 持有第二套持久态；`rts_kernel_cs`（MIT）`src/Rts.Kernel/MatchCommandExecutor.cs:5-8,28-45` / `docs/FRAMEWORK.md:64,113` / `MatchSnapshot.cs:18-32,36-43` 只作帧阶段边界对照锚，其 `double` 路线与「不承诺跨平台确定性」MUST NOT 采用（ADR 0002）；`openwar3/src/sim/world.ts:20801-20840` `applySpellEffect` 唯一取 handler 并执行的入口、`src/sim/spells.ts:721-736` `CastContext` 只带瞄准信息而 rank / caster 为独立参数、`:1696` 分派边界只借分层形状，MUST NOT 引 `this.casting` 全局可变态 / `ctx.wave` 对象重入预算 / TS `Map`；验证见 `tasks.md` 3.2 / 4.3。
+#### Scenario: KIND / ALLEGIANCE 分层链形状与显式失败（R6 / R7.6 / R12.2 / ADR 0002）
+
+- **WHEN** 判据按上游实测分层链消费目标允许结果（`openwar3/src/sim/targeting.ts:45-47`、`world.ts:18784-18787`、`:18808-18831`、`:18848-18852`、`:24548,24551-24552`）
+- **THEN** 系统 SHALL 保持 `targs_admit()`（只问 KIND）与 `allegiance_admits()`（ALLEGIANCE 半）分离、MUST NOT 混用或把 `d()` 槽位错配；逐锚如实登记订正后的链顺序：`targetError` 早段「存活 / 隐藏 / 离场（`world.ts:18622-18629`）→ `hostile` 用于 invulnerable / magicImmune 门（`:18630`,`:18636-18637`）→ `targetAllowed`（`:18638`）→ ward（`:18648`）」、`targetAllowedAfterKind`（`:18808`）**KIND 先于 ALLEGIANCE**（`:18810` 先返回 `kindError`、`:18818-18821` 有「无 allegiance 限制 / self / notself」短路、`:18822` 才 `if (this.hostile(caster,target))`）、`:18805-18807` 注释 `kindError` 只读 target 与 row 可在一轮 `applyAuras` 每目标缓存一次；MUST NOT 写成「敌我 → KIND → ALLEGIANCE」四类单向串行判据；`alliances.ts:98-102` / `world.ts:1796-1803,15540-15560` 佐证 Neutral Hostile 作为矩阵普通行走 `coAllied`、creep 对 12/12 由自身恒真保住「creeps 不互殴」；验证见 `tasks.md` 2.1 / 3.2 / 4.2。
+
+#### Scenario: 新权威字段进四处同步与三版本号 28→29（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 因真实联盟矩阵 / 等级门引入或修改权威字段而同步确定性契约（ADR 0002 `docs/decisions/0002-determinism.md:194` 四处同步口径、`docs/decisions/0005-protobuf-payload.md:34-44` canonical / `PROTOCOL_VERSION` 口径）
+- **THEN** 新增权威状态字段 MUST **同时**进入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照（帧提交后的完整状态、头部含 `defs_hash` / `content_hash`） / `restore_snapshot` / `first_difference()` 四处同步；三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs:269-270`）/ `PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:133`）MUST 由 28 bump 到 **29**，旧 v28 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；ADR 0005 canonical 线格式（proto）随动 MUST 显式登记（字段编号只追加 / 不复用 / 不改名、`repeated` + 显式顺序、禁止 unknown fields 透传、禁止非规范 varint），`vera20k/services/relay-protocol/src/envelope.rs:38-40,109,131,162-166` / `varint.rs:2,46` 借「版本拒绝先于 payload 解码、显式失败不静默降级」、线格式仍以 W3N1 25B 头 + protobuf 为准；如需新增 proto tag / `GameplayCommandKind` MUST 显式登记并说明随动口径、回到人拍板、不臆造、列入待确认项；`compute_defs_hash` 布局与内容身份 MUST 不变、编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）、`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code、`SpellApiAction` 37 变体、三函数体与签名、稳定 `EntityId` 序与 FNV-1a 显式字节编码逐字节不动；`HEADER_LEN == 25`（W3N1 25 字节固定帧头）与数值真值 25 不动；验证见 `tasks.md` 3.2 / 4.3 / 4.4 / 5.1。
+
+#### Scenario: 双实例逐帧哈希 / 快照一致与 first_difference()（R12.2 / R12.4 / ADR 0002）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含真实联盟矩阵、等级门与 28→29 版本守卫的逐帧结算
+- **THEN** 双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 29）MUST 一致、`first_difference()` MUST 为 `None`、恢复一致；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C27「按新实现两次实跑复核同值」口径，因新增权威字段与结算取值可能变），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt，本批 Unix VM 验收与 CI 同版；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；跨平台确定性仍按 ADR 0002 复核记录口径、不声称全平台达成；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
+
+#### Scenario: 缺表 / 未登记 code / 中性夹具回落 C27 链与 R1.4 不可移动性（R6 / R1.2.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含判据命中 / 未命中帧
+- **THEN** 未命中 MUST 逐字节回落 **C27 链**；命中派生 MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 独立随机源 / 第二执行器；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（`R1.4` 特别校验，可移动性由定义层数据决定、MUST NOT 用名字 / 段位白名单，`R1.2.2`）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 3.3 / 4.2 / 4.3。
+#### Scenario: 已知限制收口与不新增 EffectKind 码 / proto 变体（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口 C27「运行链是中性夹具」并登记本批接线后的口径
+- **THEN** 系统 SHALL 如实登记本批为**已知限制收口、不是新增 code 承接**：C24 后 **213 真 code 全部有明确承接、剩 0 个固有盲区** 结论不变、`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code 与 `SpellApiAction` 37 变体、`DEEP_PREDICATE_RULES` 6 条不变、**244 条 ≠ 213 code 不冒充逐项对齐**、不改 213 code 归属演进；`docs/porting/**` 按 `feedback_porting_docs_stay_current` 就地订正 C27 正文与计数为「C28 已接入」、不追加订正段、不重编号，`00-索引.md` C27 历史同步段不追溯改写；知识库图形化表达 SHALL 按 `CODEBUDDY.md §9` mermaid 规则（图按符号名定位、`路径:行号` 只作复核锚、图围栏 ≤80 行、不贴上游代码片段）；MUST NOT 新增 `EffectKind` 码与 proto 变体（如需新增 `GameplayCommandKind` / proto tag MUST 显式登记并说明 ADR 0005 随动与 `PROTOCOL_VERSION` bump 口径、列入待确认项由人拍板）；实现状态仍按三态判定「部分落地」、不升级；不改 `R-x.y` 条文 / S1–S6 与 N1–N6 范围 / 参考项目数量；剩余已知限制（`api.rng()` / `tick(dt)` / `Math.hypot` / `emitEffect` / 编译期静态表不进 `compute_defs_hash`）MUST 如实登记、不冒充已消除；验证见 `tasks.md` 3.3 / 6.1 / 6.2。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_predicate_runtime_wiring.rs`（或扩展既有专项）逐项核真实矩阵「未写入 / 明确拒绝」二分、`hostile` 三段命中段、等级门在结算 / 学习入口被读与显式失败、唯一执行器消费拓扑、新权威字段进四处同步与三版本号 29、双实例逐帧哈希 / 快照一致、`first_difference()` 为 `None`、golden hash 两次实跑、`R1.4` 不可移动性不动，并按 VM 全量测试失败输出逐项适配既有回归（只改期望、保留元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让矩阵把「未写入」当「明确拒绝」 / `hostile` 退化为无向 team 比较 / 等级门被静默降级 / 不可序列化闭包混入 / 新权威字段漏进四处同步 / 三版本号只 bump 部分 / 出现第二执行器 / 槽位真值冻结 / `f64` 混入等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 29）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 中性夹具、已知限制与不冒充人工验收（§14 第 5 条 / ADR 0004）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对参考对照状态标记、不借鉴清单与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C27 链；如实登记 `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `Math.hypot` 几何 / `emitEffect` 表现层 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；**参考缺口**（五项目无「新权威字段四处同步 + 三版本号 bump + 静态表不进 `compute_defs_hash`」完全同口径答案）MUST 按 `UPSTREAM.md:114` 回到人拍板、不臆造，落点以 ADR 0002 / ADR 0005 §3 / C27 `design.md` D3 为准；`[待核]` 只留两类并写清「谁、用什么、怎么消」：① 数值 / 键位 / 倍率真值（`HeroAbilityLevelSkip` / `reqLevel` / `levelSkip`）需本机合法导出表（`Units/AbilityData.slk` + `AbilityMetaData.slk` + `MiscGame.txt`）或原版客户端核对（ADR 0001 / 0004），由 `content-owner` + 人工核对后运行时注入、不冻结；② 真窗口人工验收 / CI 双平台归人工或 VM（`CODEBUDDY.md §9 / §10`，不代签）；固定提交 / 本地 HEAD 口径差按 `UPSTREAM.md:38` 登记、归 `docs-owner` 核定，不把 `git show` 实测源码锚降级为 [待核]；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM（`ssh vm-debian13-xfce-01`，`/srv/rust_dazhang`，cargo 在 `/root/.cargo/bin/cargo`）；验证见 `tasks.md` 3.3 / 4.3 / 5.1 / 6.3。
+
+### Requirement: 剩余单处运行时动作逐 code 形状规则组与剩余 48 code 三类归属
+
+系统 SHALL 按 code 字面量稳定序维护 244 条规则组（221+23、165+23=188 code、剩 25），`SpellApiAction` 追加 19 变体（18→37）；23 条 SHALL 只映射既有 4 种 `EffectKind`；48 code 三类归属（23 承接 / 14 `AURA_BUFFS` / 11 固有盲区）与 89→48→25 口径演进 MUST 如实登记，MUST NOT 把 244 条冒充 213 code 逐项对齐；既有追加点查表与 `EffectDef` 派生链 MUST 不变。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。零新增权威运行态字段 → 三版本号 24 与由 `SNAPSHOT_VERSION` 定义的快照不变。
+
+#### Scenario: 规则组稳定序、19 变体与既有码表映射（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 从剩余 48 code 取 19 类单处运行时动作 / 23 条 (code, action) 规则 / 23 个 unique code（每 code 1 条），把 23 条新规则按 code 字面量升序插入既有 221 条正确位置、全表重排为 244 条 / 188 个 unique code
+- **THEN** 规则组 SHALL 按 code 字面量稳定序登记、同 code 相邻成连续段（同 code 内按 `effect_kind_code` 升序再 action 名稳定序，`spellapi_rules_by_code()` 一次给出）；`SpellApiAction` SHALL 追加 **19 变体**（18 → 37，各带中文 `///` 注释登记上游 code 数 / 语义形状）、`SpellApiPrimitiveRule` 注释「18 类」→「37 类」；动作分布 MUST 为 `Transform`(8) 16 / `Summon`(5) 4 / `Damage`(0) 2 / `Reveal`(16) 1 = 23，全部为既有 `EffectKind`（`crates/w3-core/src/effect_kind.rs:52,57,60,68` 即 0/5/8/16 [已核]）；19 类 → 4 种映射属 [取舍]（`Transform`(8)：`teleport` / `massTeleport` / `transmute` / `mirrorImage` / `createIllusion` / `toggleImmolation` / `toggleRoot` / `toggleSpiritForm` / `couple` / `decouple` / `callToArms` / `taunt` / `voodoo` 13 类 16 code；`Summon`(5)：`inferno` 2 / `startFactory` / `entangleMine`；`Damage`(0)：`chargePlayer` / `manaFlare`；`Reveal`(16)：`revealEnemyStructures`），沿用 C18 `burnMana`→Damage / C19 `requestSummon`→Summon / C20 `changeOwner`→Transform 与 `revealArea`→Reveal 先例，4 个 Summon code 均无 `SummonUnit`(17) 槽位真值一律取 `Summon`(5)；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）MUST 逐字节不动、不新增 `EffectKind` / proto 变体、无新增 (code, primitive) 重复（C20 的 4 处 `AEmb`/`Adtn`/`Asds`/`Auco` 不变）、23 新 code 与既有 165 code 不相交且全部在 213 白名单内；23 新 code 中 5 个（`AAns` / `AEbl` / `AIil` / `ANtm` / `Ansp`）有 `CODE_ACTION_SLOTS` 槽位真值、其余 18 个回落 `AbilitySemantic.value_slot`；`WAVE_FIELDS` / `AREA_WAVE_RULES` / `SHARED_HANDLER_SHAPES` / `CONDITIONAL_RULES` MUST NOT 被这 23 code 命中；逐条中文 `// [取舍]` 注释登记映射依据与「不新增 `EffectKind` 码」；MUST NOT 复制 TS 源文件 / 引入明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 依赖或子模块；静态表按 C9 先例不进 `compute_defs_hash` 并登记已知限制；规则组文件 SHALL 保持 ≤2000 行以守 `check_code_budget.py`；数值真值 MUST NOT 冻结进编译期默认常量（ADR 0004）；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 剩余 48 code 三类归属与 89 → 48 → 25 口径演进（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口用户「剩余 89 code」方向并登记 25 个未进规则组 code 的逐类归属
+- **THEN** 系统 SHALL 如实登记口径演进 **89 → 48 → 25**（C20 后剩 89、C21 承接 41 后剩 48、C22 承接 23 后剩 25）、**244 条 ≠ 213 code 不冒充逐项对齐**；48 code 三类归属 MUST 互斥计数为 **23 由 C22 规则组承接** + **14 个对象外 `AURA_BUFFS` 条目**（`AEah AEar AHab AHad AOac AOae AUau AUav Aabr Aakb Aapl Aarm Aasl Aoar`，`openwar3/src/sim/spells.ts:5288` 起、条目 `:5289–5348`、无 handler、每帧 `applyAuras`（`openwar3/src/sim/world.ts:18081` / `:26139`）驱动，已由既有 `ABILITY_SEMANTICS` / `CODE_ACTION_SLOTS` 定义层机制承接；14 code 在两表**均各有条目** [已核]，光环每帧驱动需新权威运行态字段属固有盲区、不承接）+ **11 个固有盲区 / 表现层 / 已承接 targeting helper**（`ACdv Adev` 为 `devourSpell` 别名键、`AIdm` `fellTrees`、`ANsl` `removeFromGame`、`Agra` `grabTree`、`Ambt` `setReplenishTarget`、`Amed` `dropHeldCorpses`、`Asac` `sacrificeInto`、`Atdp` `dropPilots`、`Atlp` `boardPilot`、`Auns` `unsummonBuilding`）；14 光环 code 的 `CODE_ACTION_SLOTS` 槽位真值「部分有」措辞 SHALL 就地订正为「全部有」（口径推进、非翻案），C21「34 个固有盲区」就地订正为「C22 承接 19 类动作后的 11 个固有盲区」；25 code MUST NOT 冒充已覆盖；实现状态仍按三态判定「部分落地」、不升级；验证见 `tasks.md` 3.2 / 6.1 / 6.2。
+
+#### Scenario: 既有追加点消费与双门控槽位配对（R6 / R7.6 / R5.3 / ADR 0002 / ADR 0004）
+
+- **WHEN** 由 `spellapi_effects()` 的既有追加点对命中规则派生 `EffectDef` 追加段
+- **THEN** 查表与派生链 SHALL 语义不变（`semantics_by_code()` 白名单 + `wave_chain_field()` declared 门控双条件才激活、`amount` 由 `level.data[slot]` 与 `CODE_ACTION_SLOTS` 真值可表达部分派生、槽位优先同 `kind` 的 `ActionSlot.slot`、无配对回落 `AbilitySemantic.value_slot`、`duration_frames` 由 `level.duration_frames`），只因规则组扩充使 23 个新 code 在注入真值后产出对应原语效果（`AAns`=5 / `Ansp`=2 非 0 的槽位真值可表达部分派生）；`spellapi_effects()` / `spellapi_rules_by_code()` / `spellapi_rule()` / `conditional_effects()` 签名与函数体、双门控 + 槽位配对语义 MUST 不变、单一查表出口与单一追加点不变、`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过、稳定 `EntityId` 序不变、零新增权威运行态字段；`voodoo` / `manaFlare` / `chargePlayer` 运行时深层需新权威字段，只承接形状、MUST NOT 冒充 `R-x.y` 已实现；验证见 `tasks.md` 3.1 / 4.2。
+
+#### Scenario: 命中 / 未命中回落 C21 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含新规则命中的施法帧
+- **THEN** 未命中 MUST 逐字节回落 C21 链，命中的附加 `EffectDef` MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 权威字段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（R1.4 特别校验）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；验证见 `tasks.md` 3.2 / 4.3。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_residual_action_shapes.rs`（≥8 项）逐项核规则组 244 条 / 188 code 稳定 code 字面量序与同 code 连续段（含 `LITERALS` 期望表）、23 条新规则只映射既有 4 种 `EffectKind`、`SpellApiAction` 37 变体、`spellapi_effects()` 双门控与槽位配对、命中 / 未命中回落 C21 链、`compute_defs_hash` 内容身份、双实例逐帧哈希 / 快照一致、R1.4 不可移动性不动，并适配 4 个既有专项与 `crates/w3-app/tests/` 效果链长度断言（只改期望、逐下标断言新增段、保留全部元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让规则组非稳定序 / 同 code 不连续 / 混入未登记 code / 双门控失效 / 槽位错配 / 新增 `EffectKind` 码等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，当前 24）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 确定性契约与内容身份（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含新规则命中的施法与逐帧结算
+- **THEN** `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `first_difference()` / 恢复四处同步 MUST 不变，三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 24、不 bump；`compute_defs_hash` 布局 MUST 不变、内容身份（注入态）MUST 不变，`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）逐字节不动、ADR 0005 canonical 线格式与快照形状不变；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C21「按新实现两次实跑复核同值」口径），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；验证见 `tasks.md` 4.3 / 5.1。
+
+#### Scenario: 中性夹具、固有盲区与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对 25 个未进规则组 code 的逐类登记与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C21 链；如实登记 14 个对象外 `AURA_BUFFS`（passive auras、每帧 `applyAuras` 驱动、无 handler）与 11 个固有盲区 / 表现层 / 已承接 targeting helper（`emitEffect` 表现层 / `getUnit` 已承接 targeting helper / `hostile`·`abilityOf`·`unitsInArea` 等判据 helper 不承接），以及 `SpellApi` 运行时 `ctx` / `CastContext.wave` 预算重入 / `WaveImpact` 对象展开 / art / `dot` / `stun` / `spellTypeMult` / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制（`auraClock -= dt`）/ `Math.*` 几何 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.2 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: `SpellApi` 深层判据 helper 承接（`getUnit` · `hostile` · `lv`）
+
+系统 SHALL 承接 `getUnit` 稳定 id 查表、`hostile` 有向联盟矩阵敌我裁决、`lv` / `d()` / `requiredHeroLevel` 等级读形与越界钳制的深层判据语义，补齐 244 条规则组运行时所依赖的判据；新增权威状态字段 MUST 进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（27→28）四处同步，三版本号 27→28、ADR 0005 canonical 线格式随动。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。本批属已知限制收口、非新增 code 承接；244 条 ≠ 213 code 不冒充逐项对齐，三态「部分落地」不升级，「剩 0 个固有盲区」结论不变。
+
+#### Scenario: 单 helper 语义与深层判据规则组（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 按 `reference-researcher` 参考对照报告与 `openwar3-archaeologist` 考古对照报告的 `SpellApi` 接口成员（`openwar3/src/sim/spells.ts:36,38,41,43,47,52,56`）与实现（`openwar3/src/sim/world.ts:24544-24552`）实测落编译期判据 / 规则组
+- **THEN** 系统 SHALL 承接 `getUnit(id)` 稳定 id 查表与**缺失显式失败不静默降级**、按 code 字面量升序 / 逐条唯一 / 全在 213 真 code 白名单登记规则组并逐条中文注释登记上游锚；`SPELLAPI_PRIMITIVE_RULES` 是**本项目编译期静态表**（`git grep -n "SPELLAPI_PRIMITIVE_RULES" f66d2830 -- src/` 为空），上游对应物是 `SPELL_HANDLERS: Record<string, Handler>`（`spells.ts:1696`，`Handler:738`）与「唯一取 handler 并执行的分派函数」`applySpellEffect`（`world.ts:20801-20840`，`:20802` 取 handler、`:20822` 设 `this.casting`、`:20837` 调用 handler；`SPELL_HANDLERS[` 全 `src/` 共 3 处，另两处 `world.ts:20008` / `:33713` 是存在性检查、非分派）；固定提交实测计数 `api.getUnit(ctx.targetId)` 74 / `api.hostile(caster` 29 / `lv(def,rank)` 45 / `admits` 10 / `allows` 2 / `undead` 4 / `ally` 16 只作覆盖度旁证、MUST NOT 冒充逐项对齐；算术 MUST 用 `SimFixed` Q47.16 整数（乘法 i64 乘后 `>>16`）、MUST NOT 引 `f64` / `HashMap` / 墙钟 / 独立随机源 / IO；`SPELLAPI_PRIMITIVE_RULES` **244 条 / 188 unique code**、`SpellApiAction` 37 变体、`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）MUST 逐字节不动；MUST NOT 复制 TS 源文件 / 引明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 依赖或子模块；规则组 / 新模块 SHALL 守 `check_code_budget.py` 单文件 2000 行 / 单函数 200 行；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: `hostile` 三段有向判据与联盟矩阵（R6 / R5.3 / R12.2 / ADR 0002）
+
+- **WHEN** 以 `hostile(a,b)` 判定敌我（`openwar3/src/sim/world.ts:15514-15534`、`:15532-15533`、`:15565-15567`）
+- **THEN** 系统 SHALL 按 `neutralPassive` 短路 → `playerPassive(a,b)` 联盟矩阵**有向**裁决 → 回落 `a.team!==b.team` 三段顺序判定，MUST NOT 退化为无向 `team` 比较或静默吞掉联盟矩阵结论；`HostileSide` 字段 `:1795`、`jassOwnerOf:1796`、`allied:15846-15850`、`undeadClassified:18755-18759`、`targetAllowedAfterKind:18808,18822` 只登记语义形状、不取数值；`WarsmashModEngine`（AGPLv3）敌我判据「玩家联盟矩阵 PASSIVE 的否定」（`JassNative510_IsUnitEnemy.java:257`、`CommonEnvironment.java:933-936`、`ABConditionIsUnitEnemy.java:12,20-27`）仅作语义旁证、MUST NOT 复制代码；判定结果 MUST 由权威状态与冻结定义导出、不引第二套口径、稳定 `EntityId` 序与 FNV-1a 显式字节编码不变；验证见 `tasks.md` 2.1 / 3.1 / 4.2。
+
+#### Scenario: KIND / ALLEGIANCE 分离与目标允许链路（R6 / R7.6 / R12.2 / ADR 0002）
+
+- **WHEN** 效果链按「联盟矩阵 → 敌我 → 目标允许」链路消费 `targsAdmit`（`world.ts:18784-18788`）→ `targsKindError`（`openwar3/src/sim/targeting.ts:47-99`，只管种类）→ `allegianceAdmits`（`world.ts:18848-18853`）
+- **THEN** 系统 SHALL 保持**种类判据与联盟判据分离**（不互相混用、不把 `d()` 槽位错配），`:18797` 是 `private targetAllowed`、`:18808` 是 `private targetAllowedAfterKind`、`:18802` 转调前者、`:18822` 是 `if (this.hostile(caster, target))` 消费点，逐锚如实登记；字段伤害另走 `areaEffectAffects:23114`、`targetFlagSet` 归一缓存 `openwar3/src/data/abilities.ts:110` 只作语义边界；共享目标选择 helper `enemiesInArea:1110-1112` / `alliesInArea:1116-1119` / `lineTargets:1124-1141` / `chainFrom:1150-1172` / `dur:852` 只借分层形状、MUST NOT 引 TS 对象就地回写 / TS `Map` / `api.rng()` 独立随机流 / `Math.hypot` 浮点几何；既有 `ability_targeting.rs` / `EffectDef` 组合与单一查表出口 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 2.2 / 3.1 / 4.2。
+
+#### Scenario: `lv` / `d()` / `requiredHeroLevel` 等级读形与越界钳制（R6 / R7.6 / ADR 0004）
+
+- **WHEN** 规则组读取等级数据与 DataA..I 槽位（`openwar3/src/sim/spells.ts:5100-5102`、`:870-873`；`openwar3/src/data/abilities.ts:1969-1971`）
+- **THEN** 系统 SHALL 承接 `lv(def,rank)=levelData[min(rank,len)-1]`（**1-based、越界钳制**）、`d(lvl,i,def=0)` 读 DataA..I 的 NaN 安全槽位读与缺值 / 越界回落、`requiredHeroLevel=max(1,reqLevel)+levelSkip*(rank-1)` 与等级门消费点 `world.ts:21841`（学技能门）/ `:22134`（降级钳制）、`abilities.ts:313-315,382,1688-1702`、`AbilityRegistry:1397`、`loadAbilityRegistry:1630`、AI 侧 clamp `openwar3/src/ai/casting.ts:605-620`；`:1966-1968` 为注释、工作树 `2f30e36f` 已漂到 `:2092` 按 `UPSTREAM.md:38` 标 [待核] 口径差、归 `docs-owner` 核定、不写死任一为已核；等级数值 MUST 运行时由本机合法导出 SLK 组装、MUST NOT 冻结进编译期默认常量（ADR 0004）、不引 SLK 覆盖 / JASS VM；既有 `level.data[slot]` 与 `AbilitySemantic.value_slot` 派生口径 MUST 不变；验证见 `tasks.md` 2.2 / 3.2 / 4.1。
+
+#### Scenario: 槽位真值运行时注入与不冻结（R6 / ADR 0001 / ADR 0004）
+
+- **WHEN** 命中 / 未命中帧取等级槽位、倍率、半径、目标允许位与敌我联盟矩阵真值
+- **THEN** 系统 SHALL 运行时读本机合法导出表注入真值、MUST NOT 冻结进编译期默认常量或入库任何 MPQ 派生 JSON / 数值真值表（ADR 0001 / ADR 0004）；`d()` 保底 / `POLARITY_DAMAGE_SHARE` / `CREEP_HERO_RESIST_LEVEL` / `HeroAbilityLevelSkip` 一类数值真值属 [待核]、需本机合法 `Units/AbilityData.slk` / `AbilityMetaData.slk` / `MiscGame` 导出与真客户端复核并写清「谁、用什么、怎么消」，MUST NOT 据 `openwar3` 自述或实测冒充本项目已验证事实（`UPSTREAM.md:106`）；四字符 rawcode 分派键 / 行为语义注册表属 Original code、`NOTICE.md` 登记；验证见 `tasks.md` 2.2 / 3.2 / 4.1。
+
+#### Scenario: 新权威字段进四处同步与三版本号 27→28（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 因新增权威字段 / 规则组而同步确定性契约（ADR 0002 `docs/decisions/0002-determinism.md:194` 四处同步口径、`docs/decisions/0005-protobuf-payload.md:34-44` canonical / `PROTOCOL_VERSION` 口径）
+- **THEN** 新增权威状态字段 MUST **同时**进入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照（帧提交后的完整状态、头部含 `defs_hash` / `content_hash`） / `restore_snapshot` / `first_difference()` 四处同步；三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs`）/ `PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:125`）MUST 由 27 bump 到 **28**，旧 v27 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；ADR 0005 canonical 线格式（proto）随动 MUST 显式登记（字段编号只追加 / 不复用 / 不改名、`repeated` + 显式顺序、禁止 unknown fields 透传、禁止非规范 varint），如需新增 proto tag / `GameplayCommandKind` MUST 显式登记并说明随动口径、回到人拍板、不臆造、列入待确认项；`compute_defs_hash` 布局与内容身份 MUST 不变、编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）、`ABILITY_BEHAVIOR_BITS` 稳定位序、稳定 `EntityId` 序与 FNV-1a 显式字节编码逐字节不动；`HEADER_LEN == 25`（W3N1 25 字节固定帧头）与数值真值 25 不动；验证见 `tasks.md` 3.2 / 4.3 / 4.4 / 5.1。
+
+#### Scenario: 双实例逐帧哈希 / 快照一致与 first_difference()（R12.2 / R12.4 / ADR 0002）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含深层判据 helper、新权威字段与 27→28 版本守卫的逐帧结算
+- **THEN** 双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 28）MUST 一致、`first_difference()` MUST 为 `None`、恢复一致；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C26「按新实现两次实跑复核同值」口径，因新增权威字段与结算取值可能变），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt，本批 Unix VM 验收与 CI 同版；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；跨平台确定性仍按 ADR 0002 复核记录口径、不声称全平台达成；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
+
+#### Scenario: 缺表 / 未登记 code / 合成 fixture 回落 C26 链与 R1.4 不可移动性（R6 / R1.2.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含判据命中 / 未命中帧
+- **THEN** 未命中 MUST 逐字节回落 **C26 链**；命中派生 MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（`R1.4` 特别校验，可移动性由定义层数据决定、MUST NOT 用名字 / 段位白名单，`R1.2.2`）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 3.3 / 4.2 / 4.3。
+
+#### Scenario: 已知限制收口与不新增 EffectKind 码 / proto 变体（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口 C24–C26「`getUnit` · `hostile` · `lv` 深层判据属已知限制」并登记本批承接后的口径
+- **THEN** 系统 SHALL 如实登记本批为**已知限制收口、不是新增 code 承接**：C24 后 **213 真 code 全部有明确承接、剩 0 个固有盲区** 结论不变、`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code 与 `SpellApiAction` 37 变体不变、**244 条 ≠ 213 code 不冒充逐项对齐**、不改 213 code 归属演进；`docs/porting/**` 按 `feedback_porting_docs_stay_current` 就地订正 C24–C26 正文与计数为「C27 已承接」、不追加订正段、不重编号，`00-索引.md` C26 历史同步段不追溯改写；知识库图形化表达 SHALL 按 `CODEBUDDY.md §9` mermaid 规则（图按符号名定位、`路径:行号` 只作复核锚、图围栏 ≤80 行、不贴上游代码片段）；MUST NOT 新增 `EffectKind` 码与 proto 变体（如需新增 `GameplayCommandKind` / proto tag MUST 显式登记并说明 ADR 0005 随动与 `PROTOCOL_VERSION` bump 口径、列入待确认项由人拍板）；实现状态仍按三态判定「部分落地」、不升级；不改 `R-x.y` 条文 / S1–S6 与 N1–N6 范围 / 参考项目数量；剩余已知限制（`api.rng()` / `tick(dt)` / `Math.hypot` / `emitEffect` / 编译期静态表不进 `compute_defs_hash`）MUST 如实登记、不冒充已消除；验证见 `tasks.md` 3.3 / 6.1 / 6.2。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_deep_predicate_helpers.rs`（≥8 项）逐项核判据规则组升序 / 唯一 / 白名单、稳定 id 查表与缺表显式失败、`hostile` 三段判据、KIND / ALLEGIANCE 分离、`lv` 1-based 越界钳制与等级门 clamp、槽位真值运行时注入不冻结、新权威字段进四处同步与三版本号 27→28、双实例逐帧哈希 / 快照一致、`first_difference()` 为 `None`、golden hash 两次实跑、`R1.4` 不可移动性不动，并按 VM 全量测试失败输出逐项适配既有回归（只改期望、保留元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让表非稳定序 / 混入未登记 code / `hostile` 退化为无向 team 比较 / 新增 `EffectKind` 码 / 新权威字段漏进四处同步 / `lv` 0-based 或越界不钳制 / `f64` 混入 / 槽位真值冻结等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 28）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 中性夹具、已知限制与不冒充人工验收（§14 第 5 条 / ADR 0004）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对参考对照两层标记、不借鉴清单与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C26 链；如实登记 `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `Math.hypot` 几何 / `emitEffect` 表现层 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；**参考缺口**（五项目无「编译期逐 code 规则组守内容身份 / canonical 线格式随动」同口径答案）MUST 按 `UPSTREAM.md:114` 回到人拍板、不臆造；`[待核]` 只留两类并写清「谁、用什么、怎么消」：① 数值 / 键位 / 倍率真值需本机合法导出表（`Units/AbilityData.slk` + `AbilityMetaData.slk` + `MiscGame`）或原版客户端核对（ADR 0001 / 0004）；② 真窗口人工验收 / CI 双平台归人工或 VM（`CODEBUDDY.md §9 / §10`，不代签）；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM（`ssh vm-debian13-xfce-01`，`/srv/rust_dazhang`，cargo 在 `/root/.cargo/bin/cargo`）；验证见 `tasks.md` 3.3 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: 本机合法导出表产出与 schema 校验
+
+系统 SHALL 用玩家本机合法 1.27a 的 4 个 MPQ 经自研 `w3-export --defs-dir` 导出完整必需表到 git 排除的 `local_data/`，MUST 校验 `SlkTable::validate()` 与 `recordCount` 恒等于 `records` 长度；产物 MUST NOT 入库。业务规则 `WC3-MELEE-RULES.md` `R12.2` / `R12.4` / `S4`，相关 ADR 0001 / 0002 / 0004；本批为内容 / 导出层核对能力、三态「部分落地」不升级。
+
+#### Scenario: 4 MPQ 优先级合并导出与 validate（R12.2 / R12.4 / ADR 0001 / ADR 0004）
+
+- **WHEN** 按 `docs/references/EXPORT-YAML-SCHEMA.md:72-82` 多 MPQ 优先级（`:79` 4 归档序列 `war3.mpq → War3x.mpq → War3xLocal.mpq → War3Patch.mpq`、patch 最后、后者覆盖前者、只「文件不存在」才回退、其它解码错误立即失败不静默降级）用 `/public/war3-1.27a` 的 4 个 MPQ 跑 `cargo run -p w3-export -- --mpq <war3.mpq> --mpq <War3x.mpq> --mpq <War3xLocal.mpq> --mpq <War3Patch.mpq> --defs-dir local_data/tables`（`config.toml.example:61` 是 2 归档最小化示例，本批按 `docs/references/EXPORT-YAML-SCHEMA.md:79` 用 4 归档序列；不依赖外部 Python）
+- **THEN** 系统 SHALL 一次产出 `crates/w3-app/tests/required_export_tables.rs:16-33` 的 `REQUIRED` 所列 8 张 `Units/*.yaml`（含 `Units/AbilityData.yaml`）+ 8 张 `Misc/*.yaml`（`crates/w3-client/src/melee/real_match_tests.rs:13` 同口径），`SlkTable::validate()` MUST 通过、`recordCount` MUST 恒等于 `records` 长度（0 豁免）；`SlkTable` YAML schema 为 `source` / `headers` / `recordCount` / `records`、一律字符串不做数值 / 布尔推断（`EXPORT-YAML-SCHEMA.md:24-47,88`）；`docs/references/EXPORT-YAML-SCHEMA.md:95` 标题「12 张必需表」与 `:99-100` 表内 8+8=16 不自洽属文档口径待订正、以代码契约为准、归 `docs-owner` 处置、不替权威文档拍板计数；产物 MUST 只留 VM 本机 `local_data/`（`.gitignore:15,26,27,42,72` 已排除 `config.toml` / `*.mpq` / `*.slk` / `/local_data/`）、MUST NOT 入库（ADR 0001 / 0004）；验证见 `tasks.md` 1.1 / 1.2 / 5.1。
+
+### Requirement: 可选自定义 schema txt 表与零真值核对报告
+
+系统 SHALL 提供按主键匹配、不依赖行序的换表核对能力（区分新增 / 删除记录、新增 / 删除字段、已有字段值变化），MUST 令主键缺失 / 重复显式失败、比较不改输入；报告 SHALL 只含列名 / 枚举 / 计数 / 分档 / 核对方法与可复核证据锚，MUST NOT 含具体技能名 / rawcode / 数值真值。业务规则 `R6` / `R12.2`，相关 ADR 0001 / 0004。
+
+#### Scenario: 按主键比较与报告零真值（R6 / R12.2 / ADR 0001 / ADR 0004）
+
+- **WHEN** 核对脚本（跨平台 Python 放 `tools/scripts/*.py`，`os.name` 判平台差异、运行输出英文 / 注释中文、不写 `.ps1` / `.sh` / `.bat` / `.cmd`）对 `Units/AbilityData.yaml` 与 `Units/*MetaData.yaml` 做列名 / 枚举核对与换表比较
+- **THEN** 系统 SHALL 按主键匹配、MUST NOT 依赖行序，MUST 区分新增 / 删除记录、新增 / 删除字段、已有字段值变化（借 `godot_warcraft3/tools/slk-export/README.md:7-16` 与 `tools/slk-export/src/compare-tables.mjs:5-45` 的「列名 + 主键 + 值变化分类」口径），主键缺失 / 重复 MUST 显式失败、比较 MUST NOT 改输入；列名字典只核 `cost1..` / `cool1..` / `dur1..` / `dataa1..datai1` / `targs1` / `hero` / `levels` / `reqLevel` / `levelSkip` / `Ucs1..4` 等列名与 `AbilityMetaData.slk` + `WorldEditStrings.txt` 的 `DataA..DataI` 解码结构 / `code` 分派键语义（`openwar3/docs/wc3-data-formats.md:85,117`、`tools/data-readme.md:171,175,179-184`），**不核具体数值真值结论**；报告 SHALL 沿用 `tools/scripts/gen_ability_audit.py` 与 `EXPORT-YAML-SCHEMA.md:44-47` 的 `AbilityAudit.yaml` 口径（只含计数 / 分档 / 关联单位数、写本机 `local_data/`、git 排除、不入库）、MUST NOT 含具体技能名 / 四字符 rawcode / 数值；`"-"` → NaN 与「缺列」→ 0 的区分、`d()` 兜底 ≠ 真值只作核对纪律格式对照（`openwar3/src/data/abilities.ts:2251-2278`、`src/sim/spells.ts:863-873`，均固定提交，[已核]）；验证见 `tasks.md` 2.1 / 2.2 / 2.3。
+
+#### Scenario: 可选 txt 表不改 16 张必需表契约（R6 / R12.2 / ADR 0001 / ADR 0004）
+
+- **WHEN** 为核对 `HeroAbilityLevelSkip` 等 txt 键而导出 `MiscGame.txt` / `WorldEditStrings.txt` 到本机
+- **THEN** 系统 SHALL 复用 `crates/w3-export/src/export/txt.rs` 已有 txt 解析能力（`txt_tests.rs` 在）与 `EXPORT-YAML-SCHEMA.md:91-93` 自定义 schema（`[Section]` + `//` / `#` 注释 + `Key=Value`、统一输出 `SlkTable` 三列 `section` / `key` / `value`），MUST NOT 新增 16 张必需表契约（`:95-100` 明确 txt 不进必需表）；**本项目已有 `MiscGame.txt` 专用投射链但只覆盖 R5.3 七行伤害倍率**（`crates/w3-export/src/export/mod.rs:312-320` 可选输入、缺表回落中性空表；`misc.rs:127-137,174-205,394-401` 的 `DAMAGE_BONUS_KEYS` 七键 → `MechanismValues.yaml` 的 `damage_matrix`；`crates/w3-content/src/definitions.rs:1423-1428` 还原整数矩阵），它 MUST NOT 被写成「通用 txt 必需表消费路径」或「完全没有 `MiscGame.txt` 读取」；产物 MUST 只留本机、不入库；`UPSTREAM.md:114` 的「是否新增必需表 / 扩展该键消费路径」范围变化属设计待确认项、回到人拍板、不臆造；验证见 `tasks.md` 1.3 / 2.4。
+
+### Requirement: A1 / A2 / B 三类拆分与不自行升级结论
+
+系统 SHALL 把遗留 `[待核]` 数值真值分 A1 / A2 / B 三类登记并各给消法，MUST NOT 统一写成「本机导出表核对后运行时注入」，MUST NOT 自行把 `[待核]` 升级为 `[已核]` 或写死真值结论；A1 / A2 区分依据 MUST 标明 [取舍] 本项目导出 schema 约束、非上游事实。业务规则 `R6` / `R5.3` / `R12.4` / `S3`，相关 ADR 0001 / 0002 / 0004。
+
+#### Scenario: A1 类 SLK 列与 ADR 0004 消法（R6 / R12.4 / ADR 0004）
+
+- **WHEN** 核对 `reqLevel` / `levelSkip` 及四个 `d()` 保底对应的 `DataA..DataI` 槽位、`ACbc` 归并的 `Ucs1..4` 槽位
+- **THEN** 系统 SHALL 登记为 A1 类（SLK 列、现有 16 张必需表已覆盖），消法写清「谁、用什么、怎么消」：由 `content-owner` + **人工**用本机合法 `Units/AbilityData.slk` / `AbilityMetaData.slk` / `WorldEditStrings.txt` 核对后运行时注入、不冻结进编译期常量（ADR 0004）；`reqLevel` / `levelSkip` 与 `openwar3/docs/wc3-data-formats.md:85` / `tools/data-readme.md:171` 列名互证、`dataa{L}..datai{L}` 空值语义按 `openwar3/src/data/abilities.ts:1688-1703,2247-2278` 只作格式对照，MUST NOT 据 `openwar3` 自述 / 实测结论冒充本项目已验证事实或 WC3 玩法 / 数值 / 规则事实（`UPSTREAM.md:104,106`）；结论 MUST 待人工拍板、不冒充已核；验证见 `tasks.md` 3.1。
+
+#### Scenario: A2 类 txt 键范围前提与 B 类参考缺口（R6 / R5.3 / R12.4 / ADR 0004 / UPSTREAM.md:114）
+
+- **WHEN** 核对 `HeroAbilityLevelSkip` 与 `POLARITY_DAMAGE_SHARE=0.5` / `CREEP_HERO_RESIST_LEVEL=6`
+- **THEN** 系统 SHALL 把 `HeroAbilityLevelSkip` 登记为 A2 类（`Units\MiscGame.txt [Misc]` INI 键、非 SLK 列；`openwar3/src/data/gameplayConstants.ts:5-8,129-130`、`docs/wc3-data-formats.md:112-117`、`tools/verify-gameplay-constants.mjs:30-40` 的 `parseMiscIni` 确证非 SYLK）：该键既不在 16 张必需表契约、也不在现有 `DamageBonus*` 专用投射覆盖内，而**运行时注入槽位已存在**（`crates/w3-core/src/ability_deep_predicate_helpers.rs:607-614` 的 `slot_fallback` / `required_level` / `level_skip` 标「运行时注入，不冻结」、`:613` 点名该键、`:54-60` 模块头并列 [待核]）；缺的是「该键 → `level_skip` 槽位」的导出 / 消费路径，故 MUST 登记「是否新增 txt 必需表 / 扩展该键消费路径」为范围前提与设计待确认项（`【待确认】`）、按 `UPSTREAM.md:114` 回人拍板，MUST NOT 写成「由现有导出表核对后注入」「新建注入槽位」或「完全没有 `MiscGame.txt` 读取」；B 类（0.5 与 6）SHALL 登记为「无 SLK 导出列、[待核] + 参考缺口 + `【待确认】`」：`openwar3/src/sim/spells.ts:863-873`（`:865` 原文 "The tooltip's word, not a column"）、`:856-859`（patch 1.03 note）、`tools/verify-gameplay-constants.mjs:20,74,94,138,161,179` 的 `SOURCE` 固定 `gameplayConstants.ts`、`parseTsBlock` 只解析其 `export const` 块、从不核 `spells.ts`，故消法只能是原版客户端 tooltip / 字符串明文核对或保持合成中性值、按 `UPSTREAM.md:114` 回用户拍板，MUST NOT 写成「导出表核对后运行时注入」、不冒充已验证、不自作主张判定与 `WC3-MELEE-RULES.md` 的 `R-x.y` 口径；本批相对 C28 的真正增量是把既有消法里隐含的导出范围变化显式拍板（A2 扩展前提）与 B 类参考缺口登记，MUST NOT 写成「首次登记这些 [待核]」（C28 `decision-memo.md:47,61` 已有登记、列了 `MiscGame.txt` 但未写「需扩展导出契约 / 新增该键消费路径」）；验证见 `tasks.md` 3.2 / 3.3。
+
+#### Scenario: 诚实边界与三态不升级（R6 / R12.4 / §8 / §3）
+
+- **WHEN** 收口本批核对能力、证据与结论
+- **THEN** 系统 SHALL 只登记「可复核的导出 / 核对能力与证据、结论待人工拍板」，按 `CODEBUDDY.md §8`「无证据项 MUST NOT 写成用户已确认、不拿沉默当授权」与 §3「`[待核]` 只留数值真值需本机导出数据 / 原版客户端核对、真窗口人工验收 / CI 双平台两类」；MUST NOT 把 `[待核]` 数值真值升级为 `[已核]`、写死结论、把真值写进编译期常量 / `FrozenDefinitions` 默认值 / 任何提交物；`[待核]` 只留 A1 / A2 / B 三类与真窗口人工验收 / CI 双平台；实现状态仍按 `WC3-MELEE-RULES.md` 附录三态判定「部分落地」、不升级、不冒充 213 个 code 逐项对齐或「规则已完整实现 / 已人工验收」；`R1.4` 特别校验编号（建筑 / 树木 / 金矿 / 资源点 MUST NOT 响应 `Move`）本批不涉及、口径不变；验证见 `tasks.md` 3.4 / 5.1。
+
+### Requirement: `ACbc` 归并数据依据登记与结论待人工拍板
+
+系统 SHALL 为 `ACbc` 归并登记来自本机合法导出表与只读参考项目的数据依据与证据锚，MUST NOT 静默归并、臆造或自行拍板登记独立 code。业务规则 `R6` / `S3`，相关 ADR 0001 / 0004；`healWave` 不在本批范围。
+
+#### Scenario: ACbc 归并依据与结论待拍板（R6 / S3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 以 `AbilityMetaData.slk` + `WorldEditStrings.txt` 的 `code` 分派键 / `useSpecific` 槽位语义与本机合法 `Units/AbilityData.yaml` 核对 `ACbc`
+- **THEN** 系统 SHALL 登记「`openwar3/tools/data-readme.md:175`（"The decoder ring"）、`:179-184`（"`code` is the dispatch key"；"`DataA..DataI` mean nothing on their own"；"Two abilities sharing a `useSpecific` value share an engine implementation and column meaning"）与 `openwar3/src/sim/spells.ts:897`（`ACbc` 仅注释列为 `ANbf` BREATH 族 creep 技能、注册表无独立键）只证槽位语义共享、不给数值真值」的数据依据与证据锚；`WarsmashModEngine`（AGPLv3）`MutableObjectData.java:411-428` 的 `urac`/`arac`/`frac`/`grac` 仅作 race 字段语义参考、禁止复制代码、不引 Java / LibGDX 依赖；`ACbc` 归并是否登记独立 code 属 C26 待确认项（C26 `decision-memo.md:43`「本机合法导出表核对 + 人拍板」）、结论 MUST 待人工拍板、不静默归并、不臆造；`healWave` MUST NOT 纳入本批；验证见 `tasks.md` 4.1。
+
+### Requirement: 确定性契约零影响、零资产入库与文档同步诚实边界
+
+系统 SHALL 保持确定性契约、内容身份与资产合规边界零改动，MUST 如实登记 golden hash 口径；规则 / 移植文档同步结论 SHALL 成文期给「需同步」、MUST NOT 预填执行结论与验证数字。业务规则 `R12.2` / `R12.4` / §14 第 5 条，相关 ADR 0001 / 0002 / 0004 / 0005。
+
+#### Scenario: 三版本号 / 四处同步 / 内容身份零改动（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 本批导出 / 核对能力落地并与既有确定性契约并跑
+- **THEN** 系统 SHALL 不新增 / 不改 `w3-core` 权威状态、不 bump 三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION`（仍 29）、不改四处同步（`compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()`）/ `compute_defs_hash` 布局与内容身份 / `SPELLAPI_PRIMITIVE_RULES` 244 条·188 code / `SpellApiAction` 37 变体 / `EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()` 码 0–20 / `HEADER_LEN == 25` / ADR 0005 canonical 线格式；编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；`w3-content` 原始 `f64` 坐标仍是冻结输入、不进快照与哈希；`w3-core` MUST NOT 依赖 `w3-content` / 上层；golden hash 按 C14–C28 口径若实现不涉及权威态变化则如实登记「不重取 / 沿用 29 基线」、MUST NOT 冒充逐字节不变也不冒充已换值；本批不改 `crates/w3-core/` 确定性代码、无 `tests/determinism.rs` 重跑义务，实施期若触及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；**C20–C28 九个 active change 与归档件 MUST 零改动**（会解锁规格门重审、九指纹失配）；验证见 `tasks.md` 5.1 / 5.2。
+
+#### Scenario: 零资产扫描与规则 / 移植文档同步诚实边界（R12.2 / §14 第 5 条 / ADR 0001）
+
+- **WHEN** 收尾做零资产扫描、玩法规则文档同步核对与移植文档同步登记
+- **THEN** 系统 SHALL 令 `git ls-files` 无 MPQ / SLK / 派生导出数据 / `local_data/`、`config.toml` gitignored（`.gitignore:15,26,27,42,72`，`verify_all.py::asset_scan()`），入库的只有自研工具代码 / schema 文档 / 跨平台 Python 核对脚本 / 只含列名·枚举·计数·分档·证据锚的报告（ADR 0001 2026-12-26 复核记录）；玩法 change 收尾 SHALL 按 `WC3-MELEE-RULES.md §14` 第 5 条给「## 规则文档同步」结论「需同步」并更新附录「规则 → 实现覆盖对照」与 §15 变更记录（成文期 MUST NOT 预填执行结论与验证数字、不冒充已执行），由 `verify_all.py::rule_doc_sync_check()` 把结构、由 `critic` 清单第 13 项复核语义；`docs/porting/**` 触及 token `openwar3`、归档前 MUST 由 `port-doc-syncer` 按 `config.yaml` 的 `rules.tasks` 移植文档契约（文档类别 / front matter `status` / `owner` / `token` / `updated` / `docs/porting/00-索引.md` 登记位置 / `check_porting_docs.py` 验证）同步并按 `CODEBUDDY.md §9` mermaid 规则补图（图按符号名定位、`路径:行号` 只作溯源锚、图围栏 ≤80 行、不贴上游代码片段）；真窗口人工验收 / CI 双平台归人工或 VM、不代签；VM 全量验收（`cargo test --workspace --no-fail-fast` / `cargo fmt --all -- --check` / 各 check 脚本 / `openspec validate --specs` / 本机只读结构校验）一律 Debian13 VM（`ssh vm-debian13-xfce-01`，`/srv/rust_dazhang`，cargo `/root/.cargo/bin/cargo`，`rust-toolchain.toml` 固定 1.101.0）；验证见 `tasks.md` 5.1 / 6.1 / 6.2 / 6.3。
+
+### Requirement: 最后 11 个固有盲区 code 的运行时动作承接
+
+系统 SHALL 逐 code 承接 C23 后剩余 11 个固有盲区 code，使 213 真 code 全部有明确承接；施法 `ctx`（`target_id` / `x` / `y`，Q47.16 整数原始值）与相应权威字段 MUST 进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（当前 24→25）四处同步，三版本号 24→25、ADR 0005 线格式随动。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。实现状态仍按三态判定「部分落地」、不升级、不冒充逐项语义对齐。
+
+#### Scenario: 11 条逐 code 分派形状与施法 ctx 三字段（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 按 `reference-researcher` 参考对照报告与 `openwar3-archaeologist` 考古对照报告的 11 键 handler 逐条实测（`spells.ts`：`Adev`:2278 / `ACdv`:2285 → `devourSpell`:1491；`Ambt`:3430；`Auns`:3735-3739；`Amed`:4090-4092；`ANsl`:4692-4699；`Agra`:4741；`Asac`:4843-4849；`Atlp`:4871-4874；`Atdp`:4876；`AIdm`:4948-4952；`SPELL_HANDLERS`:1696、`type Handler`:738、`SpellApi`:36、`CastContext`:721-723、`d(lvl,i,def=0)`:870-873、`lv(def,rank)`:5100-5102）落编译期逐 code 分派形状
+- **THEN** 系统 SHALL 登记 **11 条 / 11 code**（按 code 字面量升序、逐条唯一、全在 213 真 code 白名单内），逐条中文注释登记上游动作形状与依据；系统 SHALL 引入施法 `ctx` 三字段 `target_id` / `x` / `y`，对应 `CastContext`:721-723 的 TS `number` 字段形状，但本项目坐标 MUST 一律用 `SimFixed` Q47.16 整数原始值、MUST NOT 引 `f64` / `HashMap` / 墙钟 / 独立随机源 / IO；`SPELLAPI_PRIMITIVE_RULES` **244 条 / 188 unique code**、`SpellApiAction` 37 变体、`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）MUST 逐字节不动、MUST NOT 新增 `EffectKind` 码与 proto 变体（如需新增 `GameplayCommandKind` / proto tag MUST 显式登记并说明 ADR 0005 canonical 线格式随动与 `PROTOCOL_VERSION` bump 口径、回到人拍板）；`d()` 默认值 / `lvl.area` 等数值真值 MUST NOT 冻结进编译期默认常量（ADR 0004）；规则组 / 新模块 SHALL 守 `check_code_budget.py` 单文件 2000 行 / 单函数 200 行；MUST NOT 复制 TS 源文件 / 引明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 依赖或子模块；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 槽位真值运行时注入与早退判据形状（R6 / R12.2 / ADR 0004）
+
+- **WHEN** 11 code 的运行时动作读取等级槽位真值（如 `Auns`:3735-3739 的 `unsummonBuilding(...,d(lvl,0,0.5),d(lvl,1,50))` 槽 0 ratio / 槽 1 step、`AIdm`:4948-4952 的 `if(lvl.area>0) fellTrees(...)`、`Agra`:4741 的 `grabTree(caster,def,rank,ctx.x,ctx.y)`）与早退判据（`devourSpell`:1492-1493 的 `!t||!api.hostile||t.building||t.isHero`、`Asac`:4843-4849 的 `!t||t.isHero||t.building||!caster.building`、`Atlp`:4871-4874 的 `!t||t===caster||t.owner!==caster.owner||t.flying`、`ANsl`:4692-4699 的 `lvl.summon && t.typeId!==lvl.summon`）
+- **THEN** 槽位真值 MUST 运行时读本机合法导出表注入、不冻结进编译期默认常量（ADR 0004），派生口径沿用 `level.data[slot]` 与既有 `AbilitySemantic.value_slot`；早退判据系统 SHALL 只承接既有 `context.target` / `AbilityTargetKind::Entity` / `cast_targs_mask`（`crates/w3-core/src/sim_match_combat.rs:1253` 的 `conditional_effects()` 调用点）、`AbilityTargetKind`（`ability_system.rs:944`）与 `("tree", TargetWord::Tree)`（`ability_targeting.rs:105`）可表达的判据形状，MUST NOT 引 `getUnit` · `hostile` · `lv` 深层判据 / `api.hostile` / `Math.hypot` / `Infinity` 半径；`SPELLAPI_PRIMITIVE_RULES` 244 条与 `spellapi_effects()` / `spellapi_rules_by_code()` / `conditional_effects()` 三函数体与签名逐字节不动、双门控 + 槽位配对语义与 C10 六条精确规则优先不变、无 `.or_else` 绕过、单一查表出口与单一追加点；数值真值 [待核] 只留需本机导出核对一类并写清消法；验证见 `tasks.md` 2.2 / 3.2 / 4.2。
+
+#### Scenario: 权威运行态承接与帧结算、复用既有等价权威态（R6 / R12.2 / ADR 0002）
+
+- **WHEN** 在既有每帧消费点按稳定 `EntityId` 序承接 11 code 的 `devour` / `setReplenishTarget` / `unsummonBuilding` / `dropHeldCorpses` / `removeFromGame` / `grabTree` / `sacrificeInto` / `boardPilot` / `dropPilots` / `fellTrees` 及其逐帧 `tick*` 结算（`world.ts`：`setReplenishTarget`:24644 → `well.replenishTargetId`，`tickReplenish`:17617-17670；`unsummonBuilding`:11322-11342；`grabTree`:21190-21207 → `caster.warClub`；`sacrificeInto`:7425-7438 → `pit.building.queue`；`boardPilot`:24745 → `issueGarrison`:7825 / `cargoHold`:7712-7725 归一 `"Acar"`:7722；`dropPilots`:24746-24748；`dropHeldCorpses`:24363-24374 / `claimCorpses`:24330-24349；`removeFromGame`:24720；`fellTrees`:24764 → `fellTreesInternal`:24794-24803；`devour`:24625 → `devourInternal`:17978-17992 / `tickDevour`:17995-18020；`spellApi`:24544）
+- **THEN** 系统 SHALL 优先复用既有等价权威态以减少新增字段：`FactionMechanicsState.moon_wells: BTreeMap<EntityId,i64>`（`crates/w3-core/src/faction_mechanics.rs:474`）、`corpses: BTreeMap<EntityId,u32>`（`:466`）、`advance_faction_mechanics_moon_wells`（`sim_match_items_faction.rs:1468`）、`faction_bind_moon_well`（`:1646`）、`RaiseCorpse` / `ConsumeCorpse` / `BindMoonWell` 命令（`gameplay.rs:1989,1995,2018`）、`melee_mechanisms.moon_well_charges`（`:456`）、`CastPoint` / `CastArea` / `CastDirection` 命令（`gameplay.rs:2069,2076,2084`）；结算 MUST 用 30 Hz 整数帧与稳定 `EntityId` 序、MUST NOT 引 `api.rng()`（`spells.ts:37`）/ `tick(dt)` 浮点秒制（`world.ts:25873`）/ `Math.hypot`（`spells.ts:1127,1160`；`world.ts:4751,5536`）/ `emitEffect`（`:199,1495`）/ `this.corpses`（`world.ts:9336`）/ `ctx.wave` 预算重入（`:726-727`）/`BuildJob.timeLeft` 浮点时长 / `Infinity` 半径；借上游「槽位真值运行时注入、稳定序遍历（`world.ts:17996,24365`）、整数帧结算」形状，MUST NOT 新增帧阶段或独立随机源、MUST NOT 改 `step()` 既有阶段顺序、`Settlement` / `notify_creep_death` 单一死亡登记口径不变；`SUMMON_FALLBACK`:1257-1260 只服务 `AUcb` / `ANef`、MUST NOT 纳入这 11 code；验证见 `tasks.md` 3.1 / 3.2 / 4.2。
+
+#### Scenario: 新权威运行态字段进四处同步与三版本号 24→25（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 因施法 `ctx` 与相应权威运行态字段引入而同步确定性契约（`docs/decisions/0002-determinism.md:194` 四处同步口径、`docs/decisions/0005-protobuf-payload.md:34-44` canonical / `PROTOCOL_VERSION` 口径）
+- **THEN** 新增权威状态字段 MUST **同时**进入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照（帧提交后的完整状态、头部含 `defs_hash` / `content_hash`） / `restore_snapshot` / `first_difference()` 四处同步；三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs:205-206`） / `PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:105`） MUST 由 24 bump 到 **25**（`snapshot.rs:201` 记 23→24 全套同步先例），旧 v24 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；`compute_defs_hash` 布局与内容身份 MUST 不变，编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；ADR 0005 canonical 线格式随动（`字段编号只追加、不复用、不改名`、`repeated` + 显式顺序、禁止 unknown fields 透传、禁止非规范 varint），如需新增 proto tag / `GameplayCommandKind` MUST 显式登记并说明随动口径、回到人拍板、不臆造；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）、`ABILITY_BEHAVIOR_BITS` 稳定位序逐字节不动；验证见 `tasks.md` 3.1 / 4.3 / 4.4 / 5.1。
+
+#### Scenario: 双实例逐帧哈希 / 快照一致与 first_difference()（R12.2 / R12.4 / ADR 0002）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含 11 code 运行时动作与新权威字段的逐帧结算
+- **THEN** 双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 25）MUST 一致、`first_difference()` MUST 为 `None`、恢复一致；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C23「按新实现两次实跑复核同值」口径，因新增权威字段与结算取值可能变），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；跨平台确定性仍按 ADR 0002 复核记录口径、不声称全平台达成；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
+
+#### Scenario: 缺表 / 未登记 code / 合成 fixture 回落 C23 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含 11 code 命中 / 未命中帧
+- **THEN** 未命中 MUST 逐字节回落 C23 链；命中派生 MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（`R1.4` 特别校验，可移动性由定义层数据决定、MUST NOT 用名字 / 段位白名单，`R1.2`）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 3.2 / 4.2 / 4.3。
+
+#### Scenario: 213 code 归属口径演进与不新增 EffectKind 码 / proto 变体（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口 C23「11 code 属固有盲区 / 剩 11 code / 213 code 归属 188/14/11」口径并登记本批承接后的归属
+- **THEN** 系统 SHALL 如实登记 **11 code 已承接、剩 0 个固有盲区**，213 code 归属口径由 **188/14/11 → 11 已承接、剩 0 个固有盲区** 推进（口径推进、非翻案；`docs/porting/**` 按 `feedback_porting_docs_stay_current` 就地订正正文与计数、不追加订正段、不重编号，`00-索引.md` C23 历史同步段不追溯改写）；**244 条 ≠ 213 code 不冒充逐项对齐**；MUST NOT 新增 `EffectKind` 码与 proto 变体（如需新增 `GameplayCommandKind` / proto tag MUST 显式登记并说明 ADR 0005 随动与 `PROTOCOL_VERSION` bump 口径、列入待确认项由人拍板）；C23 已把 14 类光环深层 `stat_mod` 种类登记为已知限制、本批 MUST NOT 冒充已实现；实现状态仍按三态判定「部分落地」、不升级；验证见 `tasks.md` 3.2 / 6.1 / 6.2。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_cast_context_actions.rs`（≥8 项）逐项核 11 条分派升序 / 唯一 / 白名单、`ctx` 三字段与 Q47.16 整数原始值、槽位真值运行时注入不冻结、早退判据形状、新权威运行态字段进四处同步与三版本号 24→25、双实例逐帧哈希 / 快照一致、`first_difference()` 为 `None`、golden hash 两次实跑、`R1.4` 不可移动性不动，并按 VM 全量测试失败输出逐项适配既有回归（只改期望、保留元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让表非稳定序 / 混入未登记 code / 新增 `EffectKind` 码 / 新权威字段漏进四处同步 / `f64` 混入 / 缺 ctx 早退失效等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 25）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 中性夹具、已知限制与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对参考对照两层标记、不借鉴清单与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C23 链；如实登记 `SpellApi` 运行时 `ctx.wave` 预算重入 / `WaveImpact` 对象展开 / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `Math.hypot` 几何 / `this.corpses` / `emitEffect` 表现层 / `getUnit` · `hostile` · `lv` 深层判据 / 14 类光环深层 `stat_mod` 种类 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；`[待核]` 只留数值真值需本机导出核对与真窗口人工验收两类并写清「谁、用什么、怎么消」；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.2 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: 14 个 `AURA_BUFFS` 光环每帧广播承接与剩余 25 code 运行时机制收口
+
+系统 SHALL 以 14 条编译期静态语义承接 14 个 `AURA_BUFFS` code 并统一映射既有 `EffectKind::BuffStat`(2)；在既有 `auras` 每帧消费点 MUST 按「每帧重算、不叠加」广播、按稳定 `EntityId` 序结算并对称回退；25 → 11 口径演进与 213 code 全部有明确归属 MUST 如实登记，MUST NOT 把 244 条冒充 213 code 逐项对齐或把 14 类光环冒充 `R-x.y` 已实现。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。零新增权威运行态字段 → 既有 `auras` 已进状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（当前 24）四处同步、无需新增字段，三版本号仍 24。
+
+#### Scenario: 14 条静态语义表与既有码表映射（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 从 C22 后剩余 25 code 中取 14 个对象外 `AURA_BUFFS` code（`openwar3/src/sim/spells.ts:5288` 起、条目 `:5289–5348`，无 handler、每帧 `applyAuras`（`openwar3/src/sim/world.ts:18081` / `:26139`）驱动）落编译期静态表 `AURA_BUFF_SEMANTICS`
+- **THEN** 系统 SHALL 登记 **14 条 / 14 code**（按 code 字面量升序、逐条唯一、全在 213 真 code 白名单内：`Aabr AHab AHad AOac AOae AUau AEar AEah Aapl Aakb Aoar Aarm Aasl AUav`），字段至少含 `code: DefId` / `EffectKind` / 主槽 `u8` / 双列次槽 `u8` / 光环种类枚举或 `[取舍]` 中文注释；14 条 MUST 只映射**既有** `EffectKind::BuffStat`(2)（沿用 C19 `applyBuff`→BuffStat 的 `[取舍]` 先例），逐条中文注释登记上游光环 kind / 主槽 / 默认值 / 特殊标记的依据（`AuraEffect` 槽位契约 `spells.ts:5261-5283`、`d(lvl,i,def=0)` `:870-873`）；`SPELLAPI_PRIMITIVE_RULES` **244 条 / 188 unique code**、`SpellApiAction` 37 变体、`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）MUST 逐字节不动、不新增 `EffectKind` / proto 变体、不硬塞规则组（C22 被否方向不翻案）；纯函数查表出口 `aura_buff_semantic()` MUST 零 IO / 零 `f64` / 零 `HashMap` / 零墙钟 / 零独立随机源；静态表按 C9 先例不进 `compute_defs_hash` 并登记已知限制；`d()` 默认值等数值真值 MUST NOT 冻结进编译期默认常量（ADR 0004）；14 类光环只承接静态形状，`stat_mod` 深层 armor / regen / haste / pctOfMax 需新 stat 种类属已知限制、MUST NOT 冒充 `R-x.y` 已实现；规则组 / 新模块 SHALL 守 `check_code_budget.py` 单文件 2000 行 / 单函数 200 行；MUST NOT 复制 TS 源文件 / 引明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 依赖或子模块；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 既有 `auras` 每帧消费点广播与「每帧重算、不叠加」（R6 / R12.2 / ADR 0002）
+
+- **WHEN** 在 `crates/w3-core/src/sim_match_world.rs:1218` `advance_gameplay_timers` → `:1336` `retain`（由 `sim_match_frame.rs:418` 在 `step()` 调用）的既有 `auras` 每帧消费点按 `AuraState.ability` 的 `AbilityDef.semantic_code` 查表并广播
+- **THEN** 系统 SHALL 派生 `EffectDef { kind: BuffStat, amount: level.data[slot], duration_frames: level.duration_frames }`，受益单位 MUST 按稳定 `EntityId` 序结算；上游 `applyAuras` 每帧清 `auraKinds` / `auraPassHeld` 后重算、同 pass 不叠加（`world.ts:18083-18084,18302,18214,18450-18451,18188`，`AURA_TICK=2` `:3911` / `AURA_REFRESH` `:3916`），故系统 MUST 用既有 `Settlement::stat_mod`（`gameplay.rs:1329`）/ `apply_stat_mod`（`:1343`）/ `revert_stat_mod`（`:1360`）对称结算或 `duration_frames` 短期 buff 时效实现**每帧重算、不叠加**，MUST NOT 每帧 `saturating_add` 到 `stat_mods` 永久账本、MUST NOT 让重复帧累积 `stat_mods`；不改 `step()` 既有阶段顺序、不改 `auras` 写入点（`sim_match_combat.rs:1517`）语义、不改 `spellapi_effects()` / `spellapi_rules_by_code()` / `conditional_effects()` 三函数体与签名、不改 `compute_state_hash` / 快照 / `first_difference()` / 恢复四处同步、不新增权威运行态字段 / 帧阶段 / 独立随机源；`buff_categories` 登记（`sim_match_combat.rs:781-793`）不变；验证见 `tasks.md` 3.1 / 3.2 / 4.2。
+
+#### Scenario: 25 → 11 口径演进与 213 code 全部有明确归属（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口 C22「25 code 固有盲区」口径并登记本批承接后的归属
+- **THEN** 系统 SHALL 如实登记 **25 = 14 个 `AURA_BUFFS` + 11 个固有盲区**（其中 15 个有 `CODE_ACTION_SLOTS` 真值、kind 全 `BuffStat` = 14 光环 + `Auns`，10 个无槽位真值）、**C23 后剩 11 code**（`ACdv Adev AIdm ANsl Agra Ambt Amed Asac Atdp Atlp Auns`）未承接；**244 条 ≠ 213 code 不冒充逐项对齐**，但 213 code MUST 全部有明确归属（188 进规则组 / 14 由本批光环广播承接 / 11 固有盲区）；`Auns` 有 `BuffStat` 槽位真值但属 `unsummonBuilding` 运行时动作、10 个无槽位真值，逐类如实登记为 `emitEffect` 表现层 / 已承接 targeting helper `getUnit` / 需 `ctx` / 对象展开 / 新权威字段的运行时动作；C22 `design.md:36` / 01 篇 / 06 篇的「25 code 固有盲区」措辞 SHALL 就地订正为「C23 承接 14 个 `AURA_BUFFS` 后的 11 个」（口径推进、非翻案）；11 code MUST NOT 冒充已覆盖；实现状态仍按三态判定「部分落地」、不升级；验证见 `tasks.md` 3.2 / 6.1 / 6.2。
+
+#### Scenario: 命中 / 未命中回落 C22 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含光环广播命中 / 未命中帧
+- **THEN** 未命中 MUST 逐字节回落 C22 链；命中派生 `EffectDef` MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 权威字段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（R1.4 特别校验）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 3.2 / 4.3。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_aura_broadcast.rs`（≥8 项）逐项核静态表 14 条 code 升序 / 唯一 / 白名单 / 只映射既有 `BuffStat`、查表出口纯函数、每帧广播金额取 `level.data[slot]` 且 `duration_frames` 取等级持续、稳定 `EntityId` 序、不叠加、双实例逐帧哈希 / 快照一致、三版本号仍 24 与 golden hash 两次实跑、R1.4 不可移动性不动，并按 VM 全量测试失败输出逐项适配既有回归（只改期望、保留元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让表非稳定序 / 混入未登记 code / 每帧叠加 / 受益集不稳定 / 新增 `EffectKind` 码等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，当前 24）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 确定性契约与内容身份（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含光环广播的逐帧结算
+- **THEN** 零新增权威运行态字段 → `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `first_difference()` / 恢复四处同步 MUST 不变，三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 24、不 bump（拍板选项「24→25」属自查前预估、按自查收敛为口径推进、非翻案）；`compute_defs_hash` 布局与内容身份 MUST 不变，`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（C2 码 0–20）逐字节不动、ADR 0005 canonical 线格式与快照形状不变；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C22「按新实现两次实跑复核同值」口径），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；验证见 `tasks.md` 4.3 / 5.1。
+
+#### Scenario: 中性夹具、固有盲区与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对 11 个未承接 code 的逐类登记与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C22 链；如实登记 14 个 `AURA_BUFFS` 只承接静态形状（armor / manaRegen / haste / hpRegen / damagePct / lifesteal / thorns / dot 的深层 `stat_mod` 种类需新 stat 种类）与 11 个固有盲区 / 表现层 / 已承接 targeting helper，以及 `SpellApi` 运行时 `ctx` / `CastContext.wave` 预算重入 / `WaveImpact` 对象展开 / art / `dot` / `stun` / `spellTypeMult` / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制（`auraClock -= dt`）/ `Math.hypot` 几何 / `this.corpses` / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.2 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: 14 个 AURA_BUFFS 光环深层语义承接
+
+系统 SHALL 逐 code 承接 C23 只做静态形状的 14 个 `AURA_BUFFS` 光环深层语义；新增 stat 种类与权威字段 MUST 进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照（25→26）四处同步，三版本号 25→26、ADR 0005 线格式随动。相关 ADR：0001 / 0002 / 0003 / 0004 / 0005；业务规则 `WC3-MELEE-RULES.md` `R6` / `R7.6` / `R5.3` / `R1.2` / `R12.2` / `R12.4` 与 `S1` / `S3` / `S4`（`R1.4` 特别校验）。本批属已知限制收口、非新增 code 承接；244 条 ≠ 213 code 不冒充逐项对齐，三态「部分落地」不升级。
+
+#### Scenario: 14 条逐 code 深层语义规则组与新 stat 种类（R6 / R7.6 / R5.3 / ADR 0001 / ADR 0004）
+
+- **WHEN** 按 `reference-researcher` 参考对照报告与 `openwar3-archaeologist` 考古对照报告的 `AURA_BUFFS`:5288-5355 逐 code 实测落编译期逐 code 深层语义规则组（`AuraEffect` 8 字段 `spells.ts:5261-5283`、`BuffKind` `world.ts:729-742`、`d(lvl,i,def)`:870-873、`lv(def,rank)`:5100-5102）
+- **THEN** 系统 SHALL 登记 **14 条 / 14 code**（**按 code 字面量升序、逐条唯一、全在 213 真 code 白名单内**：`AEah AEar AHab AHad AOac AOae AUau AUav Aabr Aakb Aapl Aarm Aasl Aoar`），逐条中文注释登记上游 kind / 主槽 / 双列次槽 / 标记与依据（`AEah` thorns :5308；`AEar` damagePct rangedOnly :5298；`AHab` manaRegen d(0,0.75) :5290；`AHad` armor d(0,1.5) :5289；`AOac` damagePct :5299；`AOae` haste 双列 d(0,0.1)/d(1,0.05) :5293；`AUau` haste+hpRegen 两条 effect :5294-5297；`AUav` lifesteal meleeOnly :5300-5307；`Aabr` hpRegen pctOfMax :5337；`Aakb` damagePct :5309；`Aapl` dot duration d(0,120)+undispellable+唯一 hostile :5310-5317；`Aarm` manaRegen pctOfMax :5338；`Aasl` haste 或 slow 符号分支 d(0,-0.6)/d(1,0) :5348-5354；`Aoar` hpRegen pctOfMax :5336）；系统 SHALL 新增 armor / manaRegen / hpRegen / haste / damagePct / lifesteal / thorns / dot / pctOfMax 派生 stat 账本，算术 MUST 用 `SimFixed` Q47.16 整数（乘法 i64 乘后 `>>16`）、MUST NOT 引 `f64` / `HashMap` / 墙钟 / 独立随机源 / IO；`SPELLAPI_PRIMITIVE_RULES` **244 条 / 188 unique code**、`SpellApiAction` 37 变体、`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）MUST 逐字节不动；槽位真值 / 倍率 / radius / duration MUST NOT 冻结进编译期默认常量（ADR 0004）；规则组 / 新模块 SHALL 守 `check_code_budget.py` 单文件 2000 行 / 单函数 200 行；MUST NOT 复制 TS 源文件 / 引明文词表真值 / `war3map.w3a` 覆盖 / JASS VM / 依赖或子模块；验证见 `tasks.md` 2.1 / 2.2 / 4.1。
+
+#### Scenario: 槽位真值运行时注入、每帧重算派生与同组最强去重（R6 / R12.2 / ADR 0002 / ADR 0004）
+
+- **WHEN** 14 code 的深层语义读取等级槽位真值（`d(lvl,i)` 主槽 / `value2` 双列次槽）、`recomputeStats` 逐 kind 派生（`world.ts:16425-16426,16449,16483,16563,16603,16609,16612,16629`）与同组多源同帧判据（`auraPassHeld`:18450-18460、`auraGroup="${code}:${kind}"`:18314、`AURA_EFFECTS` WeakMap:4236）
+- **THEN** 槽位真值 MUST 运行时读本机合法导出表注入、不冻结进编译期默认常量（ADR 0004），派生口径沿用 `level.data[slot]` 与既有 `AbilitySemantic.value_slot`；系统 SHALL 按 **每帧重算派生、按组去重取最强、不叠加** 的等价形状结算（`Settlement::stat_mod`）、MUST NOT 每帧 `saturating_add` 到永久账本、MUST NOT 让同组多源叠加；`dot` 每帧伤害 SHALL 走 `tickBuffs`:17391-17395 等价整数帧结算路径；`SPELLAPI_PRIMITIVE_RULES` 244 条与 `spellapi_effects()` / `spellapi_rules_by_code()` / `conditional_effects()` 三函数体与签名逐字节不动、双门控 + 槽位配对语义与 C10 六条精确规则优先不变、无 `.or_else` 绕过、单一查表出口与单一追加点；数值真值 [待核] 只留需本机导出核对一类并写清消法；验证见 `tasks.md` 2.2 / 3.1 / 4.2。
+
+#### Scenario: 受益集判据（radius / 三解 side / rangedOnly / meleeOnly / pctOfMax / undispellable / duration）（R6 / R12.2 / ADR 0002）
+
+- **WHEN** 在既有每帧消费点（`crates/w3-core/src/sim_match_world.rs:1361`）承接 `applyAuras`:18081 → `auraSources`:18354-18372 → `lvl.area || 900`:18108 → `r2=radius*radius`:18139 / `dx*dx+dy*dy>r2`:18159-18161 → `auraSide` 三解 :18327-18339（由 `targs1` 旗标）→ `targetAllowed`:18797 → `applyBuffInternal`:18183 的等价受益集判据
+- **THEN** `radius` MUST 用**整数平方比较**、MUST NOT 引 `Math.hypot`（`world.ts:4751,5536`）或 `Infinity` 半径；敌我**三解 side** SHALL 由既有旗标派生、按稳定 `EntityId` 序结算；`rangedOnly`:18171 / `meleeOnly`:18176,:18264-18267 需权威 `weapon.ranged` / enabled-weapons 标记（`ranged=!!t.weapon?.ranged`:18168）；`pctOfMax` 时 `value=e.value*(manaRegen?t.maxMana:t.maxHp)`:18179 需目标 `max_hp` / `max_mana` 参与解析且 MUST 用 Q47.16 定点乘算；`undispellable` / `duration` / aura-TTL（`spells.ts:1384-1385` `survivesDispel`、`AURA_TICK`:3911 / `AURA_REFRESH`:3916）需 `BuffInstance` 增旗标与**整数刷新时钟**、`timeLeft` MUST NOT 用浮点；三解 side / radius / duration 需 `AuraState` 增字段（`gameplay.rs:1805`、`auras: BTreeMap<u32,AuraState>`:2660、`ability_aura_broadcast.rs:229` 派生）；结算 MUST 用 30 Hz 整数帧与稳定 `EntityId` 序、MUST NOT 引 `api.rng()`（`spells.ts:37`）/ `tick(dt)` 浮点秒制（`world.ts:25873`）/ `auraClock -= dt`（`:26136-26138`）/ `emitEffect`（`spells.ts:199,1495`）表现层、MUST NOT 新增帧阶段或独立随机源、MUST NOT 改 `step()` 既有阶段顺序、`Settlement` / `notify_creep_death` 单一死亡登记口径不变；14 光环不在 `SPELL_HANDLERS`:1696、走 `AURA_BUFFS[ab.code]` 分派（`world.ts:18093`）；验证见 `tasks.md` 2.2 / 3.1 / 4.2。
+
+#### Scenario: 新权威字段进四处同步与三版本号 25→26（R12.2 / R12.4 / ADR 0002 / ADR 0005）
+
+- **WHEN** 因新增 stat 种类与权威字段而同步确定性契约（`docs/decisions/0002-determinism.md:194` 四处同步口径、`docs/decisions/0005-protobuf-payload.md:34-44` canonical / `PROTOCOL_VERSION` 口径）
+- **THEN** 新增权威状态字段 MUST **同时**进入 `compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照（帧提交后的完整状态、头部含 `defs_hash` / `content_hash`） / `restore_snapshot` / `first_difference()` 四处同步；三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs:214-215`） / `PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:110`） MUST 由 25 bump 到 **26**（`snapshot.rs:208-214` 记 24→25 全套同步先例），旧 v25 及更早快照 / 回放 / 网络包按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；`compute_defs_hash` 布局与内容身份 MUST 不变，编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）；ADR 0005 canonical 线格式随动（`字段编号只追加、不复用、不改名`、`repeated` + 显式顺序、禁止 unknown fields 透传、禁止非规范 varint），如需新增 proto tag / `GameplayCommandKind` MUST 显式登记并说明随动口径、回到人拍板、不臆造、列入待确认项；`EffectKind` / `BehaviorKind` 码表与 `effect_kind_code()`（码 0–20）、`ABILITY_BEHAVIOR_BITS` 稳定位序、`auras` 的 `BTreeMap` 稳定序与 FNV-1a 显式字节编码逐字节不动；验证见 `tasks.md` 3.2 / 4.3 / 4.4 / 5.1。
+
+#### Scenario: 双实例逐帧哈希 / 快照一致与 first_difference()（R12.2 / R12.4 / ADR 0002）
+
+- **WHEN** 以同源冻结定义与命令帧流构造两台对局推进含 14 条深层语义规则组、新 stat 账本与新权威字段的逐帧结算
+- **THEN** 双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 26）MUST 一致、`first_difference()` MUST 为 `None`、恢复一致；golden hash SHALL 按新实现两次实跑复核（固定脚本中性夹具、沿用 C14–C24「按新实现两次实跑复核同值」口径，因新增权威字段与结算取值可能变），MUST NOT 沿用旧值或冒充逐字节不变 / 已换值；`rust-toolchain.toml` 固定 1.101.0 / rustfmt 1.12.0，本批 Unix VM 验收与 CI 同版；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；跨平台确定性仍按 ADR 0002 复核记录口径、不声称全平台达成；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
+
+#### Scenario: 缺表 / 未登记 code / 合成 fixture 回落 C24 链与 R1.4 不可移动性（R6 / R1.2 / R1.4 / R12.2）
+
+- **WHEN** 缺表 / 未登记 code（不在 213 真 code 白名单）/ 合成 fixture 推进效果链，且含 14 code 命中 / 未命中帧
+- **THEN** 未命中 MUST 逐字节回落 **C24 链**；命中派生 MUST 按稳定 `EntityId` 序与既有 `EffectDef` 组合结算、不新增帧阶段 / 独立随机源；建筑 / 树木 / 金矿 / 资源点等不可移动实体 MUST NOT 出现在 `Move` 命令的 Scenario 中，框选含建筑时 MUST 只为可移动单位生成 `Move`（`R1.4` 特别校验，可移动性由定义层数据决定、MUST NOT 用名字 / 段位白名单，`R1.2`）；`Settlement` / `notify_creep_death` 单一死亡登记口径 MUST 不变；`ABILITY_BEHAVIOR_BITS` 稳定位序与 C10 六条精确规则优先 MUST 不变、无 `.or_else` 绕过；验证见 `tasks.md` 3.3 / 4.2 / 4.3。
+
+#### Scenario: 已知限制收口与不新增 EffectKind 码 / proto 变体（R6 / R7.6 / §14 第 5 条）
+
+- **WHEN** 收口 C23 / C24「14 类光环深层 `stat_mod` 种类属已知限制」并登记本批承接后的口径
+- **THEN** 系统 SHALL 如实登记本批为**已知限制收口、不是新增 code 承接**：C24 后 **213 真 code 全部有明确承接、剩 0 个固有盲区** 结论不变、`SPELLAPI_PRIMITIVE_RULES` 244 条 / 188 code 与 `SpellApiAction` 37 变体不变、**244 条 ≠ 213 code 不冒充逐项对齐**；`docs/porting/**` 按 `feedback_porting_docs_stay_current` 就地订正 C23 / C24 正文与计数为「C25 已承接」、不追加订正段、不重编号，`00-索引.md` C24 历史同步段不追溯改写；知识库图形化表达 SHALL 按 `CODEBUDDY.md §9` mermaid 规则（图按符号名定位、`路径:行号` 只作复核锚、不贴上游代码片段）；MUST NOT 新增 `EffectKind` 码与 proto 变体（如需新增 `GameplayCommandKind` / proto tag MUST 显式登记并说明 ADR 0005 随动与 `PROTOCOL_VERSION` bump 口径、列入待确认项由人拍板）；实现状态仍按三态判定「部分落地」、不升级；不改 `R-x.y` 条文 / S1–S6 与 N1–N6 范围 / 参考项目数量；验证见 `tasks.md` 3.3 / 6.1 / 6.2。
+
+#### Scenario: 专项回归与形态①双证据（R6 / R12.2 / R12.4 / §5 形态①）
+
+- **WHEN** 新增专项回归 `crates/w3-core/tests/ability_aura_deep_effects.rs`（≥8 项）逐项核 14 条规则组升序 / 唯一 / 白名单、槽位真值运行时注入不冻结、受益集判据、新权威字段与 stat 种类进四处同步与三版本号 25→26、双实例逐帧哈希 / 快照一致、`first_difference()` 为 `None`、golden hash 两次实跑、`R1.4` 不可移动性不动，并按 VM 全量测试失败输出逐项适配既有回归（只改期望、保留元断言与稳定序语义）
+- **THEN** 覆盖与回落 MUST 有「测试内构造反例 + 元断言防退化」（让表非稳定序 / 混入未登记 code / 新增 `EffectKind` 码 / 新权威字段漏进四处同步 / 每帧叠加 `stat_mods` / `f64` 混入 / radius 用开方比较等缺陷态必失败、新实现必通过），并 MUST 有 `CODEBUDDY.md §5` 形态①「刻意改坏被测代码 A-B 验红」第二证据（VM 内改坏得 `FAILED`、恢复后全绿，命令输出回填 `decision-memo.md`「## 验证记录」）；专项 SHALL 含双实例逐帧 `compute_state_hash()` / `capture_snapshot()`（由 `SNAPSHOT_VERSION` 定义，bump 后 26）一致、`first_difference()` 为 `None`；涉及确定性代码 MUST 重跑 `cargo test -p w3-core --test determinism`；验证见 `tasks.md` 4.1 / 4.2 / 4.3 / 4.4 / 5.2。
+
+#### Scenario: 中性夹具、已知限制与不冒充人工验收（§14 第 5 条）
+
+- **WHEN** 缺表 / 空表 / 合成夹具推进，并核对参考对照两层标记、不借鉴清单与真窗口清单
+- **THEN** 效果链与运行态 MUST 逐字节回落 C24 链；如实登记 `SpellApi` 运行时 `ctx.wave` 预算重入 / `WaveImpact` 对象展开 / `api.rng()` 独立随机流 / `tick(dt)` 浮点秒制 / `auraClock -= dt` / `Math.hypot` 几何 / `emitEffect` 表现层 / `getUnit` · `hostile` · `lv` 深层判据 / 编译期静态表不进 `compute_defs_hash` 为已知限制 / [取舍]，不冒充 213 个 code 已与上游逐项语义对齐或「规则已完整实现 / 已人工验收」；`[待核]` 只留数值真值需本机导出核对与真窗口人工验收两类并写清「谁、用什么、怎么消」；实现状态仍按附录三态判定为「部分落地」、不升级；真窗口 8.x 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对一律「待人工 / 待 VM」、不标通过；编译 / 测试 / 格式化 / 全量门禁一律 Debian13 VM，本机只做文件编辑与 `tar` 同步；验证见 `tasks.md` 3.3 / 4.3 / 5.1 / 6.1 / 6.3。
+
+### Requirement: 随机流口径就地订正与单一随机源边界
+
+系统 SHALL 把 `api.rng() 独立随机流` 的错误预设就地订正为「上游其实是单一随机流 + 抽取计数回放校验」，MUST NOT 新增 per-skill 独立流或独立随机源。业务规则 `WC3-MELEE-RULES.md` `R6` / `R12.2` / `S3`，相关 ADR 0002 / 0004；结论 R1 / R2 与 K1 / K2 / K3，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 06 篇 §5.8.7 与 C28 memo C7 就地订正（R6 / R12.2 / ADR 0002 / 结论 R1 / K1 / K2）
+
+- **WHEN** 按 `CODEBUDDY.md §3` 就地订正 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md:697` §5.8.7 的 mermaid 节点 `N3["api.rng() 独立随机流"]` 与正文、C28 `decision-memo.md` C7 与 C29 段相关剩余限制措辞
+- **THEN** 系统 SHALL 把标签与措辞改为「不引 per-handler 独立随机源（上游其实是单流 + roll count 校验）」，证据锚为 `openwar3/src/sim/spells.ts:36-37`（`SpellApi.rng()` 仅接口声明、全库 `git grep api.rng` 零命中、`SPELL_HANDLERS:1696` 无 handler 消费）、`src/sim/world.ts:24544-24545,5146-5154,25625-25643`（`spellApi.rng` 委托 `SimWorld` 单一 seeded Park–Miller LCG）、`src/game/replayHash.ts:26,50-66`（进回放状态校验的是 `rngDraws`、`rngState` 不进 `stateHash` / `stateDump`）、`vera20k/src/sim/rng.rs:1-5` 与 `src/sim/world/world_hash.rs:596,741-743`、`WarsmashModEngine` `CSimulation.java:682-684`（单一 `seededRandom`，AGPLv3 只借语义、禁止复制代码）；MUST 就地订正、不追加订正段、不重编号、C20–C29 历史同步段不追溯改写；C30 四件套与 `decision-memo.md` 一律按订正后口径登记；验证见 `tasks.md` 1.1 / 1.2 / 6.3。
+
+#### Scenario: 既有单流承接不动与抽取计数仅作动机旁证（R6 / R12.2 / ADR 0002 / 结论 R2 / K3）
+
+- **WHEN** 复核本项目既有单流承接（`crates/w3-core/src/ability_system.rs:1102,1126-1129,1158,1164,1300-1315,1353-1363` 的 `AbilityRngDraw` / `rng_draws` / `next_rng_seq`、`sim_match_state.rs:175-191` 的 `mix_ability_rng`、`creep.rs:40-42,375-431,561-580,634-641` 的域分隔事件驱动 LCG、`sim_match_frame.rs:418-425,489` 的 8g 唯一主 LCG 后继与阶段 11 恰好一次消费、`docs/decisions/0002-determinism.md:44-47`）
+- **THEN** 系统 SHALL 保持单流拓扑与「MUST NOT 新增 per-skill 独立流」注释零改动，MUST NOT 引闭包暴露 / 浮点归一化返回 / 中局 reseed / COARSE 1/16 冒充 ADR 0002 逐帧 FNV-1a；「抽取计数作回放状态校验」只作动机旁证、不据此新增 `rngDraws` 式权威字段或改四处同步；`R1.4` 特别校验编号（建筑 / 树木 / 金矿 / 资源点 MUST NOT 响应 `Move`、框选含建筑时只为可移动单位生成 `Move`）本批不涉及、口径不变；验证见 `tasks.md` 1.2 / 4.1 / 5.1。
+
+### Requirement: 运行时机制口径就地订正与 ACbc 归属边界
+
+系统 SHALL 把 `tick(dt)` / `Math.hypot` / `emitEffect` 的剩余限制措辞就地订正为「C26 已等价承接形状、数值路线不借」，MUST NOT 静默归并 `ACbc` 或重复登记为新覆盖。业务规则 `R6` / `R12.2` / `R5.3` / `S3` / `S4`，相关 ADR 0001 / 0002 / 0004；结论 R3 / R4 / R5 与 K10–K17，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 整数帧等价承接与不借浮点路线（R6 / R12.2 / ADR 0002 / 结论 R3 / K10 / K11 / K12）
+
+- **WHEN** 就地订正 C28 memo C7 与 06 篇 §7 的「剩余已知限制」逐类措辞
+- **THEN** 系统 SHALL 登记「C26 已由 `wave_front_step`（整数帧等价式）/ `within_wave_sweep`（`i128` 平方、`d2<=r2`）/ `wave_q47_mul` 等价承接形状，数值路线不借」，锚 `crates/w3-core/src/ability_wave_budget_reentry.rs:327-331,333-340,354-363` 与 `sim_match_wave_fronts.rs:1-20,22-55`（单一每帧消费点）；上游三段 `tick`（`openwar3/src/sim/world.ts:25873-25880`）、`tickBuffs`（`:17365,17391-17395,17405-17406`）、`applyAuras`（`:18081,18450-18460`）、`tickWaveProjectile`（`:20731-20774`）、`Math.hypot`（`world.ts:4751,5536,20683,23856`；`spells.ts:1127,1136-1138,1160,2266,5042`）只作对照；MUST NOT 借 `dt` 参数传播 / `elapsed += dt` / `auraClock -= dt` / `1/20f` / 浮点累加器 / `Math.sqrt` / `Math.pow` / `libm`；`rts_kernel_cs`（T2，`UPSTREAM.md:99`）的 `double` 路线不采用；`halfRing` / `pctOfMax` / `spellTypeMult` / `buildingReduction` 等 C26 §7 剩余结算形状仍属已知限制、C30 不冒充已承接；验证见 `tasks.md` 2.1 / 4.2。
+
+#### Scenario: 表现层只读派生与 ACbc 数据表分组 / 两套预算机制区分（R6 / R5.3 / ADR 0001 / ADR 0002 / 结论 R4 / R5 / K13–K17）
+
+- **WHEN** 收口 `emitEffect` 表现派生口径与 `ACbc` / `healWave` 归属登记
+- **THEN** 系统 SHALL 保持 `emitEffect`（`openwar3/src/sim/spells.ts:193-199,1491-1495`、`src/sim/world.ts:24655-24659,5201,25548-25551` 的 `drainSpellEffects()` 只读消费队列、`src/game/replayHash.ts:8` 「reads the sim alone, never a render entry」）为表现层只读派生、不进权威状态 / 哈希 / 快照（`docs/decisions/0002-determinism.md:25,47,49-53`、`crates/w3-client/src/app.rs:504`、`ability_hud.rs:47-50`），编译期静态表不进 `compute_defs_hash`（C9 先例）、MUST NOT 新增 `EffectKind` 码与 proto 变体；`ACbc` SHALL 登记为「数据表分组 `DIRECTIONAL_WAVES`（`src/data/abilities.ts:524-529`，`:527`）与 `Ucs1..4` 的 `useSpecific` 组（`:544`，`src/ai/casting.ts:968`）」，MUST NOT 写成 `SPELL_HANDLERS`（`spells.ts:1696`）键或 `KNOWN_ABILITIES` 键（`abilities.ts:819-820` 只有 ANbf/ACbf）、MUST NOT 写成 handler 归并；`spells.ts:897` 仅注释、`AUim`（`:2409-2433`）无预算、`api.launchWave` 调用点恰 4 处（`:925,2363,2386,2428`）、`healWave`（`world.ts:23795-23813`、`:23802` 均摊、`spells.ts:641-643`、`world.ts:23818`）与 `spendWave`（`spells.ts:886-894`）是两套机制，按 C26 `decision-memo.md:43` 与 06 篇 §5.10 / §7 MUST NOT 重复登记为「新覆盖」或造第二套查表口径；`ACbc` 归并 / `healWave` 属 C26/C29 待确认项、结论按 `UPSTREAM.md:114` 回人拍板、不静默归并、不臆造；验证见 `tasks.md` 2.2 / 2.3 / 6.3。
+
+### Requirement: 确定性契约零影响与已知限制收口
+
+系统 SHALL 保持确定性契约、内容身份、线格式与资产合规边界零改动，MUST 如实登记 golden hash 口径；零新增权威状态故无需进入状态哈希与由 `SNAPSHOT_VERSION` 定义的快照。业务规则 `R12.2` / `R12.4` / `S4`，相关 ADR 0001 / 0002 / 0004 / 0005；结论 R6 / R7 与 K18 / K19，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 三版本号 29 / 四处同步 / 内容身份零改动（R12.2 / R12.4 / ADR 0002 / ADR 0005 / 结论 R6 / K18）
+
+- **WHEN** 本批口径订正 + 专项回归与既有确定性契约并跑
+- **THEN** 系统 SHALL 零新增 / 零修改 `w3-core` 权威状态字段、不 bump 三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION`（`crates/w3-core/src/snapshot.rs:288-289`）/`PROTOCOL_VERSION`（`crates/w3-net/src/packet.rs:141`）（仍 **29**）、不改四处同步（`compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()`）/ `compute_defs_hash` 布局与内容身份 / ADR 0005 canonical 线格式 / `EffectKind`·`BehaviorKind` 码表与 `effect_kind_code()` 码 0–20 / `SPELLAPI_PRIMITIVE_RULES` 244 条·188 code / `SpellApiAction` 37 变体 / `DEEP_PREDICATE_RULES` 6 条 / `HEADER_LEN == 25`；零新增权威状态故 **无需声明进入状态哈希与快照**（`openspec/config.yaml:13,75` 写 `SNAPSHOT_VERSION` 当前 12 属权威文档版本残留、按既有登记交独立 change、C30 不收敛）；golden hash 不重取 / 沿用 29 基线、MUST NOT 冒充逐字节不变也不冒充已换值；`w3-content` 原始 `f64` 坐标仍是冻结输入、不进快照与哈希；`w3-core` MUST NOT 依赖 `w3-content` / 上层；**C20–C29 十个 active change 与归档件 MUST 零改动**（会解锁规格门重审、十指纹失配）；验证见 `tasks.md` 3.1 / 5.1 / 5.2。
+
+#### Scenario: 零资产扫描与单流整数帧契约不退化（R12.2 / R12.4 / §14 第 5 条 / ADR 0001 / 结论 R7 + K18 / K19）
+
+- **WHEN** 收尾做零资产扫描与确定性契约核对
+- **THEN** 系统 SHALL 令 `git ls-files` 无 MPQ / SLK / 派生导出数据 / `local_data/`、`config.toml` gitignored（`verify_all.py::asset_scan()`），零 MPQ 派生数据 / 真实导出 JSON / 游戏资产入库（ADR 0001 2026-12-26 复核记录）；几何一律 Q47.16 整数、30 Hz 整数帧、零 `f64` / 独立随机源 / 墙钟 / IO，稳定 `EntityId` 序、命令 `ExecuteFrame → PlayerId → Sequence → Arrival` 排序、FNV-1a 显式字节编码不变；`step()` 阶段顺序、单一执行器拓扑、`Settlement` / `notify_creep_death` 单一死亡登记口径不变；编译期静态表按 C9 先例不进 `compute_defs_hash`（已知限制）、数值真值运行时读本机合法导出表不冻结（ADR 0004）；`vera20k`（T1，`UPSTREAM.md:98`）命名 owner 哈希与 T6 / ADR 0005 canonical 版本拒绝只在有 bump 时交叉核、本批零 bump 故不借线格式（`W3N1` 25B 头 + protobuf 为准、`HEADER_LEN == 25` 不动）；真窗口人工验收 / CI 双平台归人工或 VM、不代签；验证见 `tasks.md` 3.1 / 5.1 / 5.2。
+
+### Requirement: 专项回归不退化与诚实边界
+
+系统 SHALL 以只读专项 / 既有回归（含 `cargo test -p w3-core --test determinism` 重跑）证明既有单流 / 整数帧 / 整数平方判据不退化，MUST NOT 升级三态或冒充规则已完整实现。业务规则 `R6` / `R12.2` / `R1.2.2` / `S3`，相关 ADR 0002 / 0004；结论 R3 / R7 与 K12 / K19，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: determinism 重跑与既有判据不退化（R6 / R12.2 / ADR 0002 / 结论 R3 / K12 / K19）
+
+- **WHEN** 在 Debian13 VM（`ssh vm-debian13-xfce-01`，`/srv/rust_dazhang`，cargo `/root/.cargo/bin/cargo`，`rust-toolchain.toml` 固定 1.101.0）跑 `cargo test -p w3-core --test determinism` 与既有专项 / 只读专项回归（`crates/w3-core/tests/ability_wave_budget_reentry.rs`、`ability_wave_frame_scheduling.rs`、`ability_predicate_runtime_wiring.rs`、`ability_system.rs` 等既有回归集合）
+- **THEN** 系统 SHALL 证明既有单一随机流（`AbilityRngDraw` / `rng_draws` / 8g 唯一主 LCG 后继）、30 Hz 整数帧（`wave_front_step` 整数帧等价式）、整数平方判据（`within_wave_sweep` 的 `i128` 平方 `d2<=r2`）均不退化，逐项命令输出回填 `decision-memo.md`「## 验证记录」、成文期不预填；`cargo test --workspace --no-fail-fast` 与 `cargo fmt --all -- --check` 同批 VM 全量验收；VM 单平台结构门禁通过 MUST NOT 冒充 CI 双平台 `verify_all.py` 或双平台 golden hash 逐字节比对通过、不得写成「已验证跨平台」；验证见 `tasks.md` 4.1 / 4.2 / 5.2。
+
+#### Scenario: 反向验证形态①或理由登记与三态不升级（R6 / R12.2 / R1.2.2 / CODEBUDDY.md §5 / 结论 R7 / K19）
+
+- **WHEN** 判定本批是否新增 `w3-core` 权威状态 / 帧序 / 命令排序 / 状态哈希 / 快照相关回归测试
+- **THEN** 若新增，系统 SHALL 按 `CODEBUDDY.md §5` 形态①双证据证明缺陷态失败、修复后通过（测试内反例元断言 + VM 刻意改坏被测代码 A-B 验红、保留命令输出）；若未新增，系统 SHALL 在 `design.md` D4 登记理由与替代证据（既有回归 + `determinism` 重跑 + 只读专项），MUST NOT 以「全绿」冒充反向验证；`[待核]` 只留数值真值需本机合法导出表 / 原版客户端核对与真窗口人工验收 / CI 双平台两类并写清「谁、用什么、怎么消」；C24 后 213 真 code 全部有明确承接、剩 0 个固有盲区结论不变，244 条 ≠ 213 code 不冒充逐项对齐、三态「部分落地」不升级、不冒充「规则已完整实现 / 已人工验收」；`R1.4` 特别校验编号（建筑 / 树木 / 金矿 / 资源点 MUST NOT 响应 `Move`、框选含建筑时只为可移动单位生成 `Move`）口径不变；验证见 `tasks.md` 4.3 / 4.4 / 5.1。
+
+### Requirement: ACbc 数据表分组与分派键语义承接
+
+系统 SHALL 把 `ACbc` 登记为 `ANbf` 下的 creep 别名、非独立分派 code，MUST 复用既有数据表分组与 `code` 作分派键、`code_id` 稳定序体例，且 MUST NOT 据参考项目结论判定「应登记独立 code」。业务规则 `R6` / `R7.6` / `R12.2` / `S3`，ADR 0001 / 0004；结论 K1，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: DIRECTIONAL_WAVES 与 useSpecific 分组、无独立 handler 键（R6 / 结论 K1）
+
+- **WHEN** 按 `openwar3/src/data/abilities.ts:524-529`（`DIRECTIONAL_WAVES` 含 `ANbf,ACbc,ACbf,ACcv`）、`:544`（`Ucs1..4` 的 `useSpecific` 组）、`:666`、`:819-820` 与 `src/sim/spells.ts:897`（"the creep's `ACbc` under it"）、`:1696`、`:2445,2447-2456` 复核，并对固定提交 `f66d2830` 跑 `git grep -n ACbc f66d2830 -- src/`（8 处、无 handler 键）
+- **THEN** 系统 SHALL 登记 `ACbc` 为数据表分组的 creep 别名而非 `SPELL_HANDLERS` / `KNOWN_ABILITIES` 独立键，MUST 沿用既有 `code` 分派键与 `code_id` 稳定序、MUST NOT 新增独立 code 或改 213 真 code 归属演进；借鉴只限数据表分组与分派键体例，MUST NOT 复制 TS 实现、MUST NOT 把 `openwar3`（MIT）自述结论冒充 WC3 玩法 / 数值事实源（业务规则唯一权威 `WC3-MELEE-RULES.md`）；是否登记独立 code 属玩法决策、按 `UPSTREAM.md:114` 回人拍板、列入 `decision-memo.md`「## 待确认项」、不臆造；验证见 `tasks.md` 1.1 / 7.1。
+
+### Requirement: spendWave / healWave 两套预算机制区分与治疗波承接
+
+系统 SHALL 把 `spendWave` 伤害预算与 `healWave` 治疗均摊作为两套机制分别承接，MUST NOT 静默归并、MUST NOT 重复登记为「新覆盖」、MUST NOT 造第二套查表口径。业务规则 `R6` / `R12.2` / `R7.6` / `S3`，ADR 0002 / 0004；结论 K2，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 伤害预算逐 body 顺序扣减与治疗均摊分列（R6 / R12.2 / 结论 K2）
+
+- **WHEN** 复核 `openwar3/src/sim/spells.ts:886-894`（`waveAllowance` cap、`Math.min(dmg, budget)` 逐 body 顺序扣减，消费点 `:913,2356,2377`）与 `src/sim/world.ts:23795-23814`（`healPerWave` / `maxHealPerWave` → `each = cap/reached.length` `:23802`、`healLife` `:23805`、`buildingReduction` share `:23804`，由 `landWave` `:23818` 触发）
+- **THEN** 系统 SHALL 令伤害预算侧复用既有 `WaveFront` 顺序预算扣减 / 治疗侧复用既有 `WaveField` 每波均摊同源口径，MUST NOT 把两套机制合并为一张查表或把 `healWave` 重复登记为「新覆盖」；继承 C26 / C30 / C31 已登记结论、不借结论 K2 追加新权威字段或第二结算点；数值真值 MUST 由本机合法导出表运行时注入、不冻结（ADR 0004），几何一律 Q47.16 整数、30 Hz 整数帧、单流拓扑不变；验证见 `tasks.md` 1.2 / 3.1。
+
+### Requirement: B 类倍率真值待核边界与运行时注入
+
+系统 SHALL 对 `buildingReduction` / `halfRing.factor` / `pctOfMax` / `spellTypeMult` 四类 B 类倍率只登记结构与 `[待核]` 真值边界，MUST NOT 把上游编译期默认字面量或倍率真值冻结进编译期常量、MUST NOT 造第二套查表口径。业务规则 `R5.3` / `R6` / `R12.2` / `S3`，ADR 0001 / 0004；结论 K3，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 四类倍率结构可核、真值留待核并写清消法（R5.3 / 结论 K3）
+
+- **WHEN** 复核 `buildingReduction` = DataD（`openwar3/src/sim/spells.ts:1094` / `src/sim/world.ts:23846-23850` 门控）、`halfRing.factor`（`spells.ts:553-557`，`:3119` `d(lvl,5,0.5)` 为上游编译期默认字面量）、`pctOfMax`（布尔由 Data 非零派生，`:5275-5279,5336`、`world.ts:23854`）、`spellTypeMult` = `damageMultiplier(AttackType.Spells,t.armorType)`（`world.ts:24473-24476,23857`，护甲类 `DamageBonusSpells` 非 SLK 列，对应 `R5.3` 七行克制矩阵口径），并核 `openwar3/tools/data-readme.md:171,175,179-184` 只给 `dataa1..datai1` 与 `AbilityMetaData.slk` decoder ring、`tools/verify-gameplay-constants.mjs:5-8,20` 范围不含 `spells.ts`
+- **THEN** 系统 SHALL 只登记「结构 [已核] / 真值 [待核]」两层标记，MUST NOT 把 `d(lvl,5,0.5)` 等字面量冻结进本项目编译期常量（ADR 0004）、MUST NOT 用合成中性值冒充真值、MUST NOT 把护甲类倍率混入护甲数值；`[待核]` 只留「数值真值需本机合法导出表 / 原版客户端 tooltip 或字符串明文核对」（谁：`content-owner` + 人工；用什么：本机合法导出表与原版客户端；怎么消：核出真值后运行时注入、不冻结）与「真窗口人工验收 / CI 双平台」两类并写清「谁、用什么、怎么消」，参考缺口按 `UPSTREAM.md:114` 回人拍板、不臆造；验证见 `tasks.md` 1.3 / 7.2。
+
+### Requirement: B 组 residual 全量收口与规格门条件边界
+
+系统 SHALL 在规格门批准后按「方向拍板覆盖」同源就地刷新 C30 / C31 四件套 21 处锚漂移并同步回查其余三份，MUST 对纯口径 / 锚订正 residual 按既有先例就地订正或如实登记、不追溯改归档件。业务规则 `R12.2` / `R12.7` / `R1.4` / `S1`，ADR 0001 / 0002；结论 K6，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 21 处锚漂移规格门批准后同源刷新与四件套同步回查（R12.2 / 结论 K6）
+
+- **WHEN** 规格门批准后修订 C30（`ability-runtime-mechanism-reconciliation`）/ C31（`ability-wave-settlement-shapes`）四件套仍引 `docs/porting/comparison/06-技能系统本项目与openwar3对照.md:686-718` / §7 `:1197` 的 21 处锚（实测 `#### 5.8.7` 在 `:697`、`## 7.` 在 `:1394`）
+- **THEN** 系统 SHALL 由 `spec-steward` 同源就地刷新 21 处锚、按 `CODEBUDDY.md §8` 同步回查其余三份 artifact 并**重走规格门 + 人拍板**、由 `critic` 复审，MUST NOT 成文期先改四件套（会触发指纹失配与规格解锁）；`CONTRIBUTING.md:63`「由 `SNAPSHOT_VERSION` 定义的快照字段或恢复校验（当前 12）」就地订正 29（唯一未登记的当前态消费者），`grep -rln "当前 12"` 其余命中属历期历史登记、按先例零改写；`docs/roadmap/1.0-gameplay-milestones.md` §8 与 `docs/decisions/0002-determinism.md` 复核记录按 C32 结论不追加、仅当 C33 触发新增权威字段 / bump 版本号时按既有体例追加；验证见 `tasks.md` 2.1 / 2.2。
+
+#### Scenario: 历期口径 / 锚 residual 按先例零改写或保留历史注记（R12.7 / R1.4 / 结论 K6）
+
+- **WHEN** 复核 `crates/w3-core/**` 其余 6 处 `C14 链` 历期口径（`ability_conditional.rs:141`、`ability_wave_field.rs:71,140`、`sim_match_combat.rs:1128`、`tests/ability_wave_field_settlement.rs:33,665`）、`docs/porting/**` 61 行「在 E 盘」历期同步段、Warsmash 本地 HEAD 短哈希 stale（`UPSTREAM.md:38` 的 `74c12571`，见 `docs/porting/comparison/05-经典开局装配与拾取对照.md:124`、`docs/porting/warsmash/details/08-开局布阵与拾取添加混合语义.md:37,113`）、归档历史快照残留（`ConcordRTS` 等）、`R1.2.2` 非正式编号、「9 条 residual」与 R9 已消解的计数精度、`critic` 同源 10 行口径
+- **THEN** 系统 SHALL 按 `UPSTREAM.md:38` Q10 先例「只写定性结论 + `git diff --stat` / `--numstat` / `--shortstat` 复核入口、不写死具体哈希为已核」交独立 change 追溯改写或保留历史注记、归 `docs-owner`，MUST NOT 追溯改归档件 / 改矩阵固定提交列 / 静默改权威规则条文；`R1.4` 特别校验（建筑 / 树木 / 金矿 / 资源点 MUST NOT 出现在 `Move` 命令 Scenario、框选含建筑时只为可移动单位生成 `Move`）与 `R12.7` AI 玩家席位口径本批不涉及、不变；验证见 `tasks.md` 2.3 / 2.4。
+
+### Requirement: 专项回归、反向验证与 determinism 重跑
+
+系统 SHALL 对涉及 `w3-core` 权威状态 / 帧序 / 状态哈希 / 快照的新增回归测试证明缺陷态会失败、修复后通过，MUST 重跑 `cargo test -p w3-core --test determinism`。业务规则 `R6` / `R12.2` / `R12.4` / `S3`，ADR 0002 / 0004；结论 K4，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 反向验证形态①/②与 determinism 重跑（R12.2 / CODEBUDDY.md §5 / 结论 K4）
+
+- **WHEN** 新增 / 修改涉及 `w3-core` 权威状态、帧序、命令排序、状态哈希或快照的回归测试
+- **THEN** 系统 SHALL 以形态①（测试内构造反例 + 元断言防退化）或形态②（缺陷态 / 修复态 A-B 对照、刻意改坏被测代码验红并保留命令输出与源码 md5）证明缺陷态失败、修复后通过，MUST NOT 以「全绿」冒充反向验证；无法构造缺陷态的 MUST 在 `design.md` 登记理由与替代证据、由 `critic` 清单第 11 项③复核；MUST 重跑 **`cargo test -p w3-core --test determinism`** 与 `cargo test -p w3-core --test determinism -- --nocapture`；VM 单平台结构门禁通过 MUST NOT 冒充 CI 双平台 `verify_all.py` 或双平台 golden hash 逐字节比对通过、不得写成「已验证跨平台」；验证见 `tasks.md` 4.1 / 6.2。
+
+### Requirement: 规则文档同步与移植文档契约诚实边界
+
+系统 SHALL 按 `WC3-MELEE-RULES.md §14` 第 5 条给「## 规则文档同步」结论并收尾同步附录「规则 → 实现覆盖对照」与 §15 变更记录，MUST 按 `openspec/config.yaml` 的 `rules.tasks` 登记移植文档契约、MUST NOT 预填执行结论与验证数字。业务规则 `R6` / `R12.2` / `R12.4` / §14 第 5 条 / `S1` / `S3` / `S4`，ADR 0001 / 0002 / 0004；结论 K5 / K6，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 规则文档同步结论与 C20–C32 零改动（R6 / R12.2 / §14 第 5 条）
+
+- **WHEN** 玩法 change 收尾回答是否需要同步 `docs/references/WC3-MELEE-RULES.md`
+- **THEN** 系统 SHALL 给「需同步」结论（成文期给结论、不预填执行数字），按 §14 第 5 条与 `CODEBUDDY.md §9` 就地追加 §15 变更记录 1 行（依据 §14 第 2 条注明日期 2026-12-31 与依据：用户拍板「B 组 + 技能新批次」）并同步附录「规则 → 实现覆盖对照」`R6（§6）· 技能独立行` / `R12（§12）` 行末列，由 `verify_all.py::rule_doc_sync_check()` 校验结构、`critic` 清单第 13 项复核语义；结论写进 `decision-memo.md`「## 规则文档同步」；MUST NOT 改 `R-x.y` 条文 / `S1`–`S6` 与 `N1`–`N6` 范围 / 参考项目数量 / 状态标记口径 / 三态判定；**C20–C32 十三个 active change 四件套与归档件、主 `openspec/specs/ability-system/spec.md` 成文期 MUST 零改动**（归档时才合并 ADDED delta）；验证见 `tasks.md` 5.1 / 6.3。
+
+#### Scenario: 移植文档契约与参考项目对照复核（R12.2 / ADR 0001 / 结论 K5 / K6）
+
+- **WHEN** 收尾按上游 token 登记并同步 `docs/porting/**`，并复核 `design.md`「## 参考项目对照」的 K1–K6 逐条落点
+- **THEN** 系统 SHALL 声明移植文档契约：文档类别（推导层对照 / 索引登记行的就地订正）、front matter（`status` / `owner` / `token` / `updated`）、最近 `docs/porting/00-索引.md` 登记位置、`python tools/scripts/check_porting_docs.py` 验证步骤；tasks 全勾之后、归档之前 MUST 由 `port-doc-syncer` 按上游 token（`openwar3` / `warsmash` / `vera20k`）完成同步并把「## 移植文档同步」结论写进 `decision-memo.md`；`docs/porting/**` 是 L3 推导层、非权威，不覆盖 `CODEBUDDY.md` / `WC3-MELEE-RULES.md` / ADR / `openspec/specs`；矩阵命中 T7 / T4 主、T3 / T1 / T6 / T2 交叉、T5 不命中（`UPSTREAM.md:98-104,113,118`），由 `critic` 清单第 12 项复核锚能否打开、是否误带 AGPLv3 代码或 `double` 路线、是否把 `openwar3` 自述结论冒充本项目已验证事实；参考缺口按 `UPSTREAM.md:114` 回人拍板、不臆造；真窗口人工验收 / CI 双平台 / 双平台 golden hash 一律「待人工 / 待 VM」、不标通过；验证见 `tasks.md` 5.2 / 6.3 / 7.1。
+
+### Requirement: ACbc 独立 code 静态表登记与单一分派缝复用
+
+系统 SHALL 在既有技能语义静态表登记 `ACbc` 一条独立 code 作为用户拍板的玩法决策，MUST 复用既有分派键构造、效果原语 / 数值槽位体例与单一查表出口，MUST NOT 造第二套查表口径、新增逐 code 规则组或新增权威运行态字段，MUST NOT 把该条目冒充上游真 code 键之一。业务规则 `R6` / `R7.6` / `R12.2` / `S3`，ADR 0001 / 0002 / 0004；结论 K1 / K3，见 `design.md`「## 参考项目对照」。
+
+#### Scenario: 静态表按稳定序新增一条并如实登记来源（R6 / R7.6 / 结论 K1）
+
+- **WHEN** 在 `crates/w3-core/src/ability_semantics.rs:43` 的按 code 字面量稳定排序静态表新增 `code_id("ACbc")` 一条，复用 `code_id()`（`:10-30` 编译期 FNV-1a 32、与 `w3-app::definition_id("code:<code>")` 同口径）/ `EffectKind` / `value_slot` 体例与 `semantics_by_code()`（`:1122`）单一线性查表
+- **THEN** 系统 SHALL 只经既有分派缝查到该条目、MUST NOT 新增第二查表函数 / 逐 code 规则组 / 权威运行态字段，且 SHALL 如实登记「用户 2026-12-31 拍板的玩法决策 + `openwar3` 固定提交 `f66d2830` 上游无 `SPELL_HANDLERS` 键」的参考缺口，MUST NOT 把 `ACbc` 冒充上游 213 真 code 键之一；登记为「213 上游真 code 键 + 1 用户拍板条目 = 214」，业务规则唯一权威 `WC3-MELEE-RULES.md`；验证见 `tasks.md` 1.1 / 1.2 / 5.1。
+
+#### Scenario: 上游结构已核事实不被玩法决策推翻（R6 / 结论 K1 / UPSTREAM.md:114）
+
+- **WHEN** 复核 `openwar3/src/data/abilities.ts:524-529`（`DIRECTIONAL_WAVES` 含 `ANbf,ACbc,ACbf,ACcv`）、`:544`（`Ucs1..4` `useSpecific` 组）、`:666`、`:819-820`（仅 `ANbf` / `ACbf` 各 `target:"point"`）、`src/sim/spells.ts:897`（"the creep's `ACbc` under it"）、`:1696`（`SPELL_HANDLERS`）、`:2445,2456`（`ANbf` / `ACbf` → `breath`）、`:2447-2455`、`src/ai/casting.ts:968` 与 `git grep -n ACbc f66d2830 -- src/` 恰 8 处、无 handler 键
+- **THEN** 系统 SHALL 保持 K1「`ACbc` 是 `ANbf` 下 creep 别名、非独立分派 code」的 [已核] 上游结构结论不变，用户拍板登记独立 code 属玩法决策、依据不是上游结构，MUST NOT 静默归并 / 不重复登记为「新覆盖」/ 不臆造上游真值；MUST NOT 复制 TS 实现、MUST NOT 把 `openwar3`（MIT）自述结论冒充 WC3 玩法 / 数值 / 规则事实源；参考缺口按 `UPSTREAM.md:114` 回人拍板；验证见 `tasks.md` 1.2 / 1.3 / 5.1。
+
+### Requirement: 既有计数断言同步与 213→214 定性化边界
+
+系统 SHALL 在静态表由 213 变 214 后同步或定性化既有写死计数断言，MUST NOT 写死可漂移计数为已核、MUST NOT 追溯洗白历期登记。业务规则 `R6` / `R12.2` / `S3`，ADR 0002；结论 K3 / `UPSTREAM.md:38` Q10，见 `design.md` D2。
+
+#### Scenario: 逐锚核出全部计数消费者并同步或定性化（R6 / CODEBUDDY.md §3 / Q10）
+
+- **WHEN** 静态表新增一条使 `ABILITY_SEMANTICS.len()` 变 214，逐锚复核 `crates/w3-core/tests/ability_residual_action_shapes.rs:700`、`crates/w3-core/tests/ability_shared_handler_expansion.rs:743`、`crates/w3-core/tests/ability_spellapi_action_shapes.rs:994`、`crates/w3-core/tests/ability_spellapi_secondary_actions.rs:935`、`crates/w3-core/tests/ability_wave_settlement_shapes.rs:426-430`、`crates/w3-app/tests/ability_semantics_dispatch.rs:145,147` 的写死 213 断言，`ABILITY_SEMANTICS.len() - all.len() == 25`（`:722` / `:765` / `crates/w3-core/tests/ability_spellapi_secondary_actions.rs:949`）、`crates/w3-app/tests/ability_semantics_dispatch.rs:150` 的 `nonzero == 40`，以及 `:58` `take(32)` / `:70` `is_empty()` / `:144` `let table = ...` / `all_in_whitelist` 辅助是否受影响
+- **THEN** 系统 SHALL 把直接计数断言同步为 214 或按 `CODEBUDDY.md §3` / `UPSTREAM.md:38` Q10 口径定性化（只写定性结论 + `git diff --stat` / `--numstat` / `--shortstat` 复核入口、不写死可漂移计数为 `[已核]`），SHALL 如实登记「213 上游真 code 键 + 1 用户拍板条目 = 214」且 MUST NOT 把 `ACbc` 冒充上游 213 之一；相对量 / 槽位分布 / `take(32)` / `is_empty` / `all_in_whitelist` 逐项核后按实登记、不臆造未受影响的消费者；验证见 `tasks.md` 2.1 / 2.2。
+
+### Requirement: 专项回归、反向验证（改坏验红）与 determinism 重跑
+
+系统 SHALL 对本批静态表与查表改动提供可构造缺陷态的专项回归，MUST 证明测试在缺陷态失败、修复后通过，MUST 重跑 `cargo test -p w3-core --test determinism`。业务规则 `R6` / `R12.2` / `R12.4` / `S3`，ADR 0002 / 0004；结论 K4 / `CODEBUDDY.md §5`，见 `design.md` D4。
+
+#### Scenario: 形态①/②缺陷态验红与 determinism 重跑（R12.2 / CODEBUDDY.md §5）
+
+- **WHEN** 新增 / 修改覆盖 `code_id("ACbc")` 条目与 `semantics_by_code()` 单一查表的专项回归
+- **THEN** 系统 SHALL 以形态①（测试内构造反例 + 元断言防退化，让旧实现必失败、新实现必通过）或形态②（刻意不新增 / 去掉该条目或改坏 `semantics_by_code` 查表作 A-B 对照验红，保留命令输出与源码 md5、恢复后与备份一致）证明缺陷态失败、修复后通过，MUST NOT 以「全绿」冒充反向验证；无法构造缺陷态的 MUST 在 `design.md` 登记理由与替代证据、由 `critic` 清单第 11 项③复核；MUST 重跑 **`cargo test -p w3-core --test determinism`** 与 `cargo test -p w3-core --test determinism -- --nocapture`；VM 单平台通过 MUST NOT 冒充 CI 双平台 `verify_all.py` 或双平台 golden hash 逐字节比对通过、不得写成「已验证跨平台」；验证见 `tasks.md` 3.1 / 6.2。
+
+### Requirement: 规则文档同步、移植文档契约与参考对照诚实边界
+
+系统 SHALL 按 `WC3-MELEE-RULES.md §14` 第 5 条给「## 规则文档同步」结论并收尾同步附录「规则 → 实现覆盖对照」与 §15 变更记录，MUST 按 `openspec/config.yaml` 的 `rules.tasks` 登记考古对照 / 移植文档契约与 mermaid 图围栏，MUST NOT 预填执行结论与验证数字。业务规则 `R6` / `R12.2` / `R12.4` / §14 第 5 条 / `S1` / `S3` / `S4`，ADR 0001 / 0002 / 0004；结论 K1–K5，见 `design.md` D5。
+
+#### Scenario: 规则文档同步结论与 C20–C35 零改动（R6 / R12.2 / §14 第 5 条）
+
+- **WHEN** 玩法 change 收尾回答是否需要同步 `docs/references/WC3-MELEE-RULES.md`
+- **THEN** 系统 SHALL 给「需同步」结论（成文期给结论、不预填执行数字），按 §14 第 2 / 5 条与 `CODEBUDDY.md §9` 就地追加 §15 变更记录 1 行（注明日期 2026-12-31 与依据：用户拍板「ACbc 独立 code」）并同步附录「规则 → 实现覆盖对照」`| R6（§6）· 技能独立行 |`（`:409`）行末列，就地追加不重排编号；结论写进 `decision-memo.md`「## 规则文档同步」；MUST NOT 改 `R-x.y` 条文 / `S1`–`S6` 与 `N1`–`N6` 范围 / 参考项目数量 / 状态标记口径 / 三态判定，MUST NOT 把引用规则编号冒充「已完整实现 / 已人工验收」；**C20–C35 十六个 active change 四件套与归档件、主 `openspec/specs/ability-system/spec.md` 成文期 MUST 零改动**（归档时才合并 ADDED delta）；验证见 `tasks.md` 4.1 / 6.4。
+
+#### Scenario: 考古对照、移植文档契约与 mermaid 图围栏（R12.2 / ADR 0001 / CODEBUDDY.md §9）
+
+- **WHEN** 收尾按 `CODEBUDDY.md §9` 走一次考古对照并按上游 token 登记 / 同步 `docs/porting/**`
+- **THEN** 系统 SHALL 由三个 `*-archaeologist` 只读出带 `路径:行号` 锚的考古对照报告、声明移植文档契约：文档类别（L3 推导层对照 / 索引登记行的就地订正）、front matter（`status` / `owner` / `token` / `updated`）、最近 `docs/porting/00-索引.md` 登记位置（C33 段 `:295` 之后）、九段结构与 mermaid 图围栏（`:71-75`：≤80 行、前后 3 行内有 `路径:行号` 锚、逐锚说明表、不贴上游代码片段）、`python tools/scripts/check_porting_docs.py` 验证步骤；tasks 全勾之后、归档之前 MUST 由 `port-doc-syncer` 按上游 token（`openwar3` / `warsmash` / `vera20k`）完成同步并把「## 移植文档同步」结论写进 `decision-memo.md`；`docs/porting/**` 是 L3 推导层、非权威，不覆盖 `CODEBUDDY.md` / `WC3-MELEE-RULES.md` / ADR / `openspec/specs`；验证见 `tasks.md` 5.1 / 5.2。
+
+#### Scenario: 参考对照逐条落点与许可证边界（R6 / R12.2 / 结论 K1–K5）
+
+- **WHEN** 复核 `design.md`「## 参考项目对照」K1–K5 逐条（项目 / 路径 / 借鉴 / 不借鉴含许可证理由 / 锚）与矩阵命中 T7 / T4 主、T3 / T1 / T6 / T2 交叉、T5 不命中（`UPSTREAM.md:98-104,113,118`）
+- **THEN** 系统 SHALL 保持 K1「`ACbc` 上游结构 [已核] / 玩法决策用户拍板」、K2「Warsmash 仅语义对照、AGPLv3 不复制代码」、K3「本项目落点：静态表按 code 字面量稳定序、单一查表、不造第二套口径」、K4「确定性 / 许可证边界与口径 A / B」、K5「`[待核]` 只留数值真值与人工验收两类」逐条一致且可打开，承重约束锚指向矩阵条目或参考项目内路径；`WarsmashModEngine`（AGPLv3）禁止复制代码、`openwar3`（MIT）不作 WC3 玩法 / 格式 / 数值 / 规则事实源；参考缺口按 `UPSTREAM.md:114` 回人拍板、不臆造；真窗口人工验收 / CI 双平台 / 双平台 golden hash 一律「待人工 / 待 VM」、不标通过；由 `critic` 清单第 12 项复核；验证见 `tasks.md` 5.1 / 6.5。

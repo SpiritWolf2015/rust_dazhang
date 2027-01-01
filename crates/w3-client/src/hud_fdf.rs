@@ -8,7 +8,7 @@
 //!
 //! 全部字段是纯整数归一化矩形或 egui 逻辑像素矩形的表现层值拷贝，
 //! MUST NOT 反写 `RtsMatch` / 权威状态、进 FNV-1a 状态哈希、
-//! `SNAPSHOT_VERSION`（当前 29）快照或 `first_difference()`；不引入
+//! `SNAPSHOT_VERSION`（当前 30）快照或 `first_difference()`；不引入
 //! `HashMap` 迭代、墙钟、`f64` 权威坐标或渲染帧率（ADR 0002 / ADR 0004）。
 //! 无 `fdf_dir` / FDF 非法时投影为空，HUD 中性回落既有程序化皮肤布局，
 //! 由装配层以英文结构化 `key=value` 日志报告 `scope=presentation_only`

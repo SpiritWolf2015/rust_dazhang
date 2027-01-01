@@ -297,7 +297,7 @@ fn three_tiers_two_endpoints_match_frame_hashes_and_snapshots() {
         );
         assert_eq!(snapshot.tick, ADVANCE_FRAMES, "reason=integer_frame_clock");
 
-        // 帧提交后完整状态经 v29 快照 → 恢复逐字节一致。
+        // 帧提交后完整状态经 v30 快照 → 恢复逐字节一致。
         let mut restored = restore(snapshot.clone(), &frozen);
         assert_eq!(
             left.compute_state_hash(),

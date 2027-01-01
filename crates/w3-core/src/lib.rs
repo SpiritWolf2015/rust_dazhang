@@ -23,6 +23,7 @@ pub mod ability_cast_context_actions;
 pub mod ability_code_semantics;
 pub mod ability_conditional;
 pub mod ability_deep_predicate_helpers;
+pub mod ability_dispel_rules;
 pub mod ability_effect;
 pub mod ability_runtime;
 pub mod ability_semantics;
@@ -88,6 +89,10 @@ pub use ability_deep_predicate_helpers::{
     decode_hostile_stage, deep_predicate_rule, deep_q47_mul, derive_deep_predicate,
     downgrade_level, get_unit, hostile, hostile_stage_code, learn_allowed, lv, required_hero_level,
     target_allowed_chain, targs_admit,
+};
+pub use ability_dispel_rules::{
+    DISPEL_CALL_SITES, DISPEL_CODES, DispelSurvivor, is_dispel_call_site, is_dispel_code,
+    survives_dispel,
 };
 pub use ability_effect::{
     EFFECT_COMPOSITION_HASHED_FIELDS, EffectCompositionRecord, EffectCompositionState,

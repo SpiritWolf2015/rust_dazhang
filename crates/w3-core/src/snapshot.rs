@@ -155,6 +155,12 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SNAPSHOT_VERSION` 与 `SIM_VERSION` 17→18 同步，旧 v17 及更早快照按
 // `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本
 // 迁移（ADR 0002 §6-8 / R12.4 / R12.7 / D5）。
+// 2027-01-01 按 §14 第 2 条就地更新（依据：伞 change
+// `referee-dual-ai-full-completion-milestone` 子 change 2
+// `ai-multi-target-authority` 用户拍板「房主裁判 + 2 个令人发狂 AI 电脑对战」）：
+// 上段 v18「零或一个目标 / 不新增多席权威表」自 v30 起由
+// `AiState.targets: BTreeSet<PlayerId>` 有序容器取代，日程与待处理状态
+// 仍复用既有四字段语义、不并列第二套启用真值；v18 段作为历史沿革保留。
 // v19 由 p26（真数据 Melee 启动的静态摆放身份派生）引入：新增权威派生
 // 状态 `static_placement`（派生身份 + 稳定 `EntityId` 生成顺序），派生
 // 实体经既有 `UnitState` / `PositionRecord` 落地，四处同步进 FNV-1a
@@ -285,8 +291,24 @@ use crate::static_placement::StaticPlacementDerivation;
 // 按 `UnsupportedVersion` / `SimVersionMismatch` / `VersionMismatch`
 // 明确拒绝、不提供跨版本迁移；golden hash 按 v29 实现连跑两次如实重取。
 // 本批属已知限制收口、不是新增 code 承接。
-pub const SNAPSHOT_VERSION: u32 = 29;
-pub const SIM_VERSION: u32 = 29;
+// v30 由子 change 2（`ai-multi-target-authority`）与 8
+//（`referee-dual-ai-determinism`）引入，2027-01-01 拍板「房主裁判 + 2 个
+// 令人发狂 AI 电脑对战」：`AiState.target: Option<PlayerId>` 改为
+// `AiState.targets: BTreeSet<PlayerId>`（零 / 一 / 两个有序目标），
+// `SetAi` 按席插入 / 移除、`run_ai` 按稳定席位序让每个目标各自走既有
+// JASS / `ai_decision_pass` / 中性 `Gather` / `run_ai_casting` 接缝，
+// 共享日程只推进一次、不新增第二套启用真值 / 随机流 / 帧阶段。
+// 四处同步：`WorldGameplayState::hash` 改为显式长度 + `BTreeSet` 稳定
+// 席位序编码（取代 v18 的 Option tag）/ 本快照 `Snapshot.gameplay.ai`
+// 整体 clone / `restore_snapshot()` 整体恢复 / `first_difference()`
+// （`ai_targets` 独立诊断名，漏接第二目标 MUST 验红）。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` 29→30 与 `PROTOCOL_VERSION` 29→30
+// 全套同步，旧 v29 及更早快照 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝、不提供跨版本迁移；
+// golden hash 按 v30 实现连跑两次如实重取，不沿用 v29 基线
+//（ADR 0002 §6-8 / ADR 0005 §3 / R12.4 / R12.7 / CODEBUDDY.md §5）。
+pub const SNAPSHOT_VERSION: u32 = 30;
+pub const SIM_VERSION: u32 = 30;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///

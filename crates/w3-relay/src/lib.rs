@@ -53,9 +53,11 @@ impl Lobby {
     }
 
     /// 显式 Melee 模式：按首次到达顺序最多授 `capacity` 个真人席。
+    /// 零真人形态保留 1 个会话槽给观战者（房主裁判位）：观战者占会话
+    /// 但不占权威席、不进 `MeleeConfig.seats` / `roles`、不提交对局输入。
     pub fn with_capacity(capacity: u8) -> Self {
         Self {
-            capacity: Some(capacity),
+            capacity: Some(capacity.max(1)),
             ..Self::new()
         }
     }
@@ -384,7 +386,7 @@ mod tests {
 
     #[test]
     fn relay_welcomes_players_and_rejects_bad_version() {
-        assert_eq!(PROTOCOL_VERSION, 29);
+        assert_eq!(PROTOCOL_VERSION, 30);
         let bus = LoopbackBus::shared();
         let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
         let mut client = LoopbackTransport::new(1, &bus);

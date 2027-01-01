@@ -464,9 +464,29 @@ pub enum Race {
     Undead,
     /// 暗夜段（`4xx`，P9）。
     NightElf,
+    /// 随机种族：只在房间 / CLI 会话参数与装配前解析阶段出现。
+    ///
+    /// 必须经 [`crate::melee::random_race::resolve_random_races`] 由冻结
+    /// seed + 席位号解析成四族之一后才能进入装配链；本变体 MUST NOT
+    /// 抵达任何按族 `DefId` 查表点（显式失败，不静默回落人族段）。
+    Random,
 }
 
 impl Race {
+    /// 全部候选（含 [`Race::Random`]），供会话编解码与房间下拉按稳定序枚举。
+    pub const ALL: [Self; 5] = [
+        Self::Human,
+        Self::Orc,
+        Self::Undead,
+        Self::NightElf,
+        Self::Random,
+    ];
+
+    /// 四个具体族（按定义段 `1xx` / `2xx` / `3xx` / `4xx` 升序）。
+    ///
+    /// 随机种族解析只从本表取结果，保证各端同源、不新增随机流。
+    pub const FOUR: [Self; 4] = [Self::Human, Self::Orc, Self::Undead, Self::NightElf];
+
     /// 对战对手的种族（一局内两族对抗共用一个 `RtsMatch`、
     /// 一份 `FrozenDefinitions`；此处只用于选择开局装配的段位）。
     ///
@@ -480,6 +500,7 @@ impl Race {
             Self::Orc => Self::Human,
             Self::Undead => Self::NightElf,
             Self::NightElf => Self::Undead,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -490,6 +511,7 @@ impl Race {
             Self::Orc => ORC_PEASANT,
             Self::Undead => UNDEAD_PEASANT,
             Self::NightElf => NIGHT_ELF_PEASANT,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -500,6 +522,7 @@ impl Race {
             Self::Orc => ORC_SOLDIER,
             Self::Undead => UNDEAD_SOLDIER,
             Self::NightElf => NIGHT_ELF_SOLDIER,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -510,6 +533,7 @@ impl Race {
             Self::Orc => ORC_TOWN_HALL,
             Self::Undead => UNDEAD_TOWN_HALL,
             Self::NightElf => NIGHT_ELF_TOWN_HALL,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -520,6 +544,7 @@ impl Race {
             Self::Orc => ORC_BARRACKS,
             Self::Undead => UNDEAD_BARRACKS,
             Self::NightElf => NIGHT_ELF_BARRACKS,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -547,6 +572,7 @@ impl Race {
             Self::Orc => ORC_RANGED,
             Self::Undead => UNDEAD_RANGED,
             Self::NightElf => NIGHT_ELF_RANGED,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -557,6 +583,7 @@ impl Race {
             Self::Orc => ORC_SIEGE,
             Self::Undead => UNDEAD_SIEGE,
             Self::NightElf => NIGHT_ELF_SIEGE,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -567,6 +594,7 @@ impl Race {
             Self::Orc => ORC_FARM,
             Self::Undead => UNDEAD_FARM,
             Self::NightElf => NIGHT_ELF_FARM,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -577,6 +605,7 @@ impl Race {
             Self::Orc => ORC_ALTAR,
             Self::Undead => UNDEAD_ALTAR,
             Self::NightElf => NIGHT_ELF_ALTAR,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -587,6 +616,7 @@ impl Race {
             Self::Orc => ORC_SMITHY,
             Self::Undead => UNDEAD_SMITHY,
             Self::NightElf => NIGHT_ELF_SMITHY,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -597,6 +627,7 @@ impl Race {
             Self::Orc => ORC_HERO,
             Self::Undead => UNDEAD_HERO,
             Self::NightElf => NIGHT_ELF_HERO,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -613,6 +644,7 @@ impl Race {
             Self::Orc => ORC_HERO_ABILITY,
             Self::Undead => UNDEAD_HERO_ABILITY,
             Self::NightElf => NIGHT_ELF_HERO_ABILITY,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -629,6 +661,7 @@ impl Race {
             Self::Orc => ORC_UPGRADE_WEAPONS,
             Self::Undead => UNDEAD_UPGRADE_WEAPONS,
             Self::NightElf => NIGHT_ELF_UPGRADE_WEAPONS,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 
@@ -639,6 +672,7 @@ impl Race {
             Self::Orc => ORC_UPGRADE_ARMOR,
             Self::Undead => UNDEAD_UPGRADE_ARMOR,
             Self::NightElf => NIGHT_ELF_UPGRADE_ARMOR,
+            Self::Random => panic!("melee defs: reason=unresolved_random_race"),
         }
     }
 

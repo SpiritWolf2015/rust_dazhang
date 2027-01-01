@@ -12,9 +12,10 @@
 //! 与可玩预放；本装配层 MUST NOT 再为静态摆放产出 `Spawn`、本地静默注入
 //! 或出现第二份命令来源（R12.2 / R12.4 / ADR 0005 §4）。
 //!
-//! 真人对 AI（`human_count=1`）时玩法段恰有一条以 AI 目标席（2）为外层
-//! `player_id` 的 `SetAi{enabled:true}`；双真人（`human_count=2`）玩法段为空，
-//! MUST NOT 开 AI。MUST NOT 本地静默 `submit_command` /
+//! 玩法段按 `MeleeConfig::ai_targets()` 的稳定席位序给每个 AI 目标发
+//! 一条 `SetAi{enabled:true}`：真人对 AI（`human_count=1`）恰一条目标席（2）、
+//! 零真人双 AI（`human_count=0`）恰两条（1 / 2）、双真人玩法段为空。
+//! MUST NOT 本地静默 `submit_command` /
 //! `submit_gameplay_command`、MUST NOT 把 `AiScript` 外部决策注入联机帧流、
 //! MUST NOT 混入常规操作（R12.2 / R12.7 / ADR 0005 §4）。全部为装配层只读
 //! 数据，不进权威状态 / 状态哈希 / 快照。
@@ -38,12 +39,20 @@ use super::lan_start::{
 /// AI 席位启用 `run_ai` 的序列；避开真实摆放 Spawn 的 `Sequence=index+1`。
 pub(super) const SET_AI_SEQUENCE: u32 = 100_000;
 
+/// 按稳定席位序给第 `index` 个 AI 目标派生 `Sequence`。
+///
+/// 单目标（1 真人）仍是 `SET_AI_SEQUENCE`，与既有形态逐字节不变；
+/// 零真人双 AI 依次递增，保证两条 `SetAi` 的稳定排序键不冲突。
+pub(super) fn set_ai_sequence(index: usize) -> u32 {
+    SET_AI_SEQUENCE.saturating_add(index as u32)
+}
+
 /// 联机开局冻结命令夹具（两类命令同属一个上行 `CommandBatch`）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LanOpening {
     /// 真实摆放 `Spawn` 命令（`Frame::new(0)`、稳定 `Sequence`）。
     pub commands: Vec<Command>,
-    /// 开局玩法命令：真人对 AI 恰有一条 `SetAi{enabled:true}`，双真人为空。
+    /// 开局玩法命令：每个 AI 目标恰有一条 `SetAi{enabled:true}`，双真人为空。
     pub gameplay: Vec<GameplayCommand>,
     /// 上行输入帧号；与 Spawn 命令的冻结帧号一致。
     pub frame: u64,
@@ -87,7 +96,8 @@ impl LanOpening {
     ) -> Result<Self, String> {
         // 既有入口保持默认人族开局键，逐字节不变（p23 / p26 回归基线）。
         let commands = melee_start_commands(parsed, defs)?;
-        Self::from_start_commands(injection, parsed, defs, ai_target, frame, commands)
+        let targets = ai_target.into_iter().collect::<Vec<u8>>();
+        Self::from_start_commands(injection, parsed, defs, &targets, frame, commands)
     }
 
     /// 按房间权威槽位的席 1 / 席 2 选族装配帧 0 批（v19 之后的按族入口）。
@@ -106,7 +116,8 @@ impl LanOpening {
         handicaps: &[u8; 2],
     ) -> Result<Self, String> {
         let commands = melee_start_commands_with_races(parsed, defs, races, handicaps)?;
-        Self::from_start_commands(injection, parsed, defs, ai_target, frame, commands)
+        let targets = ai_target.into_iter().collect::<Vec<u8>>();
+        Self::from_start_commands(injection, parsed, defs, &targets, frame, commands)
     }
 
     /// 两类开局命令的唯一装配体；`commands` 由调用方按同一冻结口径给出。
@@ -114,7 +125,7 @@ impl LanOpening {
         injection: &Injection,
         parsed: &ParsedMap,
         defs: &FrozenDefinitions,
-        ai_target: Option<u8>,
+        ai_targets: &[u8],
         frame: u64,
         start_commands: Vec<Command>,
     ) -> Result<Self, String> {
@@ -134,15 +145,21 @@ impl LanOpening {
         // 二次投影，保证真实摆放与新增开局单位同处静态世界空间。
         let mut commands = validate_opening_placements(&real_placements)?;
         commands.extend(start_commands);
-        let gameplay = match ai_target {
-            Some(target) => vec![GameplayCommand::new(
-                Frame::new(frame),
-                target,
-                SET_AI_SEQUENCE,
-                GameplayCommandKind::SetAi { enabled: true },
-            )],
-            None => Vec::new(),
-        };
+        // 冻结角色表的稳定席位序：每个 AI 目标一条 `SetAi`，帧号恒为开局帧，
+        // `Sequence` 按序递增。AI 决策仍由各端 `run_ai` 重算，MUST NOT
+        // 作为命令混进本批（R12.7 / ADR 0005 §4）。
+        let gameplay = ai_targets
+            .iter()
+            .enumerate()
+            .map(|(index, &target)| {
+                GameplayCommand::new(
+                    Frame::new(frame),
+                    target,
+                    set_ai_sequence(index),
+                    GameplayCommandKind::SetAi { enabled: true },
+                )
+            })
+            .collect::<Vec<_>>();
         let mut seen = BTreeSet::new();
         for command in commands.iter() {
             if command.execute_frame.value() != frame {
@@ -202,10 +219,11 @@ impl LanOpening {
             )
     }
 
-    /// v19 判据：玩法段与 `MeleeConfig::ai_target()` 逐项一致。
+    /// 判据：玩法段与 `MeleeConfig::ai_target()` 逐项一致。
     ///
     /// 真人对 AI 恰有一条以目标席为外层 `player_id` 的 `SetAi{enabled:true}`；
     /// 双真人无任何开局玩法命令（R12.7 / D5）。
+    /// 多 AI 目标另见 [`LanOpening::gameplay_matches_ai_targets`]。
     pub fn gameplay_matches_ai_target(&self, ai_target: Option<u8>, frame: u64) -> bool {
         match ai_target {
             None => self.gameplay.is_empty(),
@@ -220,6 +238,25 @@ impl LanOpening {
                     )
             }
         }
+    }
+
+    /// 判据：玩法段与 `MeleeConfig::ai_targets()` 的稳定席位序逐项一致。
+    ///
+    /// 每个 AI 目标恰有一条 `SetAi{enabled:true}`（帧 0、按序递增的
+    /// `Sequence`、不同外层 `player_id`）；零目标时玩法段为空。
+    pub fn gameplay_matches_ai_targets(&self, ai_targets: &[u8], frame: u64) -> bool {
+        self.gameplay.len() == ai_targets.len()
+            && self.gameplay.iter().zip(ai_targets.iter()).enumerate().all(
+                |(index, (command, &target))| {
+                    command.player_id == target
+                        && command.execute_frame == Frame::new(frame)
+                        && command.sequence == set_ai_sequence(index)
+                        && matches!(
+                            command.kind,
+                            GameplayCommandKind::SetAi { enabled: true }
+                        )
+                },
+            )
     }
 
     /// canonical 帧 0 批字节（供 `MeleeOpening` / Ready 摘要与单包预算核对）。

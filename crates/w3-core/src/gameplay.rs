@@ -1819,16 +1819,19 @@ pub struct VictoryState {
 
 /// AI 状态：确定性重算，内部命令不注入重放。
 ///
-/// v18 起以 `Option<PlayerId>` 表达「零或一个目标」：`None` 不启用 AI，
-/// `Some` 只驱动该非中立席的空闲实体，取代旧的全局 bool + 全局扫描语义；
-/// 不并列第二个启用真值，也不新增多席权威表。四个字段（目标存在性与值、
-/// 决策日程、周期、待处理状态）同时进入 [`WorldGameplayState::hash`]、由
-/// [`crate::snapshot::SNAPSHOT_VERSION`] 定义的快照 / 恢复与本类型的
-/// `first_difference()` 四处（ADR 0002 §6-8 / R12.4 / R12.7）。
+/// v30 起以有序容器 `BTreeSet<PlayerId>` 表达「零 / 一 / 两个 AI 目标」，
+/// 取代 v18 的 `Option<PlayerId>` 零或一个目标；空集不启用 AI，非空只按
+/// 稳定席位序驱动各非中立席的空闲实体。`SetAi` 只对该席作插入 / 移除，
+/// 不并列第二个启用真值，也不新增多席权威表；日程（决策帧、周期）与
+/// 待处理状态仍复用既有四字段语义、由全部目标共享一份。四个字段
+/// （目标集合、决策日程、周期、待处理状态）同时进入
+/// [`WorldGameplayState::hash`]、由 [`crate::snapshot::SNAPSHOT_VERSION`]
+/// 定义的快照 / 恢复与本类型的 `first_difference()` 四处
+/// （ADR 0002 §6-8 / R12.4 / R12.7）。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct AiState {
-    /// 零或一个 AI 目标；`None` 表示不启用。
-    pub target: Option<PlayerId>,
+    /// 零 / 一 / 两个 AI 目标（稳定席位序）；空集表示不启用。
+    pub targets: BTreeSet<PlayerId>,
     /// 下一次决策的整数帧号。
     pub next_decision_frame: u64,
     /// 决策周期（整数帧）。
@@ -1838,11 +1841,19 @@ pub struct AiState {
 }
 
 impl AiState {
+    /// 兼容读取：返回最小席位的目标，空集返回 `None`。
+    ///
+    /// 不扫描全局实体表，只取有序集合首项；诊断 / VM 投影等只读消费点沿用，
+    /// 权威决策编排 MUST 迭代 `targets`（ADR 0002 §3 / R12.7）。
+    pub fn ai_target(&self) -> Option<PlayerId> {
+        self.targets.iter().next().copied()
+    }
+
     /// 按固定字段顺序返回首个差异字段名，便于 desync 诊断。
-    /// 目标与日程各自有独立诊断名，漏接任一字段 MUST 在反向验证中验红。
+    /// 目标集合与日程各自有独立诊断名，漏接任一字段 MUST 在反向验证中验红。
     pub fn first_difference(&self, other: &Self) -> Option<&'static str> {
-        if self.target != other.target {
-            return Some("ai_target");
+        if self.targets != other.targets {
+            return Some("ai_targets");
         }
         if self.next_decision_frame != other.next_decision_frame {
             return Some("ai_next_decision_frame");
@@ -2782,14 +2793,12 @@ impl WorldGameplayState {
             None => hasher.write_u8(0),
         }
         hasher.write_u64(self.victory.resolved_frame);
-        // v18：AI 目标用显式 Option tag 编码，区分「无目标」与目标值；
-        // 目标存在性与值 MUST 进 FNV-1a，漏写须在反向验证中验红。
-        match self.ai.target {
-            Some(player) => {
-                hasher.write_u8(1);
-                hasher.write_u8(player);
-            }
-            None => hasher.write_u8(0),
+        // v30：AI 目标集合按显式长度 + `BTreeSet` 稳定席位序编码进同一条
+        // FNV-1a 链，取代 v18 的显式 Option tag；漏接任一目标（尤其第二个）
+        // MUST 在反向验证中验红（ADR 0002 §6 / CODEBUDDY.md §5）。
+        hasher.write_u64(self.ai.targets.len() as u64);
+        for &player in &self.ai.targets {
+            hasher.write_u8(player);
         }
         hasher.write_u64(self.ai.next_decision_frame);
         hasher.write_u32(self.ai.decision_period);
@@ -2849,7 +2858,8 @@ impl WorldGameplayState {
         if self.victory != other.victory {
             return Some("victory");
         }
-        // v18：目标 / 日程 / 周期 / 待处理状态各有独立诊断名。
+        // v30：目标集合 / 日程 / 周期 / 待处理状态各有独立诊断名，
+        // `ai_targets` 覆盖第二个目标漏接的独立定位。
         if let Some(field) = self.ai.first_difference(&other.ai) {
             return Some(field);
         }

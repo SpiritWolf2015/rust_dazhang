@@ -19,12 +19,15 @@ fn main() {
     if let Some(config) = config {
         log::info!(
             target: "w3_client",
-            "menu launch: player={} label={} relay={} race={:?} revealed={}",
+            "menu launch: player={} label={} relay={} race={:?} revealed={} referee={} ai_difficulty={:?} computer_difficulties={:?}",
             config.player_name,
             config.label,
             config.relay,
             config.local_race,
             config.revealed_map,
+            config.referee,
+            config.ai_difficulty,
+            config.computer_difficulties,
         );
         run_match(&config);
     }

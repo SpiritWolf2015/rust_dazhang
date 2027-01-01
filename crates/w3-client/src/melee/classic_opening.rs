@@ -114,6 +114,8 @@ pub(super) fn geometry(
         Race::Orc => (race_parts!(orc), "ogre", "opeo"),
         Race::Undead => (race_parts!(undead), "unpl", "uaco"),
         Race::NightElf => (race_parts!(night_elf), "etol", "ewsp"),
+        // 随机族 MUST 在装配前经冻结 seed 解析，不静默回落人族布阵。
+        Race::Random => return Err("melee opening: reason=unresolved_random_race".into()),
     };
     let mine = closest(start, mines, raw(params.search_radius));
     let mut base_point = start;
@@ -198,9 +200,18 @@ pub fn assemble(
     params: &OpeningParameters,
     races: [Race; 2],
     handicaps: [u8; 2],
-    ai_target: Option<u8>,
+    ai_targets: &[u8],
 ) -> Result<ClassicOpening, String> {
     use w3_core::{Command, CommandKind, Frame};
+    // 装配边界：下游按族查表只接受四族，Random 必须提前解析后传入。
+    for (index, race) in races.iter().enumerate() {
+        if *race == Race::Random {
+            return Err(format!(
+                "melee opening: reason=unresolved_random_race seat={}",
+                index + 1
+            ));
+        }
+    }
     let defs = &injection.definitions;
     let plan = SeatPlan::from_map(parsed, defs)?;
     let mines = neutral_mines(parsed, &plan)?;
@@ -261,7 +272,7 @@ pub fn assemble(
         }
     }
     let batch = super::lan_setup::LanOpening::from_start_commands(
-        injection, parsed, defs, ai_target, 0, commands,
+        injection, parsed, defs, ai_targets, 0, commands,
     )?;
     Ok(ClassicOpening {
         batch,

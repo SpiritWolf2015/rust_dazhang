@@ -92,7 +92,7 @@ fn main() {
     let params = w3_content::melee_opening::load(defs_dir).unwrap_or_else(|error| {
         panic!("melee example: reason=opening_parameters_failed error={error}")
     });
-    let classic = classic_opening::assemble(&parsed, &injection, &params, races, [100; 2], None)
+    let classic = classic_opening::assemble(&parsed, &injection, &params, races, [100; 2], &[])
         .unwrap_or_else(|error| {
             panic!("melee example: reason=opening_assembly_failed error={error}")
         });

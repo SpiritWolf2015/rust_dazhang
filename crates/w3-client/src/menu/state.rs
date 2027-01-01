@@ -132,10 +132,12 @@ pub struct RoomSlot {
     pub team: u8,
     pub handicap: Handicap,
     pub kind: SlotKind,
+    /// 电脑槽位的三档难度；非电脑槽位 MUST 为 `None`（会话参数）。
+    pub difficulty: Option<AiDifficulty>,
 }
 
 impl RoomSlot {
-    /// 按槽位序号给出互不冲突的默认颜色 / 队伍。
+    /// 按槽位序号给出互不冲突的默认颜色 / 队伍；默认非电脑槽无难度。
     pub fn for_index(index: usize) -> Self {
         let color = PlayerColor::ALL.get(index).copied().unwrap_or_default();
         Self {
@@ -144,7 +146,38 @@ impl RoomSlot {
             team: (index as u8).saturating_add(1).min(4),
             handicap: Handicap::default(),
             kind: SlotKind::Open,
+            difficulty: None,
         }
+    }
+
+    /// 槽位类型与难度的组合不变量：电脑槽 MUST 有难度，非电脑槽 MUST 无难度。
+    ///
+    /// 纯函数，供状态机守卫、会话解码与回归共用，非法组合以英文
+    /// `key=value` 显式失败，MUST NOT 静默回落默认难度。
+    pub fn validate_kind_difficulty(
+        kind: SlotKind,
+        difficulty: Option<AiDifficulty>,
+    ) -> Result<(), String> {
+        match (kind, difficulty) {
+            (SlotKind::Computer, Some(_)) | (SlotKind::Open | SlotKind::Closed, None) => Ok(()),
+            (SlotKind::Computer, None) => Err(
+                "room slot: reason=difficulty_required kind=computer difficulty=none".into(),
+            ),
+            (SlotKind::Open | SlotKind::Closed, Some(_)) => {
+                Err("room slot: reason=difficulty_forbidden kind=human_or_closed".into())
+            }
+        }
+    }
+
+    /// 切换槽位类型：先校验组合，再从非电脑槽清掉难度，保持不变量。
+    pub fn with_kind(self, kind: SlotKind) -> Result<Self, String> {
+        let difficulty = if kind == SlotKind::Computer {
+            self.difficulty
+        } else {
+            None
+        };
+        Self::validate_kind_difficulty(kind, difficulty)?;
+        Ok(Self { kind, difficulty, ..self })
     }
 }
 
@@ -232,7 +265,9 @@ impl GameSpeed {
 
 /// 观察者档（会话参数）。
 ///
-/// Relay 只接纳 1 或 2 名真人席位，无观察者通道，故显式禁用、不冒充已实现。
+/// `Referees` 已接线：零真人形态下房主本席为裁判、只经合法 Melee
+/// Welcome 授予只读观战身份，不占权威席、不提交对局输入；
+/// 其余两档仍为会话参数，当前权威结算不消费。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ObserverMode {
     #[default]
@@ -427,6 +462,8 @@ pub enum MenuAction {
     SetSlotTeam(usize, u8),
     SetSlotHandicap(usize, Handicap),
     SetSlotKind(usize, SlotKind),
+    /// 电脑槽位的三档难度（与 `w3_core::AiDifficulty` 同口径）。
+    SetSlotDifficulty(usize, AiDifficulty),
     /// 发现层刷新房间列表（稳定序由发现层保证）。
     SetRooms(Vec<LanRoom>),
     /// 用户点 Refresh：重新广播一次搜索请求（不改现有列表）。
@@ -508,9 +545,15 @@ pub struct LaunchConfig {
     pub room_slot: u8,
     /// 房主权威导出身份摘要；装配前与本机导出数据逐项核对，CLI 夹具为 0。
     pub expected_identity: MapIdentity,
-    /// 三档 AI 难度的显式启动参数（跨端同源冻结输入）；菜单路径恒为 `None`，
-    /// 房间 UI 选难度仍属后续待确认项，不改 `w3-net` 协议 / `MeleeConfig`。
+    /// 三档 AI 难度的显式启动参数（跨端同源冻结输入）；双电脑同档时取该值，
+    /// 不改 `w3-net` 协议 / `MeleeConfig` 与三版本号。
     pub ai_difficulty: Option<AiDifficulty>,
+    /// 房间两个电脑槽位的难度（按槽位稳定序；非电脑槽为 `None`）。
+    pub computer_difficulties: [Option<AiDifficulty>; 2],
+    /// 房主本席为裁判（不参战、只观战）；CLI 夹具默认 `false`。
+    pub referee: bool,
+    /// 冻结对局种子：随机种族装配前确定性解析的唯一输入之一。
+    pub seed: u64,
 }
 
 /// 菜单状态机：所有字段都是表现层 / 会话参数。
@@ -595,13 +638,64 @@ impl MenuState {
                     self.loaded_slots.sort_unstable();
                 }
             }
-            // 三个档位当前权威结算不消费：状态机仍严格回写以便会话同源，
-            // UI 显式禁用（不冒充已实现）。
+            // 起始资源 / 游戏速度两档当前权威结算不消费：状态机仍严格
+            // 回写以便会话同源，UI 显式禁用（不冒充已实现）；观察者档
+            // 已接线到裁判观战，状态机同样严格回写并投影进启动配置。
             MenuAction::SetStartingResources(value) => {
                 self.settings.options.starting_resources = *value;
             }
             MenuAction::SetGameSpeed(value) => self.settings.options.game_speed = *value,
             MenuAction::SetObserverMode(value) => self.settings.options.observers = *value,
+            _ => return None,
+        }
+        Some(MenuOutcome::None)
+    }
+
+    /// 房间槽位动作单独收口（控制 `apply` 函数规模，语义不变）。
+    ///
+    /// `Some` 表示已处理；守卫失败以英文结构化日志显式报告，不改槽位。
+    fn apply_slot_action(&mut self, action: &MenuAction) -> Option<MenuOutcome> {
+        match action {
+            MenuAction::SetSlotRace(index, race) => {
+                self.with_slot(*index, |slot| slot.race = *race);
+            }
+            MenuAction::SetSlotColor(index, color) => {
+                self.with_slot(*index, |slot| slot.color = *color);
+            }
+            MenuAction::SetSlotTeam(index, team) => {
+                self.with_slot(*index, |slot| slot.team = (*team).min(4));
+            }
+            MenuAction::SetSlotHandicap(index, handicap) => {
+                self.with_slot(*index, |slot| slot.handicap = *handicap);
+            }
+            MenuAction::SetSlotKind(index, kind) => {
+                // Open / Closed / Computer 是房主专属权限（War3 房间口径）；
+                // 电脑槽 MUST 先选难度，非法组合英文显式失败、不静默回落。
+                if self.host {
+                    self.with_slot(*index, |slot| match slot.with_kind(*kind) {
+                        Ok(next) => *slot = next,
+                        Err(error) => {
+                            log::warn!(
+                                target: "w3_client",
+                                "room slot kind rejected: index={} error={}",
+                                index,
+                                error,
+                            );
+                        }
+                    });
+                }
+            }
+            MenuAction::SetSlotDifficulty(index, difficulty) => {
+                // 选电脑难度即显式把槽位确认为 Computer 并带上难度：
+                // 这样「Computer 必有难度」与「非 Computer 必无难度」
+                // 的不变量在每一步都成立，不出现无难度的中间态。
+                if self.host {
+                    self.with_slot(*index, |slot| {
+                        slot.kind = SlotKind::Computer;
+                        slot.difficulty = Some(*difficulty);
+                    });
+                }
+            }
             _ => return None,
         }
         Some(MenuOutcome::None)
@@ -614,6 +708,9 @@ impl MenuState {
     pub fn apply(&mut self, action: MenuAction) -> MenuOutcome {
         // 会话层倒计时 / 载入预检与未接线档位单独收口，控制本函数规模。
         if let Some(outcome) = self.apply_session_action(&action) {
+            return outcome;
+        }
+        if let Some(outcome) = self.apply_slot_action(&action) {
             return outcome;
         }
         match action {
@@ -712,29 +809,6 @@ impl MenuState {
                 self.settings.options.lock_teams = value;
                 MenuOutcome::None
             }
-            MenuAction::SetSlotRace(index, race) => {
-                self.with_slot(index, |slot| slot.race = race);
-                MenuOutcome::None
-            }
-            MenuAction::SetSlotColor(index, color) => {
-                self.with_slot(index, |slot| slot.color = color);
-                MenuOutcome::None
-            }
-            MenuAction::SetSlotTeam(index, team) => {
-                self.with_slot(index, |slot| slot.team = team.min(4));
-                MenuOutcome::None
-            }
-            MenuAction::SetSlotHandicap(index, handicap) => {
-                self.with_slot(index, |slot| slot.handicap = handicap);
-                MenuOutcome::None
-            }
-            MenuAction::SetSlotKind(index, kind) => {
-                // Open / Closed / Computer 是房主专属权限（War3 房间口径）。
-                if self.host {
-                    self.with_slot(index, |slot| slot.kind = kind);
-                }
-                MenuOutcome::None
-            }
             MenuAction::SetRooms(rooms) => {
                 self.rooms = rooms;
                 self.selected_room = None;
@@ -815,12 +889,22 @@ impl MenuState {
         }
     }
 
-    /// 房间设置是否允许开始游戏：至少两席且本席槽位为 Open。
+    /// 房主本席是否为裁判：`ObserverMode::Referees` 时房主不参战、只观战。
+    ///
+    /// 由权威房间选项派生，不新增会话字段；裁判席不占权威席，
+    /// 只由合法 Melee Welcome 授予只读观战身份（ADR 0002 §5）。
+    pub fn local_is_referee(&self) -> bool {
+        self.host && self.settings.options.observers == ObserverMode::Referees
+    }
+
+    /// 房间设置是否允许开始游戏：至少两席且本席槽位为 Open；
+    /// 裁判观战形态下房主本席不必为 Open，既有非裁判判据逐字节不变。
     pub fn can_start(&self) -> bool {
         self.host
             && self.screen == MenuScreen::Room
             && self.settings.slots.len() == ROOM_SLOTS
-            && self.settings.slots[self.local_slot.min(ROOM_SLOTS - 1)].kind == SlotKind::Open
+            && (self.local_is_referee()
+                || self.settings.slots[self.local_slot.min(ROOM_SLOTS - 1)].kind == SlotKind::Open)
     }
 
     /// 进入倒计时：重置载入预检状态，倒计时只作会话层墙钟显示。
@@ -844,6 +928,10 @@ impl MenuState {
             .get(self.local_slot)
             .copied()
             .unwrap_or_else(|| RoomSlot::for_index(self.local_slot));
+        let computer_difficulties = [
+            self.settings.slots.first().and_then(|entry| entry.difficulty),
+            self.settings.slots.get(1).and_then(|entry| entry.difficulty),
+        ];
         LaunchConfig {
             bind: self.settings.bind.clone(),
             relay: self.settings.relay.clone(),
@@ -860,8 +948,14 @@ impl MenuState {
             session_id: self.session_id,
             room_slot: self.local_slot as u8,
             expected_identity: self.expected_identity,
-            // 菜单路径无显式启动难度，保持未注入态的内容身份逐字节不变。
-            ai_difficulty: None,
+            // 双电脑同档才折成全对局难度档；否则保持未注入态内容身份不变。
+            ai_difficulty: match computer_difficulties {
+                [Some(one), Some(two)] if one == two => Some(one),
+                _ => None,
+            },
+            computer_difficulties,
+            referee: self.local_is_referee(),
+            seed: crate::melee::lan_launch::SEED,
         }
     }
 

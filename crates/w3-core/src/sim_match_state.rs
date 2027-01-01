@@ -284,8 +284,9 @@ impl RtsMatch {
         // P13：顺延项全量技能系统七字段也由 WorldGameplayState::hash
         // 接入同一条 FNV-1a 链，定义层技能常量仍只以内容哈希身份出现。
         hasher.write_u64(self.defs.content_hash());
-        // v18：AI 目标存在性及值、日程、周期与待处理状态经本容器进入
-        // 同一条 FNV-1a 链，字段顺序与 AiState::first_difference 一致。
+        // v30：AI 目标集合（显式长度 + BTreeSet 稳定席位序）、日程、周期
+        // 与待处理状态经本容器进入同一条 FNV-1a 链，字段顺序与
+        // AiState::first_difference 一致；漏接任一目标 MUST 在反向验证验红。
         self.gameplay.hash(&mut hasher);
         // P8.5a：英雄复活三组权威状态（死亡登记 / 队列 / 费用）必须进入哈希。
         self.revive.hash(&mut hasher);
@@ -404,8 +405,8 @@ impl RtsMatch {
         // P11：技能系统字段由 WorldGameplayState::first_difference 按同一
         // 稳定顺序返回，漏接任一新权威字段 MUST 在反向验证中验红。
         // P13：顺延项全量技能系统七字段也经同一稳定顺序返回首个差异字段。
-        // v18：AI 目标 / 日程 / 周期 / 待处理状态经本容器按同一稳定顺序
-        // 返回独立诊断名（ai_target 等），漏接任一字段 MUST 验红。
+        // v30：AI 目标集合 / 日程 / 周期 / 待处理状态经本容器按同一稳定
+        // 顺序返回独立诊断名（ai_targets 等），漏接任一字段 MUST 验红。
         if let Some(field) = self.gameplay.first_difference(&other.gameplay) {
             return Some(field);
         }
@@ -574,8 +575,9 @@ impl RtsMatch {
             // P11：帧 N 提交后的 Snapshot.gameplay 必须含技能权威运行态
             // （zone / 召唤 / 光环受益集 / 被动 proc / 变身 / buff 分类 /
             // 链接 / `rng_draws` / 进行中施法），恢复后从 N+1 继续。
-            // v18：帧 N 提交后的完整状态 MUST 含 AiState 的零或一个目标、
-            // 决策日程与待处理状态；整体 clone 与 restore_snapshot 对称。
+            // v30（2027-01-01 多 AI 目标）：帧 N 提交后的完整状态 MUST 含
+            // AiState 的零 / 一 / 两个有序目标、共享决策日程与待处理状态；
+            // 整体 clone 与 restore_snapshot 对称，漏接第二目标 MUST 验红。
             // C25：整体 clone 含 AuraState 三解 side / Q47.16 raw 半径 /
             // 整数帧时效，四处同步（ADR 0002 §6-8）。
             gameplay: self.gameplay.clone(),
@@ -787,8 +789,9 @@ impl RtsMatch {
 
         // P13：以 Snapshot 顶层字段为权威副本回填 WorldGameplayState 镜像，
         // 恢复后 compute_state_hash / first_difference / 后续逐帧推进一致。
-        // v18：AiState 的目标存在性及值、日程、周期与待处理状态从
-        // Snapshot.gameplay 整体恢复，按 next_decision_frame 继续、无重复决策。
+        // v30：AiState 的有序目标集合、共享日程、周期与待处理状态从
+        // Snapshot.gameplay 整体恢复，按 next_decision_frame 继续、无重复
+        // 决策，恢复后两个目标都仍被 run_ai 编排（四处同步）。
         let mut gameplay = snapshot.gameplay.clone();
         gameplay.ability_roster = snapshot.ability_roster.clone();
 

@@ -625,6 +625,8 @@ fn race_segment(race: Race) -> DefId {
         Race::Orc => SEGMENT_ORC,
         Race::Undead => SEGMENT_UNDEAD,
         Race::NightElf => SEGMENT_NIGHT_ELF,
+        // 随机族 MUST 在装配前解析，不静默回落人族模型键。
+        Race::Random => panic!("runtime models: reason=unresolved_random_race"),
     }
 }
 

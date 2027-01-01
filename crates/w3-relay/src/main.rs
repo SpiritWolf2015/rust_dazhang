@@ -4,15 +4,16 @@
 //! 例：`cargo run -p w3-relay -- 127.0.0.1:9000 2`
 //! 显式 Melee：`cargo run -p w3-relay -- <bind-address> <player-count> --melee`
 //! 期限可配置：`cargo run -p w3-relay -- <bind-address> <player-count> --melee --startup-deadline <ticks>`
-//! `<player-count>` 在 Melee 下是**真人数**，只接受 1（`1=真人, 2=AI`）
-//! 或 2（`1=真人, 2=真人`）；非法值 / 非 Melee / 错模式明确英文失败。
+//! `<player-count>` 在 Melee 下是**真人数**，只接受 0（裁判观战 + 双 AI）、
+//! 1（`1=真人, 2=AI`）或 2（`1=真人, 2=真人`）；非法值 / 非 Melee /
+//! 错模式明确英文失败。
 //! `--startup-deadline` 只作启动会话的失败上界，不进权威状态、不驱动
 //! 30 Hz 累加器、不按墙钟补帧或空补（ADR 0002 / D4）。
 
 use std::env;
 use std::time::Duration;
 
-use w3_net::melee::DEFAULT_STARTUP_DEADLINE_TICKS;
+use w3_net::melee::{DEFAULT_STARTUP_DEADLINE_TICKS, MeleeConfig};
 use w3_net::{UdpTransport, init_logging};
 use w3_relay::{MeleeRelay, Relay};
 
@@ -75,12 +76,12 @@ fn parse_cli(args: &[String]) -> Result<(&str, RelayMode), String> {
     }
     let human_count = count
         .parse::<u8>()
-        .map_err(|_| format!("invalid melee player count: value={count} expected=1|2"))?;
-    if human_count != 1 && human_count != 2 {
-        return Err(format!(
-            "invalid melee player count: value={human_count} expected=1|2"
-        ));
-    }
+        .map_err(|_| format!("invalid melee player count: value={count} expected=0|1|2"))?;
+    // 值域由 `MeleeConfig::new` 单一权威派生；0 真人形态委托 `new(0)`，
+    // 越界 / 非数字一律显式失败，不静默回落默认人数。
+    MeleeConfig::new(human_count).map_err(|error| {
+        format!("invalid melee player count: value={human_count} expected=0|1|2 error={error}")
+    })?;
     Ok((
         address,
         RelayMode::Melee {
@@ -131,7 +132,22 @@ mod tests {
     }
 
     #[test]
-    fn melee_accepts_one_or_two_humans() {
+    fn melee_accepts_zero_one_or_two_humans() {
+        let zero = MeleeConfig::new(0).unwrap();
+        assert_eq!(zero.human_count, 0);
+        assert_eq!(zero.seats, vec![1, 2]);
+        assert_eq!(zero.roles, vec![w3_net::melee::SeatRole::Ai; 2]);
+        assert_eq!(zero.ai_targets(), vec![1, 2]);
+        assert_eq!(
+            parse_cli(&args(&["127.0.0.1:9000", "0", "--melee"])).unwrap(),
+            (
+                "127.0.0.1:9000",
+                RelayMode::Melee {
+                    human_count: 0,
+                    startup_deadline: DEFAULT_STARTUP_DEADLINE_TICKS
+                }
+            )
+        );
         assert_eq!(
             parse_cli(&args(&["127.0.0.1:9000", "1", "--melee"])).unwrap(),
             (
@@ -157,7 +173,7 @@ mod tests {
 
     #[test]
     fn melee_rejects_illegal_counts_and_wrong_modes() {
-        for value in ["0", "3", "255", "abc", "1.5", ""] {
+        for value in ["3", "255", "abc", "1.5", "", "-1"] {
             let error = parse_cli(&args(&["127.0.0.1:9000", value, "--melee"])).unwrap_err();
             assert!(error.contains("invalid melee player count"), "{error}");
         }

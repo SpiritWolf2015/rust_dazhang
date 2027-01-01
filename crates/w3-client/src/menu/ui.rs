@@ -12,12 +12,14 @@ use super::state::{
 };
 use crate::i18n::{MENU, MenuTexts};
 use crate::melee::Race;
+use w3_core::AiDifficulty;
 
-const RACES: [(Race, &str); 4] = [
+const RACES: [(Race, &str); 5] = [
     (Race::Human, "Human"),
     (Race::Orc, "Orc"),
     (Race::Undead, "Undead"),
     (Race::NightElf, "Night Elf"),
+    (Race::Random, "Random"),
 ];
 
 const TEAMS: [(u8, &str); 5] = [
@@ -311,7 +313,7 @@ fn draw_map_options(
     {
         actions.push(MenuAction::SetLockTeams(lock_teams));
     }
-    // 三个档位当前权威结算不消费：UI 显式禁用，不冒充已实现。
+    // 起始资源 / 游戏速度两档当前权威结算不消费：UI 显式禁用，不冒充已实现。
     ui.add_enabled_ui(false, |ui| {
         combo(
             ui,
@@ -335,6 +337,11 @@ fn draw_map_options(
             MenuAction::SetGameSpeed,
             actions,
         );
+        ui.label(texts.option_not_wired);
+    });
+    // 观察者三档已接线：`Referees` 让房主本席成为只读裁判位；
+    // 编辑权与其它地图选项一致（房主专属）。
+    ui.add_enabled_ui(editable, |ui| {
         combo(
             ui,
             texts.option_observers,
@@ -347,7 +354,7 @@ fn draw_map_options(
             actions,
         );
     });
-    ui.label(texts.option_not_wired);
+    ui.label(texts.option_observers_wired);
 }
 
 fn draw_room(
@@ -419,6 +426,20 @@ fn draw_room(
                             (SlotKind::Computer, texts.slot_computer),
                         ],
                         |value| MenuAction::SetSlotKind(index, value),
+                        actions,
+                    );
+                    // 三档电脑难度：选中即确认 Computer 槽并带难度，
+                    // 已为 Computer 的槽位可改档，不产生无难度中间态。
+                    combo(
+                        ui,
+                        texts.slot_difficulty,
+                        slot.difficulty.unwrap_or(AiDifficulty::Normal),
+                        vec![
+                            (AiDifficulty::Newbie, texts.difficulty_newbie),
+                            (AiDifficulty::Normal, texts.difficulty_normal),
+                            (AiDifficulty::Insane, texts.difficulty_insane),
+                        ],
+                        |value| MenuAction::SetSlotDifficulty(index, value),
                         actions,
                     );
                 });

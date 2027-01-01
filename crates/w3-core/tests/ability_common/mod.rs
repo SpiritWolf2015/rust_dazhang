@@ -290,8 +290,8 @@ pub fn point_target() -> AbilityTargetKind {
 
 /// 当前版本号硬断言的公共入口。
 pub fn assert_v11_versions() {
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 29, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 30, "reason=sim_version_26");
     assert_eq!(
         ABILITY_CATALOG_BASE % 2,
         0,

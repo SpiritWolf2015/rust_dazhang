@@ -252,21 +252,22 @@ impl RtsMatch {
     }
 
     /// `SetAi` 的唯一执行入口；`target` 来自外层 `GameplayCommand.player_id`。
-    /// 开启时重新校验合法目标并重置日程；关闭只对当前目标生效，错席不改
-    /// 现目标 / 日程 / 待处理状态。零或一个目标，不新增多席权威表。
+    /// 开启时重新校验合法目标并把该席插入有序目标集合（幂等、不覆盖其它
+    /// 目标）后重置共享日程；关闭只从集合移除该席，错席不动其它目标 /
+    /// 日程 / 待处理状态（v30 多席权威态，不新增第二套启用真值）。
     pub(super) fn set_ai(&mut self, enabled: bool, target: u8, frame: Frame) {
         if !self.is_playable_ai_target(target) {
             return;
         }
         if enabled {
-            self.gameplay.ai.target = Some(target);
+            self.gameplay.ai.targets.insert(target);
             // 定义层只读分派：仅在冻结难度注入且规则行已登记时派生周期与
             // 首帧日程；未注入态仍走既有 10 帧两行，逐字节不变（R12.7）。
             let period = super::difficulty_schedule::period_for(self.defs.ai_difficulty());
             self.gameplay.ai.decision_period = period;
             self.gameplay.ai.next_decision_frame = frame.value().saturating_add(u64::from(period));
-        } else if self.gameplay.ai.target == Some(target) {
-            self.gameplay.ai.target = None;
+        } else {
+            self.gameplay.ai.targets.remove(&target);
         }
     }
 
@@ -1534,38 +1535,22 @@ impl RtsMatch {
         }
     }
 
-    /// 确定性 AI：只作用于唯一目标席的仍空闲单位，不覆盖仍有效的玩家命令；
-    /// AI 命令经与玩家相同的 `validate_gameplay_command` 校验入口，但绝不写回
-    /// 命令队列，因此完整重放只注入外部命令、不会双重执行内部 AI 命令。
-    /// 按稳定 `EntityId` 顺序筛选，不影响中立野怪与既有建筑防御，保留
-    /// 决策周期 / 日程与一次主随机流，不改帧阶段（R1.1 / R12.7）。
+    /// 确定性 AI（v30 多目标）：唯一入口把稳定席位序编排外置以守单文件
+    /// 代码预算。目标集合只作用于各目标席的仍空闲单位，不覆盖仍有效的
+    /// 玩家命令；AI 命令经与玩家相同的 `validate_gameplay_command` 校验
+    /// 入口，但绝不写回命令队列，因此完整重放只注入外部命令、不会双重
+    /// 执行内部 AI 命令。按稳定 `EntityId` 顺序筛选，不影响中立野怪与
+    /// 既有建筑防御，保留共享决策周期 / 日程与一次主随机流，不改帧阶段
+    /// （R1.1 / R12.7 / ADR 0002）。
     pub(super) fn run_ai(&mut self, frame: Frame) {
-        let Some(target) = self.gameplay.ai.target else {
-            return;
-        };
-        // 执行时核对已建立的合法目标，不用旧全局扫描。
-        if !self.is_playable_ai_target(target)
-            || frame.value() < self.gameplay.ai.next_decision_frame
-        {
-            return;
-        }
-        // 定义层只读分派（形态①）：取得目标后、日程推进处只读消费
-        // `defs.ai_difficulty()`，注入态按 `difficulty_rule` 的稳定形状
-        // 派生既有 `AiState` 两字段；`None` 态沿用既有 10 帧日程分支、
-        // 逐字节不变。不改中性回落命令、不写回命令队列、不注入重放、
-        // 不新增第二套随机流（R12.7 / ADR 0002）。
-        if let Some(period) = self
-            .defs
-            .ai_difficulty()
-            .and_then(super::difficulty_schedule::injected_decision_period)
-        {
-            self.gameplay.ai.decision_period = period;
-            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(u64::from(period));
-        } else {
-            let period = self.gameplay.ai.decision_period.max(1) as u64;
-            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(period);
-        }
+        super::multi_target_pass::run_ai_targets(self, frame);
+    }
 
+    /// 单个目标席的既有决策链（v30 由外置编排按席位序逐个调用）。
+    ///
+    /// 共享日程在编排处只推进一次，本方法只消费既有 JASS / 决策编排 /
+    /// 中性 `Gather` / `run_ai_casting` 接缝，命令不入队、不注入重放。
+    pub(super) fn run_ai_decision_chain(&mut self, frame: Frame, target: u8) {
         // M6 / D3：注入脚本时改由整数 VM 的触发器事件 / 条件 / 动作决策，
         // 仍复用本接缝的日程、同源校验与「内部命令不入队」口径；缺源脚本
         // 时落到下面既有中性回落路径，逐字节不变。
@@ -1723,7 +1708,8 @@ impl RtsMatch {
     /// 非法事件 / 条件 / 指令 / 错配原生函数 / 缺目标以
     /// `JassRejection` 显式拒单，供 CPU 判据核对「拒单不改权威状态」。
     pub fn probe_jass_trigger(&self, order: u32) -> Result<JassActionPlan, JassRejection> {
-        let Some(target) = self.gameplay.ai.target else {
+        // v30：只读投影按稳定席位序取首个目标；权威决策编排仍迭代全集合。
+        let Some(target) = self.gameplay.ai.ai_target() else {
             return Err(JassRejection::MissingTrigger);
         };
         let view = self.jass_world_view(self.clock.current(), target);

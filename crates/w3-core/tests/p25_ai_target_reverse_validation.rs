@@ -7,7 +7,7 @@
 //! 不在仓库文档留痕。全部经 `submit_command` / `submit_gameplay_command` /
 //! `step()` / `capture_snapshot()` / `restore_snapshot()` 生产接缝。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{
     AiState, Command, CommandKind, EntityId, Frame, FrozenDefinitions, GameplayCommand,
@@ -158,7 +158,7 @@ fn reverse_validation_global_scan_defect_fails_the_same_assertion() {
     );
 }
 
-/// 退化哈希：省略 `AiState.target` 的编码（等价于内核哈希漏写目标）。
+/// 退化哈希：省略 `AiState.targets` 的编码（等价于内核哈希漏写目标集合）。
 fn degenerate_ai_hash(ai: &AiState) -> u64 {
     let mut hasher = StateHasher::new();
     hasher.write_u64(ai.next_decision_frame);
@@ -185,7 +185,7 @@ fn pair_with_distinct_target() -> (WorldGameplayState, WorldGameplayState) {
     advance(&mut sim, 3);
     let base = sim.capture_snapshot().gameplay;
     let mut variant = base.clone();
-    variant.ai.target = Some(HUMAN);
+    variant.ai.targets = BTreeSet::from([HUMAN]);
     (base, variant)
 }
 
@@ -223,10 +223,10 @@ fn reverse_validation_omitted_target_hash_fails_the_same_assertion() {
     // 元断言：漏写目标时哈希不再报告该差异。
     assert_eq!(
         formal_base.first_difference(&formal_variant),
-        Some("ai_target"),
+        Some("ai_targets"),
         "reason=formal_diagnosis_names_target"
     );
-    assert_eq!(base.ai.first_difference(&variant.ai), Some("ai_target"));
+    assert_eq!(base.ai.first_difference(&variant.ai), Some("ai_targets"));
     assert_ne!(
         formal_gameplay_hash(&base),
         formal_gameplay_hash(&variant),
@@ -248,8 +248,8 @@ fn reverse_validation_omitted_target_snapshot_fails_the_same_assertion() {
     advance(&mut sim, PERIOD + 1);
     let formal = sim.capture_snapshot();
     assert_eq!(
-        formal.gameplay.ai.target,
-        Some(ENEMY),
+        formal.gameplay.ai.targets,
+        BTreeSet::from([ENEMY]),
         "reason=formal_snapshot_has_target"
     );
     assert_eq!(
@@ -276,13 +276,13 @@ fn reverse_validation_omitted_target_snapshot_fails_the_same_assertion() {
     )
     .unwrap();
     assert_eq!(
-        restored_formal.capture_snapshot().gameplay.ai.target,
-        Some(ENEMY),
+        restored_formal.capture_snapshot().gameplay.ai.targets,
+        BTreeSet::from([ENEMY]),
         "reason=formal_restore_keeps_target"
     );
     assert_eq!(
-        restored_degenerate.capture_snapshot().gameplay.ai.target,
-        None,
+        restored_degenerate.capture_snapshot().gameplay.ai.targets,
+        BTreeSet::new(),
         "reason=omitted_snapshot_loses_target"
     );
     assert_ne!(
@@ -292,7 +292,7 @@ fn reverse_validation_omitted_target_snapshot_fails_the_same_assertion() {
     );
     assert_eq!(
         restored_formal.first_difference(&restored_degenerate),
-        Some("ai_target"),
+        Some("ai_targets"),
         "reason=diagnosis_names_omitted_target"
     );
 }
@@ -317,14 +317,14 @@ fn reverse_validation_omitted_target_restore_fails_the_same_assertion() {
     )
     .unwrap();
     let mut dropped = snapshot;
-    dropped.gameplay.ai.target = None;
+    dropped.gameplay.ai.targets.clear();
     let degenerate = RtsMatch::restore_snapshot(
         dropped,
         StaticWorld::default(),
         config(&FrozenDefinitions::empty()).content_hash,
     )
     .unwrap();
-    assert_eq!(formal.first_difference(&degenerate), Some("ai_target"));
+    assert_eq!(formal.first_difference(&degenerate), Some("ai_targets"));
     let mut formal_run = formal;
     let mut degenerate_run = degenerate;
     advance(&mut original, PERIOD + 1);
@@ -379,8 +379,8 @@ fn reverse_validation_omitted_target_diagnosis_fails_the_same_assertion() {
         None,
         "reason=degenerate_diagnosis_misses_target"
     );
-    assert_eq!(base.first_difference(&variant), Some("ai_target"));
-    assert_eq!(base.ai.first_difference(&variant.ai), Some("ai_target"));
+    assert_eq!(base.first_difference(&variant), Some("ai_targets"));
+    assert_eq!(base.ai.first_difference(&variant.ai), Some("ai_targets"));
     // 退化诊断仍能报告日程，正式诊断也独立覆盖日程（元断言防退化）。
     let mut scheduled = base.clone();
     scheduled.ai.next_decision_frame += 1;

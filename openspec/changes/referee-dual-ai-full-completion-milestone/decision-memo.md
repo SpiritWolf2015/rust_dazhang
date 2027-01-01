@@ -12,7 +12,7 @@
 | # | 约束 | 证据锚 |
 |---|---|---|
 | C1 | 用户本轮指令为明确拍板记载、不拿沉默当授权 | 本会话 2027-01-01 用户消息；`CODEBUDDY.md §8 / §9` |
-| C2 | 总纲只编排、不写 Rust；子 change 2 MUST 以  就地更新主 spec「零或一个 AI 目标 / v18」为多目标 / v30，不得只 ADDED 让 spec 与实现相悖 | ；；本 change 、 子 change 承接 Scenario；规格门 critic B1 |
+| C2 | 总纲只编排、不写 Rust；子 change 2 MUST 以 `## MODIFIED Requirements` 就地更新主 spec「零或一个 AI 目标 / v18」为多目标 / v30，不得只 ADDED 让 spec 与实现相悖 | `openspec/specs/ai-player-lockstep/spec.md:22-24`；`CODEBUDDY.md §8`；本 change `proposal.md:32` / `tasks.md:9,21`、子 change `ai-multi-target-authority` 承接 Scenario；规格门 critic B1 |
 | C3 | 三版本号 29→30 全套、golden hash 重取、反向验证改坏验红；新增权威字段四处同步 | `CODEBUDDY.md §5`；ADR 0002；本 change `design.md` D2 |
 | C4 | AI 决策不进联机 `CommandBatch`、不新增第二套随机流、无旁路写权威状态；裁判只读 | `WC3-MELEE-RULES.md` §0.3 T5 / `R12.7`；`openspec/specs/ai-player-lockstep/spec.md:7-20` |
 | C5 | 参考优先级 `openwar3` 高于 `W3AndroidEngine`，业务规则唯一权威仍是 `WC3-MELEE-RULES.md` | `docs/references/UPSTREAM.md:98,101-104,122-128` 矩阵 T1 / T4 / T5 / T6 / T7 与「参考优先级」；本 change `design.md`「## 参考项目对照」 |
@@ -56,12 +56,13 @@
 ## 规格门
 
 - status: approved
-- fingerprint: 40c973c595d7696ff9221b97aa40630ae519872513a3e29b308cb684f50e30c7
+- fingerprint: ab02f02ad65e3c783edcc9987cd6a4a292966d185f491eb723b95fee8c7e6f8c
 - approved_by: 用户（2027-01-01 本会话明确指令「按上一轮的方式新建总 change 开始实现，不要停，直到做完为止」，以本轮指令为明确方向拍板记载；四件套按 `CODEBUDDY.md §8` 同一轮成文并同步回查，人工清单如实标注与 `verify_all.py` 门禁不可省）
 - date: 2027-01-01
 - reason: 用户本轮指令为明确方向拍板记载、不拿沉默当授权；`reference-researcher` 的 T1 / T4 / T5 / T6 / T7 参考对照报告结论落进 `design.md`「## 参考项目对照」K1–K9；子 change 实施与人工验收仍待后续批次。
 - 规格门修订记录（2027-01-01）：按 `reference-researcher` 报告与 `critic` 规格门报告的核对，补命中 T6、补 `vera20k` / `godot_warcraft3` / `W3AndroidEngine` 固定提交行号锚，把 K4「随机种族参考项目无答案」更正为「参考项目已给一次派生 / 已解析跨线机制锚（K6 / K8），只有本项目 `seed` + 席位具体算法属参考缺口」，并给 K2 补 `openwar3/docs/melee-ai.md:509-526` 与 `src/game/rts.ts:1215-1232` 锚、显式不借 host-authoritative + 20 Hz delta snapshot；四件套按 `CODEBUDDY.md §8` 同步回查后重算指纹并回填，批准依据不变。
 - 规格门重审修订记录（2027-01-01）：按 `critic` 规格门报告（1 blocker + 10 residual）修 **B1**（proposal / spec「子 change 逐个承接」Scenario / tasks 2.2·3.1 / memo C2 同步要求「子 change 2 MUST 以 `## MODIFIED Requirements` 就地更新主 spec `ai-player-lockstep` 的『零或一个目标 / v18』为多目标 / v30」，`spec-steward` 已在 `ai-multi-target-authority` delta 落 MODIFIED + ADDED）；修 **R1**（锚 `gameplay.rs:1820-1838` / `lan_launch.rs:299-303`）、**R2**（spec / C5 补 T6）、**R3**（D5 补 ADR 0002 影响 / 备选 / 架构原则与「分层依赖」条）、**R5**（C5 / C6 / C7 补 `file:line` 锚）、**R6**（源码分析同步改为「本批无需落盘 + 依据」，说明 `analysis_doc_sync_check()` 因 design 引用 `crates/` 判为实现型）、**R7**（proposal / spec / D5 补 `R12.5` 与 `R10.5` 裁判只读消费边界）、**R8**（参考对照改 `[已核]` + `路径:行号` 口径、待确认项②补「谁用什么怎么消」）、**R9**（子 change 承接 Scenario 挂 `tasks.md` 3.1 验收落点）。四份按 §8 同步回查、重算指纹并回填，批准依据不变。
+- 规格门复审第 2 轮修订记录（2027-01-01）：按 `critic` 复审 B2 修两处批量替换造成的反引号剥离——`decision-memo.md` C2 证据锚列恢复 `openspec/specs/ai-player-lockstep/spec.md:22-24` / `CODEBUDDY.md §8` / `proposal.md:32` / `tasks.md:9,21` 与 `## MODIFIED Requirements` 关键字，`specs/ai-player-lockstep/spec.md`「子 change 逐个承接」Scenario 删去重复且损坏的半句；重算指纹 `ab02f02ad65e3c783edcc9987cd6a4a292966d185f491eb723b95fee8c7e6f8c` 并回填，`openspec validate --all` 与 Python 四项复核通过，批准依据不变。
 
 ## 验证记录
 

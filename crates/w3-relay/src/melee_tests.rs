@@ -7,8 +7,8 @@ use w3_net::LoopbackBus;
 use w3_net::LoopbackTransport;
 use w3_net::SharedBus;
 use w3_net::melee::{
-    MeleeOpening, SEAT_TWO, canonical_opening_batch, fnv1a64, payload_melee_hello, payload_ready,
-    payload_welcome_melee,
+    MeleeOpening, OBSERVER_SEAT, canonical_opening_batch, fnv1a64, payload_melee_hello,
+    payload_ready, payload_welcome_melee,
 };
 use w3_net::packet::{
     HEADER_LEN, MAGIC, PROTOCOL_VERSION, encode_commands, parse_welcome, payload_resync_request,
@@ -47,11 +47,13 @@ fn set_ai(frame: u64, player: u8, sequence: u32, enabled: bool) -> GameplayComma
 }
 
 fn opening_commands(config: &MeleeConfig) -> (Vec<Command>, Vec<GameplayCommand>) {
-    let gameplay = if config.ai_target().is_some() {
-        vec![set_ai(0, SEAT_TWO, 1, true)]
-    } else {
-        vec![]
-    };
+    // 开局批的 SetAi 数由冻结 AI 目标表稳定推导；既有 1|2 夹具字节不变。
+    let gameplay = config
+        .ai_targets()
+        .iter()
+        .enumerate()
+        .map(|(index, &seat)| set_ai(0, seat, index as u32 + 1, true))
+        .collect::<Vec<_>>();
     (vec![spawn(0, 1, 1), spawn(0, 2, 2)], gameplay)
 }
 
@@ -242,11 +244,11 @@ fn hello_assigns_seats_by_first_arrival_and_cli_label_is_irrelevant() {
 #[test]
 fn mode_roles_are_frozen_and_illegal_counts_fail_explicitly() {
     assert!(
-        MeleeRelay::with_deadline(LoopbackTransport::new(0, &LoopbackBus::shared()), 0, 2, 9)
+        MeleeRelay::with_deadline(LoopbackTransport::new(0, &LoopbackBus::shared()), 3, 2, 9)
             .is_err()
     );
     assert!(
-        MeleeRelay::with_deadline(LoopbackTransport::new(0, &LoopbackBus::shared()), 3, 2, 9)
+        MeleeRelay::with_deadline(LoopbackTransport::new(0, &LoopbackBus::shared()), 255, 2, 9)
             .is_err()
     );
     let mut harness = Harness::new(1, 90);
@@ -333,7 +335,7 @@ fn non_melee_welcome_does_not_bind_and_ordinary_relay_path_is_unchanged() {
         None
     );
     assert_eq!(parse_welcome(&welcome.payload).unwrap().0, 1);
-    assert_eq!(PROTOCOL_VERSION, 29);
+    assert_eq!(PROTOCOL_VERSION, 30);
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
     assert_eq!(PacketKind::Ready.tag(), 10);
@@ -1209,8 +1211,8 @@ fn version_mismatch_is_rejected_in_both_directions() {
     match Packet::decode(&old_welcome) {
         Err(NetError::VersionMismatch { expected, found }) => {
             assert_eq!(expected, PROTOCOL_VERSION);
-            assert_eq!(expected, 29);
-            assert_eq!(found, 28);
+            assert_eq!(expected, 30);
+            assert_eq!(found, 29);
         }
         other => panic!("old relay welcome must be rejected: {other:?}"),
     }

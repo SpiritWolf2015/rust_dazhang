@@ -6,13 +6,22 @@
     python tools/scripts/lan_smoke.py --windows 1                 # 真人对 AI
     python tools/scripts/lan_smoke.py --windows 2 --labels 2,1   # 双真人反序标签
     python tools/scripts/lan_smoke.py --windows 2 --labels 1,1   # 双真人相同标签
+    python tools/scripts/lan_smoke.py --windows 0 --computer-difficulty insane --computer-race random  # 裁判观战 + 双 AI
     python tools/scripts/lan_smoke.py --port 9000 --map-dir <dir> --defs-dir <dir>
     python tools/scripts/lan_smoke.py --startup-deadline 1800     # 慢机器放宽启动期限
 
 只有一台机器时用回环地址同时拉起显式 Melee Relay 与可玩窗口；`--windows`
-是**真人数**：1 为 `1=真人, 2=AI`，2 为 `1=真人, 2=真人`：
+是**真人数**：0 为裁判观战 + 2 个 AI 电脑（`human_players=0`、只起一个
+观战窗口），1 为 `1=真人, 2=AI`，2 为 `1=真人, 2=真人`：
     cargo run -p w3-relay -- 127.0.0.1:<port> <windows> --melee --startup-deadline 900
     cargo run -p w3-client --example lan_melee -- 127.0.0.1:0 127.0.0.1:<port> <label> <map-dir> <defs-dir>
+
+观战形态下 `<label>` 固定为 `0`（`W3_REFEREE=1` 由 `--windows 0` 隐含，
+`--referee` 只是同一开关的显式声明）；`--computer-difficulty` /
+`--computer-race` / `--ai-difficulty` 经子进程 `env` 覆盖折进冻结输入，
+只注入观战客户端、不污染 Relay 子进程，各端同源。`--ai-difficulty` 缺省
+跟随 `--computer-difficulty`，使两个电脑席与装配期难度注入取同一档。
+`--windows 1|2` 下这些参数一律显式报错，既有形态逐字节不变。
 
 `<label>` 只是兼容 CLI 标签，席位由配置 Relay 的合法 Welcome 按登记顺序授予；
 `--labels` 可给反序或相同标签，验证身份与标签解耦（design D1 / Q2）。启动
@@ -24,7 +33,9 @@ p26 起 Hello → Welcome 在资产装配之前完成，但装配仍落在 Relay
 期限内，故默认 `--startup-deadline 900`（≈ 30 s）；90 tick ≈ 3 s 在真实
 导出数据下必然超时。帧 0 静态摆放改由冻结登记段在创建时派生，实测帧 0
 批 494 B / 单包预算 1175 B，旧「3914 B 超限」结论已作废。脚本就绪判据是
-Relay 的 `melee frame zero sealed`，不是 `welcome bound seat`。
+Relay 的 `melee frame zero sealed`，不是 `welcome bound seat`；观战形态的单
+窗口阶段改用 `ai difficulty injection`（依据见 `REFEREE_READY_TOKEN` 注释），
+最终就绪仍由 Relay 帧 0 封存判定。
 
 **如实标注的边界**：本脚本走 `lan_melee` CLI 开发夹具（`session_id=0`），
 绕过房间 TCP 会话 / UDP 发现层 / 导出身份摘要校验 / 倒计时与
@@ -33,7 +44,9 @@ Relay 的 `melee frame zero sealed`，不是 `welcome bound seat`。
 或跨机 LAN 必须用 `war3_lan` 菜单入口。本机 wgpu surface `acquire frame:
 Outdated` 属已知环境波动。脚本只做进程编排与日志聚合以采集证据，MUST NOT
 据此宣称同机双窗口 / 真人对 AI 验收通过；跨机 LAN、完整一局、视觉对齐与
-跨平台确定性仍属「未执行 / 待人工」（§14 第 5 条 / P5）。
+跨平台确定性仍属「未执行 / 待人工」（§14 第 5 条 / P5）。观战 + 双 AI
+形态同样 MUST NOT 据此宣称真窗口人工验收通过；难度 / 随机种族由环境变量
+折进冻结输入，各端同源。
 
 `<map-dir>` / `<defs-dir>` 默认从 gitignored 的 `config.toml` 读取 `map_dir` /
 `slk_dir` 两个键（与 `crates/w3-client/src/real_map.rs::load_paths` 同口径的极简解析），
@@ -77,6 +90,23 @@ READY_TIMEOUT_SECONDS = 600
 DEFAULT_STARTUP_DEADLINE = 900
 # `lan_melee` 把 CLI 标签解析成 u8，越界会在窗口内显式失败。
 MAX_LABEL = 255
+# 观战客户端的 `<player-id>`：`W3_REFEREE=1` 下不绑定本席，固定传 0。
+REFEREE_PLAYER_ID = 0
+# 观战窗口阶段的就绪 token：`welcome bound seat` 位于
+# `crates/w3-client/src/melee/lan_launch.rs::bind_welcome`，其席位语义受
+# `is_human(seat)` / 观战席守卫约束，观战形态下不作「本席绑定」证据；同文件
+# `run_match` 在装配前无条件打印 `ai difficulty injection`（当前 :353），
+# 且证明难度已折进冻结定义，是稳定可观测的阶段就绪判据。最终就绪仍是
+# Relay 的 `SEALED_TOKEN`，不因观战形态放宽。
+REFEREE_READY_TOKEN = "ai difficulty injection"
+# 裁判观战客户端专用的环境变量键；只经子进程 `env` 覆盖注入，不写 os.environ。
+REFEREE_ENV = "W3_REFEREE"
+COMPUTER_DIFFICULTY_ENV = "W3_COMPUTER_DIFFICULTY"
+COMPUTER_RACE_ENV = "W3_COMPUTER_RACE"
+AI_DIFFICULTY_ENV = "W3_AI_DIFFICULTY"
+# 与 `lan_melee` 的三档 / 四族加随机取值同源；非法值由 argparse 显式拒绝。
+DIFFICULTY_CHOICES = ("newbie", "normal", "insane")
+RACE_CHOICES = ("random", "human", "orc", "undead", "nightelf")
 
 
 def read_config_keys() -> dict[str, str]:
@@ -145,20 +175,27 @@ def build_commands(
     labels: list[int] | None = None,
     startup_deadline: int = DEFAULT_STARTUP_DEADLINE,
 ) -> list[list[str]]:
-    """按 relay → 各真人窗口顺序构造显式 Melee 命令。
+    """按 relay → 各窗口顺序构造显式 Melee 命令。
 
-    `windows` 即 Relay 的真人数（1 真人对 AI、2 双真人）；`labels` 只作
-    非权威 CLI 标签，允许反序或相同，席位由 Welcome 授予、不由标签决定。
+    `windows` 即 Relay 的真人数（0 裁判观战 + 双 AI、1 真人对 AI、2 双真人）；
+    `labels` 只作非权威 CLI 标签，允许反序或相同，席位由 Welcome 授予、不由
+    标签决定；观战形态不用标签，`<player-id>` 固定 0 且只起一个窗口。
     `startup_deadline` 是 Relay 启动会话的失败上界，不驱动 30 Hz 模拟。
     """
-    if windows not in (1, 2):
-        raise ValueError(f"invalid human count: value={windows} expected=1|2")
+    if windows not in (0, 1, 2):
+        raise ValueError(f"invalid human count: value={windows} expected=0|1|2")
     if startup_deadline <= 0:
         raise ValueError(
             f"invalid startup deadline: value={startup_deadline} expected=positive_int"
         )
-    cli_labels = labels if labels is not None else list(range(1, windows + 1))
-    if len(cli_labels) != windows:
+    if windows == 0:
+        if labels:
+            raise ValueError(f"labels not allowed in referee mode: labels={labels}")
+        cli_labels = [REFEREE_PLAYER_ID]
+    else:
+        cli_labels = labels if labels is not None else list(range(1, windows + 1))
+    expected_clients = 1 if windows == 0 else windows
+    if len(cli_labels) != expected_clients:
         raise ValueError(
             f"label count mismatch: labels={len(cli_labels)} windows={windows}"
         )
@@ -187,7 +224,81 @@ def build_commands(
     return commands
 
 
-def spawn(command: list[str]) -> subprocess.Popen:
+def validate_mode(
+    windows: int,
+    referee: bool = False,
+    computer_difficulty: str | None = None,
+    computer_race: str | None = None,
+    ai_difficulty: str | None = None,
+) -> None:
+    """校验形态与观战参数的配对；`windows 1|2` 出现观战参数即显式报错。
+
+    只为避免误用：既有两个真人形态的命令布局与子进程环境一律不改。
+    """
+    if windows not in (0, 1, 2):
+        raise ValueError(f"invalid human count: value={windows} expected=0|1|2")
+    flags = [
+        f"{name}={value}"
+        for name, value in (
+            ("referee", referee),
+            ("computer_difficulty", computer_difficulty),
+            ("computer_race", computer_race),
+            ("ai_difficulty", ai_difficulty),
+        )
+        if value
+    ]
+    if windows != 0 and flags:
+        raise ValueError(
+            "referee flags require windows=0: " + " ".join(flags) + f" windows={windows}"
+        )
+
+
+def referee_env(
+    windows: int,
+    computer_difficulty: str | None = None,
+    computer_race: str | None = None,
+    ai_difficulty: str | None = None,
+) -> dict[str, str]:
+    """构造观战客户端子进程的环境变量覆盖（不含 Relay）。
+
+    `--windows 0` 隐含 `W3_REFEREE=1`（`--referee` 是同一开关的显式声明），
+    `W3_AI_DIFFICULTY` 缺省跟随 `--computer-difficulty`，兼顾两个电脑席与
+    `inject_real_melee_with_difficulty` 的冻结定义注入同源；未提供难度 / 种族
+    时保持客户端既有默认，不静默注入猜测值。
+    """
+    if windows != 0:
+        return {}
+    env = {REFEREE_ENV: "1"}
+    if computer_difficulty:
+        env[COMPUTER_DIFFICULTY_ENV] = computer_difficulty
+        env[AI_DIFFICULTY_ENV] = ai_difficulty or computer_difficulty
+    elif ai_difficulty:
+        env[AI_DIFFICULTY_ENV] = ai_difficulty
+    if computer_race:
+        env[COMPUTER_RACE_ENV] = computer_race
+    return env
+
+
+def merged_environment(overrides: dict[str, str]) -> dict[str, str]:
+    """以当前进程环境为底本叠加覆盖，只作为子进程 `env`，不写全局环境。"""
+    merged = dict(os.environ)
+    if os.name == "nt":
+        # Windows 环境块键名大小写不敏感：先删掉仅大小写不同的旧键再叠加。
+        upper = {key.upper() for key in overrides}
+        for key in [key for key in merged if key.upper() in upper]:
+            del merged[key]
+    merged.update(overrides)
+    return merged
+
+
+def stage_environments(
+    stages: list[tuple[str, str]], client_env: dict[str, str]
+) -> list[dict[str, str] | None]:
+    """按阶段分配环境覆盖：Relay 不注入，客户端窗口才注入。"""
+    return [None if prefix == "relay" else client_env for prefix, _ in stages]
+
+
+def spawn(command: list[str], env: dict[str, str] | None = None) -> subprocess.Popen:
     """启动子进程并合并 stdout/stderr；显式 UTF-8 解码，不依赖宿主 locale。"""
     kwargs = {
         "stdout": subprocess.PIPE,
@@ -197,6 +308,8 @@ def spawn(command: list[str]) -> subprocess.Popen:
         "errors": "replace",
         "bufsize": 1,
     }
+    if env:
+        kwargs["env"] = merged_environment(env)
     if os.name == "nt":
         # Windows：让 Ctrl+C 不直接把 SIGINT 传给子进程组，由脚本统一清理。
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -235,11 +348,12 @@ def start_stage(
     ready_token: str,
     processes: list[subprocess.Popen],
     sealed: threading.Event | None = None,
+    env: dict[str, str] | None = None,
 ) -> bool:
     """启动一个阶段并等待其就绪日志；子进程提前退出或超时均以英文报错。"""
     print(f"[launch] {prefix}: {' '.join(command)} ...", flush=True)
     try:
-        proc = spawn(command)
+        proc = spawn(command, env)
     except OSError as error:
         print(f"[error] failed to start {prefix}: {error}", flush=True)
         return False
@@ -320,9 +434,35 @@ def main() -> int:
     parser.add_argument(
         "--windows",
         type=int,
-        choices=(1, 2),
+        choices=(0, 1, 2),
         default=2,
-        help="1 = human vs AI, 2 = two humans (Melee human count)",
+        help="0 = referee spectator + two AI computers, 1 = human vs AI, "
+             "2 = two humans (Melee human count)",
+    )
+    parser.add_argument(
+        "--referee",
+        action="store_true",
+        help="explicit referee flag (W3_REFEREE=1); --windows 0 already implies it",
+    )
+    parser.add_argument(
+        "--computer-difficulty",
+        choices=DIFFICULTY_CHOICES,
+        default=None,
+        help="both computer slots difficulty (W3_COMPUTER_DIFFICULTY); "
+             "requires --windows 0",
+    )
+    parser.add_argument(
+        "--computer-race",
+        choices=RACE_CHOICES,
+        default=None,
+        help="computer slot race (W3_COMPUTER_RACE); requires --windows 0",
+    )
+    parser.add_argument(
+        "--ai-difficulty",
+        choices=DIFFICULTY_CHOICES,
+        default=None,
+        help="frozen-definition injection difficulty (W3_AI_DIFFICULTY); "
+             "defaults to --computer-difficulty",
     )
     parser.add_argument(
         "--labels",
@@ -336,6 +476,18 @@ def main() -> int:
         help="relay startup deadline in ticks (33 ms/tick), default 900",
     )
     args = parser.parse_args()
+
+    try:
+        validate_mode(
+            args.windows,
+            args.referee,
+            args.computer_difficulty,
+            args.computer_race,
+            args.ai_difficulty,
+        )
+    except ValueError as error:
+        print(f"[error] invalid mode: {error}", flush=True)
+        return 2
 
     try:
         labels = parse_labels(args.labels, args.windows) if args.labels else None
@@ -375,40 +527,74 @@ def main() -> int:
         print(f"[error] invalid command layout: {error}", flush=True)
         return 2
 
+    # 观战形态只有 1 个客户端窗口，且阶段就绪 token 换为稳定可观测的无条件
+    # 日志；Relay 阶段与 1|2 形态的 stages 布局逐字节不变。
+    client_count = 1 if args.windows == 0 else args.windows
+    client_token = REFEREE_READY_TOKEN if args.windows == 0 else "welcome bound seat"
     stages = [("relay", "listening:")] + [
-        (f"p{index + 1}", "welcome bound seat") for index in range(args.windows)
+        (f"p{index + 1}", client_token) for index in range(client_count)
     ]
+    client_env = referee_env(
+        args.windows, args.computer_difficulty, args.computer_race, args.ai_difficulty
+    )
+    stage_envs = stage_environments(stages, client_env)
     processes: list[subprocess.Popen] = []
-    shown_labels = ",".join(str(label) for label in (labels or range(1, args.windows + 1)))
-    print(
+    shown_labels = (
+        str(REFEREE_PLAYER_ID)
+        if args.windows == 0
+        else ",".join(str(label) for label in (labels or range(1, args.windows + 1)))
+    )
+    info = (
         f"[info] local smoke: host={args.host} port={args.port} "
         f"windows={args.windows} human_players={args.windows} mode=melee "
         f"startup_deadline_ticks={args.startup_deadline} "
-        f"labels={shown_labels} scope=non_authoritative_labels",
-        flush=True,
+        f"labels={shown_labels} scope=non_authoritative_labels"
     )
-    print(
-        "[info] known limit: CLI fixture bypasses room session, discovery, "
-        "export identity check, countdown and room slot settings; use war3_lan "
-        "for those; evidence only, no acceptance claim",
-        flush=True,
-    )
+    if args.windows == 0:
+        info += (
+            " shape=referee_dual_ai referee=1 "
+            f"computer_difficulty={args.computer_difficulty or 'default'} "
+            f"computer_race={args.computer_race or 'default'} "
+            f"ai_difficulty={args.ai_difficulty or args.computer_difficulty or 'default'} "
+            f'readiness_token="{REFEREE_READY_TOKEN}"'
+        )
+    print(info, flush=True)
+    if args.windows == 0:
+        print(
+            "[info] known limit: CLI fixture session_id=0 bypasses room TCP "
+            "session, UDP discovery, export identity check, countdown and "
+            "LoadComplete handshake; observer plus dual AI shape MUST NOT "
+            "claim real-window manual acceptance; difficulty and race are "
+            "folded into frozen inputs by env vars with identical values on "
+            "each end; evidence only, no acceptance claim",
+            flush=True,
+        )
+    else:
+        print(
+            "[info] known limit: CLI fixture bypasses room session, discovery, "
+            "export identity check, countdown and room slot settings; use war3_lan "
+            "for those; evidence only, no acceptance claim",
+            flush=True,
+        )
     order = " -> ".join(prefix for prefix, _ in stages)
     print(f"[info] startup order {order}; press Ctrl+C to stop", flush=True)
     sealed = threading.Event()
     try:
-        for command, (prefix, token) in zip(commands, stages):
+        for command, (prefix, token), stage_env in zip(commands, stages, stage_envs):
             stage_sealed = sealed if prefix == "relay" else None
-            if not start_stage(command, prefix, token, processes, stage_sealed):
+            if not start_stage(
+                command, prefix, token, processes, stage_sealed, stage_env
+            ):
                 return 1
         if not wait_for_sealed(sealed, processes, stages):
             return 1
-        label = "one window" if args.windows == 1 else "two windows"
-        print(
-            f"[ready] {label} up: {SEALED_TOKEN}; "
-            "operate the bound seat by keyboard+mouse",
-            flush=True,
-        )
+        if args.windows == 0:
+            label = "one referee window"
+            hint = "observe the dual AI match (read-only)"
+        else:
+            label = "one window" if args.windows == 1 else "two windows"
+            hint = "operate the bound seat by keyboard+mouse"
+        print(f"[ready] {label} up: {SEALED_TOKEN}; {hint}", flush=True)
         while True:
             for proc, (prefix, _) in zip(processes, stages):
                 code = proc.poll()

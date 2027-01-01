@@ -7,7 +7,7 @@
 #### Scenario: 子 change 逐个承接
 
 - **WHEN** 按总纲新建某个子 change
-- **THEN** 该 change MUST 声明所依据的参考项目固定提交逐锚对照、Rust 落点、CPU 回归与反向验证、三类文档同步结论，并在归档后由总纲 tasks 对应项勾选；子 change 2 MUST 以 `## MODIFIED Requirements` 就地更新主 spec「零或一个 AI 目标」与 v18 措辞为多目标 / v30，验收落点 `tasks.md` 3.1；子 change 2 MUST 以  就地更新主 spec「零或一个 AI 目标」与 v18 措辞为多目标 / v30，验收落点  3.1
+- **THEN** 该 change MUST 声明所依据的参考项目固定提交逐锚对照、Rust 落点、CPU 回归与反向验证、三类文档同步结论，并在归档后由总纲 tasks 对应项勾选；子 change 2 MUST 以 `## MODIFIED Requirements` 就地更新主 spec「零或一个 AI 目标」与 v18 措辞为多目标 / v30，验收落点 `tasks.md` 3.1
 
 #### Scenario: 总纲不冒充实现
 

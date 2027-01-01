@@ -1144,6 +1144,8 @@ fn race_selects_the_matching_def_id_segment() {
             Race::Orc => (200, 300),
             Race::Undead => (300, 400),
             Race::NightElf => (400, 500),
+            // 随机族 MUST 在装配前解析；夹具返回空段使判据必失败。
+            Race::Random => (0, 0),
         };
         for id in [
             race.peasant(),

@@ -13,6 +13,7 @@ fn slot() -> RoomSlot {
         team: 3,
         handicap: Handicap::SeventyFive,
         kind: SlotKind::Open,
+        difficulty: None,
     }
 }
 
@@ -162,7 +163,8 @@ fn invalid_slot_encodings_are_rejected() {
     }
     .encode()
     .unwrap();
-    // payload 起始：index + race + color + team + handicap + kind
+    // payload 起始：index + 6 字节槽位描述符（族 / 颜色 / 队伍 / 血量 /
+    // 类型 / 难度码），旧 5 字节布局的偏移判据逐项仍成立。
     for (offset, code) in [(SESSION_HEADER + 1, 99u8), (SESSION_HEADER + 2, 99)] {
         let mut bytes = base.clone();
         bytes[offset] = code;
@@ -171,9 +173,95 @@ fn invalid_slot_encodings_are_rejected() {
     let mut bad_handicap = base.clone();
     bad_handicap[SESSION_HEADER + 4] = 60;
     assert!(RoomMessage::decode(&bad_handicap).is_err());
-    let mut bad_kind = base;
+    let mut bad_kind = base.clone();
     bad_kind[SESSION_HEADER + 5] = 9;
     assert!(RoomMessage::decode(&bad_kind).is_err());
+    let mut bad_difficulty = base;
+    bad_difficulty[SESSION_HEADER + 6] = 9;
+    let error = RoomMessage::decode(&bad_difficulty).unwrap_err();
+    assert!(error.contains("reason=unknown_difficulty"), "error={error}");
+}
+
+/// 三档电脑难度编解码往返、槽位描述符定长 6 字节与非法组合显式失败。
+#[test]
+fn computer_difficulty_codes_roundtrip_and_reject_invalid_combinations() {
+    use w3_core::AiDifficulty;
+
+    assert_eq!(bytes_of_computer(AiDifficulty::Newbie)[SESSION_HEADER + 6], 1);
+    assert_eq!(bytes_of_computer(AiDifficulty::Normal)[SESSION_HEADER + 6], 2);
+    assert_eq!(bytes_of_computer(AiDifficulty::Insane)[SESSION_HEADER + 6], 3);
+    for tier in [
+        AiDifficulty::Newbie,
+        AiDifficulty::Normal,
+        AiDifficulty::Insane,
+    ] {
+        let bytes = bytes_of_computer(tier);
+        assert_eq!(bytes.len(), SESSION_HEADER + 1 + 6);
+        let RoomMessage::SlotUpdate { slot, .. } = RoomMessage::decode(&bytes).unwrap() else {
+            panic!("session tests: reason=slot_update_expected");
+        };
+        assert_eq!(slot.kind, SlotKind::Computer);
+        assert_eq!(slot.difficulty, Some(tier));
+    }
+    // 缺陷态：电脑槽缺难度 / 非电脑槽带难度 / 伪造难度码，全部显式拒绝。
+    let mut no_difficulty = bytes_of_computer(AiDifficulty::Insane);
+    no_difficulty[SESSION_HEADER + 6] = 0;
+    let error = RoomMessage::decode(&no_difficulty).unwrap_err();
+    assert!(
+        error.contains("reason=slot_difficulty_kind_mismatch"),
+        "error={error}"
+    );
+    let mut open_with_difficulty = RoomMessage::SlotUpdate {
+        index: 0,
+        slot: slot(),
+    }
+    .encode()
+    .unwrap();
+    open_with_difficulty[SESSION_HEADER + 6] = 2;
+    let error = RoomMessage::decode(&open_with_difficulty).unwrap_err();
+    assert!(
+        error.contains("reason=slot_difficulty_kind_mismatch"),
+        "error={error}"
+    );
+    let mut forged = bytes_of_computer(AiDifficulty::Insane);
+    forged[SESSION_HEADER + 6] = 4;
+    let error = RoomMessage::decode(&forged).unwrap_err();
+    assert!(error.contains("reason=unknown_difficulty"), "error={error}");
+    // 元断言：正式态仍通过，防判据恒真。
+    assert!(RoomMessage::decode(&bytes_of_computer(AiDifficulty::Insane)).is_ok());
+}
+
+/// 单个电脑槽位的编码夹具（固定 6 字节描述符）。
+fn bytes_of_computer(difficulty: w3_core::AiDifficulty) -> Vec<u8> {
+    let mut computer = slot();
+    computer.kind = SlotKind::Computer;
+    computer.difficulty = Some(difficulty);
+    RoomMessage::SlotUpdate {
+        index: 1,
+        slot: computer,
+    }
+    .encode()
+    .unwrap()
+}
+
+/// 随机种族会话码 5 往返，未知码 6 显式拒绝（改坏验红元断言）。
+#[test]
+fn random_race_session_code_roundtrips() {
+    let mut random = slot();
+    random.race = Race::Random;
+    let message = RoomMessage::SlotUpdate {
+        index: 1,
+        slot: random,
+    };
+    let bytes = message.encode().unwrap();
+    assert_eq!(bytes[SESSION_HEADER + 1], 5);
+    assert_eq!(RoomMessage::decode(&bytes).unwrap(), message);
+    let mut unknown = bytes;
+    unknown[SESSION_HEADER + 1] = 6;
+    let error = RoomMessage::decode(&unknown).unwrap_err();
+    assert!(error.contains("reason=unknown_race"), "error={error}");
+    assert_eq!(Race::ALL.len(), 5);
+    assert_eq!(Race::FOUR.len(), 4);
 }
 
 /// 长度前缀切包：半包不消费、粘包逐包切出、坏魔数显式失败。

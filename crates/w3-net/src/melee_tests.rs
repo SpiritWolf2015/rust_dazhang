@@ -50,28 +50,93 @@ fn cast(frame: u64, player: u8, sequence: u32) -> GameplayCommand {
 }
 
 fn opening(config: MeleeConfig) -> MeleeOpening {
-    let gameplay = if config.ai_target().is_some() {
-        vec![set_ai(0, SEAT_TWO, 1, true)]
-    } else {
-        vec![]
-    };
+    // 开局批的 SetAi 数由冻结 AI 目标表稳定推导：0 真人两条、1 真人一条、
+    // 2 真人零条；既有 1|2 夹具字节不变。
+    let gameplay = config
+        .ai_targets()
+        .iter()
+        .enumerate()
+        .map(|(index, &seat)| set_ai(0, seat, index as u32 + 1, true))
+        .collect::<Vec<_>>();
     let batch = canonical_opening_batch(&[spawn(0, 1, 1), spawn(0, 2, 2)], &gameplay).unwrap();
     MeleeOpening::new(0x1111, 0x2222, 42, config, batch).unwrap()
 }
 
 #[test]
-fn config_accepts_only_one_or_two_humans() {
-    assert!(MeleeConfig::new(0).is_err());
+fn config_accepts_zero_one_or_two_humans_and_freezes_roles() {
+    let zero = MeleeConfig::new(0).unwrap();
+    assert_eq!(zero.mode, MELEE_MODE);
+    assert_eq!(zero.human_count, 0);
+    assert_eq!(zero.seats, vec![1, 2]);
+    assert_eq!(zero.roles, vec![SeatRole::Ai, SeatRole::Ai]);
+    assert_eq!(zero.ai_target(), None);
+    assert_eq!(zero.ai_targets(), vec![1, 2]);
+    assert!(zero.is_observer(OBSERVER_SEAT));
+    assert!(!zero.is_observer(1));
+    assert!(!zero.is_human(1) && !zero.is_human(2) && !zero.is_human(OBSERVER_SEAT));
+    assert!(zero.validate().is_ok());
     assert!(MeleeConfig::new(3).is_err());
+    assert!(MeleeConfig::new(255).is_err());
     let one = MeleeConfig::new(1).unwrap();
     assert_eq!(one.seats, vec![1, 2]);
     assert_eq!(one.roles, vec![SeatRole::Human, SeatRole::Ai]);
     assert_eq!(one.ai_target(), Some(2));
+    assert_eq!(one.ai_targets(), vec![2]);
     let two = MeleeConfig::new(2).unwrap();
     assert_eq!(two.roles, vec![SeatRole::Human, SeatRole::Human]);
     assert_eq!(two.ai_target(), None);
+    assert!(two.ai_targets().is_empty());
     assert!(one.validate().is_ok());
     assert!(two.validate().is_ok());
+}
+
+/// 形态①反例元断言：缺表 / 重复 / 错序 / 越权回落 / 伪造席位都必须
+/// 在 `validate()` 显式失败，且摘要随之改变；合法 0 真人描述符恒通过。
+#[test]
+fn zero_human_descriptor_rejects_missing_duplicate_reordered_forged_tables() {
+    let base = MeleeConfig::new(0).unwrap();
+    assert!(base.validate().is_ok());
+    // 缺陷态描述符无法经 `MeleeOpening::new`，直接构造同结构摘要输入验红。
+    let digest_of = |config: &MeleeConfig| -> u64 {
+        MeleeOpening {
+            defs_hash: 0x1111,
+            content_hash: 0x2222,
+            seed: 42,
+            config: config.clone(),
+            batch: canonical_opening_batch(&[spawn(0, 1, 1), spawn(0, 2, 2)], &[]).unwrap(),
+        }
+        .digest()
+    };
+    let digest = digest_of(&base);
+    let mut cases: Vec<(&str, MeleeConfig)> = Vec::new();
+    let mut missing = base.clone();
+    missing.roles.pop();
+    cases.push(("missing role table", missing));
+    let mut duplicate = base.clone();
+    duplicate.seats.push(1);
+    duplicate.roles.push(SeatRole::Ai);
+    cases.push(("duplicate seat", duplicate));
+    let mut reordered = base.clone();
+    reordered.seats.reverse();
+    cases.push(("reordered seats", reordered));
+    let mut escalated = base.clone();
+    escalated.roles[0] = SeatRole::Human;
+    cases.push(("escalated human role", escalated));
+    let mut forged = base.clone();
+    forged.seats[1] = 9;
+    cases.push(("forged seat", forged));
+    for (label, candidate) in cases {
+        assert!(
+            candidate.validate().is_err(),
+            "defect must fail: case={label}"
+        );
+        assert_ne!(
+            digest_of(&candidate),
+            digest,
+            "defect must change digest: case={label}"
+        );
+    }
+    assert_eq!(digest_of(&base), digest, "canonical digest is stable");
 }
 
 #[test]
@@ -305,9 +370,10 @@ fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
 
 /// P26 / 2.1：v19 只追加修订记录注释，schema 一字不动；控制载荷 canonical
 /// 往返成立、unknown fields 丢弃不回显，帧头与 budget 常量不退化。
+/// PROTOCOL_VERSION 30（2027-01-01 零真人裁判观战 / 双 AI 席位描述符合法值域）。
 #[test]
 fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 29);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 30);
     assert_eq!(crate::packet::HEADER_LEN, 25);
     assert_eq!(MAX_OPENING_PAYLOAD, 1175);
     assert_eq!(MAX_UDP_PACKET_BYTES, 1200);
@@ -355,7 +421,7 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
         .encode()
         .unwrap();
     assert_eq!(&packet[..4], b"W3N1");
-    assert_eq!(packet[4], 29);
+    assert_eq!(packet[4], 30);
     assert_eq!(&packet[19..21], &(bytes.len() as u16).to_le_bytes());
     assert_eq!(&packet[crate::packet::HEADER_LEN..], &bytes[..]);
 }
@@ -486,4 +552,194 @@ fn opening_batch_does_not_add_a_second_step() {
     let before = sim.read_view().tick;
     crate::frame::apply_frame(&mut sim, &commands, &gameplay).unwrap();
     assert_eq!(sim.read_view().tick, before + 1, "exactly one step");
+}
+
+/// 零真人形态：Welcome 描述符 `[Ai, Ai]` 编解码往返、canonical 字节稳定，
+/// 且 1|2 真人形态的 Welcome 描述符逐字节不变。
+#[test]
+fn zero_human_welcome_descriptor_roundtrip_is_canonical() {
+    let zero = MeleeConfig::new(0).unwrap();
+    let bytes = payload_welcome_melee(OBSERVER_SEAT, 0, &zero).unwrap();
+    assert_eq!(bytes, payload_welcome_melee(OBSERVER_SEAT, 0, &zero).unwrap());
+    let (seat, frame, descriptor) = parse_welcome_melee(&bytes).unwrap();
+    assert_eq!((seat, frame), (OBSERVER_SEAT, 0));
+    assert_eq!(descriptor, Some(zero.clone()));
+    descriptor.unwrap().validate().unwrap();
+    assert_eq!(parse_welcome(&bytes).unwrap(), (0, 0));
+    // 解码 → 再编码逐字节一致；0 是 uint32 默认值，prost 省略该字段。
+    assert_eq!(
+        pb::Welcome::decode(bytes.as_slice()).unwrap().encode_to_vec(),
+        bytes
+    );
+    assert_eq!(OBSERVER_SEAT, 0);
+    assert_eq!(OBSERVER_TOKEN, 0);
+    let one = MeleeConfig::new(1).unwrap();
+    let two = MeleeConfig::new(2).unwrap();
+    assert_ne!(payload_welcome_melee(1, 0, &one).unwrap(), bytes);
+    assert_ne!(payload_welcome_melee(2, 0, &two).unwrap(), bytes);
+    // 既有真人描述符编码不受扩值域影响。
+    assert_eq!(
+        payload_welcome_melee(1, 0, &one).unwrap(),
+        pb::Welcome {
+            player_id: 1,
+            current_frame: 0,
+            melee: Some(pb::MeleeDescriptor {
+                mode: MELEE_MODE,
+                player_count: 1,
+                seats: vec![1, 2],
+                roles: vec![ROLE_HUMAN, ROLE_AI],
+            }),
+        }
+        .encode_to_vec()
+    );
+}
+
+/// 零真人摘要结构不变：定宽小端字段 + human_count=0 + 有序席位 / 角色表 +
+/// 长度前缀批字节；两次构造稳定，且与 1|2 形态摘要不同。
+#[test]
+fn zero_human_digest_binding_items_stay_frozen() {
+    let zero = MeleeConfig::new(0).unwrap();
+    let base = opening(zero);
+    let input = base.digest_input();
+    let mut offset = 0usize;
+    let mut take = |size: usize| {
+        let slice = &input[offset..offset + size];
+        offset += size;
+        slice.to_vec()
+    };
+    assert_eq!(take(8), base.defs_hash.to_le_bytes());
+    assert_eq!(take(8), base.content_hash.to_le_bytes());
+    assert_eq!(take(8), base.seed.to_le_bytes());
+    assert_eq!(take(4), base.config.mode.to_le_bytes());
+    assert_eq!(take(4), 0u32.to_le_bytes());
+    assert_eq!(take(8), 2u64.to_le_bytes(), "seat count is two");
+    assert_eq!(take(4), 1u32.to_le_bytes());
+    assert_eq!(take(4), ROLE_AI.to_le_bytes());
+    assert_eq!(take(4), 2u32.to_le_bytes());
+    assert_eq!(take(4), ROLE_AI.to_le_bytes());
+    assert_eq!(take(8), (base.batch.len() as u64).to_le_bytes());
+    assert_eq!(take(base.batch.len()), base.batch);
+    assert_eq!(offset, input.len(), "no extra digest binding item");
+    assert_eq!(base.digest(), fnv1a64(&input));
+    assert_eq!(base.digest(), opening(MeleeConfig::new(0).unwrap()).digest());
+    assert_ne!(base.digest(), opening(MeleeConfig::new(1).unwrap()).digest());
+    assert_ne!(base.digest(), opening(MeleeConfig::new(2).unwrap()).digest());
+}
+
+/// 观战者开局批上行确认：只在 0 真人形态合法，canonical 往返一致、
+/// unknown fields 丢弃不回显；真人席 `ReadyClaim::new` 不放宽。
+#[test]
+fn observer_ready_claim_roundtrip_is_canonical_and_scoped_to_zero_humans() {
+    let zero = MeleeConfig::new(0).unwrap();
+    let value = opening(zero.clone());
+    let claim = ReadyClaim::observer_ready(value.clone()).unwrap();
+    assert_eq!(claim.player_id, OBSERVER_SEAT);
+    assert_eq!(claim.digest, value.digest());
+    assert!(claim.is_observer_claim());
+    claim.validate().unwrap();
+    let bytes = payload_ready(&claim).unwrap();
+    assert_eq!(bytes, payload_ready(&claim).unwrap());
+    assert_eq!(parse_ready(&bytes).unwrap(), claim);
+    assert_eq!(payload_ready(&parse_ready(&bytes).unwrap()).unwrap(), bytes);
+    let mut with_unknown = bytes.clone();
+    with_unknown.extend_from_slice(&[0xa0, 0x06, 0x7f]);
+    assert_eq!(
+        payload_ready(&parse_ready(&with_unknown).unwrap()).unwrap(),
+        bytes
+    );
+    // 真人就绪路径不放宽；1|2 形态不接受观战确认。
+    assert!(ReadyClaim::new(OBSERVER_SEAT, value.clone()).is_err());
+    assert!(ReadyClaim::observer_ready(opening(MeleeConfig::new(1).unwrap())).is_err());
+    assert!(ReadyClaim::observer_ready(opening(MeleeConfig::new(2).unwrap())).is_err());
+    let mut forged = claim.clone();
+    forged.player_id = 1;
+    assert!(forged.validate().is_err(), "AI seat must not be ready");
+    let mut forged = claim;
+    forged.player_id = 9;
+    assert!(forged.validate().is_err(), "forged seat must be rejected");
+    let forged = ReadyClaim {
+        player_id: OBSERVER_SEAT,
+        opening: opening(MeleeConfig::new(1).unwrap()),
+        digest: 0,
+    };
+    assert!(forged.validate().is_err(), "observer claim in 1-human form");
+}
+
+/// 零真人开局批：两条 SetAi 按冻结目标表稳定排序，缺表 / 重复 / 错序 /
+/// 越权目标 / 伪造席位一律显式拒绝；1|2 形态判据不变。
+#[test]
+fn zero_human_opening_batch_requires_one_set_ai_per_target() {
+    let zero = MeleeConfig::new(0).unwrap();
+    let (commands, gameplay) = validate_opening_batch(&opening(zero.clone()).batch, &zero).unwrap();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(gameplay.len(), 2);
+    let canonical = canonical_opening_batch(&commands, &gameplay).unwrap();
+    let reversed = canonical_opening_batch(
+        &[commands[1].clone(), commands[0].clone()],
+        &[gameplay[1].clone(), gameplay[0].clone()],
+    )
+    .unwrap();
+    assert_eq!(canonical, reversed, "stable sort eliminates arrival order");
+    let spawn_only = [spawn(0, 1, 1), spawn(0, 2, 2)];
+    let defects = [
+        canonical_opening_batch(&spawn_only, &[set_ai(0, 1, 1, true)]).unwrap(),
+        canonical_opening_batch(&spawn_only, &[set_ai(0, 2, 1, true)]).unwrap(),
+        canonical_opening_batch(&spawn_only, &[]).unwrap(),
+        canonical_opening_batch(
+            &spawn_only,
+            &[set_ai(0, 1, 1, true), set_ai(0, 1, 2, true)],
+        )
+        .unwrap(),
+        canonical_opening_batch(
+            &spawn_only,
+            &[set_ai(0, 1, 1, true), set_ai(0, 9, 2, true)],
+        )
+        .unwrap(),
+        canonical_opening_batch(
+            &spawn_only,
+            &[set_ai(0, 1, 1, true), set_ai(0, 2, 2, false)],
+        )
+        .unwrap(),
+        canonical_opening_batch(
+            &spawn_only,
+            &[
+                set_ai(0, 1, 1, true),
+                set_ai(0, 2, 2, true),
+                set_ai(0, 2, 3, true),
+            ],
+        )
+        .unwrap(),
+    ];
+    for (index, batch) in defects.iter().enumerate() {
+        assert!(
+            validate_opening_batch(batch, &zero).is_err(),
+            "defect must fail: case={index}"
+        );
+    }
+    assert!(validate_opening_batch(&canonical, &zero).is_ok());
+    // 观战席 0 不是命令目标，也不得作为运行期输入席。
+    assert!(validate_runtime_batch(1, OBSERVER_SEAT, &zero, &[], &[]).is_err());
+    assert!(validate_runtime_batch(1, 1, &zero, &[], &[]).is_err());
+}
+
+/// 观战者 Welcome 绑定：只在 0 真人形态绑定观战席 0，冲突 Welcome
+/// 不覆盖身份；真人形态仍拒绝观战席。
+#[test]
+fn observer_welcome_binds_read_only_seat_only_in_zero_human_form() {
+    let relay = Endpoint::Loopback(0);
+    let zero = MeleeConfig::new(0).unwrap();
+    let welcome = payload_welcome_melee(OBSERVER_SEAT, 0, &zero).unwrap();
+    let mut binding = MeleeSeatBinding::new(relay.clone(), 99);
+    binding.accept_welcome(&relay, &welcome).unwrap();
+    assert_eq!(binding.seat(), Some(OBSERVER_SEAT));
+    assert_eq!(binding.ensure_authenticated().unwrap(), OBSERVER_SEAT);
+    assert_eq!(binding.config(), Some(&zero));
+    binding.accept_welcome(&relay, &welcome).unwrap();
+    let conflicting = payload_welcome_melee(1, 0, &zero).unwrap();
+    assert!(binding.accept_welcome(&relay, &conflicting).is_err());
+    assert_eq!(binding.seat(), Some(OBSERVER_SEAT));
+    let one = MeleeConfig::new(1).unwrap();
+    let forged = payload_welcome_melee(OBSERVER_SEAT, 0, &one).unwrap();
+    let mut human_binding = MeleeSeatBinding::new(relay.clone(), 1);
+    assert!(human_binding.accept_welcome(&relay, &forged).is_err());
 }

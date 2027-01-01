@@ -796,11 +796,11 @@ fn effect_kind_table_versions_and_defs_hash_identity_stay_stable() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 29, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 30, "reason=sim_version_26");
     let snapshot = build(wave_effect(), vec![truth()], 0, BTreeMap::new()).capture_snapshot();
-    assert_eq!(snapshot.version, 29, "reason=snapshot_header_version_26");
-    assert_eq!(snapshot.sim_version, 29, "reason=snapshot_header_sim_26");
+    assert_eq!(snapshot.version, 30, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 30, "reason=snapshot_header_sim_26");
     let gameplay_src = include_str!("../src/gameplay.rs");
     assert!(
         !gameplay_src.contains("SPELLAPI_PRIMITIVE_RULES"),
@@ -848,8 +848,8 @@ fn golden_hash_two_runs_agree_and_truth_changes_identity() {
         changed.content_hash(),
         "reason=truth_changes_identity"
     );
-    assert_eq!(SNAPSHOT_VERSION, 29);
-    assert_eq!(SIM_VERSION, 29);
+    assert_eq!(SNAPSHOT_VERSION, 30);
+    assert_eq!(SIM_VERSION, 30);
 }
 
 /// 4.3：含新规则命中的施法帧下双实例逐帧状态哈希 / 快照一致、

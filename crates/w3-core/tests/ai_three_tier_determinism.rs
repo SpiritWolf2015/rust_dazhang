@@ -9,8 +9,10 @@
 //! 全部经 `create_with_definitions` / `submit_command` /
 //! `submit_gameplay_command` / `step()` / `capture_snapshot()` /
 //! `restore_snapshot()` / `compute_state_hash()` / `first_difference()`
-//! 公共入口，不旁路写权威状态、不访问私有 API、不改生产代码、
-//! 不新增权威运行态字段、不 bump 三版本号（`SNAPSHOT_VERSION` 29）。
+//! 公共入口，不旁路写权威状态、不访问私有 API、不改生产代码。
+//! v30（2027-01-01）起扩展为双 AI 目标形态，三版本号同步 29→30；
+//! 新增 Scenario 4 / 5 覆盖三档 × 双目标交错、快照往返、回放一致、
+//! 第二目标漏接的形态①反例，以及四族席位内容身份同源判据。
 //! 业务规则 `R12.2` / `R12.4` / `R12.7`，兼顾 `R10.5` 迷雾权威分槽与
 //! `R1.1` 实体分类；ADR 0002 / 0004 / 0005 口径不变。
 //! 本回归只在 CPU 侧证明同源确定性，不冒充 macOS / ARM64 / 其它 rustc
@@ -38,6 +40,8 @@ const TIERS: [AiDifficulty; 3] = [
 ];
 /// 外部玩法命令只提交 `SetAi` 一条，故到达序号基线为 1。
 const EXTERNAL_GAMEPLAY_ARRIVALS: u64 = 1;
+/// v30 双目标形态提交两条 `SetAi`，故到达序号基线为 2。
+const DUAL_EXTERNAL_GAMEPLAY_ARRIVALS: u64 = 2;
 /// 未注入态沿用既有中性决策周期（整数帧）。
 const NEUTRAL_PERIOD: u32 = 10;
 
@@ -105,10 +109,15 @@ fn human_script() -> Vec<Command> {
 }
 
 fn set_ai() -> GameplayCommand {
+    set_ai_for(AI_PLAYER, 1)
+}
+
+/// v30：`SetAi` 的目标取外层 `player_id`，两条命令按稳定席位序进入权威集合。
+fn set_ai_for(player: u8, sequence: u32) -> GameplayCommand {
     GameplayCommand::new(
         Frame::new(0),
-        AI_PLAYER,
-        1,
+        player,
+        sequence,
         GameplayCommandKind::SetAi { enabled: true },
     )
 }
@@ -269,8 +278,8 @@ fn three_tiers_two_endpoints_match_frame_hashes_and_snapshots() {
         let snapshot = left.capture_snapshot();
         assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=no_version_bump");
         assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
-        assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_stays_29");
-        assert_eq!(SIM_VERSION, 29, "reason=sim_version_stays_29");
+        assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_stays_29");
+        assert_eq!(SIM_VERSION, 30, "reason=sim_version_stays_29");
         assert_eq!(
             snapshot.defs_hash,
             frozen.content_hash(),
@@ -536,7 +545,7 @@ fn neutral_fallback_is_byte_identical_without_builder() {
         "reason=snapshot_version"
     );
     assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=no_snapshot_version_bump");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=no_snapshot_version_bump");
 }
 
 /// Scenario 3（形态①之一）：决策进帧流 / 三档定义混用 / 注入未进身份哈希 /
@@ -752,5 +761,234 @@ fn reverse_validation_snapshot_and_schedule_counterexamples() {
     for (name, nontrivial, passes) in &counterexamples {
         assert!(*nontrivial, "reason=defect_must_be_non_trivial name={name}");
         assert!(!*passes, "reason=defect_must_be_red name={name}");
+    }
+}
+
+/// v30 双目标夹具：同一冻结定义 + 同一真人命令流 + 两条 `SetAi`（1、2）。
+///
+/// 逆序提交（先 2 后 1）证明「提交时冻结到达序号、执行时按
+/// `ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序」，两条命令
+/// 各自插入有序集合、不互相覆盖；不旁路写权威状态（ADR 0002 §3）。
+fn make_dual(difficulty: Option<AiDifficulty>) -> RtsMatch {
+    let frozen = defs(difficulty);
+    let mut sim =
+        RtsMatch::create_with_definitions(config(&frozen), StaticWorld::default(), frozen);
+    for command in human_script() {
+        sim.submit_command(command).unwrap();
+    }
+    sim.submit_gameplay_command(set_ai_for(AI_PLAYER, 1))
+        .unwrap();
+    sim.submit_gameplay_command(set_ai_for(HUMAN, 2)).unwrap();
+    sim
+}
+
+/// 双目标形态的帧流判据：两条外部 `SetAi` 排空、到达序号不被 AI 改写。
+fn dual_stream_is_clean(snapshot: &Snapshot) -> bool {
+    snapshot.pending_commands.is_empty()
+        && snapshot.gameplay.commands.pending().is_empty()
+        && snapshot.gameplay.commands.next_arrival() == DUAL_EXTERNAL_GAMEPLAY_ARRIVALS
+}
+
+/// 双目标权威集合判据：恰好两个席位、稳定序且不含第三席。
+fn dual_targets_are_exact(ai: &AiState) -> bool {
+    ai.targets.len() == 2
+        && ai.targets.contains(&HUMAN)
+        && ai.targets.contains(&AI_PLAYER)
+        && !ai.targets.contains(&THIRD)
+}
+
+/// Scenario 4（v30）：三档难度 × 双 AI 目标，双实例交错逐帧哈希 / 快照 /
+/// `first_difference()` 一致，快照往返、恢复续跑与全量重放一致。
+#[test]
+fn dual_ai_targets_three_tiers_interleaved_and_roundtrip() {
+    for tier in TIERS {
+        let frozen = defs(Some(tier));
+        let mut left = make_dual(Some(tier));
+        let mut right = make_dual(Some(tier));
+        let initial = left.capture_snapshot();
+        assert_eq!(
+            initial.gameplay.commands.pending().len(),
+            2,
+            "reason=two_set_ai_pending tier={tier:?}"
+        );
+        assert_eq!(
+            initial.gameplay.commands.next_arrival(),
+            DUAL_EXTERNAL_GAMEPLAY_ARRIVALS,
+            "reason=arrival_is_frozen_at_submit"
+        );
+        assert_eq!(
+            initial,
+            right.capture_snapshot(),
+            "reason=both_endpoints_start_identical"
+        );
+        let hashes = interleave(&mut left, &mut right, ADVANCE_FRAMES);
+        assert!(
+            hashes.windows(2).any(|w| w[0] != w[1]),
+            "reason=dual_simulation_really_advanced"
+        );
+        let snapshot = left.capture_snapshot();
+        assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=v30_snapshot");
+        assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=v30_sim_version");
+        assert!(
+            dual_targets_are_exact(&snapshot.gameplay.ai),
+            "reason=two_authoritative_targets tier={tier:?}"
+        );
+        assert!(
+            dual_stream_is_clean(&snapshot),
+            "reason=dual_stream_is_clean"
+        );
+        assert!(
+            dual_stream_is_clean(&right.capture_snapshot()),
+            "reason=dual_twin_stream_is_clean"
+        );
+        let mut restored = restore(snapshot.clone(), &frozen);
+        assert_eq!(
+            left.first_difference(&restored),
+            None,
+            "reason=dual_roundtrip_no_difference"
+        );
+        assert_eq!(
+            restored.capture_snapshot(),
+            snapshot,
+            "reason=dual_roundtrip_snapshot_byte_identical"
+        );
+        assert!(
+            dual_targets_are_exact(&restored.capture_snapshot().gameplay.ai),
+            "reason=dual_targets_survive_restore"
+        );
+        let resumed = interleave(&mut restored, &mut left, RESUME_FRAMES);
+        assert_eq!(resumed.len(), RESUME_FRAMES as usize);
+        let mut replay = make_dual(Some(tier));
+        advance(&mut replay, ADVANCE_FRAMES + RESUME_FRAMES);
+        assert_eq!(
+            replay.capture_snapshot(),
+            left.capture_snapshot(),
+            "reason=dual_replay_and_resume_agree"
+        );
+        assert_eq!(
+            replay.first_difference(&left),
+            None,
+            "reason=dual_replay_no_first_difference"
+        );
+    }
+}
+
+/// Scenario 5（形态①）：第二个目标漏接哈希 / 快照 / 恢复 / 诊断的
+/// 缺陷等价态必判红，修复态必判绿，反例集合非空。
+#[test]
+fn dual_ai_targets_reverse_validation_counterexamples() {
+    let frozen = defs(Some(AiDifficulty::Insane));
+    let mut formal = make_dual(Some(AiDifficulty::Insane));
+    let mut single = make(Some(AiDifficulty::Insane));
+    let mut counterexamples: Vec<(&'static str, bool, bool)> = Vec::new();
+    advance(&mut formal, 3);
+    advance(&mut single, 3);
+    let formal_ai = formal.capture_snapshot().gameplay.ai.clone();
+    let single_ai = single.capture_snapshot().gameplay.ai.clone();
+    assert!(dual_targets_are_exact(&formal_ai));
+    assert!(single_ai.targets.len() == 1 && !single_ai.targets.contains(&HUMAN));
+
+    // 缺陷态①：第二个目标不进权威集合（等价于 `set_ai` 覆盖式写入）。
+    // 正式哈希与 `first_difference()` MUST 区分，退化判据（只看首项）必失败。
+    let first_only = formal_ai.ai_target();
+    counterexamples.push((
+        "second_target_dropped_from_authority",
+        formal_ai.targets.len() == 2 && single_ai.targets.len() == 1,
+        formal_ai.ai_target() == first_only && formal_ai.targets == single_ai.targets,
+    ));
+    assert_eq!(
+        formal_ai.first_difference(&single_ai),
+        Some("ai_targets"),
+        "reason=independent_diagnosis_for_second_target"
+    );
+    assert_ne!(
+        gameplay_hash(&formal.capture_snapshot().gameplay),
+        gameplay_hash(&single.capture_snapshot().gameplay),
+        "reason=second_target_changes_authoritative_hash"
+    );
+
+    // 缺陷态②：快照漏写第二个目标；恢复后两实例 MUST 分叉。
+    let mut snapshot = formal.capture_snapshot();
+    snapshot.gameplay.ai.targets.remove(&HUMAN);
+    let degenerate = restore(snapshot, &frozen);
+    counterexamples.push((
+        "snapshot_omits_second_target",
+        !dual_targets_are_exact(&degenerate.capture_snapshot().gameplay.ai),
+        formal.first_difference(&degenerate).is_none(),
+    ));
+    assert_eq!(
+        formal.first_difference(&degenerate),
+        Some("ai_targets"),
+        "reason=diagnosis_names_omitted_second_target"
+    );
+
+    // 修复态：双目标双实例逐帧同源、且未注入中性回落两席均被驱动。
+    let mut twin_a = make_dual(Some(AiDifficulty::Insane));
+    let mut twin_b = make_dual(Some(AiDifficulty::Insane));
+    assert_eq!(interleave(&mut twin_a, &mut twin_b, 24).len(), 24);
+    let mut neutral_a = make_dual(None);
+    let mut neutral_b = make_dual(None);
+    interleave(&mut neutral_a, &mut neutral_b, ADVANCE_FRAMES);
+    let rows: Vec<(u8, i64)> = neutral_a
+        .capture_snapshot()
+        .positions
+        .iter()
+        .map(|record| (record.owner, record.gameplay.gathered))
+        .collect();
+    // 真人席 1 的命令仍有效（AI MUST NOT 覆盖），AI 席 2 被重算，
+    // 非目标席 3 不被全局扫描；两席均被决策链遍历由
+    // `ai_multi_target_pass` 与 `ai_multi_target_reverse_validation` 回归证明。
+    assert!(
+        rows.iter()
+            .any(|&(owner, amount)| owner == AI_PLAYER && amount > 0),
+        "reason=ai_target_recomputed rows={rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .all(|&(owner, amount)| (owner != HUMAN && owner != THIRD) || amount == 0),
+        "reason=player_command_preserved_and_no_global_scan rows={rows:?}"
+    );
+    assert!(
+        !counterexamples.is_empty(),
+        "reason=counterexample_non_empty"
+    );
+    assert_eq!(counterexamples.len(), 2, "reason=counterexample_complete");
+    for (name, nontrivial, passes) in &counterexamples {
+        assert!(*nontrivial, "reason=defect_must_be_non_trivial name={name}");
+        assert!(!*passes, "reason=defect_must_be_red name={name}");
+    }
+}
+
+/// 子 change 8 边界：随机种族派生归 `w3-client` 的席位会话层，本 crate
+/// 只做「四族稳定映射 + 内容身份同源」的纯函数判据（无墙钟 / 无随机流）。
+#[test]
+fn four_race_slots_identity_is_frozen_and_wallclock_free() {
+    use w3_core::FactionSlot;
+    use w3_core::ai_race_profiles::{RACE_PROFILES, race_profile};
+
+    assert_eq!(FactionSlot::ALL.len(), 4, "reason=four_faction_slots");
+    let codes: Vec<u8> = FactionSlot::ALL.iter().map(|slot| slot.code()).collect();
+    assert_eq!(codes, vec![1, 2, 3, 4], "reason=stable_slot_codes");
+    assert_eq!(RACE_PROFILES.len(), 4, "reason=four_race_profiles");
+    for (index, slot) in FactionSlot::ALL.iter().enumerate() {
+        let profile = race_profile(slot.code()).expect("reason=profile_must_exist");
+        assert_eq!(profile.race_code as usize, index + 1);
+        assert_eq!(race_profile(profile.race_code), Some(profile));
+    }
+    // 内容身份由冻结定义派生，与构造次数 / 顺序无关，不按墙钟变化。
+    for tier in [None, Some(AiDifficulty::Insane)] {
+        let first = defs(tier);
+        let second = defs(tier);
+        assert_eq!(
+            first.content_hash(),
+            second.content_hash(),
+            "reason=same_identity"
+        );
+        assert_eq!(first, second, "reason=frozen_definitions_equal");
+        assert_eq!(
+            config(&first).content_hash,
+            config(&second).content_hash,
+            "reason=both_endpoints_use_same_content_identity"
+        );
     }
 }

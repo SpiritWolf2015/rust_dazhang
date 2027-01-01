@@ -651,3 +651,14 @@ message GameplayCommandBatch {
   repeated GameplayCommand commands = 1;
   reserved 2 to 8;
 }
+
+// PROTOCOL_VERSION 30（2027-01-01 零真人裁判观战 / 双 AI 席位，
+// ADR 0002 §7 / ADR 0005 §3）：`MeleeDescriptor.player_count` 合法值域由
+// 1|2 扩为 0|1|2、`roles` 允许 `[ROLE_AI, ROLE_AI]`，并新增观战令牌 /
+// 观战席 0 的控制语义（观战者不占权威席、不提交对局输入）；本文件
+// 一字不动，无新增 message / oneof 变体 / 字段 / tag / reserved，只是
+// 描述符合法值域扩展。`SNAPSHOT_VERSION` / `SIM_VERSION` 因 `AiState`
+// 多目标权威态与该版本号三版本号 29→30 全套同步；旧 v29 及更早网络包
+// 按 `VersionMismatch` 明确拒绝、不提供跨版本迁移，客户端与 relay
+// 同步发布。禁 map / 禁 float / 禁 double、字段编号只追加不复用不改名、
+// 禁止 unknown fields 透传与 CI 双平台生成代码字节一致继续适用。

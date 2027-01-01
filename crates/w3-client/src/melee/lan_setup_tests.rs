@@ -261,13 +261,13 @@ fn opening_frame_is_synchronized_across_two_endpoints() {
     apply_opening(&mut fx, &commands, &gameplay);
     assert!(synchronized(&fx.first, &fx.second, &fx.opening));
     // `SetAi{enabled:true}` 的外层 `player_id` 是 AI 目标席（2），两端
-    // `AiState::target` 一致；旧 `enabled: bool` 语义已由 v18 移除。
+    // `AiState::targets` 有序集合一致；旧 `enabled: bool` 语义已由 v18 移除。
     let first_snapshot = fx.first.sim().capture_snapshot();
     let second_snapshot = fx.second.sim().capture_snapshot();
-    assert_eq!(first_snapshot.gameplay.ai.target, Some(AI_PLAYER));
+    assert!(first_snapshot.gameplay.ai.targets.contains(&AI_PLAYER));
     assert_eq!(
-        first_snapshot.gameplay.ai.target,
-        second_snapshot.gameplay.ai.target
+        first_snapshot.gameplay.ai.targets,
+        second_snapshot.gameplay.ai.targets
     );
     // 真实摆放 Spawn 经帧流执行、两端实体同源。
     let first_view = fx.first.sim().read_view();
@@ -411,4 +411,56 @@ fn opening_with_melee_start_uplinks_projected_commands_via_submit_input_only() {
         commands.len(),
         fx.injection.spawn_commands.len() + start.len()
     );
+}
+
+/// 双 AI 目标（零真人）按稳定席位序发两条 `SetAi`；单目标逐字节不变、
+/// 双真人玩法段为空，且缺陷态（错序 / AI 决策进帧流）必判红。
+#[test]
+fn dual_ai_targets_emit_two_set_ai_in_stable_seat_order() {
+    use super::{SET_AI_SEQUENCE, set_ai_sequence};
+
+    let fx = fixture();
+    let map = start_map();
+    let defs = fnv_definitions();
+    let start = crate::melee::lan_start::melee_start_commands(&map, &defs)
+        .expect("lan setup tests: reason=valid_melee_start");
+    let single = LanOpening::from_start_commands(&fx.injection, &map, &defs, &[2], 0, start.clone())
+        .expect("lan setup tests: reason=single_target_valid");
+    let dual =
+        LanOpening::from_start_commands(&fx.injection, &map, &defs, &[1, 2], 0, start.clone())
+            .expect("lan setup tests: reason=dual_target_valid");
+    let none = LanOpening::from_start_commands(&fx.injection, &map, &defs, &[], 0, start.clone())
+        .expect("lan setup tests: reason=no_target_valid");
+    // 常规命令段与既有 1 真人形态完全同源，只有玩法段按目标数扩展。
+    assert_eq!(single.commands, dual.commands);
+    assert_eq!(single.commands, none.commands);
+    assert_eq!(single.gameplay.len(), 1);
+    assert_eq!(single.gameplay[0].player_id, 2);
+    assert_eq!(single.gameplay[0].sequence, SET_AI_SEQUENCE);
+    assert!(single.gameplay_matches_ai_target(Some(2), 0));
+    assert!(single.gameplay_is_only_set_ai());
+    assert_eq!(dual.gameplay.len(), 2);
+    assert!(dual.gameplay_matches_ai_targets(&[1, 2], 0));
+    assert_eq!(dual.gameplay[0].sequence, set_ai_sequence(0));
+    assert_eq!(dual.gameplay[1].sequence, set_ai_sequence(1));
+    assert!(dual.gameplay.iter().all(|command| {
+        command.execute_frame.value() == 0
+            && matches!(command.kind, GameplayCommandKind::SetAi { enabled: true })
+    }));
+    assert!(none.gameplay.is_empty());
+    assert!(none.gameplay_matches_ai_targets(&[], 0));
+    // 形态①反例 ①：目标序被交换，同一判据必红。
+    assert!(!dual.gameplay_matches_ai_targets(&[2, 1], 0));
+    assert!(!dual.gameplay_matches_ai_targets(&[2], 0));
+    // 形态①反例 ②：把 AI 决策命令混进帧 0 批，玩法段判据必红。
+    let mut with_ai_decision = dual.clone();
+    with_ai_decision.gameplay.push(GameplayCommand::new(
+        w3_core::Frame::new(0),
+        1,
+        SET_AI_SEQUENCE + 10,
+        GameplayCommandKind::SetAi { enabled: true },
+    ));
+    assert!(!with_ai_decision.gameplay_matches_ai_targets(&[1, 2], 0));
+    // 元断言：正式态仍通过，防判据恒真。
+    assert!(dual.gameplay_matches_ai_targets(&[1, 2], 0));
 }

@@ -10,7 +10,8 @@ use w3_core::{
 };
 use w3_net::apply_frame;
 use w3_net::melee::{
-    MeleeOpening, SEAT_TWO, canonical_opening_batch, parse_welcome_melee, payload_melee_hello,
+    MeleeOpening, OBSERVER_SEAT, canonical_opening_batch, parse_welcome_melee,
+    payload_melee_hello,
     payload_ready,
 };
 use w3_net::packet::{HEADER_LEN, MAGIC, PROTOCOL_VERSION, parse_reject};
@@ -39,16 +40,20 @@ fn noop(frame: u64, player: u8, sequence: u32) -> Command {
 }
 
 fn opening_commands(config: &MeleeConfig) -> (Vec<Command>, Vec<GameplayCommand>) {
-    let gameplay = if config.ai_target().is_some() {
-        vec![GameplayCommand::new(
-            Frame::new(0),
-            SEAT_TWO,
-            1,
-            GameplayCommandKind::SetAi { enabled: true },
-        )]
-    } else {
-        vec![]
-    };
+    // 开局批的 SetAi 数由冻结 AI 目标表稳定推导；既有 1|2 夹具字节不变。
+    let gameplay = config
+        .ai_targets()
+        .iter()
+        .enumerate()
+        .map(|(index, &seat)| {
+            GameplayCommand::new(
+                Frame::new(0),
+                seat,
+                index as u32 + 1,
+                GameplayCommandKind::SetAi { enabled: true },
+            )
+        })
+        .collect::<Vec<_>>();
     (vec![spawn(0, 1, 1), spawn(0, 2, 2)], gameplay)
 }
 
@@ -109,7 +114,7 @@ fn w3n1_header_is_intact(packet: &Packet) -> bool {
     if bytes[..4] != MAGIC || MAGIC != *b"W3N1" || bytes[4] != PROTOCOL_VERSION {
         return false;
     }
-    if PROTOCOL_VERSION != 29 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
+    if PROTOCOL_VERSION != 30 || bytes[5] != PacketKind::Frame.tag() || bytes[6] != packet.sender {
         return false;
     }
     if bytes[7..11] != packet.sequence.to_le_bytes()
@@ -208,6 +213,17 @@ impl Harness {
 
     fn send_opening(&mut self, id: u8, batch: &[u8]) {
         let packet = Packet::new(PacketKind::Input, SEAT_ONE, 0, 0, batch.to_vec())
+            .encode()
+            .unwrap();
+        self.client(id)
+            .send(&Endpoint::Loopback(0), &packet)
+            .unwrap();
+        self.relay.poll().unwrap();
+    }
+
+    /// 零真人形态：观战者以观战席 0 上行帧 0 开局批。
+    fn send_observer_opening(&mut self, id: u8, batch: &[u8]) {
+        let packet = Packet::new(PacketKind::Input, OBSERVER_SEAT, 0, 0, batch.to_vec())
             .encode()
             .unwrap();
         self.client(id)
@@ -574,7 +590,7 @@ fn server_turn_tick_does_not_drive_simulation() {
 fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert_eq!(MAGIC, *b"W3N1");
     assert_eq!(HEADER_LEN, 25);
-    assert_eq!(PROTOCOL_VERSION, 29);
+    assert_eq!(PROTOCOL_VERSION, 30);
     assert_eq!(PacketKind::Ready.tag(), 10);
 
     let packet = Packet::new(
@@ -587,7 +603,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(w3n1_header_is_intact(&packet));
     let bytes = packet.encode().unwrap();
     assert_eq!(&bytes[..4], b"W3N1");
-    assert_eq!(bytes[4], 29);
+    assert_eq!(bytes[4], 30);
     assert_eq!(bytes[5], PacketKind::Frame.tag());
     assert_eq!(bytes[6], 0);
     assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
@@ -605,7 +621,7 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
     assert!(matches!(
         Packet::decode(&bad_version),
         Err(NetError::VersionMismatch {
-            expected: 29,
+            expected: 30,
             found: 18
         })
     ));
@@ -620,4 +636,181 @@ fn w3n1_header_byte_layout_is_unchanged_by_server_role() {
         0,
         vec![0xff; u16::MAX as usize + 1]
     )));
+}
+
+/// 缺陷态反例：零真人形态若在观战者连入前放行 start，或把观战者
+/// 计入真人 `joined_count`，判据必须验红。
+fn zero_human_start_gate_violated(observer_joined: bool, joined: usize, permitted: bool) -> bool {
+    permitted && (!observer_joined || joined != 0)
+}
+
+/// 观战令牌：0 真人形态只签发一个观战令牌，观战者占会话槽但不占
+/// 权威席、不计入 `joined_count`；未授权 / 重复 / 提前 start 显式失败。
+#[test]
+fn zero_human_observer_token_gates_join_and_start() {
+    let mut harness = Harness::new(0, 90);
+    assert_eq!(harness.config.roles, vec![w3_net::melee::SeatRole::Ai; 2]);
+    assert_eq!(harness.config.ai_targets(), vec![1, 2]);
+    let authorized = harness.relay.authorized_seats();
+    assert_eq!(authorized.len(), 1);
+    assert_eq!(authorized[0], (SessionToken(w3_net::melee::OBSERVER_TOKEN), OBSERVER_SEAT));
+    assert_eq!(harness.relay.permitted_slot(SessionToken(0)), Some(OBSERVER_SEAT));
+    assert_eq!(harness.relay.joined_count(), 0);
+    assert!(!harness.relay.start_permitted());
+    assert!(!harness.relay.observer_joined());
+    let error = harness.relay.start().unwrap_err().to_string();
+    assert!(error.contains("start before observer joined"), "{error}");
+    let error = harness
+        .relay
+        .join(Endpoint::Loopback(10), SessionToken(99))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unauthorized session token"), "{error}");
+
+    assert_eq!(
+        harness
+            .relay
+            .join(Endpoint::Loopback(10), SessionToken(0))
+            .unwrap(),
+        OBSERVER_SEAT
+    );
+    assert_eq!(harness.relay.joined_count(), 0, "observer is not a human seat");
+    assert!(harness.relay.observer_joined());
+    assert!(harness.relay.start_permitted());
+    assert_eq!(
+        harness.relay.session_token(&Endpoint::Loopback(10)),
+        Some(SessionToken(0))
+    );
+    assert_eq!(harness.relay.lobby().players(), vec![1], "session slot only");
+    assert_eq!(harness.relay.authorized_seats(), authorized);
+    assert!(!zero_human_start_gate_violated(
+        harness.relay.observer_joined(),
+        harness.relay.joined_count(),
+        harness.relay.start_permitted()
+    ));
+    assert!(zero_human_start_gate_violated(false, 0, true), "defect: early start");
+    assert!(zero_human_start_gate_violated(true, 1, true), "defect: counted as human");
+    let error = harness
+        .relay
+        .join(Endpoint::Loopback(11), SessionToken(0))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("observer join rejected"), "{error}");
+    assert_eq!(harness.relay.lobby().players(), vec![1]);
+    assert!(
+        harness
+            .relay
+            .start()
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate start")
+    );
+}
+
+/// 观战者 Hello 收到 `player_id=0` 的合法 Melee Welcome；重复 Hello
+/// 沿用观战席，满员新端明确拒绝，1|2 真人授席语义不退化。
+#[test]
+fn zero_human_observer_hello_binds_observer_seat() {
+    let mut harness = Harness::new(0, 90);
+    let welcome = harness.hello(10);
+    let (seat, frame, descriptor) = parse_welcome_melee(&welcome.payload).unwrap();
+    assert_eq!((seat, frame), (OBSERVER_SEAT, 0));
+    assert_eq!(descriptor, Some(harness.config.clone()));
+    descriptor.unwrap().validate().unwrap();
+    assert_eq!(harness.relay.joined_count(), 0);
+    assert!(harness.relay.start_permitted());
+    assert!(harness.relay.observer_joined());
+    let again = harness.hello(10);
+    assert_eq!(parse_welcome_melee(&again.payload).unwrap().0, OBSERVER_SEAT);
+    harness.hello_without_drain(11);
+    let reject = drain(harness.client(11))
+        .into_iter()
+        .find(|packet| packet.kind == PacketKind::Reject)
+        .expect("reject missing");
+    assert_eq!(parse_reject(&reject.payload).unwrap(), "melee lobby full");
+    assert_eq!(harness.relay.lobby().players(), vec![1]);
+    assert_eq!(harness.relay.joined_count(), 0);
+}
+
+/// 形态①正例：观战者 Ready + 观战者上行的双 AI 开局批 → 帧 0 唯一封存，
+/// 广播载荷只含输入命令、不含 AI 决策；权威命令流顺序与 canonical 批一致。
+#[test]
+fn zero_human_frame_zero_seals_from_observer_ready_and_opening_batch() {
+    let mut harness = Harness::new(0, 90);
+    harness.hello(10);
+    let value = opening(&harness.config);
+    let (commands, gameplay) = opening_commands(&harness.config);
+    let expected = FrameCommands {
+        frame: 0,
+        commands,
+        gameplay,
+    };
+    assert_eq!(
+        value.batch,
+        canonical_opening_batch(&expected.commands, &expected.gameplay).unwrap()
+    );
+    // 故意乱序：开局批先于观战者 Ready 到达。
+    harness.send_observer_opening(10, &value.batch);
+    assert!(harness.relay.has_opening_candidate());
+    assert_eq!(harness.relay.phase(), &MeleePhase::Starting);
+    let claim = ReadyClaim::observer_ready(value.clone()).unwrap();
+    harness.send_ready(10, &claim);
+    assert_eq!(harness.relay.phase(), &MeleePhase::Running);
+    assert_eq!(harness.relay.accepted_readies(), vec![OBSERVER_SEAT]);
+    assert_eq!(harness.relay.current_frame(), 1);
+    assert_eq!(harness.relay.server_turn_tick(), 1);
+    let logged = harness.relay.log().from_frame(0);
+    assert_eq!(logged, vec![expected.clone()]);
+    assert_eq!(logged[0].gameplay.len(), 2, "two set_ai only, no ai decision");
+    for command in &logged[0].gameplay {
+        assert!(matches!(
+            command.kind,
+            GameplayCommandKind::SetAi { enabled: true }
+        ));
+    }
+    let packet = harness.frame_broadcast(10, 0);
+    assert!(broadcast_is_input_only(&packet, &expected));
+    assert!(w3n1_header_is_intact(&packet));
+    // 重复上行等同重传，不重复写日志 / 不重复封帧。
+    harness.send_observer_opening(10, &value.batch);
+    harness.send_ready(10, &claim);
+    assert_eq!(harness.relay.log().len(), 1);
+    assert_eq!(harness.relay.server_turn_tick(), 1);
+}
+
+/// 形态①反例：伪造 sender / 观战者运行期输入一律显式失败，
+/// 绝不静默回落成真人席或注入 AI 决策命令。
+#[test]
+fn zero_human_rejects_forged_sender_and_observer_runtime_input() {
+    let mut harness = Harness::new(0, 90);
+    harness.hello(10);
+    let value = opening(&harness.config);
+    let claim = ReadyClaim::observer_ready(value.clone()).unwrap();
+    // 包 sender 伪装成席 1：同源校验不认，观战者确认不被接受。
+    let forged = Packet::new(
+        PacketKind::Ready,
+        1,
+        0,
+        0,
+        payload_ready(&claim).unwrap(),
+    )
+    .encode()
+    .unwrap();
+    harness
+        .client(10)
+        .send(&Endpoint::Loopback(0), &forged)
+        .unwrap();
+    harness.relay.poll().unwrap();
+    assert!(harness.relay.accepted_readies().is_empty());
+    assert_eq!(harness.relay.phase(), &MeleePhase::Starting);
+
+    harness.send_observer_opening(10, &value.batch);
+    harness.send_ready(10, &claim);
+    assert_eq!(harness.relay.phase(), &MeleePhase::Running);
+    // 观战者运行期输入明确终止会话，且命令流不新增帧。
+    harness.send_runtime(10, OBSERVER_SEAT, 1, &[noop(1, 1, 1)]);
+    assert!(matches!(harness.relay.phase(), MeleePhase::Failed { .. }));
+    let error = harness.relay.poll().unwrap_err().to_string();
+    assert!(error.contains("runtime input from observer rejected"), "{error}");
+    assert_eq!(harness.relay.log().len(), 1);
 }

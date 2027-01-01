@@ -314,6 +314,10 @@ pub struct ClientApp<P: StepDriver> {
     /// 已从 Welcome 配置的本席（`Some` 后不再 rebase、不再重置镜头）。
     /// 纯表现层只读状态，MUST NOT 进权威状态 / 哈希 / 快照（P25 / D2）。
     local_seat: Option<u8>,
+    /// 裁判观战只读形态：不绑定本席呈现身份、不翻译键鼠为命令、
+    /// 不提交对局输入，只经同一帧流只读消费视图与事件（ADR 0002 §5）。
+    /// 纯表现层专属，MUST NOT 进权威状态 / 哈希 / 快照。
+    read_only_view: bool,
     /// 由席位起始点冻结坐标派生的一次性开局镜头平移（表现层 `f32`）。
     seat_camera_pan: Option<[f32; 2]>,
     /// 帧 0 冻结批、原始摆放来源与派生段只读投影（应用后用实际实体核对
@@ -392,6 +396,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             revealed_map: false,
             fog_local_player: LOCAL_PLAYER,
             local_seat: None,
+            read_only_view: false,
             seat_camera_pan: None,
             opening_binding_source: None,
             opening_binding_checked: false,
@@ -547,6 +552,21 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.local_seat
     }
 
+    /// 注入裁判观战只读形态（`false` 时既有真人形态逐字节不变）。
+    ///
+    /// 只读形态下 `sync_local_seat` 不把观战席当成本席、
+    /// `apply_input` 显式返回 `ClientError::ReadOnly`，窗口仍复用同一
+    /// `StepDriver` 帧流 / `Scene` / `GpuContext` 呈现管线。
+    pub fn with_read_only_view(mut self, read_only: bool) -> Self {
+        self.read_only_view = read_only;
+        self
+    }
+
+    /// 当前是否为裁判观战只读形态（验收 / 诊断用，纯表现层只读）。
+    pub fn is_read_only_view(&self) -> bool {
+        self.read_only_view
+    }
+
     /// 注入帧 0 冻结批、原始摆放来源与派生段只读投影，供应用后用实际实体
     /// 核对视图绑定。
     ///
@@ -625,6 +645,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// `Some(pan)` / `None` 两路分支共用单套开局 yaw，夹具专用 -52° MUST NOT
     /// 经本入口进入真窗口呈现路径。纯表现层，不推进模拟 / 不改哈希快照。
     pub fn sync_local_seat(&mut self) {
+        // 裁判观战席 0 不是权威席，MUST NOT 被当成本席配置输入身份。
+        if self.read_only_view {
+            return;
+        }
         if self.local_seat.is_none() {
             if let Some(seat) = self.driver.bound_seat() {
                 self.apply_local_seat(seat);
@@ -1039,6 +1063,15 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
     /// 应用一个归一化输入动作（验收与 winit 事件共用同一路径）。
     pub fn apply_input(&mut self, action: InputAction) -> Result<Vec<ClientCommand>, ClientError> {
+        // 裁判观战：输入动作 MUST NOT 产出 / 上行任何命令，显式失败不静默降级。
+        if self.read_only_view {
+            log::warn!(
+                target: "w3_client",
+                "input rejected in referee view: reason=observer_read_only action={:?}",
+                action,
+            );
+            return Err(ClientError::ReadOnly);
+        }
         let view = self.presentation_view(self.driver.view());
         let (width, height) = self.viewport_size();
         let mapper = self.mapper(width, height);

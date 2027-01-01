@@ -609,7 +609,10 @@ fn reverse_validation_omitted_hash_field_formal_passes_the_same_assertion() {
         // golden hash 按新实现两次实跑复核、三版本号 29。
         // C28 v29：真实联盟矩阵与等级门运行态进入 FNV-1a 链尾，基线
         // 按新实现两次实跑重取（0xc2a7a6e0ec9fe9bc），不沿用 v28 值。
-        0xc2a7a6e0ec9fe9bc,
+        // v30（2027-01-01 多 AI 目标）：`AiState.targets` 有序集合取代
+        // Option tag 编码，逐帧哈希布局实质变化；按新实现两次实跑重取
+        //（0x7b8c8a0a2bd2680a），不沿用 v29 值、不声称逐字节不变。
+        0x7b8c8a0a2bd2680a,
         "reason=layered_hash_chain_baseline"
     );
     let mut variant = snapshot.static_placement.clone();

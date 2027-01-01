@@ -28,6 +28,10 @@ pub const ROLE_AI: u32 = 2;
 pub const SEAT_ONE: u8 = 1;
 /// 本项目席位编号取舍：对手席（真人或 AI）。
 pub const SEAT_TWO: u8 = 2;
+/// 观战者席位：房主裁判位不参战，不占权威席、不进 `seats` / `roles`。
+pub const OBSERVER_SEAT: u8 = 0;
+/// 观战者会话令牌值：只作 relay 会话元数据，不进 `W3N1` 线格式。
+pub const OBSERVER_TOKEN: u64 = 0;
 /// 实际 UDP 单包字节预算（含 25B 帧头）；不分片、不追加分片协议。
 pub const MAX_UDP_PACKET_BYTES: usize = 1200;
 /// 帧 0 批编码后的最大 payload 字节数。
@@ -77,14 +81,16 @@ pub struct MeleeConfig {
 }
 
 impl MeleeConfig {
-    /// 真人数只能是 1（1=真人, 2=AI）或 2（1=真人, 2=真人）。
+    /// 真人数只能是 0（裁判观战 + 双 AI）、1（1=真人, 2=AI）或
+    /// 2（1=真人, 2=真人）；席位表恒为 `[1, 2]` 且按升序冻结。
     pub fn new(human_count: u8) -> Result<Self, NetError> {
         let roles = match human_count {
+            0 => vec![SeatRole::Ai, SeatRole::Ai],
             1 => vec![SeatRole::Human, SeatRole::Ai],
             2 => vec![SeatRole::Human, SeatRole::Human],
             _ => {
                 return Err(NetError::Session(format!(
-                    "invalid melee player count: count={human_count} allowed=1,2"
+                    "invalid melee player count: count={human_count} allowed=0,1,2"
                 )));
             }
         };
@@ -107,9 +113,26 @@ impl MeleeConfig {
         self.role_for(seat) == Some(SeatRole::Human)
     }
 
-    /// 唯一 AI 目标：仅真人对 AI 时为席 2。
+    /// 唯一 AI 目标：仅真人对 AI 时为席 2；零真人双 AI / 双真人均返回 `None`。
     pub fn ai_target(&self) -> Option<u8> {
         (self.human_count == 1).then_some(SEAT_TWO)
+    }
+
+    /// 按 `seats` 稳定升序返回全部 AI 席位：零真人 `[1, 2]`、
+    /// 真人对 AI `[2]`、双真人空表；不依赖 `HashMap` 迭代顺序。
+    pub fn ai_targets(&self) -> Vec<u8> {
+        self.seats
+            .iter()
+            .zip(self.roles.iter())
+            .filter(|(_, role)| **role == SeatRole::Ai)
+            .map(|(&seat, _)| seat)
+            .collect()
+    }
+
+    /// 观战者（裁判位）判定：不占权威席、不进 `seats` / `roles`、
+    /// 不提交对局输入，只作会话身份与开局批上行路径使用。
+    pub fn is_observer(&self, player_id: u8) -> bool {
+        player_id == OBSERVER_SEAT
     }
 
     /// 校验描述符：模式、真人数、有序席位表与角色表必须逐项一致。
@@ -220,7 +243,7 @@ impl MeleeOpening {
     }
 }
 
-/// 一份 Ready 确认：席位 + 冻结开局 + FNV-1a 一致性检查值。
+/// 一份 Ready 确认：席位（真人席或观战席）+ 冻结开局 + FNV-1a 一致性检查值。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadyClaim {
     pub player_id: u8,
@@ -229,6 +252,7 @@ pub struct ReadyClaim {
 }
 
 impl ReadyClaim {
+    /// 真人席就绪：仍要求 `is_human`，零真人形态不能经此路径放宽。
     pub fn new(player_id: u8, opening: MeleeOpening) -> Result<Self, NetError> {
         if !opening.config.is_human(player_id) {
             return Err(NetError::Session(format!(
@@ -242,11 +266,47 @@ impl ReadyClaim {
         })
     }
 
-    /// 摘要自洽校验；失败显式返回，不猜测、不回退。
+    /// 观战者开局批上行确认：只在零真人形态合法，席位固定为 `OBSERVER_SEAT`，
+    /// 摘要仍绑定同一份冻结开局；观战者不占权威席、不被当作真人席绑定。
+    pub fn observer_ready(opening: MeleeOpening) -> Result<Self, NetError> {
+        if opening.config.human_count != 0 {
+            return Err(NetError::Session(format!(
+                "observer ready requires zero-human melee: human_count={}",
+                opening.config.human_count
+            )));
+        }
+        let claim = Self {
+            player_id: OBSERVER_SEAT,
+            digest: opening.digest(),
+            opening,
+        };
+        claim.validate()?;
+        Ok(claim)
+    }
+
+    /// 是否为观战者开局批确认（仅作会话身份判定，不授予权威席）。
+    pub fn is_observer_claim(&self) -> bool {
+        self.opening.config.is_observer(self.player_id)
+    }
+
+    /// 摘要自洽校验；真人席仍必须 `is_human`，观战席只在零真人形态合法。
     pub fn validate(&self) -> Result<(), NetError> {
         self.opening.config.validate()?;
         check_single_packet_budget(self.opening.batch.len())?;
-        if !self.opening.config.is_human(self.player_id) {
+        if self.opening.config.is_observer(self.player_id) {
+            if self.opening.config.human_count != 0 {
+                return Err(NetError::Session(format!(
+                    "observer ready requires zero-human melee: human_count={}",
+                    self.opening.config.human_count
+                )));
+            }
+            if self.opening.config.seats.contains(&self.player_id) {
+                return Err(NetError::Session(format!(
+                    "observer seat must not occupy an authoritative slot: player_id={}",
+                    self.player_id
+                )));
+            }
+        } else if !self.opening.config.is_human(self.player_id) {
             return Err(NetError::Session(format!(
                 "ready seat is not human: player_id={}",
                 self.player_id
@@ -497,6 +557,10 @@ pub fn validate_opening_batch(
             )));
         }
     }
+    // AI 目标由冻结角色表稳定升序派生；零真人双 AI 需两条 `SetAi`，
+    // 真人席一律不要求 Ready，观战者不是命令目标、不进命令流。
+    let ai_targets = config.ai_targets();
+    let mut ai_seen: Vec<u8> = Vec::new();
     let mut ai_commands = 0usize;
     for command in &gameplay {
         if command.execute_frame != Frame::new(0) {
@@ -512,15 +576,22 @@ pub fn validate_opening_batch(
             )));
         };
         ai_commands += 1;
-        let expected = config.ai_target().ok_or_else(|| {
-            NetError::Session("set_ai is not allowed in melee 2-human mode".into())
-        })?;
-        if command.player_id != expected || !enabled || ai_commands > 1 {
+        if ai_targets.is_empty() {
+            return Err(NetError::Session(
+                "set_ai is not allowed in melee 2-human mode".into(),
+            ));
+        }
+        if !enabled
+            || ai_commands > ai_targets.len()
+            || !ai_targets.contains(&command.player_id)
+            || ai_seen.contains(&command.player_id)
+        {
             return Err(NetError::Session(format!(
-                "set_ai target invalid: player_id={} enabled={enabled} count={ai_commands} expected={expected}",
+                "set_ai target invalid: player_id={} enabled={enabled} count={ai_commands} targets={ai_targets:?}",
                 command.player_id
             )));
         }
+        ai_seen.push(command.player_id);
     }
     if let Some(target) = config.ai_target() {
         if ai_commands != 1 {
@@ -528,9 +599,15 @@ pub fn validate_opening_batch(
                 "melee human-vs-ai requires exactly one set_ai: count={ai_commands} target={target}"
             )));
         }
-    } else if ai_commands != 0 {
+    } else if ai_targets.is_empty() {
+        if ai_commands != 0 {
+            return Err(NetError::Session(format!(
+                "melee 2-human mode forbids set_ai: count={ai_commands}"
+            )));
+        }
+    } else if ai_commands != ai_targets.len() {
         return Err(NetError::Session(format!(
-            "melee 2-human mode forbids set_ai: count={ai_commands}"
+            "melee multi-ai requires one set_ai per target: count={ai_commands} targets={ai_targets:?}"
         )));
     }
     Ok((commands, gameplay))
@@ -635,7 +712,10 @@ impl MeleeSeatBinding {
             NetError::Session("non-melee welcome rejected by melee client".into())
         })?;
         config.validate()?;
-        if !config.is_human(player_id) {
+        // 零真人形态的首个合法 Welcome 可把观战席 0 绑定为只读身份；
+        // 其余形态仍只认 `is_human` 的真人席，不凭 CLI 标签授席。
+        let observer_seat = config.human_count == 0 && config.is_observer(player_id);
+        if !config.is_human(player_id) && !observer_seat {
             return Err(NetError::Session(format!(
                 "welcome seat is not human: player_id={player_id}"
             )));
@@ -654,7 +734,7 @@ impl MeleeSeatBinding {
         Ok(())
     }
 
-    /// 未认证首个 Welcome 前不应用 Frame，也不跳 0。
+    /// 未认证首个 Welcome 前不应用 Frame，也不跳 0；零真人形态返回观战席 0。
     pub fn ensure_authenticated(&self) -> Result<u8, NetError> {
         self.seat.ok_or_else(|| {
             NetError::Session("frame before authenticated welcome: action=reject_no_rebase".into())

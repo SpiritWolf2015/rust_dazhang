@@ -15,9 +15,9 @@ use w3_core::{Command, GameplayCommand};
 use w3_net::frame::{stabilize, stabilize_gameplay};
 use w3_net::melee::{
     CommandEntry, CommandKey, DEFAULT_STARTUP_DEADLINE_TICKS, MELEE_MODE, MeleeConfig,
-    RUNTIME_FRAME_WINDOW, ReadyClaim, SEAT_ONE, canonical_opening_batch,
-    check_single_packet_budget, parse_melee_hello, parse_ready, payload_welcome_melee,
-    validate_opening_batch, validate_runtime_batch,
+    OBSERVER_SEAT, OBSERVER_TOKEN, RUNTIME_FRAME_WINDOW, ReadyClaim, SEAT_ONE,
+    canonical_opening_batch, check_single_packet_budget, parse_melee_hello, parse_ready,
+    payload_welcome_melee, validate_opening_batch, validate_runtime_batch,
 };
 use w3_net::packet::{
     FrameCommands, Packet, PacketKind, decode_commands, encode_commands, parse_ack,
@@ -138,8 +138,10 @@ pub struct MeleeRelay<T: Transport> {
     claimed_tokens: BTreeMap<SessionToken, Endpoint>,
     /// 端点 → 已签发令牌（重连沿用，不新增授权）。
     endpoint_tokens: BTreeMap<Endpoint, SessionToken>,
-    /// `joinGame` 计数：已取得授权席位的端点数。
+    /// `joinGame` 计数：已取得授权席位的端点数（观战者不计入）。
     joined_count: usize,
+    /// 零真人形态下已连入的观战者端点；观战者占会话但不占权威席。
+    observer_endpoint: Option<Endpoint>,
     /// `startGame` 门槛：仅当 join 计数达标才置真；不改 `MeleePhase`、
     /// 不广播帧批，帧 0 唯一封存门仍由 `try_seal` 把守。
     start_permitted: bool,
@@ -149,7 +151,8 @@ pub struct MeleeRelay<T: Transport> {
 }
 
 impl<T: Transport> MeleeRelay<T> {
-    /// `human_count` 为真人数（1 → `1=真人, 2=AI`；2 → `1=真人, 2=真人`）。
+    /// `human_count` 为真人数（0 → 裁判观战 + `1=AI, 2=AI`；
+    /// 1 → `1=真人, 2=AI`；2 → `1=真人, 2=真人`）。
     pub fn new(transport: T, human_count: u8, timeout_ticks: u64) -> Result<Self, RelayError> {
         Self::with_deadline(
             transport,
@@ -168,13 +171,18 @@ impl<T: Transport> MeleeRelay<T> {
         let config = MeleeConfig::new(human_count)
             .map_err(|error| RelayError::Lobby(format!("invalid melee configuration: {error}")))?;
         // 每个真人席预授权一个会话令牌；令牌值等于席号，确定性且不含端点。
-        let permitted_slots = config
+        let mut permitted_slots: BTreeMap<SessionToken, u8> = config
             .seats
             .iter()
             .copied()
             .filter(|&seat| config.is_human(seat))
             .map(|seat| (SessionToken(u64::from(seat)), seat))
             .collect();
+        // 零真人形态无真人令牌，只签发一个观战令牌；观战席 0 不占权威席、
+        // 不进 `seats` / `roles`，仅供房主裁判客户端收 Welcome 与上行开局批。
+        if human_count == 0 {
+            permitted_slots.insert(SessionToken(OBSERVER_TOKEN), OBSERVER_SEAT);
+        }
         Ok(Self {
             transport,
             config,
@@ -195,6 +203,7 @@ impl<T: Transport> MeleeRelay<T> {
             claimed_tokens: BTreeMap::new(),
             endpoint_tokens: BTreeMap::new(),
             joined_count: 0,
+            observer_endpoint: None,
             start_permitted: false,
             server_turn_tick: 0,
         })
@@ -254,9 +263,14 @@ impl<T: Transport> MeleeRelay<T> {
         self.permitted_slots.get(&token).copied()
     }
 
-    /// `joinGame` 计数（已取得授权席位的端点数）。
+    /// `joinGame` 计数（已取得授权席位的端点数；观战者不计入）。
     pub fn joined_count(&self) -> usize {
         self.joined_count
+    }
+
+    /// 观战者是否已连入；零真人形态的 `startGame` 门槛判据之一。
+    pub fn observer_joined(&self) -> bool {
+        self.observer_endpoint.is_some()
     }
 
     /// `startGame` 门槛是否已达成。
@@ -267,6 +281,15 @@ impl<T: Transport> MeleeRelay<T> {
     /// `currentTurnTick` 式服务器侧节奏计数；只反映已广播的冻结帧批数。
     pub fn server_turn_tick(&self) -> u64 {
         self.server_turn_tick
+    }
+
+    /// 帧 0 开局批的唯一上行席：零真人形态为观战席 0，其余形态仍为席 1。
+    fn opening_sender_seat(&self) -> u8 {
+        if self.config.human_count == 0 {
+            OBSERVER_SEAT
+        } else {
+            SEAT_ONE
+        }
     }
 
     /// `joinGame` 语义：端点凭授权令牌登记到唯一席位。
@@ -281,6 +304,40 @@ impl<T: Transport> MeleeRelay<T> {
                 self.permitted_slots.len()
             )));
         };
+        // 观战令牌分支：只在零真人形态合法，观战者占会话但不占权威席，
+        // 不计入 `joined_count`、不授予 1..N 席；既有真人分支逐项不变。
+        if permitted == OBSERVER_SEAT {
+            let expected = usize::from(self.config.human_count);
+            if expected != 0 || self.observer_endpoint.is_some() {
+                return Err(RelayError::Lobby(format!(
+                    "observer join rejected: action=reject token={} human_count={expected} observer_joined={}",
+                    token.value(),
+                    self.observer_endpoint.is_some()
+                )));
+            }
+            if self.endpoint_tokens.contains_key(&endpoint) {
+                return Err(RelayError::Lobby(format!(
+                    "duplicate join: action=reject endpoint={endpoint:?} joined={} start_permitted={}",
+                    self.joined_count, self.start_permitted
+                )));
+            }
+            if let Some(claimed) = self.claimed_tokens.get(&token) {
+                return Err(RelayError::Lobby(format!(
+                    "session token already claimed: action=reject token={} endpoint={claimed:?}",
+                    token.value()
+                )));
+            }
+            let session_slot = self.lobby.join(endpoint.clone())?;
+            self.claimed_tokens.insert(token, endpoint.clone());
+            self.endpoint_tokens.insert(endpoint.clone(), token);
+            self.observer_endpoint = Some(endpoint);
+            self.downlink
+                .entry(session_slot)
+                .or_insert_with(|| ReliableSender::new(3));
+            log::info!(target: "w3_relay", "observer joined: token={} seat={OBSERVER_SEAT} session_slot={session_slot} joined={} expected={expected}", token.value(), self.joined_count);
+            self.start()?;
+            return Ok(OBSERVER_SEAT);
+        }
         if self.endpoint_tokens.contains_key(&endpoint) {
             return Err(RelayError::Lobby(format!(
                 "duplicate join: action=reject endpoint={endpoint:?} joined={} start_permitted={}",
@@ -320,7 +377,8 @@ impl<T: Transport> MeleeRelay<T> {
         Ok(seat)
     }
 
-    /// `startGame` 语义：join 计数达到配置的预期真人数才允许 start。
+    /// `startGame` 语义：join 计数达到配置的预期真人数才允许 start；
+    /// 零真人形态额外要求观战者已连入（`expected=0` 但会话不能为空）。
     /// 只置生命周期门槛并记录结构化日志，不改 `MeleePhase`、不封帧、
     /// 不广播运行期帧批；帧 0 仍由 `try_seal` 唯一封存。
     pub fn start(&mut self) -> Result<(), RelayError> {
@@ -328,6 +386,12 @@ impl<T: Transport> MeleeRelay<T> {
         if self.start_permitted {
             return Err(RelayError::Lobby(format!(
                 "duplicate start: action=reject joined={} expected={expected}",
+                self.joined_count
+            )));
+        }
+        if expected == 0 && !self.observer_joined() {
+            return Err(RelayError::Lobby(format!(
+                "start before observer joined: action=reject joined={} expected={expected} observer_joined=false",
                 self.joined_count
             )));
         }
@@ -417,7 +481,8 @@ impl<T: Transport> MeleeRelay<T> {
         Ok(())
     }
 
-    /// 按有效 Hello 首次到达顺序授真人席 1..N；同端点重登返回原席。
+    /// 按有效 Hello 首次到达顺序授权令牌；真人形态授真人席 1..N，
+    /// 零真人形态授观战席 0；同端点重登返回原席。
     fn handle_hello(&mut self, packet: Packet, from: Endpoint) -> Result<(), RelayError> {
         if packet.payload.is_empty() {
             return self
@@ -431,7 +496,10 @@ impl<T: Transport> MeleeRelay<T> {
         }
         // 已授权端点重发 Hello（重传 / 重连）沿用原令牌与席位，不新增授权、
         // 不改 start 条件；重复 Hello 只回 Welcome，不产生第二次 join。
-        let seat = if let Some(seat) = self.lobby.player_for(&from) {
+        let seat = if self.observer_endpoint.as_ref() == Some(&from) {
+            log::debug!(target: "w3_relay", "duplicate hello relay: action=keep_original_seat endpoint={from:?} seat={OBSERVER_SEAT} joined={}", self.joined_count);
+            OBSERVER_SEAT
+        } else if let Some(seat) = self.lobby.player_for(&from) {
             log::debug!(target: "w3_relay", "duplicate hello relay: action=keep_original_seat endpoint={from:?} seat={seat} joined={}", self.joined_count);
             seat
         } else {
@@ -477,7 +545,14 @@ impl<T: Transport> MeleeRelay<T> {
             Ok(claim) => claim,
             Err(error) => return self.fail(&format!("ready decode failed: error={error}")),
         };
-        if claim.player_id != seat || !self.config.is_human(claim.player_id) {
+        // 观战者上行开局批确认只在零真人形态合法；真人席仍必须 `is_human`，
+        // 观战席不写入真人席表、不被当作真人就绪。
+        let observer_ready = self.config.human_count == 0
+            && self.observer_joined()
+            && seat == OBSERVER_SEAT
+            && claim.is_observer_claim()
+            && claim.player_id == OBSERVER_SEAT;
+        if !observer_ready && (claim.player_id != seat || !self.config.is_human(claim.player_id)) {
             return self.fail(&format!(
                 "ready seat mismatch: endpoint={seat} claim={} sender={}",
                 claim.player_id, packet.sender
@@ -528,7 +603,7 @@ impl<T: Transport> MeleeRelay<T> {
             self.send_ack(&from, packet.sequence, packet.frame)?;
             return Ok(());
         }
-        if seat != SEAT_ONE {
+        if seat != self.opening_sender_seat() {
             return self.fail(&format!("opening batch is seat one only: seat={seat}"));
         }
         if let Err(error) = check_single_packet_budget(packet.payload.len()) {
@@ -577,6 +652,13 @@ impl<T: Transport> MeleeRelay<T> {
             log::warn!(target: "w3_relay", "runtime input before frame zero seal: frame={} seat={seat}", packet.frame);
             return Ok(());
         }
+        // 观战者只上行帧 0 开局批，运行期不提交对局输入、不占权威席。
+        if seat == OBSERVER_SEAT {
+            return self.fail(&format!(
+                "runtime input from observer rejected: action=read_only frame={} seat={seat}",
+                packet.frame
+            ));
+        }
         let upper = self.current_frame.saturating_add(RUNTIME_FRAME_WINDOW - 1);
         if packet.frame < self.current_frame || packet.frame > upper {
             // 关闭后迟到 / 越界包不挪帧、不写缓存、不改帧序；结构化英文警告。
@@ -612,13 +694,17 @@ impl<T: Transport> MeleeRelay<T> {
         if !self.start_permitted {
             return Ok(());
         }
-        let expected: Vec<u8> = self
+        let mut expected: Vec<u8> = self
             .config
             .seats
             .iter()
             .copied()
             .filter(|&seat| self.config.is_human(seat))
             .collect();
+        // 零真人形态唯一确认来自观战者；AI 席位一律不要求 Ready。
+        if self.config.human_count == 0 {
+            expected.push(OBSERVER_SEAT);
+        }
         if self.readies.len() != expected.len()
             || expected.iter().any(|seat| !self.readies.contains_key(seat))
         {
@@ -627,11 +713,20 @@ impl<T: Transport> MeleeRelay<T> {
         let Some((endpoint, candidate)) = self.opening_candidate.clone() else {
             return Ok(());
         };
-        if self.lobby.player_for(&endpoint) != Some(SEAT_ONE) {
+        let opening_seat = self.opening_sender_seat();
+        if opening_seat == OBSERVER_SEAT {
+            if self.observer_endpoint.as_ref() != Some(&endpoint) {
+                return self.fail("opening endpoint is not the registered observer");
+            }
+        } else if self.lobby.player_for(&endpoint) != Some(SEAT_ONE) {
             return self.fail("opening endpoint is not registered seat one");
         }
-        let Some(claim) = self.readies.get(&SEAT_ONE).cloned() else {
-            return self.fail("opening confirmation missing for seat one");
+        let Some(claim) = self.readies.get(&opening_seat).cloned() else {
+            return self.fail(if opening_seat == OBSERVER_SEAT {
+                "opening confirmation missing for observer"
+            } else {
+                "opening confirmation missing for seat one"
+            });
         };
         let canonical = canonical_opening_batch(&candidate.commands, &candidate.gameplay)
             .map_err(RelayError::Net)?;
@@ -763,8 +858,13 @@ impl<T: Transport> MeleeRelay<T> {
     /// 同端点恢复：验证原端点与请求席，按「首个未成功应用帧」补发，
     /// 不按当前广播帧重新定位；补发能力不足时明确失败、不截断历史。
     fn handle_resync(&mut self, packet: Packet, from: Endpoint) -> Result<(), RelayError> {
-        let Some(seat) = self.lobby.player_for(&from) else {
-            return self.fail("resync from unregistered original endpoint");
+        let seat = if self.observer_endpoint.as_ref() == Some(&from) {
+            OBSERVER_SEAT
+        } else {
+            let Some(seat) = self.lobby.player_for(&from) else {
+                return self.fail("resync from unregistered original endpoint");
+            };
+            seat
         };
         let (requested_seat, from_frame) = parse_resync_request(&packet.payload)?;
         if requested_seat != seat || packet.sender != seat {
@@ -793,9 +893,16 @@ impl<T: Transport> MeleeRelay<T> {
         sender: u8,
         stage: &str,
     ) -> Result<Option<u8>, RelayError> {
-        let Some(seat) = self.lobby.player_for(from) else {
-            log::warn!(target: "w3_relay", "packet from unregistered endpoint: stage={stage} from={from:?}");
-            return Ok(None);
+        // 观战端点在 lobby 中占会话槽，但同源校验一律按观战席 0 判定，
+        // 不把会话槽号误当成权威席、不授予对局输入权。
+        let seat = if self.observer_endpoint.as_ref() == Some(from) {
+            OBSERVER_SEAT
+        } else {
+            let Some(seat) = self.lobby.player_for(from) else {
+                log::warn!(target: "w3_relay", "packet from unregistered endpoint: stage={stage} from={from:?}");
+                return Ok(None);
+            };
+            seat
         };
         if sender != seat {
             log::warn!(target: "w3_relay", "sender does not match registered endpoint: stage={stage} seat={seat} sender={sender}");

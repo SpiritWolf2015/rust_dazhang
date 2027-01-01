@@ -22,10 +22,10 @@ fn unstable_orders(tasks: &BTreeMap<u32, u32>) -> Vec<u32> {
     reversed
 }
 
-/// 退化哈希：省略 `AiState.pending_tasks`（等价于决策态漏接哈希）。
+/// 退化哈希：省略 `AiState.pending_tasks` 与目标值（等价于决策态漏接哈希）。
 fn degenerate_ai_hash(ai: &AiState) -> u64 {
     let mut hasher = StateHasher::new();
-    hasher.write_u8(u8::from(ai.target.is_some()));
+    hasher.write_u8(u8::from(!ai.targets.is_empty()));
     hasher.write_u64(ai.next_decision_frame);
     hasher.write_u32(ai.decision_period);
     hasher.finish()

@@ -518,8 +518,8 @@ fn old_v8_snapshot_and_sim_version_are_explicitly_rejected() {
         ),
         "reason=old_sim_version_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 29, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 30, "reason=sim_version_26");
 }
 
 /// Buff 分类映射穷尽覆盖全部效果原语，且不含 fog / 可见性字段。

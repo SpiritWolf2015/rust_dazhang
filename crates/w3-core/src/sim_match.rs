@@ -901,6 +901,10 @@ mod difficulty_schedule;
 #[path = "ai_decision_pass.rs"]
 mod decision_pass;
 
+// v30 多 AI 目标稳定席位序编排：`run_ai` 唯一编排点外置以守单文件代码预算。
+#[path = "ai_multi_target_pass.rs"]
+mod multi_target_pass;
+
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;

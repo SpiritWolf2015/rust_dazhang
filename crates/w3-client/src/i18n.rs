@@ -49,6 +49,8 @@ pub struct Texts {
     pub faction_undead: &'static str,
     /// 暗夜精灵选项标签（P9 / Q1' 双族全量，走 i18n 边界）。
     pub faction_night_elf: &'static str,
+    /// 随机种族选项标签（会话参数，装配前解析）。
+    pub faction_random: &'static str,
     /// 确认按钮标签。
     pub faction_confirm: &'static str,
     /// 已选族只读状态提示。
@@ -241,6 +243,7 @@ pub const ZH: Texts = Texts {
     faction_orc: "兽族",
     faction_undead: "不死族",
     faction_night_elf: "暗夜精灵",
+    faction_random: "随机",
     faction_confirm: "确认",
     faction_status: "已选",
     revive_queue: "英雄复活队列",
@@ -338,6 +341,7 @@ pub const ASCII: Texts = Texts {
     faction_orc: "Orc",
     faction_undead: "Undead",
     faction_night_elf: "Night Elf",
+    faction_random: "Random",
     faction_confirm: "Confirm",
     faction_status: "Selected",
     revive_queue: "Revive Queue",
@@ -448,6 +452,16 @@ pub struct MenuTexts {
     pub option_observers: &'static str,
     /// 未接线档位的显式提示（不冒充已实现）。
     pub option_not_wired: &'static str,
+    /// 观察者档位已接线的显式标注。
+    pub option_observers_wired: &'static str,
+    /// 电脑槽位难度下拉标签。
+    pub slot_difficulty: &'static str,
+    /// 新手难度标签。
+    pub difficulty_newbie: &'static str,
+    /// 普通难度标签。
+    pub difficulty_normal: &'static str,
+    /// 疯狂难度标签。
+    pub difficulty_insane: &'static str,
     pub countdown: &'static str,
     pub loading: &'static str,
     pub room_title: &'static str,
@@ -514,6 +528,11 @@ pub const MENU: MenuTexts = MenuTexts {
     option_speed: "游戏速度",
     option_observers: "观察者",
     option_not_wired: "仅会话选项，未接入权威结算",
+    option_observers_wired: "观察者档位已接线（裁判位为只读观战）",
+    slot_difficulty: "难度",
+    difficulty_newbie: "新手",
+    difficulty_normal: "普通",
+    difficulty_insane: "令人发狂",
     countdown: "开始倒计时",
     loading: "已载入",
     room_title: "游戏房间",
@@ -580,6 +599,11 @@ pub const MENU_ASCII: MenuTexts = MenuTexts {
     option_speed: "Game Speed",
     option_observers: "Observers",
     option_not_wired: "Session option only; not wired into the authoritative settlement",
+    option_observers_wired: "Observers wired (referee seat is read-only)",
+    slot_difficulty: "Difficulty",
+    difficulty_newbie: "Newbie",
+    difficulty_normal: "Normal",
+    difficulty_insane: "Insane",
     countdown: "Starting in",
     loading: "Loaded",
     room_title: "GAME ROOM",

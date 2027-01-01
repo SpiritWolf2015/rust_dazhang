@@ -88,6 +88,8 @@ fn race_segment(race: Race) -> std::ops::Range<DefId> {
         Race::Orc => 200..300,
         Race::Undead => 300..400,
         Race::NightElf => 400..500,
+        // 随机族 MUST 在装配前解析；测试夹具不静默回落具体段。
+        Race::Random => 0..0,
     }
 }
 
@@ -224,7 +226,7 @@ fn q1_default_selection_falls_back_to_new() {
 /// （ADR 0002 / C1 / C2）。
 #[test]
 fn q1_selection_is_presentation_only_and_never_changes_hash_or_snapshot() {
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_29");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_30");
     let defs = synthetic_definitions();
 
     // 两个不同选族装配的真实对局（Spawn 字节相同）逐帧哈希 / 快照一致。
@@ -246,7 +248,7 @@ fn q1_selection_is_presentation_only_and_never_changes_hash_or_snapshot() {
         );
         assert_eq!(
             snap_h.version, SNAPSHOT_VERSION,
-            "reason=snapshot_version_29"
+            "reason=snapshot_version_30"
         );
         assert_eq!(snap_h.defs_hash, defs.content_hash(), "reason=defs_hash");
         assert_eq!(snap_h.content_hash, CONTENT_HASH, "reason=content_hash");
@@ -269,7 +271,7 @@ fn q1_selection_is_presentation_only_and_never_changes_hash_or_snapshot() {
 /// - 不扩展 `WorldView` / `EntityView`（沿用 [`runtime_view`] 既有字段）。
 #[test]
 fn q1_hud_projection_is_read_only_and_matches_unselected_v11_baseline() {
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_29");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_30");
     let defs = synthetic_definitions();
 
     // 1) 不选族回落人族段（Q1 未选族回落）。
@@ -401,7 +403,7 @@ fn q1_command_card_race_refresh_never_changes_hash_or_snapshot() {
         );
         assert_eq!(snapshot(&rendered).version, SNAPSHOT_VERSION);
     }
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_29");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_30");
 }
 
 /// 选族后 AI 命令源按所选 `ai_race` 产出（P8.3 回归接新入口）：
@@ -1460,7 +1462,7 @@ fn q3_missing_asset_is_explicitly_diagnosable_with_clear_fallback() {
 /// `SNAPSHOT_VERSION == 29`（ADR 0002 / C1 / tasks 5.4）。
 #[test]
 fn q3_model_key_resolution_never_changes_hash_or_snapshot() {
-    assert_eq!(SNAPSHOT_VERSION, 29);
+    assert_eq!(SNAPSHOT_VERSION, 30);
     let defs = synthetic_definitions();
     let setup = MeleeSetup::new();
     let mut rendered = build_sim(&setup, &defs);

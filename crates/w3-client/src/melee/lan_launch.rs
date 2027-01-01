@@ -41,8 +41,10 @@ use std::time::Duration;
 
 use crate::ClientApp;
 use crate::faction::FactionSelection;
+use crate::melee::Race;
 use crate::melee::classic_opening;
 use crate::melee::command_card::CommandCatalog;
+use crate::melee::random_race::resolve_random_races;
 use crate::menu::map_identity::{compute_identity, verify_identity};
 use crate::menu::state::{LaunchConfig, PlayerColor};
 use crate::net_driver::NetSessionDriver;
@@ -54,12 +56,14 @@ use crate::runtime_models::{
 use w3_content::load_map;
 use w3_core::AiDifficulty;
 use w3_net::ClientSession;
-use w3_net::melee::{MeleeConfig, MeleeOpening, ReadyClaim, SEAT_ONE, SEAT_TWO};
+use w3_net::melee::{MeleeConfig, MeleeOpening, OBSERVER_SEAT, ReadyClaim, SEAT_ONE, SEAT_TWO};
 use w3_net::transport::{Endpoint, Transport, UdpTransport};
 use w3_render::{Model, ModelLibrary, TeamPalette};
 
 /// 固定种子；两端 MUST 使用同一值，与既有确定性基线一致。
-const SEED: u64 = 0x5eed;
+///
+/// 同时是随机种族装配前确定性解析的冻结输入，菜单 / CLI 两个入口共用。
+pub const SEED: u64 = 0x5eed;
 /// 呈现帧上限：不限帧数，由人工关闭窗口退出（表现层参数）。
 const MAX_FRAMES: u32 = u32::MAX;
 /// 缺输入等待上限（整数帧）；relay 按空输入补齐广播，客户端放宽到 60 帧。
@@ -77,6 +81,12 @@ const WELCOME_HELLO_RESEND_POLLS: u64 = 10;
 /// 三档 AI 难度的显式启动参数名；跨端同源、不放 gitignored 本机配置，
 /// 避免两端内容身份因单机配置分叉（ADR 0001 / ADR 0004）。
 pub const AI_DIFFICULTY_ENV: &str = "W3_AI_DIFFICULTY";
+/// 裁判观战启动参数名（只在 CLI 夹具侧折进 `LaunchConfig::referee`）。
+pub const REFEREE_ENV: &str = "W3_REFEREE";
+/// 房间电脑槽位难度启动参数名（三档，与 `W3_AI_DIFFICULTY` 同口径）。
+pub const COMPUTER_DIFFICULTY_ENV: &str = "W3_COMPUTER_DIFFICULTY";
+/// 房间电脑槽位选族启动参数名（含 `random`，装配前冻结解析）。
+pub const COMPUTER_RACE_ENV: &str = "W3_COMPUTER_RACE";
 
 /// 把跨端同源的显式启动参数解析成三档 AI 难度（纯函数，可 CPU 回归）。
 ///
@@ -100,6 +110,45 @@ pub fn parse_launch_difficulty(value: Option<&str>) -> Result<Option<AiDifficult
         }
     };
     Ok(Some(difficulty))
+}
+
+/// 解析裁判观战启动开关（纯函数，可 CPU 回归）。
+///
+/// `None` / `0` 表示普通形态，`1` 表示裁判只读观战；其余取值 MUST
+/// 以英文 `key=value` 显式失败，不静默回落普通形态。
+pub fn parse_referee_flag(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None => Ok(false),
+        Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => Err(format!(
+            "reason=invalid_referee_flag value={other} expected=0|1"
+        )),
+    }
+}
+
+/// 解析房间电脑槽位选族（纯函数，可 CPU 回归）。
+///
+/// `None` 表示未注入；`random` 只作会话参数，装配前经
+/// [`resolve_random_races`] 解析成四族。其余取值 MUST 以英文
+/// `key=value` 显式失败，不静默回落人族。
+pub fn parse_computer_race(value: Option<&str>) -> Result<Option<Race>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let race = match value.to_ascii_lowercase().as_str() {
+        "human" => Race::Human,
+        "orc" => Race::Orc,
+        "undead" => Race::Undead,
+        "nightelf" => Race::NightElf,
+        "random" => Race::Random,
+        _ => {
+            return Err(format!(
+                "reason=invalid_computer_race value={value} expected=human|orc|undead|nightelf|random"
+            ));
+        }
+    };
+    Ok(Some(race))
 }
 
 /// 资产装配前的启动握手：参数化 UDP 绑定 → Hello → 有效 Welcome 绑定本席。
@@ -170,7 +219,8 @@ fn bind_welcome(
         log::error!(target: "w3_client", "welcome config invalid: error={}", error);
         panic!("lan_melee: reason=welcome_config_invalid error={error}");
     });
-    if !config.is_human(seat) {
+    let observer = config.human_count == 0 && config.is_observer(seat);
+    if !config.is_human(seat) && !observer {
         log::error!(target: "w3_client", "welcome seat not human: seat={}", seat);
         panic!("lan_melee: reason=welcome_seat_not_human seat={seat}");
     }
@@ -204,7 +254,9 @@ pub fn validate_launch_identity(launch: &LaunchConfig) -> Result<(), String> {
         return Ok(());
     }
     let expected_label = launch.room_slot.saturating_add(1);
-    if expected_label != launch.label {
+    // 裁判观战席不占权威槽位，票据 / label 一致性核对不适用，
+    // 但权威槽位表完整性仍逐项校验（显式豁免，不静默放宽其它形态）。
+    if !launch.referee && expected_label != launch.label {
         return Err(format!(
             "lan_launch: reason=room_slot_label_mismatch room_slot={} expected_label={expected_label} label={}",
             launch.room_slot, launch.label
@@ -262,8 +314,14 @@ pub fn room_assembly(launch: &LaunchConfig, menu_path: bool) -> Result<RoomAssem
     let palette = TeamPalette::default()
         .with_owner(SEAT_ONE, color_index(launch.slots[0].color))
         .and_then(|palette| palette.with_owner(SEAT_TWO, color_index(launch.slots[1].color)))?;
+    // 随机种族在装配前按冻结 seed + 席位号解析：各端同源、不进每帧状态哈希。
+    let races = resolve_random_races(
+        launch.seed,
+        [SEAT_ONE, SEAT_TWO],
+        [launch.slots[0].race, launch.slots[1].race],
+    );
     Ok(RoomAssembly {
-        races: [launch.slots[0].race, launch.slots[1].race],
+        races,
         handicaps: [
             launch.slots[0].handicap.percent(),
             launch.slots[1].handicap.percent(),
@@ -298,13 +356,17 @@ fn verify_export_identity(launch: &LaunchConfig, map_dir: &Path, defs_dir: &Path
 /// 三版本号）。装配前还核对房主权威导出身份摘要。
 /// [`LaunchConfig::ai_difficulty`] 只作跨端同源的显式启动冻结输入，经
 /// `inject_real_melee_with_difficulty` 进同一份 `Injection`；菜单路径缺省
-/// `None` 时中性回落逐字节不变。起始资源 / 游戏速度 / 观察者三档仍为
-/// 未接线会话参数，UI 显式禁用；跨机 LAN / 完整一局 / 真窗口人工验收
-/// 未做，不冒充已通过（ADR 0002）。
+/// `None` 时中性回落逐字节不变。起始资源 / 游戏速度两档仍为未接线会话
+/// 参数，UI 显式禁用；观察者档位已接线到裁判观战只读形态。
+/// 跨机 LAN / 完整一局 / 真窗口人工验收未做，不冒充已通过（ADR 0002）。
+/// 裁判观战形态（零真人双 AI）下本席为 `OBSERVER_SEAT`，不调用
+/// `with_local_seat`、不提交对局输入，只经同一帧流只读消费视图与事件；
+/// 帧 0 开局批由观战客户端经 `ReadyClaim::observer_ready` 上行，
+/// MUST NOT 夹带任何 AI 决策命令（R12.7 / ADR 0005 §4）。
 pub fn run_match(launch: &LaunchConfig) {
-    // 菜单路径带房主会话票据；CLI 开发夹具（无票据）沿用默认人族开局键，
+    // 菜单路径带房主会话票据；裁判观战夹具同样取权威槽位参数，
     // 两种入口共用经典布局，选族来源不同；relay 仍校验完整开局批。
-    let menu_path = launch.session_id != 0;
+    let menu_path = launch.session_id != 0 || launch.referee;
     validate_launch_identity(launch).unwrap_or_else(|error| {
         log::error!(target: "w3_client", "launch identity rejected: error={}", error);
         panic!("lan_melee: reason=launch_identity_rejected error={error}");
@@ -334,6 +396,25 @@ pub fn run_match(launch: &LaunchConfig) {
     // 启动握手先于资产装配：参数化 UDP 绑定 → Hello → 有效 Welcome 本席。
     // 此段只读传输层整数 tick / poll，不加载地图 / 模型 / HUD 贴图。
     let (mut session, seat, config) = bind_welcome(&launch.bind, relay, launch.label);
+    // 观战身份只由合法 Welcome 描述符授予；启动参数只是夹具侧接线标志。
+    let referee = launch.referee || (config.human_count == 0 && config.is_observer(seat));
+    if referee {
+        if config.human_count != 0 || !config.is_observer(seat) || seat != OBSERVER_SEAT {
+            log::error!(
+                target: "w3_client",
+                "referee observer rejected: seat={} human_count={} reason=invalid_observer_binding",
+                seat,
+                config.human_count,
+            );
+            panic!("lan_melee: reason=referee_observer_invalid seat={seat}");
+        }
+        log::info!(
+            target: "w3_client",
+            "referee observer bound: seat={} human_count={} scope=read_only",
+            seat,
+            config.human_count,
+        );
+    }
 
     // 资产装配在 Welcome 之后才开始：地图 / 模型 / HUD 贴图与冻结定义同源。
     // 表现层真实地图：与权威装配同源的 ParsedMap，纯只读派生。
@@ -372,7 +453,7 @@ pub fn run_match(launch: &LaunchConfig) {
         &params,
         assembly.races,
         assembly.handicaps,
-        config.ai_target(),
+        &config.ai_targets(),
     )
     .unwrap_or_else(|error| panic!("lan_melee: reason=melee_start_assembly_failed error={error}"));
     let opening = &classic.batch;
@@ -401,13 +482,22 @@ pub fn run_match(launch: &LaunchConfig) {
         log::error!(target: "w3_client", "melee opening failed: error={}", error);
         panic!("lan_melee: reason=melee_opening_failed error={error}");
     });
-    submit_ready_claim(&mut session, seat, melee_opening);
+    submit_ready_claim(&mut session, seat, melee_opening, referee);
     if seat == SEAT_ONE {
         opening
             .uplink_canonical(&mut session)
             .unwrap_or_else(|error| {
                 log::error!(target: "w3_client", "opening uplink failed: error={}", error);
                 panic!("lan_melee: reason=opening_uplink_failed error={error}");
+            });
+    } else if referee {
+        // 零真人形态：观战客户端上行同一份帧 0 批（确认的开局控制），
+        // AI 决策仍由各端 `run_ai` 重算，MUST NOT 写入 CommandBatch。
+        opening
+            .uplink_canonical(&mut session)
+            .unwrap_or_else(|error| {
+                log::error!(target: "w3_client", "observer opening uplink failed: error={}", error);
+                panic!("lan_melee: reason=observer_opening_uplink_failed error={error}");
             });
     }
     log::info!(
@@ -459,8 +549,13 @@ pub fn run_match(launch: &LaunchConfig) {
     });
     log::info!(target: "w3_client", "opening entity bindings assembled: bound={}", bound);
 
-    let focus = classic.focus(seat);
-    ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
+    // 裁判席 0 不是权威席，镜头焦点取席 1 的只读开局布阵，不绑定本席。
+    let focus = if referee {
+        classic.focus(SEAT_ONE)
+    } else {
+        classic.focus(seat)
+    };
+    let mut app = ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
         .with_static_markers(real_map.markers)
         .with_terrain_tiles(real_map.terrain_tiles)
         .with_terrain_texture_layers(real_map.terrain_texture_layers)
@@ -486,21 +581,27 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_command_catalog(catalog)
         .with_start_locations(start_locations)
         .with_classic_binding_source(classic, parsed.units.clone(), derived)
-        .with_local_seat(seat, Some(focus))
-        // Map Revealed：只在表现层迷雾重算后强制全 VISIBLE，不进权威状态。
-        .with_revealed_map(launch.revealed_map)
+        // Map Revealed 与裁判观战：只在表现层迷雾重算后强制全 VISIBLE，
+        // 不进权威状态；裁判只读形态不调用 `with_local_seat`。
+        .with_revealed_map(launch.revealed_map || referee)
         // 房间颜色：只覆盖 Scene 实例队伍色与 HUD 只读派生，默认恒等。
-        .with_team_palette(assembly.palette)
+        .with_team_palette(assembly.palette);
+    if !referee {
+        app = app.with_local_seat(seat, Some(focus));
+    }
+    app.with_read_only_view(referee)
         .run()
         .expect("lan_melee: reason=window_run_failed");
 }
 
 /// Ready 摘要核对与 `ReadyClaim` 上行（唯一合法握手路径，p26 / D4）。
-/// 帧 0 批仍由装配入口按 `if seat == SEAT_ONE` 单独上行，不在这里重复。
+/// 帧 0 批仍由装配入口按 `if seat == SEAT_ONE` 单独上行，不在这里重复；
+/// 裁判观战形态改由 `ReadyClaim::observer_ready` 给出零真人观战就绪。
 fn submit_ready_claim(
     session: &mut ClientSession<UdpTransport>,
     seat: u8,
     melee_opening: MeleeOpening,
+    referee: bool,
 ) {
     session
         .verify_opening(&melee_opening)
@@ -508,7 +609,12 @@ fn submit_ready_claim(
             log::error!(target: "w3_client", "opening verification failed: error={}", error);
             panic!("lan_melee: reason=verify_opening_failed error={error}");
         });
-    let claim = ReadyClaim::new(seat, melee_opening).unwrap_or_else(|error| {
+    let claim = if referee {
+        ReadyClaim::observer_ready(melee_opening)
+    } else {
+        ReadyClaim::new(seat, melee_opening)
+    }
+    .unwrap_or_else(|error| {
         log::error!(target: "w3_client", "ready claim failed: error={}", error);
         panic!("lan_melee: reason=ready_claim_failed error={error}");
     });

@@ -489,7 +489,8 @@ impl MenuHost {
                 | MenuAction::SetSlotColor(index, _)
                 | MenuAction::SetSlotTeam(index, _)
                 | MenuAction::SetSlotHandicap(index, _)
-                | MenuAction::SetSlotKind(index, _) => {
+                | MenuAction::SetSlotKind(index, _)
+                | MenuAction::SetSlotDifficulty(index, _) => {
                     if let Some(slot) = self.state.settings.slots.get(*index).copied() {
                         if self.state.host {
                             out.push(RoomMessage::SlotUpdate {

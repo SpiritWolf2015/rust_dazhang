@@ -966,6 +966,8 @@ mod tests {
                 Race::Orc => (200, 300),
                 Race::Undead => (300, 400),
                 Race::NightElf => (400, 500),
+                // 随机族 MUST 在装配前解析；测试夹具不静默回落具体段。
+                Race::Random => (0, 0),
             };
             for slot in slots {
                 let def_id = *setup
@@ -1142,6 +1144,8 @@ mod tests {
             Race::Orc => (200..300).contains(&id),
             Race::Undead => (300..400).contains(&id),
             Race::NightElf => (400..500).contains(&id),
+            // 随机族 MUST 在装配前解析；测试夹具不静默回落具体段。
+            Race::Random => false,
         }
     }
 

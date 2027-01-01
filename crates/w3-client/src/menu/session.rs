@@ -19,12 +19,16 @@ use std::time::Duration;
 use super::map_identity::MapIdentity;
 use super::state::{Handicap, MapOptions, PlayerColor, RoomSlot, SlotKind};
 use crate::melee::Race;
+use w3_core::{AiDifficulty, difficulty_code, difficulty_rule};
 
 /// 会话魔数 / 版本；与发现层 `W3LN` / `W3LS` 分流。
 ///
 /// v2 起 `JoinAccept` 带导出身份摘要、`CountdownStart` 带秒数、`MapOptions`
 /// 升级为固定 4 字节结构化编码，并追加 `MapIdentity` / `LoadComplete` 两类
 /// 消息；消息 kind 只追加、不复用、不改名（ADR 0005 §3 同精神）。
+/// 槽位描述符为固定 6 字节（族码 / 颜色码 / 队伍 / 血量 / 类型 / 难度码），
+/// 难度码 `0=None` / `1=Newbie` / `2=Normal` / `3=Insane`，与 `MELEE_*` 同值；
+/// 族码 `5=Random` 只是会话参数，装配前由冻结 seed + 席位号解析。
 pub const SESSION_MAGIC: &[u8; 4] = b"W3LR";
 pub const SESSION_VERSION: u8 = 2;
 /// 8 字节头：magic 4 + version 1 + kind 1 + length 2（小端，含头）。
@@ -354,6 +358,8 @@ fn race_code(race: Race) -> u8 {
         Race::Orc => 2,
         Race::Undead => 3,
         Race::NightElf => 4,
+        // 随机种族是会话参数，装配前经冻结 seed + 席位号解析成四族。
+        Race::Random => 5,
     }
 }
 
@@ -363,8 +369,24 @@ fn read_race(code: u8) -> Option<Race> {
         2 => Race::Orc,
         3 => Race::Undead,
         4 => Race::NightElf,
+        5 => Race::Random,
         _ => return None,
     })
+}
+
+/// 难度码：`0` 表示非电脑槽 / 未设难度，`1..=3` 与 `MELEE_*` 同值。
+fn put_difficulty(difficulty: Option<AiDifficulty>) -> u8 {
+    difficulty.map(difficulty_code).unwrap_or(0)
+}
+
+/// 严格解码难度码；未知码 MUST 以英文 `key=value` 显式拒绝。
+fn read_difficulty(code: u8) -> Result<Option<AiDifficulty>, String> {
+    if code == 0 {
+        return Ok(None);
+    }
+    difficulty_rule(code)
+        .map(|rule| Some(rule.difficulty))
+        .ok_or_else(|| "session_decode: reason=unknown_difficulty".into())
 }
 
 fn color_code(color: PlayerColor) -> u8 {
@@ -378,6 +400,7 @@ fn read_color(code: u8) -> Option<PlayerColor> {
     PlayerColor::ALL.get(code as usize).copied()
 }
 
+/// 固定 6 字节槽位描述符：族码 / 颜色码 / 队伍 / 血量 / 槽位类型 / 难度码。
 fn put_slot(out: &mut Vec<u8>, slot: &RoomSlot) {
     out.push(race_code(slot.race));
     out.push(color_code(slot.color));
@@ -388,8 +411,10 @@ fn put_slot(out: &mut Vec<u8>, slot: &RoomSlot) {
         SlotKind::Closed => 1,
         SlotKind::Computer => 2,
     });
+    out.push(put_difficulty(slot.difficulty));
 }
 
+/// 严格读 6 字节槽位描述符；难度码与槽位类型组合非法时显式拒绝。
 fn read_slot(reader: &mut Reader<'_>) -> Result<RoomSlot, String> {
     let race = read_race(reader.byte()?).ok_or("session_decode: reason=unknown_race")?;
     let color = read_color(reader.byte()?).ok_or("session_decode: reason=unknown_color")?;
@@ -402,12 +427,17 @@ fn read_slot(reader: &mut Reader<'_>) -> Result<RoomSlot, String> {
         2 => SlotKind::Computer,
         _ => return Err("session_decode: reason=unknown_slot_kind".into()),
     };
+    let difficulty = read_difficulty(reader.byte()?)?;
+    RoomSlot::validate_kind_difficulty(kind, difficulty).map_err(|error| {
+        format!("session_decode: reason=slot_difficulty_kind_mismatch detail={error}")
+    })?;
     Ok(RoomSlot {
         race,
         color,
         team,
         handicap,
         kind,
+        difficulty,
     })
 }
 

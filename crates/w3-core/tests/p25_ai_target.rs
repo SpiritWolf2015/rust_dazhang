@@ -6,7 +6,7 @@
 //! 真改的既有权威字段）与 `Snapshot.gameplay.ai`，不硬编码实体 ID 归属
 //! （按稳定 `EntityId` 顺序由 `Spawn` 建立）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use w3_core::{
     AiState, CombatConstants, Command, CommandKind, EntityId, Frame, FrozenDefinitions,
@@ -132,8 +132,8 @@ fn set_ai_uses_outer_player_id_as_single_target() {
     advance(&mut sim, DECISION_PERIOD + 1);
     let snap = sim.capture_snapshot();
     assert_eq!(
-        snap.gameplay.ai.target,
-        Some(ENEMY),
+        snap.gameplay.ai.targets,
+        BTreeSet::from([ENEMY]),
         "reason=target_is_outer_player_id"
     );
     assert_eq!(
@@ -208,8 +208,8 @@ fn wrong_seat_disable_keeps_target_and_schedule() {
         .unwrap();
     advance(&mut sim, DECISION_PERIOD + 2);
     assert_eq!(
-        sim.capture_snapshot().gameplay.ai.target,
-        None,
+        sim.capture_snapshot().gameplay.ai.targets,
+        BTreeSet::new(),
         "reason=correct_seat_disabled"
     );
     assert_eq!(
@@ -245,7 +245,10 @@ fn neutral_and_unassigned_targets_are_rejected() {
     sim.submit_gameplay_command(set_ai(3, 9, 3, true)).unwrap();
     advance(&mut sim, DECISION_PERIOD + 1);
     let snap = sim.capture_snapshot();
-    assert_eq!(snap.gameplay.ai.target, None, "reason=no_invalid_target");
+    assert!(
+        snap.gameplay.ai.targets.is_empty(),
+        "reason=no_invalid_target"
+    );
     assert_eq!(
         snap.gameplay.ai.decision_period, 0,
         "reason=rejected_open_does_not_set_schedule"
@@ -272,7 +275,7 @@ fn two_humans_have_no_target() {
     let mut sim = make(&defs, &seats(), &[]);
     advance(&mut sim, DECISION_PERIOD * 2 + 1);
     let snap = sim.capture_snapshot();
-    assert_eq!(snap.gameplay.ai.target, None, "reason=no_ai_target");
+    assert!(snap.gameplay.ai.targets.is_empty(), "reason=no_ai_target");
     assert_eq!(
         snap.gameplay.ai.next_decision_frame, 0,
         "reason=no_schedule"
@@ -390,8 +393,8 @@ fn neutral_behavior_and_defense_ai_are_unchanged() {
         .unwrap();
     assert_eq!(neutral.gameplay.gathered, 0, "reason=neutral_not_scanned");
     assert_eq!(
-        snap.gameplay.ai.target,
-        Some(ENEMY),
+        snap.gameplay.ai.targets,
+        BTreeSet::from([ENEMY]),
         "reason=target_is_enemy"
     );
 }
@@ -431,8 +434,8 @@ fn local_fixture_commands_still_work() {
     advance(&mut sim, DECISION_PERIOD + 1);
     let snap = sim.capture_snapshot();
     assert_eq!(
-        snap.gameplay.ai.target,
-        Some(ENEMY),
+        snap.gameplay.ai.targets,
+        BTreeSet::from([ENEMY]),
         "reason=fixture_did_not_clear_target"
     );
     assert_eq!(
@@ -475,8 +478,11 @@ fn ai_target_and_schedule_differ_in_hash_and_first_difference() {
     assert_eq!(base.sim_version, SIM_VERSION, "reason=v18_sim_version");
 
     let cases: Vec<(&str, Box<dyn Fn(&mut AiState)>)> = vec![
-        ("ai_target", Box::new(|ai| ai.target = Some(HUMAN))),
-        ("ai_target", Box::new(|ai| ai.target = None)),
+        (
+            "ai_targets",
+            Box::new(|ai| ai.targets = BTreeSet::from([HUMAN])),
+        ),
+        ("ai_targets", Box::new(|ai| ai.targets.clear())),
         (
             "ai_next_decision_frame",
             Box::new(|ai| ai.next_decision_frame += 1),
@@ -525,8 +531,8 @@ fn nonzero_frame_restore_continues_next_decision_frame() {
     advance(&mut original, 12);
     let snapshot = original.capture_snapshot();
     assert_eq!(
-        snapshot.gameplay.ai.target,
-        Some(ENEMY),
+        snapshot.gameplay.ai.targets,
+        BTreeSet::from([ENEMY]),
         "reason=target_in_snapshot"
     );
     assert_eq!(
@@ -609,8 +615,8 @@ fn old_v17_snapshots_are_explicitly_rejected() {
             "reason=old_sim_version_rejected version={version}"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 29, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 30, "reason=sim_version_26");
 }
 
 /// 已知帧过一决策周期的双实例交错与快照往返回归：逐帧哈希一致。

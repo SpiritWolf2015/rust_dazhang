@@ -285,6 +285,68 @@ fn melee_submit_input_uses_bound_seat_and_rejects_wrong_frame() {
     assert_eq!(decoded[0].execute_frame.value(), 1);
 }
 
+/// 零真人形态：观战客户端绑定观战席 0 后只上行帧 0 开局批与观战 Ready，
+/// 运行期输入明确失败；所有上行包的 sender 恒为观战席、不冒充真人席。
+#[test]
+fn zero_human_observer_session_only_uplinks_frame_zero_opening_batch() {
+    use crate::melee::{MeleeOpening, OBSERVER_SEAT, ReadyClaim, canonical_opening_batch};
+    use w3_core::{GameplayCommand, GameplayCommandKind};
+
+    let (_bus, mut relay, client) = bus_pair();
+    let mut session = ClientSession::with_melee(client, Endpoint::Loopback(0), 99, 0, 8);
+    let config = MeleeConfig::new(0).unwrap();
+    let welcome = Packet::new(
+        PacketKind::Welcome,
+        0,
+        0,
+        0,
+        payload_welcome_melee(OBSERVER_SEAT, 0, &config).unwrap(),
+    )
+    .encode()
+    .unwrap();
+    relay.send(&Endpoint::Loopback(1), &welcome).unwrap();
+    session.poll().unwrap();
+    assert_eq!(session.player_id(), OBSERVER_SEAT);
+    assert_eq!(session.melee_config(), Some(&config));
+    let gameplay = vec![
+        GameplayCommand::new(
+            Frame::new(0),
+            1,
+            1,
+            GameplayCommandKind::SetAi { enabled: true },
+        ),
+        GameplayCommand::new(
+            Frame::new(0),
+            2,
+            2,
+            GameplayCommandKind::SetAi { enabled: true },
+        ),
+    ];
+    session.submit_input(0, &[], &gameplay).unwrap();
+    let opening = MeleeOpening::new(
+        0x1111,
+        0x2222,
+        42,
+        config,
+        canonical_opening_batch(&[], &gameplay).unwrap(),
+    )
+    .unwrap();
+    let claim = ReadyClaim::observer_ready(opening).unwrap();
+    session.send_ready(&claim).unwrap();
+    assert!(session.submit_input(1, &[commands(1, 1, 1)], &[]).is_err());
+    let mut uplinks = Vec::new();
+    while let Some((_, bytes)) = relay.recv().unwrap() {
+        uplinks.push(Packet::decode(&bytes).unwrap());
+    }
+    assert!(uplinks.iter().any(|packet| packet.kind == PacketKind::Ready));
+    assert!(
+        uplinks
+            .iter()
+            .any(|packet| packet.kind == PacketKind::Input && packet.frame == 0)
+    );
+    assert!(uplinks.iter().all(|packet| packet.sender == OBSERVER_SEAT));
+}
+
 /// 普通入口的生产应用接缝，与 `examples/lockstep_client.rs` 的循环体一致：
 /// `pop_ready()` → `apply_frame()` → `report_checksum()` → `confirm_applied()`。
 /// 没有 `confirm_applied` 的缺陷态会让下方补发游标回归必失败（A-B 反向验证）。

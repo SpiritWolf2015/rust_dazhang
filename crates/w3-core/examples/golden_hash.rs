@@ -1009,6 +1009,22 @@
 //!   逐字节比对与 macOS / ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称
 //!   全平台确定性达成。
 
+//! 复核（v30 多 AI 目标权威态，2027-01-01）：`AiState.target` 改为
+//! `AiState.targets: BTreeSet<PlayerId>`，`WorldGameplayState::hash` 的
+//! 显式 Option tag 段改为显式长度 + `BTreeSet` 稳定席位序编码，逐帧哈希
+//! 布局实质变化，故基线必变、不沿用旧记录；`SNAPSHOT_VERSION` /
+//! `SIM_VERSION` / `PROTOCOL_VERSION` 29→30 全套同步（ADR 0002 §6-8）。
+//! 本 example 不提交 `SetAi`、目标集合为空，命令 / 定义层 / 帧阶段 /
+//! 随机流不变，变化只来自编码段本身；输出格式未变、`GOLDEN_SCHEMA`
+//! 仍为 `golden-hash/1`。同一生产入口 `cargo run -q -p w3-core --example
+//! golden_hash` 连跑两次实跑重取（`diff` 无差异、不冒充可免跑）：
+//! - 41 行 / 1371 字节，`final_hash=0xe9778c94635978a1`、整份文本 sha256
+//!   `e1b3b9d401010d33f1a9ad286c5d41c968c3f7a5e50294d59344a33edbdc6b8c`；
+//! - 上文 M4 的 `final_hash=0x04767bcef9797bc6` 作为历史沿革保留、不沿用；
+//! - 本记录为 Debian13 VM（rustc 1.101.0 / x86_64）一侧实跑值，Windows
+//!   逐字节比对与 macOS / ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称
+//!   全平台确定性达成（ADR 0002 复核记录）。
+
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,
 };

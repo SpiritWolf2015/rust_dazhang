@@ -249,7 +249,12 @@ fn neutral_fallback_is_byte_identical() {
         first.gameplay.ai.decision_period, NEUTRAL_PERIOD,
         "reason=legacy_period"
     );
-    assert_eq!(first.gameplay.ai.target, Some(2), "reason=single_ai_target");
+    assert_eq!(
+        first.gameplay.ai.targets.len(),
+        1,
+        "reason=single_ai_target"
+    );
+    assert!(first.gameplay.ai.targets.contains(&2));
     assert!(
         neutral_schedule_is_unchanged(
             first.gameplay.ai.decision_period,
@@ -307,7 +312,7 @@ fn neutral_fallback_is_byte_identical() {
         final_snap.gameplay.ai.pending_tasks.is_empty(),
         "reason=no_script_decision_items"
     );
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=no_snapshot_version_bump");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=no_snapshot_version_bump");
 }
 
 /// 三档日程按难度码稳定序、无重复，且可被 `first_difference()` 诊断。

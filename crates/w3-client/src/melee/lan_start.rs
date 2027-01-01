@@ -294,6 +294,8 @@ fn race_slot(race: Race) -> FactionSlot {
         Race::Orc => 1,
         Race::Undead => 2,
         Race::NightElf => 3,
+        // 随机族 MUST 在装配前解析，不静默回落人族席位序。
+        Race::Random => panic!("lan start: reason=unresolved_random_race"),
     };
     FactionSlot::ALL[index]
 }

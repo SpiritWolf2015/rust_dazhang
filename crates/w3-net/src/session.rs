@@ -278,7 +278,13 @@ impl<T: Transport> ClientSession<T> {
                 .expect("melee config implies binding")
                 .ensure_authenticated()?;
             if frame == 0 {
-                if seat != crate::melee::SEAT_ONE {
+                // 零真人形态的开局批由观战者上行；既有真人形态仍只认席 1。
+                let opening_seat = if config.human_count == 0 {
+                    crate::melee::OBSERVER_SEAT
+                } else {
+                    crate::melee::SEAT_ONE
+                };
+                if seat != opening_seat {
                     return Err(NetError::Session(format!(
                         "opening batch is seat one only: seat={seat}"
                     )));

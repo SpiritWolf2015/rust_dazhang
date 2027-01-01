@@ -4,7 +4,10 @@
 //! 元断言：伪造值被当合法 / 非法值静默回落 / 难度未进注入入口三类缺陷态
 //! 必判红，正式态通过；纯字符串 / 源码级判据，不依赖真窗口与资产。
 
-use super::{parse_launch_difficulty, room_assembly, validate_launch_identity};
+use super::{
+    SEED, parse_computer_race, parse_launch_difficulty, parse_referee_flag, room_assembly,
+    validate_launch_identity,
+};
 use crate::melee::Race;
 use crate::menu::{Handicap, LaunchConfig, MapIdentity, PlayerColor, RoomSlot};
 use w3_core::AiDifficulty;
@@ -33,6 +36,9 @@ fn config(session_id: u64, room_slot: u8, label: u8, slots: usize) -> LaunchConf
         expected_identity: MapIdentity::default(),
         // 默认夹具无显式启动难度，保持未注入态逐字节不变。
         ai_difficulty: None,
+        computer_difficulties: [None, None],
+        referee: false,
+        seed: SEED,
     }
 }
 
@@ -156,7 +162,7 @@ fn difficulty_parse_contract(
 /// 源码接线契约（纯函数判据）：难度只经 `LaunchConfig` 的只读字段进入
 /// `w3_app` 的新注入入口；CLI 夹具把显式启动参数折进该字段；后续
 /// `frozen` / `content_hash` / 创建接缝仍取同一份 `Injection`，
-/// 既有装配顺序与 `config.ai_target()` 派生不变。
+/// 既有装配顺序与 `config.ai_targets()` 派生不变。
 fn difficulty_wiring_is_explicit(lan: &str, example: &str) -> bool {
     let Some(inject) = lan.find("w3_app::real_melee::inject_real_melee_with_difficulty(") else {
         return false;
@@ -189,7 +195,7 @@ fn difficulty_wiring_is_explicit(lan: &str, example: &str) -> bool {
         && lan.contains("frozen.clone()")
         && lan.contains("injection.content_hash,")
         && lan.contains("&injection,")
-        && lan.contains("config.ai_target()")
+        && lan.contains("config.ai_targets()")
         && example.contains("AI_DIFFICULTY_ENV")
         && example.contains("parse_launch_difficulty(")
         && example.contains("std::env::var(")
@@ -312,4 +318,106 @@ fn defect_difficulty_states_fail_contract() {
         LAN_SRC,
         EXAMPLE_SRC
     ));
+}
+
+/// 裁判观战启动开关只接受 `0|1`，缺省关闭；非法值英文显式失败。
+#[test]
+fn referee_flag_parses_strictly() {
+    assert_eq!(parse_referee_flag(None), Ok(false));
+    assert_eq!(parse_referee_flag(Some("0")), Ok(false));
+    assert_eq!(parse_referee_flag(Some("1")), Ok(true));
+    for invalid in ["", "yes", "2", " 1"] {
+        let error = parse_referee_flag(Some(invalid)).unwrap_err();
+        assert!(error.contains("reason=invalid_referee_flag"), "error={error}");
+        assert!(error.contains(&format!("value={invalid}")), "error={error}");
+    }
+}
+
+/// 电脑选族五档严格解析（含 `random`），大小写不敏感、非法值显式失败。
+#[test]
+fn computer_race_parses_strictly() {
+    assert_eq!(parse_computer_race(None), Ok(None));
+    let tiers = [
+        ("human", Race::Human),
+        ("orc", Race::Orc),
+        ("undead", Race::Undead),
+        ("nightelf", Race::NightElf),
+        ("random", Race::Random),
+    ];
+    for (value, race) in tiers {
+        assert_eq!(parse_computer_race(Some(value)), Ok(Some(race)));
+        let upper = value.to_ascii_uppercase();
+        assert_eq!(parse_computer_race(Some(&upper)), Ok(Some(race)));
+    }
+    for invalid in ["", "night_elf", "elf", "random2"] {
+        let error = parse_computer_race(Some(invalid)).unwrap_err();
+        assert!(error.contains("reason=invalid_computer_race"), "error={error}");
+    }
+}
+
+/// 裁判形态：票据核对显式豁免但槽位完整性仍校验；非裁判形态判据不变。
+#[test]
+fn referee_launch_identity_is_explicitly_exempted() {
+    let mut launch = config(0x5eed, 0, 0, 2);
+    launch.referee = true;
+    assert!(validate_launch_identity(&launch).is_ok());
+    launch.slots.pop();
+    let error = validate_launch_identity(&launch).unwrap_err();
+    assert!(error.contains("reason=room_slots_missing"), "error={error}");
+    let mut normal = config(0x5eed, 0, 2, 2);
+    assert!(validate_launch_identity(&normal).is_err());
+    normal.referee = true;
+    assert!(validate_launch_identity(&normal).is_ok());
+}
+
+/// 装配参数在装配前把 Random 解析成四族，各端同源、非 Random 不受影响。
+#[test]
+fn room_assembly_resolves_random_races_from_frozen_seed() {
+    let mut launch = config(0x5eed, 0, 1, 2);
+    launch.slots[0].race = Race::Random;
+    launch.slots[1].race = Race::Random;
+    let assembly = room_assembly(&launch, true).unwrap();
+    assert!(assembly.races.iter().all(|race| Race::FOUR.contains(race)));
+    assert_eq!(
+        assembly.races,
+        crate::melee::resolve_random_races(SEED, [1, 2], [Race::Random, Race::Random])
+    );
+    launch.slots[0].race = Race::Orc;
+    assert_eq!(room_assembly(&launch, true).unwrap().races[0], Race::Orc);
+    // CLI 中性夹具不读槽位，仍保持双席人族逐字节不变。
+    assert_eq!(room_assembly(&launch, false).unwrap().races, [Race::Human; 2]);
+}
+
+/// 源码接线判据：观战分支不绑定本席 / 不提交输入，帧 0 由观战席上行，
+/// 且 `ReadyClaim::observer_ready` 与只读窗口接线同时存在。
+#[test]
+fn referee_observation_branch_is_read_only_and_uplinks_frame_zero() {
+    let tokens = [
+        "config.is_observer(seat)",
+        "OBSERVER_SEAT",
+        "ReadyClaim::observer_ready(",
+        "if seat == SEAT_ONE {",
+        ".uplink_canonical(&mut session)",
+        ".with_read_only_view(referee)",
+        "app.with_local_seat(seat, Some(focus))",
+        "config.ai_targets()",
+        "resolve_random_races(",
+        "referee observer bound:",
+    ];
+    for token in tokens {
+        assert!(LAN_SRC.contains(token), "reason=missing_token token={token}");
+    }
+    assert!(!LAN_SRC.contains("submit_command("));
+    assert!(!LAN_SRC.contains("submit_gameplay_command("));
+    let start = LAN_SRC.find("pub fn run_match(").unwrap();
+    let end = LAN_SRC.find("/// Ready 摘要核对与 `ReadyClaim` 上行").unwrap();
+    let body = &LAN_SRC[start..end];
+    let with_local = body.find("app.with_local_seat(seat, Some(focus))").unwrap();
+    let read_only = body.find(".with_read_only_view(referee)").unwrap();
+    assert!(with_local < read_only);
+    assert!(body.contains("if !referee {"));
+    // 元断言：缺了只读接线或观战就绪路径，判据必失败。
+    let no_read_only = LAN_SRC.replace(".with_read_only_view(referee)", "");
+    assert_ne!(no_read_only, LAN_SRC, "reason=defect_must_differ");
+    assert!(!no_read_only.contains(".with_read_only_view(referee)"));
 }

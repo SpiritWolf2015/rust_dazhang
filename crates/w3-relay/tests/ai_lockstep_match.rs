@@ -297,8 +297,8 @@ struct Harness {
 fn setup() -> Harness {
     assert_eq!(MAGIC, *b"W3N1", "reason=magic_mismatch");
     assert_eq!(HEADER_LEN, 25, "reason=header_len_unchanged");
-    assert_eq!(PROTOCOL_VERSION, 29, "reason=protocol_version_expected_29");
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_unchanged");
+    assert_eq!(PROTOCOL_VERSION, 30, "reason=protocol_version_expected_30");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_unchanged");
 
     let bus = LoopbackBus::shared();
     let relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
@@ -771,9 +771,8 @@ fn run_and_verify_frames(harness: &mut Harness) -> (Vec<u64>, Vec<FrameCommands>
             snapshot.version, SNAPSHOT_VERSION,
             "reason=snapshot_version_changed frame={frame}"
         );
-        assert_eq!(
-            snapshot.gameplay.ai.target,
-            Some(LOCAL_PLAYER),
+        assert!(
+            snapshot.gameplay.ai.targets.contains(&LOCAL_PLAYER),
             "reason=ai_target_mismatch frame={frame}"
         );
         assert_eq!(

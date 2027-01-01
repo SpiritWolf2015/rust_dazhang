@@ -153,6 +153,8 @@ pub const fn race_row(race: Race) -> usize {
         Race::Orc => 1,
         Race::Undead => 2,
         Race::NightElf => 3,
+        // 随机族 MUST 在装配前解析，不静默回落人族行。
+        Race::Random => panic!("command card: reason=unresolved_random_race"),
     }
 }
 

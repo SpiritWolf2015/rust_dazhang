@@ -17,6 +17,7 @@ pub mod lan_replay;
 pub mod lan_seats;
 pub mod lan_setup;
 pub mod lan_start;
+pub mod random_race;
 pub mod real_match;
 pub mod setup;
 pub mod start_locations;
@@ -30,6 +31,7 @@ pub use defs::{
     CATEGORY_HERO, CATEGORY_RANGED, CATEGORY_SIEGE, ExportSource, Race, synthetic_definitions,
 };
 pub use driver::MeleeDriver;
+pub use random_race::resolve_random_races;
 pub use real_match::{RealMatch, create_real_match};
 pub use setup::{
     AI_PLAYER, AiLayout, AiScriptTargets, EntityKind, LOCAL_PLAYER, MeleeSetup, synthetic_world,

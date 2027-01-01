@@ -267,8 +267,8 @@ fn purity_ok(src: &str) -> bool {
 /// 四处同步的只读源码身份判据（零新增权威字段口径）。
 fn four_sync_intact(state_src: &str, snapshot_src: &str, module_src: &str) -> bool {
     state_src.contains("self.wave_fronts.hash(&mut hasher)")
-        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 29")
-        && snapshot_src.contains("pub const SIM_VERSION: u32 = 29")
+        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 30")
+        && snapshot_src.contains("pub const SIM_VERSION: u32 = 30")
         && !module_src.contains("StateHasher")
         && !module_src.contains("capture_snapshot")
         && !module_src.contains("pub struct WaveSettlementRuntime")
@@ -628,11 +628,11 @@ fn golden_hash_two_runs_follow_v29_baseline() {
             "reason=same_frames frame={frame}"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_29");
-    assert_eq!(SIM_VERSION, 29, "reason=sim_version_29");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_29");
+    assert_eq!(SIM_VERSION, 30, "reason=sim_version_29");
     let packet_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        packet_src.contains("pub const PROTOCOL_VERSION: u8 = 29;"),
+        packet_src.contains("pub const PROTOCOL_VERSION: u8 = 30;"),
         "reason=protocol_version_29"
     );
 }
@@ -645,8 +645,8 @@ fn versions_four_sync_and_code_tables_stay_stable() {
     let module_src = include_str!("../src/ability_wave_settlement_shapes.rs");
     let packet_src = include_str!("../../w3-net/src/packet.rs");
     let frame_src = include_str!("../src/sim_match_frame.rs");
-    assert_eq!(SNAPSHOT_VERSION, 29, "reason=snapshot_version_29");
-    assert_eq!(SIM_VERSION, 29, "reason=sim_version_29");
+    assert_eq!(SNAPSHOT_VERSION, 30, "reason=snapshot_version_29");
+    assert_eq!(SIM_VERSION, 30, "reason=sim_version_29");
     assert!(
         packet_src.contains("pub const HEADER_LEN: usize = 25;"),
         "reason=header_len_25"
@@ -671,10 +671,10 @@ fn versions_four_sync_and_code_tables_stay_stable() {
         !four_sync_intact(&broken, snapshot_src, module_src),
         "reason=four_sync_defect_must_fail"
     );
-    // 三版本号只 bump 部分必失败（零新增口径下三者同为 29）。
-    let versions = (SNAPSHOT_VERSION, SIM_VERSION, 29u8);
-    assert_eq!(versions, (29, 29, 29), "reason=all_versions_29");
-    assert_ne!((30u32, 29u32, 29u8), versions, "reason=partial_bump_defect");
+    // 三版本号只 bump 部分必失败（v30 口径下三者同为 30）。
+    let versions = (SNAPSHOT_VERSION, SIM_VERSION, 30u8);
+    assert_eq!(versions, (30, 30, 30), "reason=all_versions_30");
+    assert_ne!((31u32, 30u32, 30u8), versions, "reason=partial_bump_defect");
     // 第二执行器 / per-skill 独立流：帧阶段源码零引用新形状模块。
     assert!(
         !frame_src.contains("wave_settlement_shape"),
@@ -692,7 +692,7 @@ fn versions_four_sync_and_code_tables_stay_stable() {
     });
     sim.step();
     let mut snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 29, "reason=header_version_29");
+    assert_eq!(snapshot.version, 30, "reason=header_version_29");
     snapshot.version = 28;
     assert!(
         matches!(
@@ -858,8 +858,8 @@ fn reverse_assertions_cover_defect_states() {
     );
     // ⑧ 三版本号只 bump 部分 / ⑨ 第二执行器 / ⑩ `EffectKind` 码新增。
     assert_ne!(
-        (30u32, 29u32, 29u8),
-        (29u32, 29u32, 29u8),
+        (31u32, 30u32, 30u8),
+        (30u32, 30u32, 30u8),
         "reason=defect_partial_bump"
     );
     assert!(

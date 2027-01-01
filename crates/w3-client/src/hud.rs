@@ -2077,6 +2077,7 @@ fn race_label(race: Race, texts: &Texts) -> &'static str {
         Race::Orc => texts.faction_orc,
         Race::Undead => texts.faction_undead,
         Race::NightElf => texts.faction_night_elf,
+        Race::Random => texts.faction_random,
     }
 }
 

@@ -37,6 +37,15 @@ const START_HP: i64 = 100;
 const LITERALS: &[&str] = &["AHbz", "AOsh", "AUdd", "ANrf"];
 /// 刻意不在 213 真 code 白名单 / 静态表内的未登记 code 反例。
 const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
+
+/// 上游 `openwar3@f66d2830` 的 213 真 code 键（`SPELL_HANDLERS` /
+/// `KNOWN_ABILITIES`）+ 1 条用户 2026-12-31 拍板的独立 code 条目
+/// （`ACbc`，上游无 handler 键）= 214；按 `CODEBUDDY.md §3` /
+/// `UPSTREAM.md:38` Q10 只写定性结论、不写死可漂移计数为「已核」常数，
+/// 改用相对表达，复核入口 `git diff --stat` / `--numstat` / `--shortstat`。
+const UPSTREAM_REAL_CODE_KEYS: usize = 213;
+const USER_PINNED_CODE_ENTRIES: usize = 1;
+const EXPECTED_SEMANTICS_LEN: usize = UPSTREAM_REAL_CODE_KEYS + USER_PINNED_CODE_ENTRIES;
 /// `AUim` 在 213 白名单但无本批结算形状，不纳入规则组。
 const NO_SHAPE_CODE: DefId = code_id("AUim");
 /// 三乘子全开的 code（`ANrf`）。
@@ -418,14 +427,15 @@ fn three_multiplier_order_gates_and_defect_meta() {
 // 5.1 ④–⑤：静态表稳定序 / 白名单、缺表 / 未登记 code / 中性夹具回落
 // ---------------------------------------------------------------------------
 
-/// ④ 静态表按 `code_id` 数值升序 / 唯一 / 全在 213 白名单。
+/// ④ 静态表按 `code_id` 数值升序 / 唯一 / 全在 213 白名单。C36 起静态表按
+/// EXPECTED_SEMANTICS_LEN（213 上游真 code 键 + 1 用户拍板条目）定性化复核。
 #[test]
 fn rules_are_sorted_unique_whitelisted_with_discriminating_meta() {
     assert_eq!(WAVE_SETTLEMENT_SHAPE_RULES.len(), 4, "reason=four_rules");
     assert_eq!(LITERALS.len(), 4, "reason=four_literals");
     assert_eq!(
         w3_core::ability_semantics::ABILITY_SEMANTICS.len(),
-        213,
+        EXPECTED_SEMANTICS_LEN,
         "reason=213_whitelist"
     );
     assert!(

@@ -39,6 +39,15 @@ const SLOT_CODE: DefId = code_id("AOsh");
 /// 刻意不在 C9 的 213 真 code 白名单 / 规则组内的未登记 code 反例。
 const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 
+/// 上游 `openwar3@f66d2830` 的 213 真 code 键（`SPELL_HANDLERS` /
+/// `KNOWN_ABILITIES`）+ 1 条用户 2026-12-31 拍板的独立 code 条目
+/// （`ACbc`，上游无 handler 键）= 214；按 `CODEBUDDY.md §3` /
+/// `UPSTREAM.md:38` Q10 只写定性结论、不写死可漂移计数为「已核」常数，
+/// 改用相对表达，复核入口 `git diff --stat` / `--numstat` / `--shortstat`。
+const UPSTREAM_REAL_CODE_KEYS: usize = 213;
+const USER_PINNED_CODE_ENTRIES: usize = 1;
+const EXPECTED_SEMANTICS_LEN: usize = UPSTREAM_REAL_CODE_KEYS + USER_PINNED_CODE_ENTRIES;
+
 /// 244 条规则按 code 字面量稳定序的期望字面量表（C21 展开共享 helper 与
 /// 对象内别名引用键、C22 承接剩余单处动作后，测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
@@ -988,10 +997,15 @@ fn reverse_assertions_cover_four_defect_states() {
 }
 
 /// 4.3 / 4.4：124 个新 code 全在 213 真 code 白名单内、80 个有槽位真值；
-/// 如实登记「部分落地」，不冒充 213 个 code 逐项对齐。
+/// 如实登记「部分落地」，不冒充 213 个 code 逐项对齐。C36 起静态表按
+/// EXPECTED_SEMANTICS_LEN（213 上游真 code 键 + 1 用户拍板条目）定性化复核。
 #[test]
 fn new_codes_are_in_whitelist_and_use_existing_slot_truth() {
-    assert_eq!(ABILITY_SEMANTICS.len(), 213, "reason=whitelist_213");
+    assert_eq!(
+        ABILITY_SEMANTICS.len(),
+        EXPECTED_SEMANTICS_LEN,
+        "reason=whitelist_213"
+    );
     assert_eq!(CODE_ACTION_SLOTS.len(), 117, "reason=slot_table_117");
     assert_eq!(AREA_WAVE_RULES.len(), 9, "reason=area_wave_rules_9");
     let new_codes: BTreeSet<DefId> = SPELLAPI_PRIMITIVE_RULES

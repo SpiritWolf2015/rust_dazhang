@@ -5,6 +5,10 @@
 //! 登记见 `NOTICE.md` / ADR 0001 2026-12-26 复核记录。
 //! 表内四字符 code 是**引擎自研逻辑的分派键**（Original code），不是暴雪资产；
 //! 数值仍运行时由玩家本机合法导出表注入（ADR 0004）。
+//! 另含 1 条用户 2026-12-31 拍板的独立 code 条目（`ACbc`，玩法决策）：固定提交
+//! `f66d2830` 的 `SPELL_HANDLERS` 无该 handler 键、`KNOWN_ABILITIES` 无对应条目，
+//! 参考缺口按 `UPSTREAM.md:114` 回人拍板后已由用户明确拍板登记；不冒充上游
+//! 213 真 code 键之一、不复制 TS，合计「213 上游真 code 键 + 1 用户拍板条目 = 214」。
 
 use crate::gameplay::{AbilityDef, DefId, EffectDef, EffectKind};
 
@@ -39,12 +43,24 @@ pub struct AbilitySemantic {
     pub value_slot: usize,
 }
 
-/// 全量技能语义注册表（按 code 字面量稳定排序，213 条真 code 键）。
+/// 全量技能语义注册表（按 code 字面量稳定排序，213 条上游真 code 键 +
+/// 1 条用户拍板的独立 code 条目 `ACbc` = 214 条）。
 pub const ABILITY_SEMANTICS: &[AbilitySemantic] = &[
     AbilitySemantic {
         code: code_id("AAns"),
         kinds: &[EffectKind::Damage],
         value_slot: 5,
+    },
+    // 用户 2026-12-31 拍板的玩法决策：`ACbc` 作为独立 code 登记、复用既有分派缝，
+    // 不静默归并到 `ANbf` 的 `breath`。上游固定提交 `f66d2830` 的 `SPELL_HANDLERS`
+    // 无该 handler 键、`KNOWN_ABILITIES` 无对应条目，参考缺口按 `UPSTREAM.md:114`
+    // 回人拍板后已由用户明确拍板；本条不冒充上游 213 真 code 键之一、不复制 TS，
+    // 登记为「213 上游真 code 键 + 1 用户拍板条目 = 214」。语义形状沿用同组 `ANbf`
+    // 的 `AreaDamage` + `value_slot: 0` 体例，仍由 `semantics_by_code()` 单一查表。
+    AbilitySemantic {
+        code: code_id("ACbc"),
+        kinds: &[EffectKind::AreaDamage],
+        value_slot: 0,
     },
     AbilitySemantic {
         code: code_id("ACbf"),

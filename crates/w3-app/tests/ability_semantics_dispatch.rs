@@ -52,6 +52,15 @@ fn defs_with(ability: DefId, semantic: u32, levels: Vec<AbilityLevelDef>) -> Fro
 
 type DefId = u32;
 
+/// 上游 `openwar3@f66d2830` 的 213 真 code 键（`SPELL_HANDLERS` /
+/// `KNOWN_ABILITIES`）+ 1 条用户 2026-12-31 拍板的独立 code 条目
+/// （`ACbc`，上游无 handler 键）= 214；按 `CODEBUDDY.md §3` /
+/// `UPSTREAM.md:38` Q10 只写定性结论、不写死可漂移计数为「已核」常数，
+/// 改用相对表达，复核入口 `git diff --stat` / `--numstat` / `--shortstat`。
+const UPSTREAM_REAL_CODE_KEYS: usize = 213;
+const USER_PINNED_CODE_ENTRIES: usize = 1;
+const EXPECTED_SEMANTICS_LEN: usize = UPSTREAM_REAL_CODE_KEYS + USER_PINNED_CODE_ENTRIES;
+
 #[test]
 fn code_id_matches_app_definition_id() {
     // 语义表的编译期 FNV 与 app 层运行时 FNV 必须逐字一致。
@@ -142,10 +151,20 @@ fn injected_definitions_keep_semantic_identity() {
 fn semantic_table_covers_all_handler_codes_and_slots() {
     use std::collections::BTreeSet;
     let table = ability_semantics::ABILITY_SEMANTICS;
-    assert_eq!(table.len(), 213, "reason=full_real_code_key_coverage");
+    // 表长按 Q10 定性化：213 上游真 code 键 + 1 用户拍板独立条目 = 214。
+    assert_eq!(
+        table.len(),
+        EXPECTED_SEMANTICS_LEN,
+        "reason=full_real_code_key_coverage"
+    );
     let codes: BTreeSet<u32> = table.iter().map(|entry| entry.code).collect();
-    assert_eq!(codes.len(), 213, "reason=code_keys_unique");
+    assert_eq!(
+        codes.len(),
+        EXPECTED_SEMANTICS_LEN,
+        "reason=code_keys_unique"
+    );
     let nonzero = table.iter().filter(|entry| entry.value_slot != 0).count();
+    // 新条目 `ACbc` 沿用 `ANbf` 的 `value_slot: 0`，不进非零槽位分布，40 不变。
     assert_eq!(
         nonzero, 40,
         "reason=slot_distribution_from_upstream_d_lvl_i"

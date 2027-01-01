@@ -46,6 +46,18 @@ const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 /// 白名单内但无规则的固有盲区 code（`devourSpell` 别名键）。
 const REGISTERED_NO_RULE: DefId = code_id("Adev");
 
+/// 上游 `openwar3@f66d2830` 的 213 真 code 键（`SPELL_HANDLERS` /
+/// `KNOWN_ABILITIES`）+ 1 条用户 2026-12-31 拍板的独立 code 条目
+/// （`ACbc`，上游无 handler 键）= 214；按 `CODEBUDDY.md §3` /
+/// `UPSTREAM.md:38` Q10 只写定性结论、不写死可漂移计数为「已核」常数，
+/// 改用相对表达，复核入口 `git diff --stat` / `--numstat` / `--shortstat`。
+const UPSTREAM_REAL_CODE_KEYS: usize = 213;
+const USER_PINNED_CODE_ENTRIES: usize = 1;
+const EXPECTED_SEMANTICS_LEN: usize = UPSTREAM_REAL_CODE_KEYS + USER_PINNED_CODE_ENTRIES;
+/// 上游 213 真 code 键中未被 188 条规则组 code 覆盖的剩余数（25）；
+/// 加 1 用户拍板独立 code 条目后为 26，同样按 Q10 用相对表达登记。
+const UPSTREAM_REMAINING_CODES: usize = 25;
+
 /// 244 条规则按 code 字面量稳定序的期望字面量表（测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
     "AAns", "ACbf", "ACbf", "ACbf", "ACtb", "ACtb", "ACtc", "ACtc", "AEbl", "AEer", "AEfk", "AEfn",
@@ -737,10 +749,15 @@ fn fifty_two_new_rules_map_only_to_existing_seven_effect_kinds() {
 }
 
 /// 4.1 / 4.4：41 个新 code 与既有 147 code（124 C20 链 + 23 C22 code）不相交、
-/// 全在 213 白名单内；剩 25 code 与 48 code 三类归属如实登记。
+/// 全在 213 白名单内；剩 25 code 与 48 code 三类归属如实登记。C36 起静态表按
+/// EXPECTED_SEMANTICS_LEN（213 上游真 code 键 + 1 用户拍板条目）定性化复核。
 #[test]
 fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
-    assert_eq!(ABILITY_SEMANTICS.len(), 213, "reason=whitelist_213");
+    assert_eq!(
+        ABILITY_SEMANTICS.len(),
+        EXPECTED_SEMANTICS_LEN,
+        "reason=whitelist_213"
+    );
     assert_eq!(CODE_ACTION_SLOTS.len(), 117, "reason=slot_table_117");
     let new_codes: BTreeSet<DefId> = NEW_RULES
         .iter()
@@ -761,9 +778,11 @@ fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
     assert_eq!(new_codes.intersection(&old).count(), 0, "reason=disjoint");
     assert_eq!(new_codes.difference(&old).count(), 41, "reason=all_new");
     assert!(all_in_whitelist(SPELLAPI_PRIMITIVE_RULES));
+    // 剩余 code 数按 Q10 定性化：上游剩余 25 + 1 用户拍板独立条目 = 26，
+    // 不写死可漂移的 26 为「已核」常数。
     assert_eq!(
         ABILITY_SEMANTICS.len() - all.len(),
-        25,
+        UPSTREAM_REMAINING_CODES + USER_PINNED_CODE_ENTRIES,
         "reason=remaining_25"
     );
     let with_slots = new_codes
@@ -777,7 +796,12 @@ fn helper_and_alias_codes_are_new_whitelisted_and_blind_spots_registered() {
         .filter(|semantic| !all.contains(&semantic.code))
         .map(|semantic| semantic.code)
         .collect();
-    assert_eq!(rest.len(), 25, "reason=rest_25");
+    // rest 与剩余 code 同口径，随静态表定性化同步为 25 + 1 = 26。
+    assert_eq!(
+        rest.len(),
+        UPSTREAM_REMAINING_CODES + USER_PINNED_CODE_ENTRIES,
+        "reason=rest_25"
+    );
     assert_eq!(
         rest.iter()
             .filter(|&&code| action_slots_by_code(code).is_some())

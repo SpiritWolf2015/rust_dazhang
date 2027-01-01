@@ -41,6 +41,18 @@ const SLOT_CODE: DefId = code_id("AOsh");
 /// 刻意不在 C9 的 213 真 code 白名单 / 规则组内的未登记 code 反例。
 const UNREGISTERED_CODE: DefId = code_id("ZZZZ");
 
+/// 上游 `openwar3@f66d2830` 的 213 真 code 键（`SPELL_HANDLERS` /
+/// `KNOWN_ABILITIES`）+ 1 条用户 2026-12-31 拍板的独立 code 条目
+/// （`ACbc`，上游无 handler 键）= 214；按 `CODEBUDDY.md §3` /
+/// `UPSTREAM.md:38` Q10 只写定性结论、不写死可漂移计数为「已核」常数，
+/// 改用相对表达，复核入口 `git diff --stat` / `--numstat` / `--shortstat`。
+const UPSTREAM_REAL_CODE_KEYS: usize = 213;
+const USER_PINNED_CODE_ENTRIES: usize = 1;
+const EXPECTED_SEMANTICS_LEN: usize = UPSTREAM_REAL_CODE_KEYS + USER_PINNED_CODE_ENTRIES;
+/// 上游 213 真 code 键中未被 188 条规则组 code 覆盖的剩余数（25）；
+/// 加 1 用户拍板独立 code 条目后为 26，同样按 Q10 用相对表达登记。
+const UPSTREAM_REMAINING_CODES: usize = 25;
+
 /// 244 条规则按 code 字面量稳定序的期望字面量表（C21 展开共享 helper 与
 /// 对象内别名引用键、C22 承接剩余单处动作后，测试内夹具，非第二套查表）。
 const LITERALS: &[&str] = &[
@@ -929,10 +941,15 @@ fn buildings_never_gain_move_eligibility_r1_4() {
 
 /// 4.3 / 4.4：68 个 C20 动作 code 全在 213 真 code 白名单内、
 /// 37 个有槽位真值 / 31 个无、36 个与既有代码重叠 / 32 个新 code，
-/// 合并后剩余 25 个 code 未覆盖；如实登记「部分落地」。
+/// 合并后剩余 25 个 code 未覆盖；如实登记「部分落地」。C36 起静态表按
+/// EXPECTED_SEMANTICS_LEN（213 上游真 code 键 + 1 用户拍板条目）定性化复核。
 #[test]
 fn new_codes_are_in_whitelist_and_use_existing_slot_truth() {
-    assert_eq!(ABILITY_SEMANTICS.len(), 213, "reason=whitelist_213");
+    assert_eq!(
+        ABILITY_SEMANTICS.len(),
+        EXPECTED_SEMANTICS_LEN,
+        "reason=whitelist_213"
+    );
     assert_eq!(CODE_ACTION_SLOTS.len(), 117, "reason=slot_table_117");
     let c20 = c20_codes();
     let c19 = c19_codes();
@@ -945,9 +962,11 @@ fn new_codes_are_in_whitelist_and_use_existing_slot_truth() {
     assert_eq!(all.len(), 188, "reason=merged_code_count_188");
     assert_eq!(c20.intersection(&c19).count(), 36, "reason=overlap_36");
     assert_eq!(c20.difference(&c19).count(), 32, "reason=new_only_32");
+    // 剩余 code 数按 Q10 定性化：上游剩余 25 + 1 用户拍板独立条目 = 26，
+    // 不写死可漂移的 26 为「已核」常数。
     assert_eq!(
         ABILITY_SEMANTICS.len() - all.len(),
-        25,
+        UPSTREAM_REMAINING_CODES + USER_PINNED_CODE_ENTRIES,
         "reason=remaining_25"
     );
     assert!(

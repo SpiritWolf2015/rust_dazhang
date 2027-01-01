@@ -22,6 +22,9 @@ use crate::state_hash::StateHasher;
 /// （既有段均以长度 / 结构字段起头，无 `0xA2` 前缀）。
 pub const DEFS_TRUTH_TAIL_TAG: u8 = 0xA2;
 
+/// 定义哈希采木资源点段的稳定 tag（追加在 `0xA2` 之后，空表不写字节）。
+pub const DEFS_LUMBER_TAIL_TAG: u8 = 0xA3;
+
 /// 单位 / 建筑的冻结造价与人口真值（全整数，运行时注入）。
 ///
 /// 由本机合法导出表 `goldcost` / `lumbercost` / `fused` / `fmade` 列
@@ -159,6 +162,25 @@ impl FrozenDefinitions {
             .get(&producer)
             .is_some_and(|options| options.contains(&unit))
     }
+
+    /// 纯新增构造路径：注入「树木 / 木材资源点 `DefId`」类别表，重算内容
+    /// 哈希。空表不追加定义哈希字节，既有构造路径逐字节不变（ADR 0004）。
+    pub fn with_lumber_resources(mut self, defs: BTreeSet<DefId>) -> Self {
+        self.lumber_resources = defs;
+        self.hash = crate::gameplay::compute_defs_hash(&self);
+        self
+    }
+
+    /// 冻结的树木 / 木材资源点类别表（只读，稳定 `DefId` 序）。
+    pub fn lumber_resources(&self) -> &BTreeSet<DefId> {
+        &self.lumber_resources
+    }
+
+    /// 定义层驱动：该 `DefId` 是否为可采集的树木 / 木材资源点。
+    /// MUST NOT 用名字 / rawcode / 数值白名单（R1.2 / R1.5）。
+    pub fn is_lumber_resource(&self, def_id: DefId) -> bool {
+        self.lumber_resources.contains(&def_id)
+    }
 }
 
 /// 定义哈希尾部统一外置入口：按既有字节链顺序调用 C3 / C10 两段、
@@ -175,6 +197,21 @@ pub fn hash_defs_tail(hasher: &mut StateHasher, defs: &FrozenDefinitions) {
         hasher.write_u8(difficulty as u8);
     }
     hash_defs_truth_tail(hasher, &defs.truth);
+    hash_defs_lumber_tail(hasher, &defs.lumber_resources);
+}
+
+/// 定义哈希采木资源点尾段（v32）：仅在类别表非空时于字节链末尾追加
+/// 独立 `0xA3` 段，按稳定 `DefId` 序显式小端编码；空表逐字节不变、
+/// 既有 `0xA2` 契约编码与 golden hash 不受影响（ADR 0004）。
+pub fn hash_defs_lumber_tail(hasher: &mut StateHasher, resources: &BTreeSet<DefId>) {
+    if resources.is_empty() {
+        return;
+    }
+    hasher.write_u8(DEFS_LUMBER_TAIL_TAG);
+    hasher.write_u64(resources.len() as u64);
+    for &def_id in resources {
+        hasher.write_u32(def_id);
+    }
 }
 
 /// 定义哈希真值尾段：三张表**只在至少一个非空时**于字节链末尾追加独立
@@ -187,6 +224,7 @@ pub fn hash_defs_tail(hasher: &mut StateHasher, defs: &FrozenDefinitions) {
 /// 逐项四整数 → 科技造价表长度与逐项两整数加 tier 单字节码 →
 /// 生产选项表长度与逐生产者集合长度 / 成员。不递增
 /// `CONTENT_HASH_SCHEMA`、不改三版本号（沿用既有追加口径）。
+
 pub fn hash_defs_truth_tail(hasher: &mut StateHasher, truth: &AiTruthDefinitions) {
     if truth.is_empty() {
         return;

@@ -787,6 +787,41 @@ fn build_placement_payload(worker: u64, unit_def: u32, cell_x: i32, cell_y: i32)
     payload
 }
 
+// ---- PROTOCOL_VERSION 32：AI 采木 HarvestLumber 变体的线格式回归 ----
+
+/// v32 唯一新增变体的样本：worker / tree 覆盖零值（EntityId::NONE 忠实
+/// 传输）与 u64::MAX 边界，证明 uint64 -> EntityId 定宽无损映射。
+fn sample_harvest_lumber_gameplay() -> Vec<GameplayCommand> {
+    vec![
+        GameplayCommand::new(
+            Frame::new(49),
+            1,
+            1,
+            GameplayCommandKind::HarvestLumber {
+                worker: entity_from_raw(30),
+                tree: entity_from_raw(31),
+            },
+        ),
+        GameplayCommand::new(
+            Frame::new(50),
+            2,
+            2,
+            GameplayCommandKind::HarvestLumber {
+                worker: entity_from_raw(u64::MAX),
+                tree: entity_from_raw(u64::MAX - 1),
+            },
+        ),
+    ]
+}
+
+/// 手工拼装 `GameplayHarvestLumber` 载荷（2 个 uint64 字段，仅测试用）。
+fn harvest_lumber_payload(worker: u64, tree: u64) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend(field_varint(1, worker));
+    payload.extend(field_varint(2, tree));
+    payload
+}
+
 // ---- 任务 4.2：同脚本两实例 / 联机两端 / 回放逐帧一致 ----
 
 /// 联机与回放共用的 8 帧脚本长度；一端逐帧、另一端一次收齐 8 帧。
@@ -973,8 +1008,9 @@ fn p19_three_command_variants_roundtrip_canonically() {
     assert!(schema.contains("reserved 11 to 16;"));
     assert!(schema.contains("reserved 14 to 32;"));
     assert!(schema.contains("GameplayBuild build = 65;"));
-    // 只追加：顶点之后下一个 tag 66 仍留空。
-    assert!(!schema.contains("= 66;"));
+    // 只追加：顶点之后下一个 tag 67 仍留空。
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
 }
 
 #[test]
@@ -984,7 +1020,7 @@ fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
     // 明确拒绝。P19 已在同文件顶部追加 PROTOCOL_VERSION 12 修订记录、
     // 在 Command.oneof 只追加 tag 17/18/19（见专用 canonical 用例）；
     // 本用例机械校验「v11 记录仍在、v12 记录存在、reserved 段原样保留」。
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 31);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 32);
     let schema = include_str!("../proto/w3net.proto");
     // v11 修订记录恰好一条（沿革只追加、不改写）。
     assert_eq!(
@@ -996,11 +1032,12 @@ fn protocol_version_eleven_bump_keeps_wire_format_unchanged() {
         schema.contains("PROTOCOL_VERSION 12（P19"),
         "version 12 revision record must be present"
     );
-    // 既有 tag 一字不动，v31 只把顶点追加到 65，reserved 14 to 32 原样保留。
+    // 既有 tag 一字不动，v32 只把顶点追加到 66，reserved 14 to 32 原样保留。
     assert!(schema.contains("reserved 14 to 32;"));
     assert_eq!(schema.matches("= 64;").count(), 1);
     assert!(schema.contains("GameplayBuild build = 65;"));
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
     // 禁 map / 禁 float / 禁 double 继续适用（只看去掉行内注释后的代码）。
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");
@@ -1545,7 +1582,7 @@ fn non_canonical_varint_is_rejected_or_normalized_never_echoed() {
 }
 
 #[test]
-fn schema_appends_only_tags_33_through_65_and_preserves_reserved() {
+fn schema_appends_only_tags_33_through_66_and_preserves_reserved() {
     let schema = include_str!("../proto/w3net.proto");
     assert!(schema.contains("reserved 14 to 32;"));
     assert!(schema.contains("message GameplayReviveHero {"));
@@ -1588,7 +1625,8 @@ fn schema_appends_only_tags_33_through_65_and_preserves_reserved() {
     assert!(schema.contains("uint32 batch = 2;"));
     // 只追加：解析玩法 oneof 的全部 tag，必须恰好是既有 4–13 加
     // 33 / 34 / 35 / 36、P8.5d 的 37–45、P9 的 46–58、P11 的 59–63，
-    // 再追加 P18 的 64 与 v31 的 65（reserved 段跳过），既有 tag 编号与顺序一个不动。
+    // 再追加 P18 的 64 与 v31 的 65、v32 的 66（reserved 段跳过），
+    // 既有 tag 编号与顺序一个不动。
     let oneof = schema
         .split("oneof kind {")
         .nth(2)
@@ -1608,9 +1646,9 @@ fn schema_appends_only_tags_33_through_65_and_preserves_reserved() {
         tags,
         vec![
             4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
-            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66
         ],
-        "oneof tags must be append-only (4-13 + 33-36 + 37-45 + 46-58 + 59-63 + 64 + 65)"
+        "oneof tags must be append-only (4-13 + 33-36 + 37-45 + 46-58 + 59-63 + 64 + 65 + 66)"
     );
     // 新消息尾部保留 reserved；既有编号段零改动。
     assert!(schema.contains("reserved 5 to 8;"));
@@ -2087,4 +2125,5 @@ fn reserved_tag_rejects_seed_creep_camp_payload() {
 }
 
 mod build_tests;
+mod lumber_tests;
 mod roundtrip;

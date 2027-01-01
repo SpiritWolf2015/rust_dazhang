@@ -324,6 +324,14 @@ pub(super) fn hash_gameplay_group_3(hasher: &mut StateHasher, kind: GameplayComm
             hasher.write_i32(cell_x);
             hasher.write_i32(cell_y);
         }
+        // v32：追加唯一编码 44，既有码 1–43 一个不动。采木命令只带
+        // 工人与资源点意图，携木量 / 往返帧由权威侧按冻结真值推导，
+        // MUST NOT 由命令面携带伪造数值（ADR 0004）。
+        GameplayCommandKind::HarvestLumber { worker, tree } => {
+            hasher.write_u8(44);
+            hasher.write_u64(worker.value());
+            hasher.write_u64(tree.value());
+        }
         _ => return false,
     }
     true

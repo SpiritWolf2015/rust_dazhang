@@ -909,6 +909,10 @@ mod multi_target_pass;
 #[path = "sim_match_build_placement.rs"]
 mod build_placement;
 
+// v32 采木往返唯一结算点外置，守单文件 2000 行代码预算。
+#[path = "sim_match_lumber_harvest.rs"]
+mod lumber_harvest;
+
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;

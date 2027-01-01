@@ -38,6 +38,8 @@ fn jass_gameplay_entities(kind: &GameplayCommandKind) -> Vec<EntityId> {
         GameplayCommandKind::BuybackHero { hero, tavern, .. } => vec![hero, tavern],
         // v31：放置命令只带一个实体字段（工人），MUST 登记进稳定序派生。
         GameplayCommandKind::Build { worker, .. } => vec![worker],
+        // v32：采木命令两个 `EntityId` 字段都算作被该命令占用。
+        GameplayCommandKind::HarvestLumber { worker, tree } => vec![worker, tree],
         GameplayCommandKind::Train { producer, .. }
         | GameplayCommandKind::CancelTrain { producer, .. }
         | GameplayCommandKind::BuyItem { unit: producer, .. }
@@ -700,6 +702,12 @@ impl RtsMatch {
                 cell_x,
                 cell_y,
             } => self.start_building_placement(worker, unit_def, cell_x, cell_y, player),
+            // v32 唯一新增变体穷尽分发：采木只带工人与资源点意图，
+            // 资源点类别 / 携木量 / 往返帧由 `start_lumber_harvest`
+            // 按冻结定义层判据与冻结真值推导（ADR 0002 §3 / §6 / ADR 0004）。
+            GameplayCommandKind::HarvestLumber { worker, tree } => {
+                self.start_lumber_harvest(worker, tree, player)
+            }
         }
     }
 
@@ -1368,6 +1376,10 @@ impl RtsMatch {
         // 既有阶段 8 末尾（同一阶段、不新增帧阶段 / 独立随机源），既有
         // 生产 / 波次 / 光环 / 波前递减语义逐字节不变。
         self.advance_building_placements();
+        // v32：木材工人往返每帧递减、携木返回按冻结真值饱和入账
+        // `PlayerEconomy.lumber`；追加在既有阶段 8 末尾（同一阶段、
+        // 不新增帧阶段 / 独立随机源），既有施工推进语义不变。
+        self.advance_lumber_harvest();
     }
 
     /// C23：以当前 `auras` 为唯一输入，每帧重算 14 类光环 Buff 广播。

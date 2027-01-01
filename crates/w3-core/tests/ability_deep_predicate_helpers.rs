@@ -334,7 +334,7 @@ fn four_sync_intact(state_src: &str, snapshot_src: &str, module_src: &str) -> bo
         && state_src.contains("deep_predicates: self.deep_predicates.clone()")
         && state_src.contains("deep_predicates: snapshot.deep_predicates.clone()")
         && snapshot_src.contains("pub deep_predicates: DeepPredicateRuntimeState")
-        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;")
+        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 32;")
         && module_src.contains("hasher.write_i64(record.amount_raw)")
         && module_src.contains("return Some(\"deep_predicate_records\")")
         && module_src.contains("return Some(\"deep_predicate_next_id\")")
@@ -833,14 +833,14 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 31, "reason=snapshot_version_28");
-    assert_eq!(SIM_VERSION, 31, "reason=sim_version_28");
+    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_28");
+    assert_eq!(SIM_VERSION, 32, "reason=sim_version_28");
     let snapshot_src = include_str!("../src/snapshot.rs");
-    assert!(snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;"));
-    assert!(snapshot_src.contains("pub const SIM_VERSION: u32 = 31;"));
+    assert!(snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 32;"));
+    assert!(snapshot_src.contains("pub const SIM_VERSION: u32 = 32;"));
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 31;"),
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 32;"),
         "reason=protocol_version_28"
     );
     assert!(
@@ -867,8 +867,8 @@ fn versions_kind_table_rules_and_defs_hash_identity_stay_stable() {
     );
     let (sim, _) = seeded(ability(HIT_CODE, vec![truth()]));
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 31, "reason=snapshot_header_version_28");
-    assert_eq!(snapshot.sim_version, 31, "reason=snapshot_header_sim_28");
+    assert_eq!(snapshot.version, 32, "reason=snapshot_header_version_28");
+    assert_eq!(snapshot.sim_version, 32, "reason=snapshot_header_sim_28");
     let first = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     let second = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     assert_eq!(first, second, "reason=defs_hash_identity_stable");
@@ -942,7 +942,7 @@ fn four_sync_of_new_authoritative_fields_with_discriminating_meta() {
         assert_eq!(other.first_difference(&other), None, "reason=reflexive");
     }
     // 三版本号只 bump 部分的缺陷态必失败。
-    assert_eq!(SIM_VERSION, 31, "reason=versions_both_bumped");
+    assert_eq!(SIM_VERSION, 32, "reason=versions_both_bumped");
     let snapshot = base.capture_snapshot();
     let restored = RtsMatch::restore_snapshot(snapshot.clone(), StaticWorld::default(), content)
         .expect("reason=snapshot_restore_ok");
@@ -1120,8 +1120,8 @@ fn golden_hash_two_runs_agree() {
             "reason=same_frames"
         );
     }
-    assert_eq!(SNAPSHOT_VERSION, 31);
-    assert_eq!(SIM_VERSION, 31);
+    assert_eq!(SNAPSHOT_VERSION, 32);
+    assert_eq!(SIM_VERSION, 32);
 }
 
 #[test]
@@ -1170,9 +1170,9 @@ fn r1_4_buildings_never_gain_move_eligibility() {
 
 /// 三版本号全套随动的只读源码身份判据（只 bump 部分必失败）。
 fn versions_all_bumped(snapshot_src: &str, net_src: &str) -> bool {
-    snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;")
-        && snapshot_src.contains("pub const SIM_VERSION: u32 = 31;")
-        && net_src.contains("pub const PROTOCOL_VERSION: u8 = 31;")
+    snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 32;")
+        && snapshot_src.contains("pub const SIM_VERSION: u32 = 32;")
+        && net_src.contains("pub const PROTOCOL_VERSION: u8 = 32;")
 }
 
 #[test]
@@ -1215,7 +1215,7 @@ fn reverse_assertions_cover_defect_states() {
         "reason=three_versions_bumped"
     );
     let partial = snapshot_src.replace(
-        "pub const SIM_VERSION: u32 = 31;",
+        "pub const SIM_VERSION: u32 = 32;",
         "pub const SIM_VERSION: u32 = 28;",
     );
     assert!(

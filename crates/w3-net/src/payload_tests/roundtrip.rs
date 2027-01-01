@@ -86,8 +86,8 @@ fn seed_creep_camp_schema_keeps_canonical_constraints() {
         }
     }
     // 字段编号只追加：reserved 14 to 32 原样保留、tag 36 唯一；
-    // PROTOCOL_VERSION 31 追加 tag 65 后，下一个空闲 tag 是 66，
-    // 「tag 65 唯一 + 不存在 = 66;」维持「只追加、顶点之后留空」的边界语义。
+    // PROTOCOL_VERSION 32 追加 tag 66 后，下一个空闲 tag 是 67，
+    // 「tag 66 唯一 + 不存在 = 67;」维持「只追加、顶点之后留空」的边界语义。
     assert!(schema.contains("reserved 14 to 32;"));
     assert_eq!(
         schema
@@ -96,9 +96,10 @@ fn seed_creep_camp_schema_keeps_canonical_constraints() {
         1,
         "tag 36 must be appended exactly once"
     );
-    // PROTOCOL_VERSION 31 只追加 tag 65；顶点之后下一个 tag 66 仍留空。
+    // PROTOCOL_VERSION 32 只追加 tag 66；顶点之后下一个 tag 67 仍留空。
     assert!(schema.contains("GameplayBuild build = 65;"));
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
 }
 
 #[test]
@@ -271,7 +272,7 @@ fn p8_5d_schema_keeps_canonical_constraints() {
     assert!(schema.contains("uint32 shop = 1;"));
     assert!(schema.contains("uint32 batch = 2;"));
     // 字段编号只追加：reserved 14 to 32 原样保留、tag 37–45 各唯一、
-    // P9 / P11 / P18 / v31 依次只追加到 tag 65，之后 tag 66 仍留空。
+    // P9 / P11 / P18 / v31 / v32 依次只追加到 tag 66，之后 tag 67 仍留空。
     assert!(schema.contains("reserved 14 to 32;"));
     for (name, tag) in [
         ("pickup_ground_item", 37),
@@ -290,9 +291,10 @@ fn p8_5d_schema_keeps_canonical_constraints() {
             "tag {tag} ({name}) must be appended exactly once"
         );
     }
-    // PROTOCOL_VERSION 31 只追加 tag 65；顶点之后下一个 tag 66 仍留空。
+    // PROTOCOL_VERSION 32 只追加 tag 66；顶点之后下一个 tag 67 仍留空。
     assert!(schema.contains("GameplayBuild build = 65;"));
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
     // 禁 map / 禁 float / 禁 double：只看去掉行内注释后的代码，
     // 避免把「禁止 float」这类说明文字算成声明字段。
     for line in schema.lines() {
@@ -604,7 +606,7 @@ fn p9_schema_keeps_canonical_constraints() {
     assert!(schema.contains("int64 restore = 2;"));
     assert!(schema.contains("uint32 condition = 2;"));
     // 只追加：reserved 14 to 32 原样保留、tag 46–58 各唯一、
-    // P11 / P18 / v31 依次只追加到 tag 65，之后 tag 66 仍留空。
+    // P11 / P18 / v31 / v32 依次只追加到 tag 66，之后 tag 67 仍留空。
     assert!(schema.contains("reserved 14 to 32;"));
     for (name, tag) in [
         ("seed_blight", 46),
@@ -627,9 +629,10 @@ fn p9_schema_keeps_canonical_constraints() {
             "tag {tag} ({name}) must be appended exactly once"
         );
     }
-    // PROTOCOL_VERSION 31 只追加 tag 65；顶点之后下一个 tag 66 仍留空。
+    // PROTOCOL_VERSION 32 只追加 tag 66；顶点之后下一个 tag 67 仍留空。
     assert!(schema.contains("GameplayBuild build = 65;"));
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
     // 禁 map / 禁 float / 禁 double：只看去掉行内注释后的代码。
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");
@@ -752,7 +755,7 @@ fn p11_schema_keeps_canonical_constraints() {
     assert!(schema.contains("uint32 effect_kind = 1;"));
     assert!(schema.contains("int64 amount = 2;"));
     assert!(schema.contains("reserved 4 to 8;"));
-    // 只追加：reserved 14 to 32 原样保留、tag 59–63 各唯一、v31 追加 tag 65 后 tag 66 留空。
+    // 只追加：reserved 14 to 32 原样保留、tag 59–63 各唯一、v32 追加 tag 66 后 tag 67 留空。
     assert!(schema.contains("reserved 14 to 32;"));
     for (name, tag) in [
         ("cast_point", 59),
@@ -767,9 +770,10 @@ fn p11_schema_keeps_canonical_constraints() {
             "tag {tag} ({name}) must be appended exactly once"
         );
     }
-    // PROTOCOL_VERSION 31 只追加 tag 65；顶点之后下一个 tag 66 仍留空。
+    // PROTOCOL_VERSION 32 只追加 tag 66；顶点之后下一个 tag 67 仍留空。
     assert!(schema.contains("GameplayBuild build = 65;"));
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
     // 禁 map / 禁 float / 禁 double：只看去掉行内注释后的代码。
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");
@@ -915,10 +919,11 @@ fn p18_schema_keeps_canonical_constraints() {
         1,
         "tag 64 must be appended exactly once"
     );
-    // 只追加：顶点由 64 追加到 65，之后下一个 tag 66 仍留空。
-    // PROTOCOL_VERSION 31 只追加 tag 65；顶点之后下一个 tag 66 仍留空。
+    // 只追加：顶点由 65 追加到 66，之后下一个 tag 67 仍留空。
+    // PROTOCOL_VERSION 32 只追加 tag 66；顶点之后下一个 tag 67 仍留空。
     assert!(schema.contains("GameplayBuild build = 65;"));
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
     // 禁 map / 禁 float / 禁 double：只看去掉行内注释后的代码。
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");
@@ -1065,17 +1070,18 @@ fn p18_none_entities_carried_faithfully_and_rejected_by_core() {
 }
 
 #[test]
-fn all_forty_three_gameplay_kinds_roundtrip() {
-    // 双向穷尽映射一一对应：既有 42 变体 + v31 新增 Build 往返一致。
-    // 形态①反例元断言：若 `to_pb_gameplay_kind` 漏接 Build 会 panic
-    //（分组映射的 expect），若 `from_pb_gameplay_kind` 漏接 / 错接则
-    // `assert_gameplay_eq` 判红；缺陷态必失败、修复态必通过。
+fn all_forty_four_gameplay_kinds_roundtrip() {
+    // 双向穷尽映射一一对应：既有 43 变体 + v32 新增 HarvestLumber 往返一致。
+    // 形态①反例元断言：若 `to_pb_gameplay_kind` 漏接 Build / HarvestLumber
+    // 会 panic（分组映射的 expect），若 `from_pb_gameplay_kind` 漏接 /
+    // 错接则 `assert_gameplay_eq` 判红；缺陷态必失败、修复态必通过。
     let mut gameplay = sample_gameplay();
     gameplay.extend(sample_p9_gameplay());
     gameplay.extend(sample_p11_gameplay());
     gameplay.extend(sample_p18_gameplay()[..1].to_vec());
     gameplay.extend(sample_build_gameplay()[..1].to_vec());
-    assert_eq!(gameplay.len(), 43, "sample must cover every gameplay kind");
+    gameplay.extend(sample_harvest_lumber_gameplay()[..1].to_vec());
+    assert_eq!(gameplay.len(), 44, "sample must cover every gameplay kind");
     let bytes = encode_commands(&[], &gameplay).unwrap();
     let (commands, decoded) = decode_commands(&bytes).unwrap();
     assert!(commands.is_empty());
@@ -1083,7 +1089,7 @@ fn all_forty_three_gameplay_kinds_roundtrip() {
     assert_eq!(
         encode_commands(&commands, &decoded).unwrap(),
         bytes,
-        "43 kinds must stay canonical"
+        "44 kinds must stay canonical"
     );
     for command in &gameplay {
         let one = encode_commands(&[], std::slice::from_ref(command)).unwrap();
@@ -1208,8 +1214,8 @@ fn two_instances_batched_client_and_replay_match_frame_by_frame() {
 
     // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
     let baseline = p9_test_match().capture_snapshot();
-    assert_eq!(baseline.version, 31, "SNAPSHOT_VERSION must be 31");
-    assert_eq!(baseline.sim_version, 31, "SIM_VERSION must be 31");
+    assert_eq!(baseline.version, 32, "SNAPSHOT_VERSION must be 32");
+    assert_eq!(baseline.sim_version, 32, "SIM_VERSION must be 32");
     let mut replay = p9_test_match();
     for (index, (commands, gameplay)) in decoded.iter().enumerate() {
         let hash = apply_frame(&mut replay, commands, gameplay).unwrap();

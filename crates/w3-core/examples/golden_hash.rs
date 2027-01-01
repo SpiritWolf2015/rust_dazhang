@@ -1046,6 +1046,27 @@
 //!   连跑两次重取为 `0xe1964f09f062840a`，不沿用 v30 的
 //!   `0x7b8c8a0a2bd2680a`。
 
+//! 复核（v32 采木命令 / 木材工人往返权威态，子 change
+//! `ai-harvest-lumber`）：`WorldGameplayState` 追加 `lumber_harvest`
+//! （木材工人 `BTreeMap` + 拒单计数 `BTreeMap`）两条权威字段，经
+//! `WorldGameplayState::hash` 显式小端编码追加到 `compute_state_hash()`
+//! 的 FNV-1a 链；`GameplayCommandKind::HarvestLumber`（kind 码 44）
+//! 为唯一新增玩法命令变体，`SNAPSHOT_VERSION` / `SIM_VERSION` /
+//! `PROTOCOL_VERSION` 31→32 全套同步。逐帧哈希布局实质变化，故基线必变、
+//! 不沿用 v31 值、不声称可免跑。本 example 不提交 `HarvestLumber`、
+//! 木材工人表与拒单计数为空，命令 / 定义层 / 帧阶段 / 随机流不变，
+//! 变化只来自编码段本身；输出格式未变、`GOLDEN_SCHEMA` 仍为
+//! `golden-hash/1`。同一生产入口 `cargo run -q -p w3-core --example
+//! golden_hash` 连跑两次实跑重取（`diff -q` 无差异）：
+//! - 41 行 / 1371 字节，`final_hash=0x2c8ca6a04f24c921`、整份文本 sha256
+//!   `0761cc49d1f0883caa15b581d6b25d974443b57e5a4d1192b0e0c6ba6616e45c`；
+//! - 上文 v31 的 `final_hash=0xcdff33aa71fa0e61` 作为历史沿革保留、不沿用；
+//! - 本记录为 Debian13 VM（rustc 1.101.0 / x86_64）一侧实跑值，Windows
+//!   逐字节比对与 macOS / ARM64 / 其它 rustc 仍待人工 / VM 执行，不声称
+//!   全平台确定性达成（ADR 0002 复核记录）。分层哈希链基线按同一新实现
+//!   连跑两次重取为 `0x03fd004ea799a00a`，不沿用 v31 的
+//!   `0xe1964f09f062840a`。
+
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,
 };

@@ -341,7 +341,7 @@ fn four_sync_intact(state_src: &str, snapshot_src: &str, module_src: &str) -> bo
         && state_src.contains("deep_predicates: self.deep_predicates.clone()")
         && state_src.contains("deep_predicates: snapshot.deep_predicates.clone()")
         && snapshot_src.contains("pub deep_predicates: DeepPredicateRuntimeState")
-        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;")
+        && snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 32;")
         && module_src.contains("self.alliance.hash(hasher)")
         && module_src.contains("self.level_gate.hash(hasher)")
         && module_src.contains("return Some(\"deep_predicate_alliance_grants\")")
@@ -355,9 +355,9 @@ fn four_sync_intact(state_src: &str, snapshot_src: &str, module_src: &str) -> bo
 
 /// 三版本号全套随动（只 bump 部分必失败）。
 fn versions_all_bumped(snapshot_src: &str, net_src: &str) -> bool {
-    snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 31;")
-        && snapshot_src.contains("pub const SIM_VERSION: u32 = 31;")
-        && net_src.contains("pub const PROTOCOL_VERSION: u8 = 31;")
+    snapshot_src.contains("pub const SNAPSHOT_VERSION: u32 = 32;")
+        && snapshot_src.contains("pub const SIM_VERSION: u32 = 32;")
+        && net_src.contains("pub const PROTOCOL_VERSION: u8 = 32;")
 }
 
 /// 固定帧阶段唯一执行器拓扑（第二执行器 / 新建派生出口必失败）。
@@ -1030,14 +1030,14 @@ fn four_sync_of_c28_fields_with_discriminating_meta() {
 fn three_versions_29_and_old_v28_rejected() {
     let snapshot_src = include_str!("../src/snapshot.rs");
     let net_src = include_str!("../../w3-net/src/packet.rs");
-    assert_eq!(SNAPSHOT_VERSION, 31, "reason=snapshot_version_29");
-    assert_eq!(SIM_VERSION, 31, "reason=sim_version_29");
+    assert_eq!(SNAPSHOT_VERSION, 32, "reason=snapshot_version_29");
+    assert_eq!(SIM_VERSION, 32, "reason=sim_version_29");
     assert!(
         versions_all_bumped(snapshot_src, net_src),
         "reason=three_versions_29"
     );
     let partial = snapshot_src.replace(
-        "pub const SIM_VERSION: u32 = 31;",
+        "pub const SIM_VERSION: u32 = 32;",
         "pub const SIM_VERSION: u32 = 28;",
     );
     assert!(
@@ -1045,7 +1045,7 @@ fn three_versions_29_and_old_v28_rejected() {
         "reason=defect_partial_bump"
     );
     let partial_net = net_src.replace(
-        "pub const PROTOCOL_VERSION: u8 = 31;",
+        "pub const PROTOCOL_VERSION: u8 = 32;",
         "pub const PROTOCOL_VERSION: u8 = 28;",
     );
     assert!(
@@ -1055,8 +1055,8 @@ fn three_versions_29_and_old_v28_rejected() {
     let content = definitions(ability(HIT_CODE, vec![truth()])).content_hash();
     let (sim, _) = seeded(ability(HIT_CODE, vec![truth()]));
     let snapshot = sim.capture_snapshot();
-    assert_eq!(snapshot.version, 31, "reason=header_version_29");
-    assert_eq!(snapshot.sim_version, 31, "reason=header_sim_29");
+    assert_eq!(snapshot.version, 32, "reason=header_version_29");
+    assert_eq!(snapshot.sim_version, 32, "reason=header_sim_29");
     let mut old = snapshot.clone();
     old.version = 28;
     assert_eq!(
@@ -1070,7 +1070,7 @@ fn three_versions_29_and_old_v28_rejected() {
         RtsMatch::restore_snapshot(old_sim, StaticWorld::default(), content).err(),
         Some(SnapshotError::SimVersionMismatch {
             found: 28,
-            expected: 31
+            expected: 32
         }),
         "reason=old_sim_v28_rejected"
     );
@@ -1159,8 +1159,8 @@ fn golden_hash_two_runs_agree_and_q47_integer_math() {
         );
         assert_eq!(first.capture_snapshot(), second.capture_snapshot());
     }
-    assert_eq!(SNAPSHOT_VERSION, 31);
-    assert_eq!(SIM_VERSION, 31);
+    assert_eq!(SNAPSHOT_VERSION, 32);
+    assert_eq!(SIM_VERSION, 32);
     // Q47.16 整数数学：`i64` 乘后 `>>16`，`i128` 中间量；槽位真值注入。
     let levels = vec![truth()];
     let level = &levels[0];
@@ -1367,7 +1367,7 @@ fn reverse_assertions_cover_c28_defect_states() {
     );
     assert!(versions_all_bumped(snapshot_src, net_src));
     let partial = snapshot_src.replace(
-        "pub const SIM_VERSION: u32 = 31;",
+        "pub const SIM_VERSION: u32 = 32;",
         "pub const SIM_VERSION: u32 = 28;",
     );
     assert!(
@@ -1417,8 +1417,8 @@ fn reverse_assertions_cover_c28_defect_states() {
     // 正式态再确认：全表 / 版本号 / 四处同步 / 唯一执行器全通过。
     assert_eq!(DEEP_PREDICATE_RULES.len(), 6);
     assert_eq!(SPELLAPI_PRIMITIVE_RULES.len(), 244);
-    assert_eq!(SNAPSHOT_VERSION, 31);
-    assert_eq!(SIM_VERSION, 31);
+    assert_eq!(SNAPSHOT_VERSION, 32);
+    assert_eq!(SIM_VERSION, 32);
     assert!(versions_all_bumped(snapshot_src, net_src));
     assert!(four_sync_intact(state_src, snapshot_src, module_src));
     assert!(single_executor_intact(combat_src, frame_src, module_src));

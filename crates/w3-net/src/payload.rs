@@ -42,6 +42,11 @@
 //! 无损承载并在解码时无损还原为 i32；`GameplayTrain` 与既有
 //! tag 4–13 / 33–64 编码逐字节不变，旧 v30 在解码 payload 之前按
 //! `VersionMismatch` 明确拒绝、无兼容垫片（ADR 0005 §3）。
+//! `PROTOCOL_VERSION = 32` 只追加 `GameplayHarvestLumber` 一个变体
+//! （tag 66，kind 码 44，玩法变体累计 44 类）：worker / tree 均用
+//! uint64 的 value() 无损承载；`Gather` / `GameplayTrain` /
+//! `GameplayBuild` 与既有 tag 4–13 / 33–65 编码逐字节不变，旧 v31
+//! 在解码 payload 之前按 `VersionMismatch` 明确拒绝、无兼容垫片。
 
 use prost::Message;
 use w3_core::{
@@ -364,10 +369,10 @@ fn from_pb_kind(kind: pb::command::Kind) -> CommandKind {
 }
 
 // ---------------------------------------------------------------------------
-// 玩法命令：to_pb_gameplay_kind / from_pb_gameplay_kind 双向穷尽映射（43 变体）
+// 玩法命令：to_pb_gameplay_kind / from_pb_gameplay_kind 双向穷尽映射（44 变体）
 // ---------------------------------------------------------------------------
 
-/// 把 43 类 `GameplayCommandKind` 映射为 protobuf `GameplayCommand.kind` oneof；穷尽匹配。
+/// 把 44 类 `GameplayCommandKind` 映射为 protobuf `GameplayCommand.kind` oneof；穷尽匹配。
 pub fn to_pb_gameplay_kind(kind: &GameplayCommandKind) -> pb::gameplay_command::Kind {
     to_pb_group_1(kind)
         .or_else(|| to_pb_group_2(kind))
@@ -701,11 +706,21 @@ fn to_pb_group_3(kind: &GameplayCommandKind) -> Option<pb::gameplay_command::Kin
             cell_x,
             cell_y,
         }),
+        // PROTOCOL_VERSION 32 唯一新增变体（tag 66，kind 码 44）：worker /
+        // tree 均为 EntityId，一律用 uint64 的 value() 无损承载，无收窄
+        // 分支；资源点类型判据与玩家归属由 w3-core 同源校验承担，线格式
+        // 层只忠实传输（ADR 0005 §3 / §4、R1.4 / R1.5 / R3.3）。
+        GameplayCommandKind::HarvestLumber { worker, tree } => {
+            pb::gameplay_command::Kind::HarvestLumber(pb::GameplayHarvestLumber {
+                worker: worker.value(),
+                tree: tree.value(),
+            })
+        }
         _ => return None,
     })
 }
 
-/// 把 protobuf `GameplayCommand.kind` oneof 还原为 43 类 `GameplayCommandKind`；穷尽匹配。
+/// 把 protobuf `GameplayCommand.kind` oneof 还原为 44 类 `GameplayCommandKind`；穷尽匹配。
 /// 缺 `kind` / 缺 `effect` / 未知效果码 / 未知等级 / 数值溢出一律显式返回 `NetError`，
 /// 不猜测、不回退。
 pub fn from_pb_gameplay_kind(
@@ -925,6 +940,10 @@ pub fn from_pb_gameplay_kind(
         // 溢出分支；负数网格坐标按 protobuf int32 规范补码 varint 还原，
         // 不猜测、不回退。语义合法性由 w3-core 同源校验承担。
         pb::gameplay_command::Kind::Build(m) => from_pb_build(m),
+        // PROTOCOL_VERSION 32 唯一新增变体（tag 66）：uint64 -> EntityId
+        // 均为无损定宽映射，无收窄溢出分支；资源点类型判据与玩家归属
+        // 由 w3-core 同源校验承担，线格式层只忠实还原、不猜测、不回退。
+        pb::gameplay_command::Kind::HarvestLumber(m) => from_pb_harvest_lumber(m),
     })
 }
 
@@ -953,6 +972,15 @@ fn from_pb_build(m: pb::GameplayBuild) -> GameplayCommandKind {
         unit_def: m.unit_def,
         cell_x: m.cell_x,
         cell_y: m.cell_y,
+    }
+}
+
+/// 采木变体的 uint64 -> EntityId 无损还原；资源点类型判据由
+/// `w3-core` 冻结定义层数据驱动，线格式层只忠实还原、不猜测、不回退。
+fn from_pb_harvest_lumber(m: pb::GameplayHarvestLumber) -> GameplayCommandKind {
+    GameplayCommandKind::HarvestLumber {
+        worker: entity_from_raw(m.worker),
+        tree: entity_from_raw(m.tree),
     }
 }
 

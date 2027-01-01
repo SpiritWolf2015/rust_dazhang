@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn relay_welcomes_players_and_rejects_bad_version() {
-        assert_eq!(PROTOCOL_VERSION, 31);
+        assert_eq!(PROTOCOL_VERSION, 32);
         let bus = LoopbackBus::shared();
         let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
         let mut client = LoopbackTransport::new(1, &bus);
@@ -974,6 +974,54 @@ mod tests {
 
         // 缺陷态：伪装成旧 v30，relay 必须回 Reject 且不写命令日志。
         stale[4] = 30;
+        client.send(&Endpoint::Loopback(0), &stale).unwrap();
+        relay.poll().unwrap();
+        let (_, bytes) = client.recv().unwrap().unwrap();
+        let reject = Packet::decode(&bytes).unwrap();
+        assert_eq!(reject.kind, PacketKind::Reject);
+        assert_eq!(
+            parse_reject(&reject.payload).unwrap(),
+            "protocol version mismatch"
+        );
+        assert!(
+            relay.log().is_empty(),
+            "stale payload must not enter command stream"
+        );
+    }
+
+    /// PROTOCOL_VERSION 32：携带 tag 66 `GameplayHarvestLumber` 的旧 v31
+    /// Input 包必须在解码 payload 之前按版本回 `Reject`，新命令字段
+    /// 绝不被静默当作 unknown field 丢弃后进入权威命令流（ADR 0005 §3）。
+    /// 形态①反例元断言：同一载荷只用当前版本字节时可被解码为
+    /// `HarvestLumber`，证明拒绝仅来自版本不匹配；若放宽为静默接纳
+    /// 旧版，本用例必判红。
+    #[test]
+    fn relay_rejects_version_thirty_one_carrying_harvest_lumber_variant() {
+        use w3_core::{GameplayCommand, GameplayCommandKind};
+
+        let bus = LoopbackBus::shared();
+        let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
+        let mut client = LoopbackTransport::new(1, &bus);
+        let gameplay = GameplayCommand::new(
+            w3_core::Frame::new(0),
+            1,
+            2,
+            GameplayCommandKind::HarvestLumber {
+                worker: w3_core::EntityId::new(20).unwrap(),
+                tree: w3_core::EntityId::new(21).unwrap(),
+            },
+        );
+        let payload = encode_commands(&[], &[gameplay]).unwrap();
+        let mut stale = Packet::new(PacketKind::Input, 1, 7, 0, payload)
+            .encode()
+            .unwrap();
+        // 元断言防退化：当前版本同一载荷确实解码为 HarvestLumber 两字段。
+        let (_, decoded) = decode_commands(&Packet::decode(&stale).unwrap().payload).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].kind, gameplay.kind);
+
+        // 缺陷态：伪装成旧 v31，relay 必须回 Reject 且不写命令日志。
+        stale[4] = 31;
         client.send(&Endpoint::Loopback(0), &stale).unwrap();
         relay.poll().unwrap();
         let (_, bytes) = client.recv().unwrap().unwrap();

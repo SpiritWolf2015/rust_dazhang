@@ -91,6 +91,11 @@ fn fixture_view() -> DecisionView {
         ],
         unit_defs: vec![101, 102],
         upgrade_defs: vec![201, 202],
+        // v32：冻结定义层判据筛出的真实树木资源点（稳定 `EntityId` 序）。
+        lumber_trees: vec![
+            EntityId::new(90).expect("reason=positive_entity_id"),
+            EntityId::new(91).expect("reason=positive_entity_id"),
+        ],
         wave_id: 1,
     }
 }
@@ -235,7 +240,7 @@ fn neutral_fallback_is_byte_identical() {
     assert_eq!(snap_a, snap_b, "reason=interleaved_neutral_snapshot");
     assert_eq!(snap_a.defs_hash, frozen.content_hash(), "reason=defs_hash");
     assert_eq!(snap_a.version, SNAPSHOT_VERSION, "reason=no_version_bump");
-    assert_eq!(SNAPSHOT_VERSION, 31, "reason=version_stays_29");
+    assert_eq!(SNAPSHOT_VERSION, 32, "reason=version_stays_29");
     assert!(
         snap_a.gameplay.ai.pending_tasks.is_empty(),
         "reason=no_script_decision_items"

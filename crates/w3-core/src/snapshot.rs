@@ -322,8 +322,23 @@ use crate::static_placement::StaticPlacementDerivation;
 // `SimVersionMismatch` / `VersionMismatch` 明确拒绝，不提供跨版本迁移、
 // 不静默降级；golden hash 与分层哈希链基线按 v31 新实现连跑两次实跑
 // 重取，不沿用 v30 基线（ADR 0002 §6-8 / ADR 0005 §3 / `CODEBUDDY.md §5`）。
-pub const SNAPSHOT_VERSION: u32 = 31;
-pub const SIM_VERSION: u32 = 31;
+// v32 由子 change `ai-harvest-lumber` 引入：新增唯一玩法命令变体
+// `GameplayCommandKind::HarvestLumber`（kind 码 44，只带工人与资源点
+// 意图），资源点类别由冻结定义层 `lumber_resources` 表数据驱动；新增
+// `WorldGameplayState.lumber_harvest` 权威运行态（按稳定 `EntityId` 键序
+// 的木材工人：资源点 / 携木量 / 剩余整数帧 / 往返相位）。四处同步：
+// `WorldGameplayState::hash` → `LumberHarvestState::hash` 显式小端编码 /
+// 本快照 `Snapshot.gameplay` 整体 clone / `restore_snapshot()` 整体恢复 /
+// `first_difference()` 的独立诊断名。作业推进挂在既有阶段 8 末尾，
+// 不新增帧阶段 / 独立随机源 / 排序键；携木返回按冻结真值
+// `CombatConstants.gather_lumber_base` 饱和入账 `PlayerEconomy.lumber`。
+// `SNAPSHOT_VERSION` / `SIM_VERSION` 31→32 与 `PROTOCOL_VERSION` 31→32
+// 全套同步，旧 v31 及更早快照 / 网络包按 `UnsupportedVersion` /
+// `SimVersionMismatch` / `VersionMismatch` 明确拒绝，不提供跨版本迁移、
+// 不静默降级；golden hash 与分层哈希链基线按 v32 新实现连跑两次实跑
+// 重取，不沿用 v31 基线（ADR 0002 §6-8 / ADR 0005 §3 / `CODEBUDDY.md §5`）。
+pub const SNAPSHOT_VERSION: u32 = 32;
+pub const SIM_VERSION: u32 = 32;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
@@ -445,6 +460,9 @@ pub struct Snapshot {
     /// P11 技能权威运行态 / 玩法命令）。C25 整体克隆含 `AuraState`
     /// 三解 side / Q47.16 raw 半径 / 整数帧时效三字段，与
     /// `restore_snapshot` 对称（ADR 0002 四处同步）。
+    /// v32：整体克隆亦含 `lumber_harvest` 的木材工人往返（资源点 /
+    /// 携木量 / 剩余整数帧 / 相位）与按 `DefId` 稳定序的拒单计数，
+    /// 恢复后从 N+1 继续、不重复入账 `PlayerEconomy.lumber`。
     /// v31：整体克隆同时含 `building_placements` 的施工占位（单位定义 /
     /// 工人 / 归属 / 整数格 / 剩余整数帧）与已完工占地集合，帧 N 提交后
     /// 的完整状态 MUST 含两者，恢复后从 N+1 继续不重复施工 / 不重复占地。

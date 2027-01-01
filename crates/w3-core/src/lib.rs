@@ -64,6 +64,7 @@ pub mod gameplay;
 pub mod gameplay_architecture;
 pub mod item_shop;
 pub mod jass_vm;
+pub mod lumber_harvest;
 pub mod melee_mechanisms;
 pub mod nav;
 pub mod order_behavior;
@@ -224,6 +225,9 @@ pub use jass_vm::{
     jass_action_to_command, jass_condition_matches, jass_consumed_orders, jass_cursor,
     jass_evaluate_trigger, jass_event_matches, jass_plan_action, jass_record_decision,
     jass_sequence, jass_task_key, jass_vm_view,
+};
+pub use lumber_harvest::{
+    LUMBER_HARVEST_HASHED_FIELDS, LumberHarvestState, LumberPhase, LumberWorker,
 };
 pub use melee_mechanisms::{
     ARMOR_TYPE_COUNT, ATTACK_TYPE_COUNT, AttackMode, BuybackConstants, BuybackCost, BuybackRecord,

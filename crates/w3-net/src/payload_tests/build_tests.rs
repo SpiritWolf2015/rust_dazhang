@@ -82,9 +82,10 @@ fn build_placement_schema_keeps_canonical_constraints() {
         1,
         "tag 65 must be appended exactly once"
     );
-    // 只追加：顶点之后下一个 tag 66 仍留空；既有 tag 64 唯一。
+    // 只追加：顶点之后下一个 tag 67 仍留空；既有 tag 64 唯一。
     assert_eq!(schema.matches("= 64;").count(), 1);
-    assert!(!schema.contains("= 66;"));
+    assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
+    assert!(!schema.contains("= 67;"));
     // 禁 map / 禁 float / 禁 double：只看去掉行内注释后的代码。
     for line in schema.lines() {
         let code = line.split("//").next().unwrap_or("");

@@ -290,6 +290,8 @@ impl RtsMatch {
         // v31：施工占位（剩余整数帧 / 归属 / 坐标）与已完工占地由
         // WorldGameplayState::hash → BuildingPlacementState::hash 接入同一条
         // 链，漏接任一字段 MUST 在反向验证中验红。
+        // v32：木材工人往返（资源点 / 携木量 / 整数帧 / 相位）与拒单
+        // 计数由 LumberHarvestState::hash 接入同一条链。
         self.gameplay.hash(&mut hasher);
         // P8.5a：英雄复活三组权威状态（死亡登记 / 队列 / 费用）必须进入哈希。
         self.revive.hash(&mut hasher);
@@ -412,6 +414,7 @@ impl RtsMatch {
         // 顺序返回独立诊断名（ai_targets 等），漏接任一字段 MUST 验红。
         // v31：building_placements / building_occupied_cells 两个独立诊断名
         // 经同一容器返回，漏接 MUST 验红。
+        // v32：lumber_carried 等采木权威态独立诊断名同容器返回。
         if let Some(field) = self.gameplay.first_difference(&other.gameplay) {
             return Some(field);
         }
@@ -588,6 +591,8 @@ impl RtsMatch {
             // v31：帧 N 提交后的 Snapshot.gameplay MUST 含 building_placements
             // 的施工占位与已完工占地；整体 clone 与 restore_snapshot 对称，
             // 漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6-8）。
+            // v32：同一次整体 clone 同时含 lumber_harvest 的木材工人往返与
+            // 拒单计数，恢复后逐帧哈希与销毁前一致、不重复入账。
             gameplay: self.gameplay.clone(),
             revive: self.revive.clone(),
             town_hall: self.town_hall.clone(),
@@ -803,6 +808,8 @@ impl RtsMatch {
         // v31：building_placements 的施工占位（含剩余整数帧）与已完工
         // 占地随同一次整体 clone 恢复，与状态哈希 / 捕获 / first_difference
         // 四处同步，恢复后逐帧哈希与销毁前一致、不重复施工或生成实体。
+        // v32：lumber_harvest 的携木量 / 相位 / 剩余帧 / 目标随同一次
+        // 整体 clone 恢复，恢复后不重复入账 `PlayerEconomy.lumber`。
         let mut gameplay = snapshot.gameplay.clone();
         gameplay.ability_roster = snapshot.ability_roster.clone();
 

@@ -152,7 +152,15 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// 新增权威态同步 30→31，旧 v30 及更早网络包按 `VersionMismatch` 明确
 /// 拒绝、玩法命令字段绝不被静默当作 unknown field，不提供跨版本迁移，
 /// 客户端与 relay 同步发布。
-pub const PROTOCOL_VERSION: u8 = 31;
+/// 32（AI 采木命令面，ADR 0002 §7 / ADR 0005 §3）：`w3net.proto`
+/// 只追加 `GameplayHarvestLumber` 消息与 `GameplayCommand.oneof` tag 66
+/// （kind 码 44），`Gather` / `GameplayTrain` / `GameplayBuild`、
+/// `reserved 14 to 32` 与既有 tag 4–13 / 33–65 一字不动；
+/// `SNAPSHOT_VERSION` / `SIM_VERSION` 因树木 / 木材工人权威态同步
+/// 31→32，旧 v31 及更早网络包按 `VersionMismatch` 明确拒绝、玩法命令
+/// 字段绝不被静默当作 unknown field，不提供跨版本迁移，客户端与
+/// relay 同步发布。
+pub const PROTOCOL_VERSION: u8 = 32;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -535,9 +543,9 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=31"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=32"
         );
-        assert_eq!(PROTOCOL_VERSION, 31);
+        assert_eq!(PROTOCOL_VERSION, 32);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -772,7 +780,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 31);
+                assert_eq!(expected, 32);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -809,7 +817,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 31);
+                assert_eq!(expected, 32);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
@@ -831,7 +839,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 31);
+                assert_eq!(expected, 32);
                 assert_eq!(found, 17);
             }
             other => panic!("version=17 carrying melee descriptor must be rejected: {other:?}"),
@@ -863,7 +871,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 31);
+                assert_eq!(expected, 32);
                 assert_eq!(found, 18);
             }
             other => panic!("version=18 carrying melee control must be rejected: {other:?}"),
@@ -928,7 +936,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 31);
+                assert_eq!(expected, 32);
                 assert_eq!(found, 11);
             }
             other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),
@@ -973,10 +981,53 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 31);
+                assert_eq!(expected, 32);
                 assert_eq!(found, 30);
             }
             other => panic!("version=30 carrying build must be rejected decisively: {other:?}"),
+        }
+    }
+
+    /// PROTOCOL_VERSION 32（AI 采木命令面）：v31 端会把 tag 66 的
+    /// `GameplayHarvestLumber` 当 unknown field 静默丢弃，两端命令流
+    /// 不等 -> desync 不可见。因此携带新变体的旧 v31 包 MUST 在解码
+    /// payload 之前按 `VersionMismatch` 明确拒绝，不提供跨版本迁移、
+    /// 不静默兼容。形态①反例元断言：同一载荷只改回当前版本字节必须
+    /// 成功解码为 `HarvestLumber`，证明拒绝仅来自版本不匹配而非载荷
+    /// 畸形；若把版本校验放宽成「静默接纳旧版」，缺陷态必判红。
+    #[test]
+    fn version_thirty_one_harvest_lumber_is_rejected_before_payload_decode() {
+        use w3_core::{GameplayCommand, GameplayCommandKind};
+
+        let harvest = GameplayCommand::new(
+            Frame::new(3),
+            1,
+            1,
+            GameplayCommandKind::HarvestLumber {
+                worker: entity_from_raw(20),
+                tree: entity_from_raw(21),
+            },
+        );
+        let payload = encode_commands(&sample_commands(), &[harvest]).unwrap();
+        let mut bytes = Packet::new(PacketKind::Frame, 0, 7, 4, payload)
+            .encode()
+            .unwrap();
+        // 当前版本的同一载荷必须正确解码并还原 worker / tree 两字段。
+        let current = Packet::decode(&bytes).unwrap();
+        assert_eq!(current.version, PROTOCOL_VERSION);
+        let (_, gameplay) = decode_commands(&current.payload).unwrap();
+        assert_eq!(gameplay.len(), 1);
+        assert_eq!(gameplay[0].kind, harvest.kind);
+
+        // 缺陷态：把包头版本字节伪装成旧 v31，新 tag 66 绝不被静默接纳。
+        bytes[4] = 31;
+        match Packet::decode(&bytes) {
+            Err(NetError::VersionMismatch { expected, found }) => {
+                assert_eq!(expected, PROTOCOL_VERSION);
+                assert_eq!(expected, 32);
+                assert_eq!(found, 31);
+            }
+            other => panic!("version=31 carrying harvest must be rejected decisively: {other:?}"),
         }
     }
 }

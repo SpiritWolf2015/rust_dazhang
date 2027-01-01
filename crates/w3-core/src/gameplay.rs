@@ -49,6 +49,7 @@ use crate::faction_neutral::{
 use crate::frame::Frame;
 use crate::item_shop::{ItemShopConstants, ItemShopDefinitions};
 use crate::jass_vm::{JassScriptDefinitions, hash_jass_scripts};
+use crate::lumber_harvest::LumberHarvestState;
 use crate::melee_mechanisms::MeleeMechanismsConstants;
 use crate::state_hash::StateHasher;
 use crate::static_placement::{StaticPlacement, hash_static_placements};
@@ -518,6 +519,14 @@ pub struct FrozenDefinitions {
     /// 这是**冻结定义层内容**，MUST NOT 进每帧 `compute_state_hash()`
     /// 运行态 / 快照字段集合 / `first_difference()`（ADR 0002 §6-8）。
     truth: AiTruthDefinitions,
+    /// v32 采木资源点的冻结定义层类别登记（按稳定 `DefId` 序）。
+    ///
+    /// 由本机合法导出表运行时注入「哪些 `DefId` 是树木 / 木材资源点」，
+    /// 判据只查本表，MUST NOT 用名字 / rawcode / `DefId` 数值白名单
+    /// （R1.2 / R1.5 / ADR 0004）。这是**定义层内容**，非空才经
+    /// `compute_defs_hash` 末尾 `0xA3` 独立段进 `defs_hash` /
+    /// `content_hash` 快照头；空表逐字节不变。
+    lumber_resources: BTreeSet<DefId>,
     hash: u64,
 }
 
@@ -693,6 +702,7 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     // 按稳定 `DefId` 序显式小端编码，注入变化即改变内容身份、联机两端
     // 不一致按既有内容身份校验显式拒绝（ADR 0004），不递增
     // `CONTENT_HASH_SCHEMA` / `SNAPSHOT_VERSION`，不改权威运行态。
+    // v32：再在末尾追加 `0xA3` 采木资源点类别段（非空才写）。
     truth_tables::hash_defs_tail(&mut hasher, defs);
     hasher.finish()
 }
@@ -754,6 +764,9 @@ impl FrozenDefinitions {
             // AI 定义层真值表默认全空，由可选 builder 注入；空表不追加
             // `compute_defs_hash` 字节，既有四参数调用点逐字节不变。
             truth: AiTruthDefinitions::default(),
+            // v32：采木资源点定义表默认空，由可选 builder 注入；空表不
+            // 追加 `compute_defs_hash` 字节，既有调用点逐字节不变。
+            lumber_resources: BTreeSet::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -1948,6 +1961,19 @@ pub enum GameplayCommandKind {
         /// R3.3 单个金矿目标；`EntityId::NONE` 表示未指定、回落既有全局近似。
         mine: EntityId,
     },
+    /// v32 采木命令（`ai-harvest-lumber`）：只带工人与树木资源点意图。
+    ///
+    /// `tree` 的类别由冻结定义层 `lumber_resources` 表按 `DefId` 判定，
+    /// 每趟携木量与往返整数帧一律由权威侧按冻结真值与权威坐标推导，
+    /// MUST NOT 由命令面携带伪造数值（ADR 0004）。命令经同一校验门、
+    /// 由队列冻结到达序号并按
+    /// `ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序执行；
+    /// 校验 / 哈希编码 / 穷尽分发三处同步（ADR 0002 §3 / §6）。
+    /// 金矿 / 树木 / 资源点 MUST NOT 响应 `Move`（R1.4）。
+    HarvestLumber {
+        worker: EntityId,
+        tree: EntityId,
+    },
     RegisterBehavior {
         id: DefId,
         effect: EffectDef,
@@ -2389,6 +2415,11 @@ pub(crate) fn validate_gameplay_entities(
         }
         // v31 唯一新增变体：工人实体 MUST 非 `EntityId::NONE`（R1 / ADR 0002 §3）。
         GameplayCommandKind::Build { worker, .. } => worker == EntityId::NONE,
+        // v32 唯一新增变体：工人与树木资源点 MUST 均非 `EntityId::NONE`
+        // （R1 / ADR 0002 §3），资源点类别另由权威侧查冻结定义层判据。
+        GameplayCommandKind::HarvestLumber { worker, tree } => {
+            worker == EntityId::NONE || tree == EntityId::NONE
+        }
     };
     if invalid {
         return Err(GameplayCommandError::InvalidEntity);
@@ -2489,6 +2520,12 @@ pub struct WorldGameplayState {
     /// 进 FNV-1a 状态哈希与由 `SNAPSHOT_VERSION` 定义的快照
     /// （ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
     pub building_placements: BuildingPlacementState,
+    /// v32：木材工人往返权威运行态（工人 → 资源点 / 携木量 / 剩余整数帧 /
+    /// 往返相位，另含按 `DefId` 稳定序的显式拒单计数）。全落 `BTreeMap`
+    /// 稳定键序，经本容器 `hash` / `first_difference` 与
+    /// `Snapshot.gameplay` 整体克隆恢复四处同步进 FNV-1a 状态哈希与
+    /// 由 `SNAPSHOT_VERSION` 定义的快照（ADR 0002 §6-8 / `CODEBUDDY.md §5`）。
+    pub lumber_harvest: LumberHarvestState,
     pub commands: GameplayCommandQueue,
 }
 
@@ -2586,6 +2623,10 @@ impl WorldGameplayState {
         // FNV-1a 链，字段顺序与 BuildingPlacementState::first_difference
         // 一致；漏接任一字段 MUST 在反向验证中验红（ADR 0002 §6）。
         self.building_placements.hash(hasher);
+        // v32：木材工人往返（携木量 / 剩余整数帧 / 相位 / 目标）与拒单
+        // 计数进入同一条 FNV-1a 链，字段顺序与
+        // LumberHarvestState::first_difference 一致；漏接任一字段 MUST 验红。
+        self.lumber_harvest.hash(hasher);
         self.commands.hash(hasher);
     }
 
@@ -2647,6 +2688,11 @@ impl WorldGameplayState {
             .building_placements
             .first_difference(&other.building_placements)
         {
+            return Some(field);
+        }
+        // v32：工人 / 目标 / 携木量 / 帧数 / 相位 / 拒单计数各有独立
+        // 诊断名（lumber_carried 等），漏接任一字段 MUST 验红。
+        if let Some(field) = self.lumber_harvest.first_difference(&other.lumber_harvest) {
             return Some(field);
         }
         if self.commands != other.commands {

@@ -11,7 +11,9 @@
 //! MUST NOT 写回命令队列、MUST NOT 注入重放 / 联机 `CommandBatch`、
 //! MUST NOT 改 `step()` 帧阶段、不按墙钟补帧、不新增权威运行态字段、
 //! 不进 `compute_state_hash()` / 快照 / `first_difference()`、不 bump 三版本号。
-//! `None` 态整条路径不存在（返回 `false`），既有中性 `Gather` 回落逐字节不变。
+//! `None` 态整条路径不存在（返回 `false`），既有中性 `Gather` 回落逐字节不变；
+//! v32 注入态采集切片改发 `HarvestLumber`，权威往返态由唯一状态所有者
+//! 在阶段 8 结算，本模块仍不写任何权威字段（ADR 0002 §5）。
 //! 三档差异只由 `difficulty_rule` 与六张形状表的查表列体现，不写散落 if 链；
 //! 形状数值真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入。
 
@@ -42,6 +44,8 @@ pub(super) struct DecisionView {
     pub unit_defs: Vec<DefId>,
     /// 冻结升级定义键（稳定 `DefId` 序）。
     pub upgrade_defs: Vec<DefId>,
+    /// v32：冻结定义层判据筛出的树木 / 木材资源点（稳定 `EntityId` 序）。
+    pub lumber_trees: Vec<EntityId>,
     /// 波次形状基址（合成中性形状）。
     pub wave_id: u32,
 }
@@ -75,7 +79,11 @@ fn select_def(defs: &[DefId], rank: u8) -> Option<DefId> {
     Some(defs[usize::from(rank.saturating_sub(1)) % defs.len()])
 }
 
-/// 稳定 `EntityId` 序游标：维修 crew 先占名额、已在岗单位不在 `idle` 内。
+/// v32 采集切片：按稳定 `EntityId` 序游标把空闲工人派往真实树木资源点。
+///
+/// 资源点由 `decision_view` 依冻结定义层 `lumber_resources` 表筛出，
+/// 选点按稳定序取模、不消费 RNG；无资源点时**不产出命令**（显式失败、
+/// 不静默回落到 `Gather { mine: EntityId::NONE }` 旧中性形状）。
 fn push_gather(
     commands: &mut Vec<GameplayCommand>,
     cursor: &mut usize,
@@ -87,14 +95,23 @@ fn push_gather(
         return;
     };
     *cursor = cursor.saturating_add(1);
+    if view.lumber_trees.is_empty() {
+        return;
+    }
+    let tree = view.lumber_trees[*cursor % view.lumber_trees.len()];
     commands.push(internal_command(
         frame,
         target,
-        GameplayCommandKind::Gather {
-            unit,
-            mine: EntityId::NONE,
-        },
+        GameplayCommandKind::HarvestLumber { worker: unit, tree },
     ));
+}
+
+/// 稳定序生产者选取：按形状表等级取模，空表显式失败不回落默认实体。
+fn select_producer(view: &DecisionView, rank: u8) -> Option<EntityId> {
+    if view.producers.is_empty() {
+        return None;
+    }
+    Some(view.producers[usize::from(rank.saturating_sub(1)) % view.producers.len()])
 }
 
 /// 建造行 → 既有 `Train` / `Research` 命令（不改命令面、不新增变体）。
@@ -125,7 +142,7 @@ fn push_build(
                 ));
             }
             BuildKind::Unit | BuildKind::Expand => {
-                let Some(&producer) = view.producers.first() else {
+                let Some(producer) = select_producer(view, row.rank) else {
                     continue;
                 };
                 let Some(unit_def) = select_def(&view.unit_defs, row.rank) else {
@@ -281,7 +298,7 @@ pub(super) fn decision_commands(
 #[cfg(test)]
 pub(super) fn pass_tag(kind: &GameplayCommandKind) -> u8 {
     match kind {
-        GameplayCommandKind::Gather { .. } => 1,
+        GameplayCommandKind::Gather { .. } | GameplayCommandKind::HarvestLumber { .. } => 1,
         GameplayCommandKind::Train { .. } | GameplayCommandKind::Research { .. } => 2,
         GameplayCommandKind::SpawnWave { .. } => 3,
         GameplayCommandKind::Cast { .. } => 4,
@@ -293,7 +310,11 @@ pub(super) fn pass_tag(kind: &GameplayCommandKind) -> u8 {
 fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
     let mut idle = Vec::new();
     let mut producers = Vec::new();
+    let mut lumber_trees = Vec::new();
     for (&id, unit) in &sim.units {
+        if unit.alive && sim.defs.is_lumber_resource(unit.def_id) {
+            lumber_trees.push(id);
+        }
         if unit.alive && unit.owner == target && sim.is_actionable(id, target) {
             producers.push(id);
             if unit.order == Order::Idle {
@@ -304,6 +325,7 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
     DecisionView {
         idle,
         producers,
+        lumber_trees,
         unit_defs: sim.defs.units().keys().copied().collect(),
         upgrade_defs: sim.defs.upgrades().keys().copied().collect(),
         wave_id: 1,

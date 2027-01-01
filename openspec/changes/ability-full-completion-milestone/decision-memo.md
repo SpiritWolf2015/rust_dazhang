@@ -47,5 +47,5 @@
 
 - **总纲重写**：`openspec validate ability-full-completion-milestone` → valid；`verify_all.py --fingerprint` 与「## 规格门」一致；编码 / 源码约定 / 代码预算 / 提交信息、三个知识库门禁与 `verify_all.py` 的 Python 部分（决策纪要 / 规格门 / 规则文档同步 / 源码分析同步）通过。
 - **进度登记**：十类子 change 的完成情况由 `tasks.md` §2 逐项勾选、`docs/roadmap/1.0-gameplay-milestones.md` §8 追加历期登记；未完成项一律保持未勾选、不冒充完成。
-- **子 change 进度（2027-01-01）**：总纲 §2.1 子 change `ability-spell-handler-dispel` 已新建并实施（`crates/w3-core/src/ability_dispel_rules.rs` + 同模块外置测试 + `lib.rs` 声明与重导出），VM 3 passed / `determinism` 35 passed / 格式校验 OK，总纲 `tasks.md` §2.1 已勾选；§2.2–2.10 九个子模块尚未实施、总 change 不归档。
+- **子 change 进度（2027-01-01）**：总纲 §2.1 子 change `ability-spell-handler-dispel` 已新建并实施（`crates/w3-core/src/ability_dispel_rules.rs` + 同模块外置测试 + `lib.rs` 声明与重导出），VM 3 passed / `determinism` 35 passed / 格式校验 OK，总纲 `tasks.md` §2.1 已勾选；§2.2 子 change `ability-spell-handler-summons` 已实施（VM 3 passed / `determinism` 35 passed / 格式校验 OK，总纲 §2.2 已勾选）；§2.3–2.10 八个子模块尚未实施、总 change 不归档。
 - **如实登记**：真窗口 `8.x` 人工清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签（`CODEBUDDY.md §10`）。

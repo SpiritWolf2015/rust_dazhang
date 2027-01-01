@@ -6,7 +6,7 @@
 ## 2. 子 change 序列（逐个新建 / 实施 / 归档，完成后勾选）
 
 - [x] 2.1 `ability-spell-handler-dispel`：驱散类逐 code 语义（`SPELL_HANDLERS` 的 `dispel` 8 个 code）。
-- [ ] 2.2 `ability-spell-handler-summons`：召唤 / 变形 / 转化类逐 code 语义。
+- [x] 2.2 `ability-spell-handler-summons`：召唤 / 变形 / 转化类逐 code 语义。
 - [ ] 2.3 `ability-ai-casting-decisions`：`src/ai/casting.ts` 决策分层 / 友敌池 / 独立 pass 时钟 / 命令卡序。
 - [ ] 2.4 `ability-field-scheduling`：`src/sim/world.ts` 的持续场 / 波次整数帧调度。
 - [ ] 2.5 `ability-target-admission`：目标允许与阵营承认。

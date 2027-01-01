@@ -50,6 +50,7 @@ pub mod ai_difficulty_rules;
 pub mod ai_economy_rules;
 pub mod ai_insane_rules;
 pub mod ai_race_profiles;
+pub mod ai_worker_assignment_rules;
 pub mod angle;
 pub mod building_placement;
 pub mod command;

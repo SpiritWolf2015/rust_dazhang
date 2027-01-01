@@ -7,6 +7,13 @@
 //! `sim_match_ai_casting.rs` / `run_ai_casting` 单一接缝，MUST NOT 新增第二套
 //! 施法决策源 / 随机流（ADR 0002 §4 / R12.7 / K5 / K7 / K8）。
 //!
+//! 经济三段由 `ai_worker_assignment_rules` 的「累积有序金 / 木切片 +
+//! `applyRepairs` 维修 crew 优先 + 稳定 `EntityId` 序」纯函数规则消费：
+//! 只读投影既有 `LumberHarvestState` / 金矿登记 / 受损建筑权威态，
+//! 金矿与树木目标由冻结定义层判据区分，MUST NOT 用 `producers.first()`
+//! 一类形状表选人 / 按取模选人 / 重复 `push_gather` 回落（R1.5 / R3.3 /
+//! R1.4 / R12.7 / K1–K4）。
+//!
 //! 建造 pass 由 `ai_build_array_rules` 的「四族有序建造表 + census +
 //! `runBuildLoop` 运行预算 + `setProduce` 四分派」纯函数规则消费，族码取
 //! census 的冻结角色登记、行 `DefId` 取冻结真值表，MUST NOT 按 `rank` 取模
@@ -17,8 +24,10 @@
 //! 帧阶段、不按墙钟补帧、不新增权威运行态字段、不进
 //! `compute_state_hash()` / 快照 / `first_difference()`、不 bump 三版本号。
 //! `None` 态整条路径不存在（返回 `false`），既有中性 `Gather` 回落逐字节不变；
-//! v32 注入态采集切片改发 `HarvestLumber`，权威往返态由唯一状态所有者
-//! 在阶段 8 结算，本模块仍不写任何权威字段（ADR 0002 §5）。
+//! 金 / 木切片分别落既有 `Gather` / v32 `HarvestLumber` 命令面，采木权威往返态
+//! 由唯一状态所有者在阶段 8 结算，本模块仍不写任何权威字段（ADR 0002 §5）。
+//! 维修 crew 只按权威受损建筑占用名额：内核无独立维修命令变体，
+//! MUST NOT 借 `Gather` / `Build` 冒充维修命令（既有命令面不变）。
 //! 三档差异只由 `difficulty_rule` 与形状表的查表列体现，不写散落 if 链；
 //! 形状数值真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入。
 
@@ -34,20 +43,31 @@ use crate::ai_casting_rules::{
     CAST_COMMAND_CARD_ORDER, CAST_DECISION_ORDER, CAST_PASSES, CastAdmission, CastGate,
     cast_admission,
 };
-use crate::ai_difficulty_rules::{AiDifficulty, difficulty_code, difficulty_rule};
+use crate::ai_difficulty_rules::{AiDifficulty, DifficultyRule, difficulty_code, difficulty_rule};
 use crate::ai_economy_rules::{
-    ECONOMY_PASSES, EconomyPass, expansion_delay_frames, harvest_slices, repair_applies,
+    ECONOMY_PASSES, EconomyPass, expansion_delay_frames, repair_applies,
 };
 use crate::ai_insane_rules::{KnowledgeQuestion, deposit_bonus_numerator, knows_gate, privileges};
-use crate::ai_race_profiles::race_profile;
+use crate::ai_race_profiles::{RaceProfile, race_profile};
+use crate::ai_worker_assignment_rules::{
+    WorkerAssignmentInput, accumulate_harvest_plan, assign_workers, expansion_gather,
+};
 
 /// 决策编排的 owned 只读世界投影（稳定 `EntityId` / `DefId` 序，不反写权威态）。
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct DecisionView {
-    /// 目标席可操作且仍空闲的单位（稳定 `EntityId` 序）。
-    pub idle: Vec<EntityId>,
+    /// 目标席可操作且仍空闲的单位与定义（稳定 `EntityId` 序）。
+    pub workers: Vec<(EntityId, DefId)>,
+    /// 权威登记 + 冻结定义层判据筛出的金矿目标（稳定 `EntityId` 序）。
+    pub gold_mines: Vec<EntityId>,
     /// 冻结定义层判据筛出的树木 / 木材资源点（稳定 `EntityId` 序）。
     pub lumber_trees: Vec<EntityId>,
+    /// 权威 `hp` / `max_hp` + 冻结建筑角色筛出的受损建筑（稳定 `EntityId` 序）。
+    pub damaged_buildings: Vec<EntityId>,
+    /// 既有采金权威态的工人键序（只读消费，不新增第二套工人状态）。
+    pub bound_gold_workers: Vec<EntityId>,
+    /// 既有 `LumberHarvestState.workers` 键序（只读消费）。
+    pub harvesting_workers: Vec<EntityId>,
     /// 波次形状基址（合成中性形状）。
     pub wave_id: u32,
     /// 四族建造表消费的只读输入（含按单位类型重建的 census 与运行预算）。
@@ -77,31 +97,61 @@ fn internal_command(frame: Frame, target: u8, kind: GameplayCommandKind) -> Game
     GameplayCommand::new(frame, target, 0, kind)
 }
 
-/// v32 采集切片：按稳定 `EntityId` 序游标把空闲工人派往真实树木资源点。
+/// 经济三段：一次纯函数调度结算维修 crew 与累积有序切片，再按
+/// `ECONOMY_PASSES` 稳定序把既有命令面意图转成内部命令。
 ///
-/// 资源点由 `decision_view` 依冻结定义层 `lumber_resources` 表筛出，
-/// 选点按稳定序取模、不消费 RNG；无资源点时**不产出命令**（显式失败、
-/// 不静默回落到 `Gather { mine: EntityId::NONE }` 旧中性形状）。
-fn push_gather(
+/// 维修 crew 在切片填充前已占名额（`applyRepairs` 先于 `applyHarvest`），
+/// 切片按调用顺序累积、工人按稳定 `EntityId` 序；MUST NOT 写回命令队列 /
+/// 注入重放 / 新增旁路 pass / 新增权威字段（ADR 0002 §2-8 / R12.7）。
+fn push_economy(
     commands: &mut Vec<GameplayCommand>,
-    cursor: &mut usize,
+    defs: &FrozenDefinitions,
+    rule: &DifficultyRule,
+    profile: &RaceProfile,
     view: &DecisionView,
     frame: Frame,
     target: u8,
+    difficulty: AiDifficulty,
 ) {
-    let Some(&unit) = view.idle.get(*cursor) else {
-        return;
+    let input = WorkerAssignmentInput {
+        workers: view.workers.clone(),
+        gold_mines: view.gold_mines.clone(),
+        lumber_trees: view.lumber_trees.clone(),
+        damaged_buildings: view.damaged_buildings.clone(),
+        bound_gold_workers: view.bound_gold_workers.clone(),
+        harvesting_workers: view.harvesting_workers.clone(),
     };
-    *cursor = cursor.saturating_add(1);
-    if view.lumber_trees.is_empty() {
-        return;
+    let plan = accumulate_harvest_plan(rule, profile, deposit_bonus_numerator(rule));
+    // 维修 crew 名额在切片填充之前结算，且只消费既有权威态的 owned 投影。
+    let assignment = assign_workers(defs, difficulty, &plan, &input);
+    for pass in ECONOMY_PASSES {
+        match pass.pass {
+            EconomyPass::Repair => {
+                // 形状表守卫：未登记档显式不产出（不静默授予 crew）。
+                if !repair_applies(difficulty) {
+                    commands.clear();
+                    return;
+                }
+            }
+            EconomyPass::Harvest => {
+                for kind in assignment.commands() {
+                    commands.push(internal_command(frame, target, kind));
+                }
+            }
+            EconomyPass::Expansion => {
+                if frame.value() >= expansion_delay_frames(rule) {
+                    // 只用切片填充后的剩余工人，且按稳定 `EntityId` 序取首个。
+                    if let Some(&worker) = assignment.unassigned.first() {
+                        commands.push(internal_command(
+                            frame,
+                            target,
+                            expansion_gather(&input.gold_mines, worker),
+                        ));
+                    }
+                }
+            }
+        }
     }
-    let tree = view.lumber_trees[*cursor % view.lumber_trees.len()];
-    commands.push(internal_command(
-        frame,
-        target,
-        GameplayCommandKind::HarvestLumber { worker: unit, tree },
-    ));
 }
 
 /// 建造 pass：整数帧周期门 + 四族真实族码 + 运行预算循环 + 四分派落点。
@@ -227,32 +277,18 @@ pub(super) fn decision_commands(
         return Vec::new();
     }
     let mut commands = Vec::new();
-    let mut cursor = 0usize;
-    // 1–3 经济 pass：`ECONOMY_PASSES` 稳定序（维修 → 采集切分 → 扩张）。
-    for pass in ECONOMY_PASSES {
-        match pass.pass {
-            EconomyPass::Repair => {
-                if repair_applies(difficulty) {
-                    push_gather(&mut commands, &mut cursor, view, frame, target);
-                }
-            }
-            EconomyPass::Harvest => {
-                let capacity = deposit_bonus_numerator(rule);
-                for _slice in
-                    harvest_slices(rule).filter(|slice| profile.harvest_split.contains(&slice.code))
-                {
-                    for _ in 0..capacity {
-                        push_gather(&mut commands, &mut cursor, view, frame, target);
-                    }
-                }
-            }
-            EconomyPass::Expansion => {
-                if frame.value() >= expansion_delay_frames(rule) {
-                    push_gather(&mut commands, &mut cursor, view, frame, target);
-                }
-            }
-        }
-    }
+    // 1–3 经济 pass：一次累积有序切片调度 + 维修 crew 优先占名额，
+    // 按 `ECONOMY_PASSES` 稳定序（维修 → 采集切分 → 扩张）落既有命令面。
+    push_economy(
+        &mut commands,
+        defs,
+        rule,
+        profile,
+        view,
+        frame,
+        target,
+        difficulty,
+    );
     // 4 建造 / 训练 / 升级：四族真实族码的有序建造表经运行预算消费。
     push_build(&mut commands, defs, view, frame, target, difficulty);
     // 5 波次：整数帧波次时钟 + 六级 ladder + INSANE 只读知识门。
@@ -278,26 +314,51 @@ pub(super) fn pass_tag(kind: &GameplayCommandKind) -> u8 {
 
 /// 从既有权威态构造 owned 只读投影（不推进 RNG、不写任何权威字段）。
 fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
-    let mut idle = Vec::new();
+    let mut workers = Vec::new();
     let mut producers = Vec::new();
     let mut lumber_trees = Vec::new();
+    let mut gold_mines = Vec::new();
+    let mut damaged_buildings = Vec::new();
     let mut owned = Vec::new();
     let mut cells = BTreeSet::new();
     // `sim.units` 是 `BTreeMap<EntityId, _>`，天然稳定 `EntityId` 顺序。
     for (&id, unit) in &sim.units {
+        // 冻结定义层 `lumber_resources` 类别表区分树木 / 木材资源点。
         if unit.alive && sim.defs.is_lumber_resource(unit.def_id) {
             lumber_trees.push(id);
+        }
+        // 金矿目标：既有权威登记 + 冻结定义层类别（不是木材点、且为建筑角色）。
+        let registered_mine = sim.melee_mechanisms.gold_mine_remaining.contains_key(&id)
+            || sim.faction_mechanics.mines.contains_key(&id);
+        if unit.alive
+            && registered_mine
+            && !sim.defs.is_lumber_resource(unit.def_id)
+            && sim
+                .defs
+                .faction_role(unit.def_id)
+                .is_some_and(|role| role.is_building)
+        {
+            gold_mines.push(id);
         }
         if !unit.alive || unit.owner != target {
             continue;
         }
         owned.push((id, unit.def_id));
+        // 受损建筑判据来自权威 `hp` / `max_hp` 与冻结建筑角色，只读消费。
+        if unit.hp < unit.max_hp
+            && sim
+                .defs
+                .faction_role(unit.def_id)
+                .is_some_and(|role| role.is_building)
+        {
+            damaged_buildings.push(id);
+        }
         if !sim.is_actionable(id, target) {
             continue;
         }
         producers.push((id, unit.def_id));
         if unit.order == Order::Idle {
-            idle.push(id);
+            workers.push((id, unit.def_id));
         }
         // 选址沿用 v31 建筑放置子 change 的权威判据，纯整数格、稳定序去重。
         if sim
@@ -330,8 +391,24 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
         .map(|(_, &tier)| tier)
         .unwrap_or(TownHallTier::T1);
     DecisionView {
-        idle,
+        workers,
+        gold_mines,
         lumber_trees,
+        damaged_buildings,
+        // 既有权威态的只读键序：工人已在岗由唯一状态所有者登记，本模块不写。
+        bound_gold_workers: sim
+            .melee_mechanisms
+            .gold_mine_workers
+            .keys()
+            .copied()
+            .collect(),
+        harvesting_workers: sim
+            .gameplay
+            .lumber_harvest
+            .workers
+            .keys()
+            .copied()
+            .collect(),
         wave_id: 1,
         build_input: BuildLoopInput {
             census,

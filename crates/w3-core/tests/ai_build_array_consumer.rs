@@ -176,6 +176,10 @@ fn make(defs: &FrozenDefinitions) -> RtsMatch {
         spawn_def(ENEMY, 2, 1, WORKER),
         spawn_def(ENEMY, 3, 2, TREE),
         spawn_def(ENEMY, 4, 3, HALL),
+        // 子 change 5：累积有序切片按声明顺序先填金片、再填木片，
+        // 故夹具须至少三名工人才能让 `HarvestLumber` 真正进入权威态。
+        spawn_def(ENEMY, 5, 4, WORKER),
+        spawn_def(ENEMY, 6, 5, WORKER),
     ] {
         sim.submit_command(command).expect("reason=spawn_ok");
     }

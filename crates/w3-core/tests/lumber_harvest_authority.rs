@@ -378,6 +378,12 @@ fn old_gather_shape_cannot_masquerade_as_lumber_authority() {
         .expect("reason=ai_worker_spawn");
     ai.submit_command(spawn(2, 2, 3 * SCALE, TREE_DEF))
         .expect("reason=ai_tree_spawn");
+    // 子 change 5：累积有序切片先填金片再填木片（Insane 每片名额 2），
+    // 故夹具须至少三名工人才能让 AI 真正驱动一次采木往返权威态。
+    ai.submit_command(spawn(3, 4, 3 * SCALE, WORKER_DEF))
+        .expect("reason=ai_worker_spawn_3");
+    ai.submit_command(spawn(4, 5, 3 * SCALE, WORKER_DEF))
+        .expect("reason=ai_worker_spawn_4");
     ai.submit_gameplay_command(GameplayCommand::new(
         Frame::new(0),
         1,

@@ -1,8 +1,9 @@
 //! 采集 / 维修 / 扩张决策的形状表（伞 change 子 change 4）。
 //!
-//! 只读对照（固定提交 `f66d2830`）：`openwar3/src/ai/index.ts:335-370`
-//! （`buildPass` 中维修先于采集切分）、`openwar3/src/ai/aiPlayer.ts:1873-1889`
-//! （`harvestGold` / `harvestWood` / `applyHarvest` 累积有序切片、已在岗不重派）、
+//! 只读对照（固定提交 `f66d2830`）：`openwar3/src/ai/index.ts:248-266`
+//! （`buildPass` 中维修先于采集切分）、`openwar3/src/ai/aiPlayer.ts:1873-1880`
+//! （`harvestGold` / `harvestWood` 累积有序切片）、`:1889-1943`
+//! （`applyHarvest` 按声明顺序逐片分配、已在岗不重派）、
 //! `:2250`（`applyRepairs`）、`openwar3/src/sim/world.ts:29876-29899`
 //! （`harvestBonus` 只在 DEPOSIT 端乘一次且仍穿 `upkeepShare` / `afterTax`）、
 //! `openwar3/docs/melee-ai.md:128-179`（`SetPeonsRepair` 全难度无条件）。

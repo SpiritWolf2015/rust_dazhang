@@ -89,14 +89,23 @@ fn fixture_view() -> DecisionView {
         (EntityId::new(2).expect("reason=positive_entity_id"), 0u32),
     ];
     DecisionView {
-        idle: (1..=8)
-            .map(|value| EntityId::new(value).expect("reason=positive_entity_id"))
+        workers: (1..=8)
+            .map(|value| {
+                (
+                    EntityId::new(value).expect("reason=positive_entity_id"),
+                    0u32,
+                )
+            })
             .collect(),
+        gold_mines: Vec::new(),
         // v32：冻结定义层判据筛出的真实树木资源点（稳定 `EntityId` 序）。
         lumber_trees: vec![
             EntityId::new(90).expect("reason=positive_entity_id"),
             EntityId::new(91).expect("reason=positive_entity_id"),
         ],
+        damaged_buildings: Vec::new(),
+        bound_gold_workers: Vec::new(),
+        harvesting_workers: Vec::new(),
         wave_id: 1,
         build_input: BuildLoopInput {
             census: rebuild_census(&producers, &FrozenDefinitions::empty()),
@@ -448,8 +457,12 @@ fn truth_view(defs: &FrozenDefinitions) -> DecisionView {
         (EntityId::new(3).expect("reason=positive_entity_id"), 11u32),
     ];
     DecisionView {
-        idle: Vec::new(),
+        workers: Vec::new(),
+        gold_mines: Vec::new(),
         lumber_trees: Vec::new(),
+        damaged_buildings: Vec::new(),
+        bound_gold_workers: Vec::new(),
+        harvesting_workers: Vec::new(),
         wave_id: 1,
         build_input: BuildLoopInput {
             census: rebuild_census(&producers, defs),

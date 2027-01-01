@@ -12,7 +12,7 @@
 - [x] 2.5 `ability-target-admission`：目标允许与阵营承认。
 - [x] 2.6 `ability-aura-passives`：光环 / 被动 / buff 深层语义与每帧重算。
 - [x] 2.7 `ability-item-shop-skills`：道具 / 商店 / 回城类技能效果。
-- [ ] 2.8 `ability-hero-leveling`：技能点 / 等级 / 学习 / 升级与四族英雄技能全量。
+- [x] 2.8 `ability-hero-leveling`：技能点 / 等级 / 学习 / 升级与四族英雄技能全量。
 - [ ] 2.9 `ability-four-race-regression`：四族技能全量 CPU 回归 + 反向验证。
 - [ ] 2.10 `ability-milestone-closure`：汇总验收、三类文档同步收口与总 change 归档。
 

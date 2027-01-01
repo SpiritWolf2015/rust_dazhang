@@ -34,6 +34,7 @@ pub mod ability_field_scheduling_rules;
 pub mod ability_admission_rules;
 pub mod ability_passive_rules;
 pub mod ability_item_shop_rules;
+pub mod ability_hero_leveling_rules;
 pub mod ability_system;
 pub mod ability_targeting;
 pub mod ability_wave_budget_reentry;
@@ -117,6 +118,7 @@ pub use ability_field_scheduling_rules::{FIELD_TICK_SHAPES, FieldTickShape, Code
 pub use ability_admission_rules::{ADMISSION_STAGES, AdmissionStage, CodeShape, admission_stage};
 pub use ability_passive_rules::{PASSIVE_SHAPES, PassiveShape, CodeShape, passive_shape};
 pub use ability_item_shop_rules::{ITEM_DISPATCH_SHAPES, ItemDispatchShape, CodeShape, item_dispatch_shape};
+pub use ability_hero_leveling_rules::{LEVELING_SHAPES, LevelingShape, CodeShape, leveling_shape};
 pub use ability_system::*;
 pub use ability_targeting::{
     AREA_WAVE_RULES, AreaWaveRule, RuleTruthShape, SHARED_HANDLER_FROST_ARMOR, SHARED_HANDLER_NONE,

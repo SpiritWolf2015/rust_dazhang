@@ -664,7 +664,7 @@ fn production_building_reduction_only_affects_buildings() {
 
 /// 缺表 / 中性夹具逐字节回落 C30 链，且真值态可区分。
 #[test]
-fn neutral_fixture_falls_back_to_c14_chain() {
+fn neutral_fixture_falls_back_to_c30_chain() {
     let mut neutral = build(Vec::new(), false);
     let mut zero_truth = build(vec![level()], false);
     neutral.step();

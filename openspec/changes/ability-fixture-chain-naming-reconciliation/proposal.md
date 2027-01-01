@@ -1,0 +1,33 @@
+# Proposal
+
+## Why
+
+C34（`residual-history-and-anchor-reconciliation`）代码门结论 **0 blocker / 1 residual（R1）**：C34 把 `crates/w3-core/**` 6 处 `C14 链` 注释口径统一为「C30 链」后，`crates/w3-core/tests/ability_wave_field_settlement.rs:667` 的测试函数名 `neutral_fixture_falls_back_to_c14_chain` 成为全仓唯一残留标识符（本会话 `grep -rn "c14_chain" crates/` 仅此 1 处；同文件 `:33` / `:665` 注释已为「C30 链夹具」/「逐字节回落 C30 链」）。`critic` 建议本批不动（C34 越出「只改注释」边界），按 `docs/references/UPSTREAM.md:38` Q10 先例交后续独立 change 登记为历期命名或统一并同步测试清单；C34 `decision-memo.md:42`「## 待确认项」已写清「谁：用户拍板是否统一命名 / `sim-owner` 落点；用什么：`grep -rn 'c14_chain' ...`；怎么消：按 Q10 交后续独立 change 登记为历期命名或统一并同步测试清单、不追溯洗白、不写死可漂移计数为已核」。用户 2026-12-31 本会话消息「已推送。继续」后经 `AskUserQuestion` 明确拍板 **「代码门 R1 命名收口（推荐）」** 与 **「方向拍板覆盖（推荐）」**：以本轮拍板为明确记载，`critic` 规格门复核后按 C8–C34 先例连续实施不再中途问；批准记录与四件套指纹写进 `decision-memo.md`「## 规格门」；成文期 `status: pending` 如实报告、不冒充已通过。**本批非玩法 change**：只做 1 行测试标识符命名口径订正，不改 `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 条文 / 实现状态 / §15 变更记录 / 附录「规则 → 实现覆盖对照」、不触及 1.0 范围 S1–S6 与 N1–N6、不新增玩法规则编号引用；`design.md` 不引用 `R-x.y`，故 `tools/scripts/verify_all.py::rule_doc_sync_check()` 的非玩法 change 豁免口径适用（`decision-memo.md`「## 移植文档同步」首条给「## 规则文档同步」省略声明与依据，见 C32 `decision-memo.md:47` / C34 先例）。相关 ADR：0001（2026-12-26 复核记录，零资产只排除暴雪资产文件）、0002（确定性硬门禁与四处同步）、0003（1.0 范围基线）、0004（数值真值运行时读本机合法导出表、不冻结）、0005（canonical 线格式）。路线图阶段：P0–P6 已全部实施并归档（`CODEBUDDY.md §1`），本 change 属其后的独立连续批次 **C35**，阶段口径沿用 **P0–P5 基线**、不新增阶段编号。
+
+**对确定性契约的影响（ADR 0002）**：零新增权威运行态字段，三版本号 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` 仍 **29/29/29** 不 bump；`HEADER_LEN=25`、四处同步（`compute_state_hash` / 由 `SNAPSHOT_VERSION` 定义的快照 / `restore_snapshot` / `first_difference()`）、`compute_defs_hash` 布局与内容身份、ADR 0005 canonical 线格式、`crates/w3-core/src/sim_match_frame.rs` 单流拓扑、码表与计数、`w3-core` 分层依赖、golden hash 29 基线 **全部零改动**；只改 1 行测试函数名，`git diff -- crates/` 只含该标识符行，`cargo test -p w3-core --test determinism` 须保持全绿；零新增权威状态故无需进入状态哈希与由 `SNAPSHOT_VERSION`（当前 29）定义的快照。跨平台确定性仍按 ADR 0002 复核记录口径、不声称全平台达成；VM 单平台结构门禁通过不冒充 CI 双平台 `verify_all.py` 或双平台 golden hash 逐字节比对通过。**对资产 / 法律边界的影响（ADR 0001）**：零 MPQ 派生数据 / 真实导出 JSON / 任何游戏资产入库、零新增依赖；五个参考项目只读、不复制代码，`WarsmashModEngine`（AGPLv3）仅借鉴语义、禁止复制代码，固定提交 `f66d2830` 口径不变、矩阵固定提交列一字不动。**口径差如实登记**：宿主机 HEAD `2f0c319`（已推送、干净），15 个 active change（C20–C34）全 ✓ Complete 且 `status: approved`；开发 / 编译 / 测试 / 门禁在 Debian13 VM（`ssh vm-debian13-xfce-01`，`/srv/rust_dazhang`），改动回传宿主机做 git 提交、`git push` 及任何远端同步仅人工，证据锚以宿主机 HEAD 为准，不冒充 VM 已提交或两种执行位置都验证过。
+
+## What Changes
+
+- **D1 唯一残留标识符就地统一（1 行，不改逻辑）**：`crates/w3-core/tests/ability_wave_field_settlement.rs:667` 测试函数名就地统一为 **`neutral_fixture_falls_back_to_c30_chain`**，不改测试逻辑 / 断言 / `reason=` 串 / 帧序 / 阶段 11 唯一随机流提交；实施期由 `sim-owner` 单一 owner 落点，成文期 `git diff -- crates/` 为空。
+- **D2 同步测试清单结论如实登记（Q10 口径）**：全仓 `grep -rn "c14_chain"` 实施期须零残留；该测试文件在归档件 `openspec/changes/archive/2026-12-26-ability-wave-field-settlement/` 与 C33 / C34 memo 中只以**路径**被引用、无函数名消费者（C34 memo `:42` / `:75` 两处为历期叙述登记），故**不改归档件 / 历期 memo / 主 `openspec/specs/`**；按 `CODEBUDDY.md §3` / `UPSTREAM.md:38` Q10 先例只写定性结论 + `git diff --stat` / `--numstat` / `--shortstat` 复核入口、不写死可漂移计数为已核、不追溯洗白历期命名。
+- **D3 边界、反向验证替代证据与门禁**：零新增权威状态、三版本号 29/29/29 不 bump、四处同步 / `compute_defs_hash` / ADR 0005 canonical / `sim_match_frame.rs` 单流拓扑 / golden hash 29 基线零改动；本批无新增 / 修改涉及 `w3-core` 权威状态 / 帧序 / 命令排序 / 状态哈希 / 快照的回归测试（只改标识符），`CODEBUDDY.md §5` 前提未触发、无法构造缺陷态，按 C34 `design.md` D5 先例在 `design.md` 登记理由与替代证据（形态①反例元断言优先 + 既有专项回归集合 + `cargo test -p w3-core --test determinism` 重跑 + 只读专项 + VM 全量验收），由 `critic` 清单第 11 项③复核、不以「全绿」冒充反向验证；成文期 `status: pending` 如实报告、`--fingerprint` 实算 64 位 sha256 回填「## 规格门」，`spec_gate_check()` 成文期如实报 `invalid spec gate status`、不冒充已通过；不追加 `docs/roadmap/1.0-gameplay-milestones.md` §8 与 `docs/decisions/0002-determinism.md` 复核记录。
+
+## Capabilities
+
+### New Capabilities
+
+无。
+
+### Modified Capabilities
+
+- `doc-version-reconciliation`（ADDED requirement，主 spec `openspec/specs/doc-version-reconciliation/spec.md` 已有 4 条 requirement 是文档 / 规格口径订正的系统级契约）：本批以 `## ADDED Requirements` delta 新增「历期标识符与命名口径统一后零残留」「同步测试清单结论如实登记、历期件不追溯改写」「非玩法边界、零权威状态门禁与参考矩阵省略」「反向验证替代证据、成文期 pending 与 VM / 宿主机诚实边界」等系统行为要求，逐条带 `#### Scenario:`（WHEN/THEN、SHALL/MUST），引用 ADR 0001 / ADR 0002 / ADR 0004 / ADR 0005 与 `CODEBUDDY.md §2 / §3 / §5 / §8 / §9`。
+- 其余 capability 无 requirement 变化：本批不改玩法实现、不 MODIFIED `ability-system` / `deterministic-simulation` / `cross-platform-determinism`；**C20–C34 十五个 active change 四件套、主 `openspec/specs/` 与归档件成文期零改动**（会解锁规格门、十五指纹失配），归档时才合并本批 ADDED delta。
+
+## Impact
+
+- 代码：成文期只写 `openspec/changes/ability-fixture-chain-naming-reconciliation/` 四件套与 `decision-memo.md`；实施期由 leader 按文件域分派 `sim-owner` 单一 owner、一步一 owner，只改 1 行测试标识符，**不改 `crates/**/*.rs` 的逻辑**、不引依赖 / 子模块 / 平台专属脚本；工具脚本仍一律跨平台 Python / Node（`tools/scripts/*.py` / `*.mjs`）、不写 `.ps1` / `.sh` / `.bat` / `.cmd`；守 `check_code_budget.py` 单文件 2000 行 / 单函数 200 行。
+- 确定性（ADR 0002）：零新增权威状态 → 三版本号 29/29/29 不 bump、golden hash 沿用 29 基线、四处同步与 ADR 0005 canonical 线格式零改动；30 Hz 整数帧、稳定 `EntityId` 序、命令 `ExecuteFrame → PlayerId → Sequence → Arrival` 排序、FNV-1a 显式字节编码、`HEADER_LEN=25`、`compute_defs_hash` 布局与内容身份、`sim_match_frame.rs` 单流拓扑、`w3-core` 分层依赖全部不变；`w3-content` 原始 `f64` 坐标仍是冻结输入、不进快照与哈希；数值真值运行时读本机合法导出表、不冻结（ADR 0004）。跨平台确定性不声称达成。
+- 资产与法律（ADR 0001 2026-12-26 复核记录）：零 MPQ 派生数据 / 真实导出 JSON / 游戏资产入库；`config.toml` / `local_data/` gitignored；`WarsmashModEngine`（AGPLv3）仅作语义参考、禁止复制代码，五个参考项目只读、不引依赖 / 子模块、`NOTICE.md` 登记；固定提交 `f66d2830` 口径不变。守 `CODEBUDDY.md §2 / §3` 编码基线（UTF-8 无 BOM / LF / 尾换行 / 无行尾空格）、源码注释中文、日志 / 错误英文、中文 git 提交信息描述 + Conventional Commits 英文 type 前缀（≤72 字符）。
+- 文档：不改 `docs/references/WC3-MELEE-RULES.md`、`docs/references/UPSTREAM.md` 矩阵固定提交列、`docs/roadmap/1.0-gameplay-milestones.md` §8、`docs/decisions/0002-determinism.md` 复核记录、`openspec/changes/archive/**` 归档件、`docs/INDEX.md` 篇目数与主 `openspec/specs/`；`docs/porting/**` 不触及，不新增九段篇目 / 不重编号 / 不新增 mermaid 图 / 不改 front matter 四字段。
+- 测试：VM 全量 `cargo test --workspace --no-fail-fast` / `cargo test -p w3-core --test ability_wave_field_settlement` / `cargo test -p w3-core --test determinism -- --nocapture` / `cargo fmt --all -- --check` / `check_encoding.py` / `check_source_conventions.py` / `check_code_budget.py` / `check_commit_messages.py` / `openspec validate <change> --strict` / `openspec validate --specs` / `verify_all.py` / `verify_all.py --fingerprint <change>`；含 `tests/determinism.rs` 重跑任务与 `grep -rn "c14_chain" crates/` 零残留复核；真窗口人工验收 / CI 双平台归人工或 VM、不代签。
+- 参考项目：本批**不命中** `docs/references/UPSTREAM.md` 矩阵 T1–T7 主题（纯测试标识符命名口径订正，依 C32 `design.md:52` / C34 `design.md`「## 参考项目对照」省略依据先例），按 `CODEBUDDY.md §9` 省略 `reference-researcher` 参考对照报告、三个 `*-archaeologist` 考古对照报告与 `port-doc-syncer` 九段结构同步 / 新增 mermaid 图；`design.md`「## 参考项目对照」只给省略依据，不臆造 R/K 编号结论。

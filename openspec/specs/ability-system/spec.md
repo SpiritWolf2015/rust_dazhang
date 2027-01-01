@@ -1548,3 +1548,87 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 
 - **WHEN** 回归核对表中形状集合
 - **THEN** 至少两类形状 MUST 有代表键，且结论为 `[取舍]` 本项目回归夹具口径、不冒充上游语义真值一一对应
+
+### Requirement: 驱散族逐 code 语义与 buff 存活判据
+
+系统 SHALL 以 `openwar3` 固定提交 `f66d2830` 的 `src/sim/spells.ts:1303` `DISPEL_CODES` 与 `:1352-1356` `survivesDispel` 为只读对照，把五个驱散族基 code 与八个 `api.dispel` 调用点登记为按 code 字面量稳定序的编译期常量；MUST 提供 `survives_dispel()` 纯函数判据（`undispellable` / AURA / 冰霜减速 / STUN 四类存活、`untilHealed` Sanctuary 成对眩晕为唯一例外）与精确查表函数；MUST NOT 复制 TypeScript 源文件、不新增权威运行态字段、不进状态哈希 / 快照、不 bump 三版本号、不冻结数值真值。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S3` / `S4`；ADR 0001 / 0002 / 0004；`docs/references/UPSTREAM.md`「参考优先级」小节。
+
+#### Scenario: 稳定序与精确查表
+
+- **WHEN** 回归遍历 `DISPEL_CODES` / `DISPEL_CALL_SITES` 并调用 `is_dispel_code` / `is_dispel_call_site`
+- **THEN** 两表 MUST 无重复、按 code 字面量稳定序，驱散族 code MUST 同时是调用点，未知 code MUST NOT 命中
+
+#### Scenario: 四类存活与例外
+
+- **WHEN** 对 `DispelSurvivor` 五种取值调用 `survives_dispel`
+- **THEN** 四类 MUST 存活、`UntilHealedSanctuary` MUST 不存活，且结论与上游 `survivesDispel` 一致
+
+### Requirement: 召唤族逐 code 形状分类与精确查表
+
+系统 SHALL 以 `openwar3` 固定提交 `f66d2830` 的 `src/sim/spells.ts:5202` / `:1231` 共享 helper 为只读对照，把召唤族 code 登记为按 code 字面量稳定序的 `SUMMON_RULES` 静态表，每项 MUST 带 `SummonShape` 六类形状之一（施法者位置 / 指定点 / 守卫 / 龙卷风 / 批量 / 解散），并提供 `summon_shape()` 精确查表与 `is_many()` 判据；MUST NOT 复制 TypeScript 源文件、不新增权威运行态字段、不进状态哈希 / 快照、不 bump 三版本号、不冻结数值真值。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S3` / `S4`；ADR 0001 / 0002 / 0004。
+
+#### Scenario: 稳定序与精确查表
+
+- **WHEN** 回归遍历 `SUMMON_RULES` 并调用 `summon_shape`
+- **THEN** 表 MUST 无重复、按 code 字面量稳定序，每 code MUST 命中唯一形状，未知 code MUST 显式回落 `None`
+
+#### Scenario: 形状分区
+
+- **WHEN** 回归核对守卫类 `Aeye` / `Ahwd` / `Asta` 与 `ANto` / `AOwd` 的形状
+- **THEN** 守卫类 MUST 恰为 3 条、`ANto` MUST 为龙卷风、`AOwd` MUST 为指定点，且 `is_many` 只对批量形状为真
+
+### Requirement: 按 openwar3 完整实现技能的子 change 序列与进度跟踪
+
+系统 SHALL 以本总 change 为伞，把「按 `openwar3` 源码设计用 Rust 写完 1.0 要求的完整技能模块功能」分解为驱散 / 召唤 / AI 施法决策 / 持续场与波次调度 / 目标允许 / 光环被动 / 道具商店 / 英雄等级 / 四族全量回归 / 汇总收口十类子功能模块，每类 MUST 由独立子 change 走四件套 + 规格门 + Rust 实现 + CPU 回归 + 形态①反向验证 + 三类文档同步结论并归档；总纲 `tasks.md` MUST 逐项跟踪子 change 完成状态、MUST NOT 以总 change 自身的单条回归冒充子模块完成。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S3` / `S4`；ADR 0001 / 0002 / 0004；`docs/references/UPSTREAM.md`「参考优先级」小节；`docs/roadmap/1.0-gameplay-milestones.md` §4 M4。
+
+#### Scenario: 子 change 逐个承接
+
+- **WHEN** 按总纲新建某个子 change
+- **THEN** 该 change MUST 声明所依据的 `openwar3` 固定提交 `f66d2830` 逐锚对照、Rust 落点、CPU 回归与反向验证、三类文档同步结论，并在归档后由总纲 tasks 对应项勾选
+
+#### Scenario: 总纲不冒充实现
+
+- **WHEN** 总 change 自身只有总纲四件套与进度勾选
+- **THEN** 结论 MUST NOT 写成「技能模块已完整实现」，未完成子 change MUST 保持未勾选并如实登记
+
+### Requirement: 总 change 归档条件与验收
+
+系统 SHALL 仅在十个子 change 全部归档并合并主 specs、总纲 tasks 全勾、四族技能全量 CPU 回归与 `cargo test -p w3-core --test determinism` 全绿、`WC3-MELEE-RULES.md` 附录 R6 覆盖判定按人工拍板升级、真窗口 `8.x` 人工清单与 CI 双平台 / 双平台 golden hash 比对由人工 / VM 给出结论后，才允许归档本总 change；MUST NOT 以 CPU 回归 / 离屏截图 / 同机结果冒充「规则已完整实现 / 已人工验收」，AI 不代签。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S1` / `S3` / `S4`；`CODEBUDDY.md §3 / §5 / §8 / §9 / §10`。
+
+#### Scenario: 归档前核对
+
+- **WHEN** 提出归档本总 change
+- **THEN** MUST 逐项核对十个子 change 的归档状态、总纲 tasks 勾选、主 specs 合并结果、三类文档同步结论与人工验收清单，缺一项即不得归档
+
+#### Scenario: 人工验收不代签
+
+- **WHEN** CPU 回归与门禁给出全绿结果
+- **THEN** 真窗口 `8.x` 清单与 CI 双平台 MUST 保持如实标注状态，未标通过的一律不冒充通过
+
+### Requirement: openwar3 逐 code 语义键全量承接回归
+
+系统 SHALL 以 `openwar3` 固定提交 `f66d2830` 的 `src/sim/spells.ts:1696` `SPELL_HANDLERS` 键（199 个四字符 rawcode 分派键，ADR 0001 允许的引擎自研逻辑常量）为只读对照基准，把键表按字母序稳定排列成编译期常量；MUST 断言每个键由本项目 `ABILITY_SEMANTICS` / `CODE_ACTION_SLOTS` / `CONDITIONAL_RULES` / `AURA_BUFF_SEMANTICS` / `WAVE_BUDGET_REENTRY_RULES` 静态表精确承接，且本项目语义表为该键表的超集；MUST NOT 复制 TypeScript 源文件、不引入依赖 / 子模块、不新增权威运行态字段、不 bump 三版本号。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S3` / `S4`；ADR 0001 / 0002 / 0004；`docs/references/UPSTREAM.md`「参考优先级」小节。
+
+#### Scenario: 199 键全量承接
+
+- **WHEN** 回归遍历 `OPENWAR3_SPELL_HANDLER_CODES` 并逐键调用 `code_id` 与静态表查表
+- **THEN** 每键 MUST 命中至少一张静态表、键表 MUST 无重复且按字母序稳定排列，语义表命中项 MUST 与 `code_id` 值一致
+
+#### Scenario: 超集与常量边界
+
+- **WHEN** 回归核对本项目 `ABILITY_SEMANTICS` 对上游键的覆盖数
+- **THEN** 覆盖数 MUST 不小于 199，且常量表 MUST NOT 含 `SPELL_HANDLERS` 之外的伪造键，不冻结任何上游数值真值
+
+### Requirement: 反向验证与里程碑级文档同步诚实边界
+
+系统 SHALL 以形态①反例元断言证明缺陷态必失败（缺表 / 伪造键 / 重复键），并 MUST 重跑 `cargo test -p w3-core --test determinism -- --nocapture` 与 `cargo fmt --all -- --check`；SHALL 按 `WC3-MELEE-RULES.md` §14 第 5 条与 `openspec/config.yaml` 的 `rules.tasks` 给出「规则文档同步」「移植文档同步」「源码分析同步」三类结论，MUST NOT 预填执行结论与验证数字、MUST NOT 把上游自述结论冒充本项目已验证事实；真窗口人工验收 / CI 双平台 / 双平台 golden hash 比对一律「待人工 / 待 VM」。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S1` / `S3` / `S4`；`CODEBUDDY.md §3 / §5 / §8 / §9 / §10`。
+
+#### Scenario: 改坏验红
+
+- **WHEN** 回归内构造未知 code / 伪造键 / 重复键三类局部反例
+- **THEN** 反例 MUST 被承接 / 稳定序判据判红，修复态 MUST 通过，`determinism` MUST 全绿且三版本号仍 29
+
+#### Scenario: 三类同步结论与人工验收不代签
+
+- **WHEN** 收尾核对 `decision-memo.md` 三类同步小节与门禁输出
+- **THEN** 每类结论 MUST 存在且非空、给出落盘去向或无需同步依据，三个知识库门禁与 `verify_all.py` 的 Python 部分 MUST 通过；CPU 回归 MUST NOT 写成「规则已完整实现 / 已人工验收」

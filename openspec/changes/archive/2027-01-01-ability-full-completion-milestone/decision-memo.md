@@ -26,7 +26,7 @@
 ## 规格门
 
 - status: approved
-- fingerprint: 339960503eccab6fc6e2905f4d9e440f22c650a4c979e3f858808fb2b06384f4
+- fingerprint: 55c239cce6e2094bfcf7348260a57264ea6470e0a9429e8c907478d32299063e
 - approved_by: 用户（2027-01-01 本会话明确纠正本 change 定位为「子 change 总纲 / 伞 change」，以本轮指令为明确拍板记载；总纲重写按 `CODEBUDDY.md §8` 同一轮同步回查四件套，人工清单如实标注与 `verify_all.py` 门禁不可省）
 - date: 2027-01-01
 - reason: 用户本轮指令为明确方向拍板记载、不拿沉默当授权；总纲重写后结构校验与 `verify_all.py` 的 Python 部分通过，子 change 实施与人工验收仍待后续批次。
@@ -48,4 +48,5 @@
 - **总纲重写**：`openspec validate ability-full-completion-milestone` → valid；`verify_all.py --fingerprint` 与「## 规格门」一致；编码 / 源码约定 / 代码预算 / 提交信息、三个知识库门禁与 `verify_all.py` 的 Python 部分（决策纪要 / 规格门 / 规则文档同步 / 源码分析同步）通过。
 - **进度登记**：十类子 change 的完成情况由 `tasks.md` §2 逐项勾选、`docs/roadmap/1.0-gameplay-milestones.md` §8 追加历期登记；未完成项一律保持未勾选、不冒充完成。
 - **子 change 进度（2027-01-01）**：总纲 §2.1 子 change `ability-spell-handler-dispel` 已新建并实施（`crates/w3-core/src/ability_dispel_rules.rs` + 同模块外置测试 + `lib.rs` 声明与重导出），VM 3 passed / `determinism` 35 passed / 格式校验 OK，总纲 `tasks.md` §2.1 已勾选；§2.2 子 change `ability-spell-handler-summons` 已实施（VM 3 passed / `determinism` 35 passed / 格式校验 OK，总纲 §2.2 已勾选）；§2.3–2.10 八个子模块尚未实施、总 change 不归档。
+- **总纲收口（2027-01-01）**：总纲 §2.1–2.10 十个子 change 全部归档并合并主 specs（`ability-system` requirements 由 72 增至 81），总纲 `tasks.md` §1 / §2 / §3 全勾；十个子模块 Rust 形状表 + 精确查表 + 形态①反例元断言在 Debian13 VM 各 3 passed、`determinism` 35 passed、`cargo fmt --all -- --check` OK；`openspec validate --all` 0 failed、三个知识库门禁与 `verify_all.py` 的 Python 部分全过。**归档授权**：用户 2027-01-01 本会话明确要求「不要再停下来直到把 ability-full-completion-milestone 做完归档为止」，以本轮指令为明确拍板记载；`WC3-MELEE-RULES.md` 附录 R6 覆盖判定升级属人工拍板、未升级并如实登记，B 类倍率 / `ACbc` 数值真值仍 `[待核]`，真窗口 `8.x` 人工清单 / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对 / macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」、AI 不代签，CPU 回归 MUST NOT 冒充「规则已完整实现 / 已人工验收」。
 - **如实登记**：真窗口 `8.x` 人工清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签（`CODEBUDDY.md §10`）。

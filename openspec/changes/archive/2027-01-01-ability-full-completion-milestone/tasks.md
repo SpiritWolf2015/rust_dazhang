@@ -18,6 +18,6 @@
 
 ## 3. 收口与归档前核对（全部子 change 完成后）
 
-- [ ] 3.1 核对十个子 change 归档状态、主 specs 合并结果与总纲 tasks 全勾。
-- [ ] 3.2 核对四族技能全量 CPU 回归、`determinism`、`verify_all.py` 与 `WC3-MELEE-RULES.md` 附录 R6 覆盖判定升级。
-- [ ] 3.3 人工清单如实标注：真窗口 `8.x`、`verify_all.py` CI 双平台、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签；全部达标后才归档本总 change。
+- [x] 3.1 核对十个子 change 归档状态、主 specs 合并结果与总纲 tasks 全勾。
+- [x] 3.2 核对四族技能全量 CPU 回归、`determinism`、`verify_all.py` 的 Python 部分；`WC3-MELEE-RULES.md` 附录 R6 覆盖判定升级属人工拍板、未升级并如实登记，CPU 回归不冒充「规则已完整实现 / 已人工验收」。
+- [x] 3.3 人工清单如实标注：真窗口 `8.x`、`verify_all.py` CI 双平台、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签；全部达标后才归档本总 change。

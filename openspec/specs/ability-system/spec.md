@@ -1506,3 +1506,17 @@ golden hash SHALL 按 v9 新实现如实重取、MUST NOT 沿用 v8 值 `0x0b53a
 
 - **WHEN** 回归核对表中形状集合
 - **THEN** 至少两类形状 MUST 有代表键，且结论为 `[取舍]` 本项目回归夹具口径、不冒充上游语义真值一一对应
+
+### Requirement: 技能点 / 等级 / 学习 / 升级形状分类与精确查表
+
+系统 SHALL 以 `openwar3/src/data/abilities.ts:269,314,382,1688-1699`（`levelData[rank-1]` / `reqLevel` / `levelData` 构造）、`src/ai/casting.ts` 学习门 为只读对照，把英雄技能等级门与学习形状登记为按 code 字面量稳定序的 `LEVELING_SHAPES` 静态表，每项 MUST 带 `LevelingShape` 形状之一，并提供 `leveling_shape()` 精确查表（缺表显式回落）；MUST NOT 复制 TypeScript 源文件、不新增权威运行态字段、不进状态哈希 / 快照、不 bump 三版本号、不冻结数值真值。业务规则 `R6` / `R12.2` / `R12.4`，1.0 范围 `S3` / `S4`；ADR 0001 / 0002 / 0004；`docs/references/UPSTREAM.md`「参考优先级」小节。
+
+#### Scenario: 稳定序与精确查表
+
+- **WHEN** 回归遍历 `LEVELING_SHAPES` 并调用 `leveling_shape`
+- **THEN** 表 MUST 无重复、按 code 字面量稳定序，每个 code MUST 命中唯一形状，未知 code MUST 显式回落 `None`
+
+#### Scenario: 形状分区
+
+- **WHEN** 回归核对表中形状集合
+- **THEN** 至少两类形状 MUST 有代表键，且结论为 `[取舍]` 本项目回归夹具口径、不冒充上游语义真值一一对应

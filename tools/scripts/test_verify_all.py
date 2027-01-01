@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,41 @@ BASE_FILES = {
     "specs/x/spec.md": "#### Scenario: a\n- **WHEN** x **THEN** y\n",
     "tasks.md": "# Tasks\n\n- [ ] 1.1 do a\n",
 }
+
+# 修复前的缺陷态正则：只认单层 `- ` 前缀，双层列表项翻转会误触发规格解锁。
+# 仅用于反向验证，不参与生产实现。
+OLD_CHECKBOX_RE = re.compile(rb"(?m)^(\s*- )\[[ xX]\]")
+# 覆盖单层 / 缩进 / 双层复选框，以及不该被归一化的普通行。
+NESTED_TASKS = (
+    "# Tasks\n\n"
+    "- [ ] 1.1 single\n"
+    "  - [ ] 1.2 indented\n"
+    "- - [ ] 2.1 nested\n"
+    "- - [ ] 2.2 nested\n"
+    "- plain text\n"
+    "-- [x] not-a-checkbox-line\n"
+    "text - [x] inline\n"
+)
+NESTED_TASKS_FLIPPED = (
+    "# Tasks\n\n"
+    "- [x] 1.1 single\n"
+    "  - [x] 1.2 indented\n"
+    "- - [x] 2.1 nested\n"
+    "- - [X] 2.2 nested\n"
+    "- plain text\n"
+    "-- [x] not-a-checkbox-line\n"
+    "text - [x] inline\n"
+)
+NESTED_TASKS_NORMALIZED = (
+    "# Tasks\n\n"
+    "- [ ] 1.1 single\n"
+    "  - [ ] 1.2 indented\n"
+    "- - [ ] 2.1 nested\n"
+    "- - [ ] 2.2 nested\n"
+    "- plain text\n"
+    "-- [x] not-a-checkbox-line\n"
+    "text - [x] inline\n"
+)
 
 
 def make_change(root: Path, files: dict[str, str]) -> Path:
@@ -182,6 +218,73 @@ class FingerprintTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("problem=bad arguments", result.stderr)
+
+
+class NestedCheckboxTests(unittest.TestCase):
+    """双层 / 缩进列表复选框归一化的修复态与旧正则缺陷态 A-B 反向验证。
+
+    复选框翻转属实施进度，不该触发规格解锁；用 monkeypatch 把归一化正则换回
+    修复前形态构造缺陷态，证明「指纹不变」这条断言在缺陷态必失败、正式态通过。
+    """
+
+    @staticmethod
+    def make_pair(root: Path, tasks: str, tasks_flipped: str) -> tuple[Path, Path]:
+        """构造仅复选框状态不同的两个 active change。"""
+        a = make_change(root / "a", {**BASE_FILES, "tasks.md": tasks})
+        b = make_change(root / "b", {**BASE_FILES, "tasks.md": tasks_flipped})
+        return a, b
+
+    def test_normalization_keeps_prefix_bytes_and_other_lines(self):
+        """前缀字节原样保留、其它行不变，只有复选框被归一成 [ ]。"""
+        data = NESTED_TASKS_FLIPPED.encode("utf-8")
+        self.assertEqual(
+            v.TASKS_CHECKBOX_RE.sub(rb"\1[ ]", data),
+            NESTED_TASKS_NORMALIZED.encode("utf-8"),
+            "reason=prefix_or_other_lines_must_be_byte_identical",
+        )
+        self.assertEqual(
+            v.TASKS_CHECKBOX_RE.sub(rb"\1[ ]", NESTED_TASKS.encode("utf-8")),
+            NESTED_TASKS_NORMALIZED.encode("utf-8"),
+        )
+
+    def test_nested_and_indented_flips_keep_fingerprint(self):
+        """正式态：单层 / 缩进 / 双层复选框全部翻转，指纹 MUST 相同。"""
+        with tempfile.TemporaryDirectory() as td:
+            a, b = self.make_pair(Path(td), NESTED_TASKS, NESTED_TASKS_FLIPPED)
+            self.assertEqual(v.spec_artifact_fingerprint(a), v.spec_artifact_fingerprint(b))
+
+    def test_reverse_validation_old_regex_unlocks_spec_gate(self):
+        """A-B 反向验证：同一对 change 换回旧正则后指纹 MUST 不同（误判解锁）。
+
+        元断言证明「指纹相同」在缺陷态不成立，避免把恒真条件当验证。
+        """
+        with tempfile.TemporaryDirectory() as td:
+            a, b = self.make_pair(Path(td), NESTED_TASKS, NESTED_TASKS_FLIPPED)
+            with mock.patch.object(v, "TASKS_CHECKBOX_RE", OLD_CHECKBOX_RE):
+                old_a = v.spec_artifact_fingerprint(a)
+                old_b = v.spec_artifact_fingerprint(b)
+            new_a = v.spec_artifact_fingerprint(a)
+            new_b = v.spec_artifact_fingerprint(b)
+            self.assertNotEqual(old_a, old_b, "reason=defect_state_must_unlock_spec_gate")
+            self.assertEqual(new_a, new_b, "reason=fixed_state_must_hold_spec_gate")
+            with self.assertRaises(AssertionError):
+                self.assertNotEqual(new_a, new_b)
+
+    def test_prefix_and_content_changes_still_change_fingerprint(self):
+        """归一化不得放宽到内容 / 前缀：多一层列表前缀或改任务文字 MUST 变指纹。"""
+        with tempfile.TemporaryDirectory() as td:
+            a, _ = self.make_pair(Path(td), NESTED_TASKS, NESTED_TASKS_FLIPPED)
+            c = make_change(Path(td) / "c", {
+                **BASE_FILES,
+                "tasks.md": NESTED_TASKS.replace("- - [ ] 2.1", "- - - [ ] 2.1"),
+            })
+            d = make_change(Path(td) / "d", {
+                **BASE_FILES,
+                "tasks.md": NESTED_TASKS.replace("1.1 single", "1.1 changed"),
+            })
+            base = v.spec_artifact_fingerprint(a)
+            self.assertNotEqual(base, v.spec_artifact_fingerprint(c))
+            self.assertNotEqual(base, v.spec_artifact_fingerprint(d))
 
 
 class RuleDocSyncTests(unittest.TestCase):

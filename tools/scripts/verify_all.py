@@ -42,6 +42,11 @@ RULE_REF_PATTERN = re.compile(r"\bR\d+(?:\.\d+)?\b")
 # 与规则文档同步同口径：只做结构存在性校验，结论真伪 / 覆盖度由 critic 与新层门禁复核。
 ANALYSIS_DOC_SYNC_SECTION = "源码分析同步"
 CRATES_REF_PATTERN = re.compile(r"\bcrates/[A-Za-z0-9_.-]+/")
+# tasks.md 复选框归一化：任意个连续 `- ` 列表前缀后跟复选框都要覆盖。双层
+# 列表（如 `- - [ ] 2.1`）同样是实施进度勾选，翻转不该触发规格解锁；此前只认
+# 单层前缀，勾选双层列表项会被误判为四件套内容改动。前缀用 [ \t] 限定水平
+# 空白，避免 \s 跨行吞掉别的行；捕获组原样回填，只把 [x]/[X] 归一成 [ ]。
+TASKS_CHECKBOX_RE = re.compile(rb"(?m)^((?:[ \t]*-[ \t]+)+)\[[ xX]\]")
 
 
 def run(label: str, command: list[str]) -> bool:
@@ -179,8 +184,8 @@ def decision_memo_check() -> bool:
 def spec_artifact_fingerprint(change_dir: Path) -> str:
     """计算四件套内容指纹，用于判定「规格锁定」是否被解除。
 
-    tasks.md 的复选框翻转属实施进度（apply 每完成一项就勾），归一化后
-    不触发解锁；其余内容改动与其余三份文件改动均会改变指纹。
+    tasks.md 的复选框翻转属实施进度（apply 每完成一项就勾），单层与双层
+    列表前缀都归一化后不触发解锁；其余内容改动与其余三份文件改动均会改变指纹。
     """
     digest = hashlib.sha256()
     paths = [change_dir / "proposal.md", change_dir / "design.md"]
@@ -193,7 +198,7 @@ def spec_artifact_fingerprint(change_dir: Path) -> str:
         digest.update(b"\0")
         data = path.read_bytes() if path.is_file() else b""
         if path.name == "tasks.md":
-            data = re.sub(rb"(?m)^(\s*- )\[[ xX]\]", rb"\1[ ]", data)
+            data = TASKS_CHECKBOX_RE.sub(rb"\1[ ]", data)
         digest.update(data)
         digest.update(b"\0")
     return digest.hexdigest()

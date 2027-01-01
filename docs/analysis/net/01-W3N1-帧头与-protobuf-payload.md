@@ -15,7 +15,7 @@ updated: 2027-01-01
 
 ## 2. 结论
 
-`[已核]` `packet.rs` 定义线格式：`MAGIC = *b"W3N1"`、`PROTOCOL_VERSION = 29`、`HEADER_LEN = 25`，`PacketKind` 以 `from_tag` / `tag` 做类型码映射，`Packet::new(kind, sender, sequence, frame, payload)` 构造帧；显式小端 + FNV-1a 是自有帧头实现（`crates/w3-net/src/packet.rs:21`；`crates/w3-net/src/packet.rs:141`；`crates/w3-net/src/packet.rs:143`；`crates/w3-net/src/packet.rs:148`；`crates/w3-net/src/packet.rs:206`）。
+`[已核]` `packet.rs` 定义线格式：`MAGIC = *b"W3N1"`、`PROTOCOL_VERSION = 30`（v29→30 与 `SNAPSHOT_VERSION` / `SIM_VERSION` 同批同步）、`HEADER_LEN = 25`，`PacketKind` 以 `from_tag` / `tag` 做类型码映射，`Packet::new(kind, sender, sequence, frame, payload)` 构造帧；显式小端 + FNV-1a 是自有帧头实现。v30 修订记录只新增观战令牌 / `OBSERVER_SEAT` 控制语义与 `[Ai, Ai]` 角色表，`w3net.proto` 无新增 message / 变体 / tag（`crates/w3-net/src/packet.rs:21`；`crates/w3-net/src/packet.rs:141`；`crates/w3-net/src/packet.rs:143`；`crates/w3-net/src/packet.rs:148`；`crates/w3-net/src/packet.rs:206`；`crates/w3-core/src/snapshot.rs:305`；`crates/w3-net/src/proto/w3net.proto:253`；[03-裁判观战席位与双AI开局批.md](03-裁判观战席位与双AI开局批.md)）。
 
 `[已核]` `payload.rs` 承载 protobuf 编解码：`FrameCommands` 是帧命令批，`entity_from_raw` 把裸值折成 `EntityId`，`to_pb_gameplay_kind` / `from_pb_gameplay_kind` 做玩法命令类型码双向映射，`to_pb_gameplay_batch` / `from_pb_gameplay_batch` 做批量转换，`encode_commands` / `decode_commands` 是编解码入口，`payload_welcome` / `parse_welcome` 是欢迎帧（`crates/w3-net/src/payload.rs:58`；`crates/w3-net/src/payload.rs:65`；`crates/w3-net/src/payload.rs:365`；`crates/w3-net/src/payload.rs:940`；`crates/w3-net/src/payload.rs:1014`；`crates/w3-net/src/payload.rs:1028`）。
 
@@ -64,7 +64,7 @@ flowchart LR
 
 `[已核]` `FrameInput::stable_key` 返回 `(u64, u8, u32, u8)` 四段键，与 ADR 0002 的 `ExecuteFrame → PlayerId → Sequence → Arrival` 同口径；`to_pb_gameplay_kind` / `from_pb_gameplay_kind` 双向映射保证 protobuf tag 与玩法命令变体同步（`crates/w3-net/src/frame.rs:71`；`crates/w3-net/src/payload.rs:365`；`crates/w3-net/src/payload.rs:689`）。
 
-`[取舍]` `ClientSession<T: Transport>` 把传输抽象成泛型，`checksums` / `reconnect` / `scheduler` / `queued_frames` 是会话侧只读状态；`PROTOCOL_VERSION` 与 `SNAPSHOT_VERSION` / `SIM_VERSION` 成套 bump（`crates/w3-net/src/session.rs:51`；`crates/w3-net/src/session.rs:161`；`crates/w3-core/src/snapshot.rs:288`）。
+`[取舍]` `ClientSession<T: Transport>` 把传输抽象成泛型，`checksums` / `reconnect` / `scheduler` / `queued_frames` 是会话侧只读状态；`PROTOCOL_VERSION` 与 `SNAPSHOT_VERSION` / `SIM_VERSION` 成套 bump，v30 三者同为 30、旧 v29 网络包按 `VersionMismatch` 明确拒绝（`crates/w3-net/src/session.rs:51`；`crates/w3-net/src/session.rs:161`；`crates/w3-core/src/snapshot.rs:310`；`crates/w3-net/src/packet.rs:260`）。
 
 ## 6. 局限与已知缺口
 
@@ -77,7 +77,7 @@ flowchart LR
 | 主题 | 可核验锚 |
 |---|---|
 | 帧头魔数与版本 | `crates/w3-net/src/packet.rs:21` |
-| 协议版本 / 头长 | `crates/w3-net/src/packet.rs:141` |
+| 协议版本（v30）/ 头长 | `crates/w3-net/src/packet.rs:148` |
 | 帧命令批 | `crates/w3-net/src/payload.rs:58` |
 | 玩法类型码双向映射 | `crates/w3-net/src/payload.rs:365` |
 | 编解码入口 | `crates/w3-net/src/payload.rs:1014` |

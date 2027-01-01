@@ -40,15 +40,15 @@
 
 ## 规则文档同步
 
-- **收口期 MUST 同步**（本 change 例外，不适用「无需同步」豁免）：由对应 owner 更新 `docs/references/WC3-MELEE-RULES.md` §15 变更记录与附录「规则 → 实现覆盖对照」对应行，按该文 §14 第 5 条只追加实现状态、不改 `R-x.y` 条文正文 / `S1`–`S6` / 参考项目数量；CPU 回归 MUST NOT 冒充「规则已完整实现 / 已人工验收」，附录覆盖判定升级属人工拍板、未升级如实登记。当前本批仅成文、尚未触及 `docs/**`，结论由 `tools/scripts/verify_all.py::rule_doc_sync_check()` 做结构门禁、`critic` 清单第 13 项做内容层复核。
+- **已同步（收口期结论，本 change 例外、不适用「无需同步」豁免）**：由 `docs-owner` 按 `WC3-MELEE-RULES.md` §14 第 5 条与 `CODEBUDDY.md §9`「规则文档同步」正式规则落盘 —— `docs/references/WC3-MELEE-RULES.md` §15 追加「2027-01-01 裁判观战 / 双 AI 席位 / 随机种族 / 房间难度批次规则文档同步收口」行、附录「规则 → 实现覆盖对照」R10 / R12 行末列追加本批实现状态登记；`docs/roadmap/1.0-gameplay-milestones.md` §8 追加历期登记；`CODEBUDDY.md §5` 就地更新 `SNAPSHOT_VERSION` 29→30；`docs/INDEX.md` 逐文件登记。只追加实现状态、不改 `R-x.y` 条文正文 / `S1`–`S6` / `N1`–`N6` / §13.7 现状 / 参考项目数量（仍五个）；实现状态仍按附录三态判定「部分落地」、**不升级**，`R12.7` 覆盖判定升级属人工拍板、未升级如实登记，CPU 回归 MUST NOT 冒充「规则已完整实现 / 已人工验收」。结论由 `tools/scripts/verify_all.py::rule_doc_sync_check()` 做结构门禁、`critic` 清单第 13 项做内容层复核。
 
 ## 移植文档同步
 
-- **收口期 MUST 同步**：按上游 token（`openwar3` / `vera20k`）由 `port-doc-syncer` 就地刷新 `docs/porting/**` 的 details 条目 / 最近 `00-索引.md` 登记 / 对照表（九段结构、front matter、编号不重排），并以 `python tools/scripts/check_porting_docs.py` 验证；当前本批仅成文、未触及 `docs/porting/**`，按 `openspec/config.yaml` 的 `rules.tasks` 豁免口径「未触及 / 未同步写明依据」如实登记，不拿沉默当已同步。
+- **已同步（收口期结论）**：由 `port-doc-syncer` 按上游 token（`openwar3` / `vera20k`）就地刷新 `docs/porting/**` —— 新增 `docs/porting/openwar3/details/03-开局席位难度与随机种族派生.md`、`docs/porting/vera20k/details/01-观战只读席与会话元数据已解析值.md`、`docs/porting/comparison/08-裁判观战双AI开局本项目落地对照.md`，并就地把 details 条目 / 最近 `00-索引.md` 登记 / 对照表刷新进 `docs/porting/00-索引.md` 及各分组 `00-索引.md`（九段结构、front matter、编号不重排、不跨 token 堆放、锚按固定提交）。`python tools/scripts/check_porting_docs.py` → `Porting docs OK`（skeleton_ready=true files=29 violations=0 selftest=ok）；按 `openspec/config.yaml` 的 `rules.tasks` 契约与 `critic` 复核结论真伪，不拿沉默当已同步、不把推导层结论写成权威事实。
 
 ## 源码分析同步
 
-- **收口期 MUST 同步**：按 `docs/analysis/00-索引.md` 的 `F:` owner 映射由 `analysis-doc-syncer` 回写 受影响分组（`core/` / `net/` / `client/`）七段结构篇目与 `docs/analysis/00-索引.md` 登记，`docs/INDEX.md` 逐文件登记与「改名 / 重定向表」同 commit 同步，并以 `python tools/scripts/check_analysis_docs.py` 验证；当前本批仅成文、未触及 `crates/**` / `docs/analysis/**`，按豁免口径登记，`verify_all.py::analysis_doc_sync_check()` 做结构门禁、结论真伪由 `critic` 复核。
+- **已同步（收口期结论）**：由 `analysis-doc-syncer` 按 `docs/analysis/00-索引.md` 的 `F:` owner 映射就地回写受影响分组（`core/` / `net/` / `client/` / `crosscutting/`）七段结构篇目与分组 `00-索引.md` 登记 —— 新增 `docs/analysis/core/20-多目标AI权威态与稳定席位序编排.md`、`docs/analysis/net/03-裁判观战席位与双AI开局批.md`、`docs/analysis/client/08-随机种族与裁判只读启动.md`、`docs/analysis/crosscutting/05-裁判双AI里程碑跨crate契约.md`，并就地更新既有篇目与 `docs/INDEX.md` 逐文件登记 /「改名 / 重定向表」（编号不重排、锚行号由实测取得）。`python tools/scripts/check_analysis_docs.py` → `Analysis docs OK`（skeleton_ready=true files=49 violations=0 selftest=ok）；`verify_all.py::analysis_doc_sync_check()` 做结构门禁、结论真伪由 `critic` 复核。
 
 ## 规格门
 
@@ -60,5 +60,6 @@
 
 ## 验证记录
 
+- **Debian13 VM 实施批次实测（2027-01-01）**：`cargo fmt --all` 后 `cargo fmt --all -- --check` OK；`cargo test --workspace --no-fail-fast` EXIT=0（169 套件全绿）、`cargo test -p w3-core --test determinism -- --nocapture` 35 passed；`python3 tools/scripts/verify_all.py` → `Verification OK`（编码 / 代码预算 / 源码约定 / 提交信息 / cargo fmt / cargo test / openspec validate --all / 资产扫描 / 三个知识库门禁 / 决策纪要 / 规格门 / 规则文档同步 / 源码分析同步）；三版本号 29→30 全套、golden hash 重取 `0xe9778c94635978a1`、A-B 改坏验红与形态①反例元断言证据由 `sim-owner` 给出。**EI 地图实跑**：`lan_smoke.py --windows 0 --map-dir local_data/maps/echoisles --defs-dir local_data/tables --computer-difficulty insane --computer-race random` → `shape=referee_dual_ai`、`observer joined: token=0 seat=0`、`start_game: joined=0 expected=0`、`referee observer bound: seat=0 human_count=0 scope=read_only`、`ai difficulty injection: difficulty=Some(Insane)`、`races=[Undead, NightElf]`（随机种族冻结 seed 派生）、`melee frame zero sealed: human_count=0 digest=0xe90148facc479f5c`、`window created: 1920x1080`、`opening binding audit passed`，无 panic / `[error]`。
 - **成文期**：`openspec instructions` 四个 artifact 已取模板与规则；`openspec validate referee-milestone-closure` → valid；`python tools/scripts/verify_all.py --fingerprint referee-milestone-closure` 实算指纹回填「## 规格门」；UTF-8 无 BOM / LF / 末尾换行由 `python tools/scripts/check_encoding.py` 校验。
 - **如实登记**：真窗口 `8.x` 人工清单、CI 双平台 `verify_all.py`、双平台 golden hash 逐字节比对、macOS / ARM64 / 其它 rustc 版本确定性一律「待人工 / 待 VM」，AI 不代签（`CODEBUDDY.md §10`）；CPU 回归不冒充「规则已完整实现 / 已人工验收」。

@@ -60,7 +60,7 @@ docker build -f tools/docker/Dockerfile.export -t w3-export .
 - 帧阶段顺序、`logic_fps`
 - 命令排序键、命令冻结时机
 - 状态哈希的字节编码或参与字段
-- 由 `SNAPSHOT_VERSION` 定义的快照字段或恢复校验（当前 29）
+- 由 `SNAPSHOT_VERSION` 定义的快照字段或恢复校验（当前 30；2027-01-01 按 `WC3-MELEE-RULES.md` §14 第 2 条与 `CODEBUDDY.md §5` 就地订正 v30 多 AI 目标权威态 / 三版本号全套同步）
 
 新增权威状态必须**同时**进入快照与状态哈希；新增内部决策必须保证稳定顺序，禁止 `HashMap` 迭代、墙钟、渲染帧率、异步完成顺序影响规则。表现层不得反写模拟状态。
 

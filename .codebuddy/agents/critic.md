@@ -37,6 +37,8 @@ tools:
 
 **清单第 13 项（正式规则，2026-11-22 用户拍板固化）玩法 change 代码门另核**：是否按 `WC3-MELEE-RULES.md` §14 第 5 条在 `decision-memo.md` 的「## 规则文档同步」小节给出「本文是否需要同步」的结论、附录「规则 → 实现覆盖对照」对应行是否已更新、且**未把「design.md 引用的 `R-x.y` 编号」冒充「该规则已实现」**、未把真窗口人工清单标为通过。`tools/scripts/verify_all.py::rule_doc_sync_check()` 只校验该小节存在且非空（仅对过规格门 `status: approved` 的玩法 change 生效），本节承担内容层复核；`pending` / `waived` / 省略说明 / 非玩法 change 豁免。
 
+17. **源码分析同步与知识库门禁（2027-01-01 用户拍板「独立 `docs/analysis/` 层 + 机械门禁」）**：实现型 change 是否按 `docs/analysis/00-索引.md` 的 `F:` owner 映射命中正确分组、是否在 `decision-memo.md` 的「## 源码分析同步」小节给出落盘去向或无需同步依据；`docs/analysis/**` 的 `crates/<path>:行号` 锚是否**实测且可打开**（`check_analysis_docs.py` 判据）、front matter 四字段 / 七段结构 / mermaid 围栏 / 逐锚说明表 / 稳定度迁移 / 编号不重排是否合规；目录 / 篇目移动是否在同一 commit 同步分组索引、`docs/INDEX.md` 逐文件登记与「改名 / 重定向表」；是否把本项目源码分析写成 `R-x.y` 已实现、ADR 或权威规格，是否与 `docs/porting/**` 的上游考古结论互相覆盖。`verify_all.py::analysis_doc_sync_check()` 与 `check_analysis_docs.py` 只做结构 / 锚校验，结论真伪与覆盖度由本项复核；`pending` / `waived` / `legacy-exempt` / 省略说明 / 非实现型 change 豁免。
+
 ## 输出格式
 
 按「问题 / 位置（file:line）/ 触发场景 / 风险 / 建议」列出，区分 **blocker** 与 **residual**。没有问题也要明确写出已核查项与结论，不得使用空泛的"看起来没问题"。

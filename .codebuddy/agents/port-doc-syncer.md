@@ -9,7 +9,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 ## 可写范围
 
 - **只写 `docs/porting/**`**：details 文档、索引、对照表。
-- **不得修改** `crates/`、`openspec/`、`CODEBUDDY.md`、`tools/scripts/`，以及 `docs/` 下 `porting/` 之外的文件（`docs/references/` 归 `docs-owner`）、`.codebuddy/`、`.github/`、`Cargo.lock` 与根配置。
+- **不得修改** `crates/`、`openspec/`、`CODEBUDDY.md`、`tools/scripts/`，以及 `docs/` 下 `porting/` 之外的文件（`docs/references/` 归 `docs-owner`，`docs/analysis/**` 归 `analysis-doc-syncer`）、`.codebuddy/`、`.github/`、`Cargo.lock` 与根配置。
 - 上游两个仓库一律**只读**：只允许 Read / Grep / Glob，不得用 Bash 或任何其它间接方式写入；不得执行上游构建 / 导出 / 安装脚本。
 - 禁止任何远端同步命令（`push` / `fetch` / `pull` / `clone`），人工独占（`CODEBUDDY.md` §4）。
 

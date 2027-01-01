@@ -108,3 +108,7 @@
 - **跨 owner 独立复跑**：`cargo test -p w3-net` 146 passed、`cargo test -p w3-relay` 88 passed / 9 `test result: ok`，与 workspace 全绿互证；net-owner 确认 `w3-net` / `w3-relay` 内无 `Snapshot { ... }` 字面量夹具、无需补 `deep_predicates` 构造点。
 - **口径差如实登记**：本轮 VM 副本**含 `.git`**（与 `tasks.md` 5.1 文案「VM 无 `.git`」不同），故 `check_encoding.py` / `check_source_conventions.py` 在 VM 正常执行并采信其输出；`tasks.md` 5.1 的「VM 无 `.git`、由宿主机只读执行」属 C26 先例沿用文案，本轮以 VM 实测为准，不静默改写四件套（规格锁定口径）、不冒充两种执行位置都验证过。
 - **回填小节清单**：`## 验证记录（apply 收尾）` 新增；`## 规则文档同步` 换为 docs-owner 定稿结论「需同步，已同步」全文；`## 移植文档同步` 末条换为 `port-doc-syncer` 归档前执行结论；「待确认项」golden hash 条改为已回填并附上述取值。四件套中仅 `tasks.md` 复选框由 `- [ ]` 勾为 `- [x]`（`spec_artifact_fingerprint()` 归一化，不解锁规格门），`proposal.md` / `design.md` / `specs/**` 零改动；`decision-memo.md` 不在指纹内。
+## 源码分析同步
+
+- 本 change 成文期早于独立 `docs/analysis/` 层与 `verify_all.py::analysis_doc_sync_check()` 门禁建立（用户 2027-01-01 拍板「独立 `docs/analysis/` 层 + 机械门禁」），按 `openspec/config.yaml` 的 `rules.tasks` 豁免口径「本条只约束新建 change 的成文、不追溯历史归档 change」如实登记为**未同步**，不冒充已落盘。
+- 落盘去向：无。后续如需分析本 change 涉及的 `crates/**` 实现，由 `source-analysis-researcher` 出带 `crates/<path>:行号` 锚的报告、`analysis-doc-syncer` 按 `docs/analysis/00-索引.md` 的 `F:` owner 映射落 `docs/analysis/<分组>/`，并在最近分组索引与 `docs/INDEX.md` 逐文件登记。

@@ -61,6 +61,15 @@
 - 未触及 / 未同步：写明依据（非移植 change、无上游考古结论、纯文档或规则改动等），不拿沉默当已同步、不把推导层结论写成权威事实。
 - 小改动 / 省略说明 / `waived` 的 change 可写「不适用 + 依据」，与现有豁免口径一致，不误伤既有成文。
 
+## 源码分析同步
+
+- <占位：先写明本次 change 是否触及 `crates/**`；不触及直接跳到「无需同步依据」一条>
+- 触及必填：按 `docs/analysis/00-索引.md` 的 `F:` owner 映射给出命中分组（`core/` / `content/` / `net/` / `client/` / `crosscutting/`）与实现 owner，不跨分组堆放。
+- 触及必填：回写的七段结构篇目 / 最近分组 `00-索引.md` 登记 / `docs/INDEX.md` 逐文件登记（逐条给仓库内相对路径）；就地更新、编号不重排、锚行号由实测取得。
+- 触及必填：`python tools/scripts/check_analysis_docs.py` 的结论（命令 / 退出码 / 输出要点），以及归档前由 `analysis-doc-syncer` 完成同步的登记（tasks 全勾之后、归档之前）。
+- 无需同步依据：写明依据（非实现型 change、纯文档 / 规则改动、`docs/analysis/` 层建立前的成文期等），不拿沉默当已同步、不把推导层结论写成权威事实。
+- 小改动 / 省略说明 / `waived` 的 change 可写「不适用 + 依据」，与现有豁免口径一致，不误伤既有成文。
+
 ## 规格门
 
 - status: approved
@@ -70,4 +79,4 @@
 - reason: <waived / legacy-exempt 时必填；approved 时写批准依据或留空>
 ```
 
-> 诚实边界：本模板提供的是**结构性改善，不是机械保证**。`tools/scripts/verify_all.py` 的 `decision_memo_check()` 校验「纪要存在 + 三个必填小节非空（或有非空理由的 `## 省略说明`）」，`spec_gate_check()` 校验「规格门状态 + 四件套指纹未失配」；两者都不能证明发生过对抗拷问，也不校验证据锚是否可核验或批准是否真由人拍板——后者靠 `critic` 报告与人工核对。`spec_gate_check()` 会把 `tasks.md` 的复选框翻转归一化，正常实施打勾不触发解锁。`rule_doc_sync_check()` 只校验「过规格门的玩法 change 含非空『规则文档同步』小节」这一结构，不校验结论是否真实、不校验覆盖对照是否真的更新——后者靠 `critic` 报告与人工核对；`pending` / `waived` / 省略说明 / 非玩法 change 豁免。
+> 诚实边界：本模板提供的是**结构性改善，不是机械保证**。`tools/scripts/verify_all.py` 的 `decision_memo_check()` 校验「纪要存在 + 三个必填小节非空（或有非空理由的 `## 省略说明`）」，`spec_gate_check()` 校验「规格门状态 + 四件套指纹未失配」；两者都不能证明发生过对抗拷问，也不校验证据锚是否可核验或批准是否真由人拍板——后者靠 `critic` 报告与人工核对。`spec_gate_check()` 会把 `tasks.md` 的复选框翻转归一化，正常实施打勾不触发解锁。`rule_doc_sync_check()` 只校验「过规格门的玩法 change 含非空『规则文档同步』小节」这一结构，不校验结论是否真实、不校验覆盖对照是否真的更新——后者靠 `critic` 报告与人工核对；`pending` / `waived` / 省略说明 / 非玩法 change 豁免。`analysis_doc_sync_check()` 只校验「过规格门且成文期触及 `crates/` 的 change 含非空『源码分析同步』小节」这一结构，`docs/analysis/**` 的锚行号是否真实可打开由 `tools/scripts/check_analysis_docs.py` 机械复核，结论真伪仍靠 `critic` 与人工核对；`pending` / `waived` / `legacy-exempt` / 省略说明 / 非实现型 change 豁免。

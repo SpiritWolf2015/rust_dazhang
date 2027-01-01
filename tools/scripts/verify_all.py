@@ -38,6 +38,10 @@ RULE_DOC_SYNC_SECTION = "规则文档同步"
 # design.md 出现规则编号 R-x.y（或 R<章节>）即视为玩法 change，与 config.yaml 玩法引用规则同源。
 # 此处不写死 config.yaml 行号：活文档插入规则后行号会漂移，只作语义同源声明。
 RULE_REF_PATTERN = re.compile(r"\bR\d+(?:\.\d+)?\b")
+# 已过规格门、且成文期触及 crates/ 的实现型 change 须给出「源码分析同步」结论小节。
+# 与规则文档同步同口径：只做结构存在性校验，结论真伪 / 覆盖度由 critic 与新层门禁复核。
+ANALYSIS_DOC_SYNC_SECTION = "源码分析同步"
+CRATES_REF_PATTERN = re.compile(r"\bcrates/[A-Za-z0-9_.-]+/")
 
 
 def run(label: str, command: list[str]) -> bool:
@@ -294,6 +298,50 @@ def rule_doc_sync_check() -> bool:
     return True
 
 
+def analysis_doc_sync_check() -> bool:
+    """校验已过规格门的实现型 change 是否给出「源码分析同步」结论（仅结构）。
+
+    触发条件：active change 的 design.md / tasks.md 引用了 crates/ 路径（实现型
+    change）且规格门 status 为 approved。pending / waived / legacy-exempt /
+    省略说明 / 非实现型 change 一律豁免，不误伤未归档提案与历史归档 change。
+    只校验小节存在且非空，不校验结论真伪（诚实边界）；docs/analysis/** 自身
+    的布局 / front matter / 索引 / 锚由 check_analysis_docs.py 机械复核。
+    """
+    problems: list[str] = []
+    for name in active_change_names():
+        change_dir = CHANGES_DIR / name
+        if not (change_dir / "proposal.md").is_file():
+            continue
+        artifacts = "".join(
+            (change_dir / filename).read_text(encoding="utf-8")
+            for filename in ("design.md", "tasks.md")
+            if (change_dir / filename).is_file()
+        )
+        if not CRATES_REF_PATTERN.search(artifacts):
+            continue  # 非实现型 change，不需要源码分析同步结论
+        memo = change_dir / "decision-memo.md"
+        if not memo.is_file():
+            continue  # 缺失已由 decision_memo_check 报告，不重复
+        sections = memo_sections(memo.read_text(encoding="utf-8"))
+        if memo_section_body(sections, MEMO_OMISSION_SECTION) is not None:
+            continue  # 小改动省略说明同时豁免
+        gate = memo_section_body(sections, SPEC_GATE_SECTION)
+        if gate is None or gate_field(gate, "status") != "approved":
+            continue  # 未过规格门（含 pending）不要求收尾同步结论
+        body = memo_section_body(sections, ANALYSIS_DOC_SYNC_SECTION)
+        if body is None:
+            problems.append(f"{name}: missing section '{ANALYSIS_DOC_SYNC_SECTION}'")
+        elif not body:
+            problems.append(f"{name}: section '{ANALYSIS_DOC_SYNC_SECTION}' is empty")
+    if problems:
+        print("[fail] analysis doc sync:", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        return False
+    print("[check] analysis doc sync OK")
+    return True
+
+
 def fingerprint_cli(change_name: str) -> int:
     """只读输出指定 active change 的四件套指纹；失败以英文结构化信息报错。"""
     if change_name not in active_change_names():
@@ -345,9 +393,14 @@ def main() -> int:
         "porting docs (layout / frontmatter / index / dead links / anchors / snippets / no-asset)",
         [sys.executable, "tools/scripts/check_porting_docs.py"],
     )
+    ok &= run(
+        "analysis docs (layout / frontmatter / index / dead links / anchors / diagrams / no-asset)",
+        [sys.executable, "tools/scripts/check_analysis_docs.py"],
+    )
     ok &= decision_memo_check()
     ok &= spec_gate_check()
     ok &= rule_doc_sync_check()
+    ok &= analysis_doc_sync_check()
 
     if not ok:
         print("Verification FAILED", file=sys.stderr)

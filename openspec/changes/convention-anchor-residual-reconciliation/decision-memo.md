@@ -69,3 +69,7 @@
 - **零改动复核**：三版本号 29/29/29（`snapshot.rs:288-289` / `packet.rs:141`）、`HEADER_LEN=25`、四处同步 / `compute_defs_hash` / ADR 0005 canonical / `sim_match_frame.rs` 单流拓扑 / 码表与计数零改动、golden hash 沿用 29 基线不重取；13 个 active change（C20–C31 十二 + C32）`status=approved` 且 `recorded == current` `match=True`；主 `openspec/specs/` 与 `openspec/changes/archive/` 零变化；零 MPQ / 派生导出数据 / 资产入库、`config.toml` / `local_data/` gitignored。
 - **口径差与诚实边界（如实登记）**：VM `.git` HEAD `e8d623d`、工作区含 C27–C32 未提交改动；宿主机 HEAD `52871f3`（已推送、干净），C32 改动尚未回传；编译 / 测试 / 门禁全在 VM 单平台执行，**不冒充** CI 双平台 `verify_all.py` 或双平台 golden hash 逐字节比对通过、不声称跨平台确定性达成；真窗口人工验收 / CI 双平台仍「待人工 / 待 VM」、AI 不代签；不执行 git 提交或远端同步、不回传宿主机。
 - **B 组不收敛项（交独立 change / 回人拍板，不冒充已收敛）**：21 处锚漂移（C30/C31 四件套仍引 06 篇 `:686-718` / §7 `:1197`，实际 `:694` / `:1391`）、`CONTRIBUTING.md:63` 当前态版本残留、其余 6 处 `C14 链` 历期口径、其余 61 行「在 E 盘」历期同步段、`docs/roadmap` §8 / ADR 0002 复核记录不追加、归档历史快照残留、`R1.2.2` 非正式编号、Warsmash 短哈希 stale、`git diff -- docs/roadmap/ docs/decisions/` 为空。
+## 源码分析同步
+
+- 本 change 成文期早于独立 `docs/analysis/` 层与 `verify_all.py::analysis_doc_sync_check()` 门禁建立（用户 2027-01-01 拍板「独立 `docs/analysis/` 层 + 机械门禁」），按 `openspec/config.yaml` 的 `rules.tasks` 豁免口径「本条只约束新建 change 的成文、不追溯历史归档 change」如实登记为**未同步**，不冒充已落盘。
+- 落盘去向：无。后续如需分析本 change 涉及的 `crates/**` 实现，由 `source-analysis-researcher` 出带 `crates/<path>:行号` 锚的报告、`analysis-doc-syncer` 按 `docs/analysis/00-索引.md` 的 `F:` owner 映射落 `docs/analysis/<分组>/`，并在最近分组索引与 `docs/INDEX.md` 逐文件登记。

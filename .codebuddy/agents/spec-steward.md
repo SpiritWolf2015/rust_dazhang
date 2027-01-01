@@ -35,6 +35,7 @@ tools:
 - 一个 change 一个 owner；不要同时改多个 owner 的文件。
 - **git 提交信息描述一律中文**（Conventional Commits 英文 type 前缀保留）。
 - **参考项目对照（强制，全流程）**：凡 `UPSTREAM.md` 矩阵 T1–T7 命中任一类型的 change，写 `design.md` **之前** MUST 委派 `reference-researcher` 出「参考对照报告」；`design.md` MUST 有「## 参考项目对照」小节逐条引用（项目 / 路径 / 借鉴 / 不借鉴 / 许可证 / 锚），`decision-memo.md` 承重约束若来自参考项目，锚 MUST 指向矩阵条目或参考项目内路径。参考结论有「缺口」时回到用户拍板、不臆造。五个参考项目只读；`W3AndroidEngine`（AGPLv3）仅借鉴语义、禁止复制代码（`openspec/config.yaml` 的 `rules.design` 已设为硬要求）；`openwar3` 参考优先级高于它，T4 玩法 / 技能语义主参考取 `openwar3`，冲突时按 `UPSTREAM.md`「参考优先级」裁决。
+- **决策纪要收尾小节（强制）**：玩法 change 的 `decision-memo.md` MUST 含「## 规则文档同步」、触及移植知识库的 change MUST 含「## 移植文档同步」、成文期触及 `crates/` 的实现型 change MUST 含「## 源码分析同步」（给出落盘去向或无需同步依据）；结构由 `verify_all.py::rule_doc_sync_check()` / `analysis_doc_sync_check()` 校验，豁免口径与「规则文档同步核对」一致，结论真伪由 `critic` 复核。
 - 工具脚本一律用跨平台的 Python / Node（`tools/scripts/*.py` / `tools/scripts/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内判断（见 CODEBUDDY.md 第 2 节）。
 
 ## 禁止

@@ -61,6 +61,11 @@ context: |
   W3AndroidEngine 为 AGPLv3 只读语义补充参考（优先级低于 openwar3）：用户拍板允许在 docs/porting/** 引用
   带路径 / 行号锚的短代码片段作对照，仅对照用、不复制进 crates/ 实现、不引入依赖，
   仍受 ADR 0001 资产与许可证边界约束；其余参考项目只读、不复制代码。
+  用户 2027-01-01 拍板新增独立 docs/analysis/ 层（L3' 推导层、非权威）承载本项目源码分析：
+  docs/analysis/00-索引.md 是唯一入口与写作约定，按 crate 分组 core/content/net/client/crosscutting/staging，
+  以 F: 风格 owner 映射绑定 crates/ 路径；本文档与 docs/porting/ 的上游考古互不替代，API 级说明由 cargo doc 生成。
+  篇目用 front matter（status/owner/crates/updated）+ 七段结构 + mermaid 图 + crates/<path>:行号 可打开锚，
+  由 tools/scripts/check_analysis_docs.py 与 verify_all.py::analysis_doc_sync_check() 机械校验。
   本信息架构只约束文档与成文流程，ADR 0002 帧同步契约不变：30 Hz 整数帧、稳定命令排序、
   FNV-1a 状态哈希、SNAPSHOT_VERSION 快照及权威状态 / 哈希 / 快照集合一律不改。
 
@@ -70,6 +75,7 @@ rules:
     - 声明对资产/法律边界与确定性的影响。
     - 玩法 change MUST 在 Why 引用 `docs/references/WC3-MELEE-RULES.md` 的规则编号 `R-x.y` 与 1.0 范围 S1–S6；不做范围 N1–N6 不得纳入。
     - 同步产出 `decision-memo.md`（模板 `openspec/decision-memo.template.md`）：只记拍板决策（含被否备选与理由）、承重约束（逐条带 `file:line` / commit / 命令输出证据锚）、待确认项；无证据项 MUST NOT 写成「用户已确认」。小改动须在文件内显式声明省略理由。
+    - 实现型 change 的 `decision-memo.md` MUST 含「## 源码分析同步」小节（正式规则，2027-01-01 固化）：给出「本次实现是否触及 `crates/**`、对应 `docs/analysis/<分组>/` 落盘去向或无需同步依据」的结论；由 `tools/scripts/verify_all.py::analysis_doc_sync_check()` 做结构门禁、由 `critic` 做内容层复核，豁免口径与「规则文档同步」一致。
     - 玩法 change 的 `decision-memo.md` MUST 含「## 规则文档同步」小节（正式规则，已固化）：给出「本次实现是否触及 `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 实现状态 / §13.7 现状 / §15 变更记录 / 参考项目数量；需同步则已同步、无需同步则说明依据」的结论；该结论由 `tools/scripts/verify_all.py::rule_doc_sync_check()` 做结构门禁、由 `critic` 清单第 13 项做内容层复核。
   specs:
     - 使用 SHALL/MUST；每条 requirement 至少一个 #### Scenario（WHEN/THEN）。
@@ -89,3 +95,4 @@ rules:
     - 涉及确定性代码的新增回归测试，必须包含「反向验证（改坏验红）」任务：证明测试在缺陷态会失败、修复后通过（测试内反例元断言或 A-B 对照）；无法构造缺陷态时登记理由与替代证据。
     - 玩法 change 的 tasks MUST 含一条「规则文档同步核对」复选框任务（正式规则，已固化）：收尾回答是否需要同步 `docs/references/WC3-MELEE-RULES.md`，需同步则更新附录「规则 → 实现覆盖对照」对应行与 §15 变更记录，无需同步则写明依据。
     - 任何新建/编辑 `docs/porting/**/*.md` 的任务 MUST 声明移植文档契约：文档类别、front matter（`status` / `owner` / `token` / `updated`）、最近 `docs/porting/00-索引.md` 的登记位置，以及 `python tools/scripts/check_porting_docs.py` 验证步骤；tasks 全部勾选后、归档前 MUST 由 `port-doc-syncer` 按上游 token 完成文档同步（details 条目 / 最近索引 / 对照表回写，就地更新），并把「## 移植文档同步」结论写进 `decision-memo.md`。Why：`openspec apply` / `archive` 流程没有任何一步涉及知识库回写。豁免口径与现有「规则文档同步核对」及 `tools/scripts/verify_all.py::rule_doc_sync_check()` 一致：`pending` / `waived` / `legacy-exempt` / 省略说明 / 非玩法 change 不误伤；本条只约束新建 change 的成文，不追溯历史归档 change、不引入新 schema。
+    - 实现型 change 的 tasks MUST 含一条「源码分析同步核对」复选框任务（正式规则，2027-01-01 固化）：收尾回答是否需要同步 `docs/analysis/**`，需同步则由 `analysis-doc-syncer` 按 `F:` owner 映射完成分组索引 / 七段结构篇目 / 逐锚说明表回写（就地更新、编号不重排）、并把「## 源码分析同步」结论写进 `decision-memo.md`，无需同步则写明依据；任何新建/编辑 `docs/analysis/**/*.md` 的任务 MUST 声明 front matter（`status` / `owner` / `crates` / `updated`）、最近 `docs/analysis/00-索引.md` 的登记位置与 `python tools/scripts/check_analysis_docs.py` 验证步骤。目录 / 篇目移动 MUST 在同一 commit 同步分组索引、`docs/INDEX.md` 逐文件登记与「改名 / 重定向表」。Why：源码量级远大于知识库，靠口头同步必然漂移。豁免口径与「规则文档同步核对」及 `tools/scripts/verify_all.py::analysis_doc_sync_check()` 一致：`pending` / `waived` / `legacy-exempt` / 省略说明 / 非实现型 change 不误伤；本条只约束新建 change 的成文，不追溯历史归档 change、不引入新 schema。

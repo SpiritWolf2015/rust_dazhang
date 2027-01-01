@@ -14,9 +14,12 @@
 | L1 系统规格 | [`openspec/specs/`](../openspec/specs/) | 记「系统该做什么」，主 specs 为 source of truth；当前 active change 以 `openspec list` 为准 | 否 |
 | L2 事实 / 证据层 | [`docs/references/`](references/) | 固定提交、参考矩阵、导出 schema、反编译工作流；每条事实带可核验 `file:line` / `路径:行号` 锚 | 否 |
 | L3 推导层 | [`docs/porting/`](porting/00-索引.md) | 移植复刻考古知识库：对上游固定提交的只读推导、对照与取舍（**非权威**） | **不得覆盖 L0–L2**；与权威冲突时回到人拍板，不静默改权威 |
+| L3' 推导层（本项目源码分析） | [`docs/analysis/`](analysis/00-索引.md) | 本项目 `crates/` 的架构 / 模块 / 调用链 / 关键算法只读分析（**非权威**）；按 crate 分组 + `staging/` 未归类区 | **不得覆盖 L0–L2**；与 `docs/porting/` 的上游考古互不替代，锚由 `check_analysis_docs.py` 校验可打开 |
 | L4 过程 / 辅助 | [`docs/roadmap/`](roadmap/)、`docs/development/`、`README.md` / `NOTICE.md` / `CONTRIBUTING.md` | 路线图、阶段状态、Windows 开发坑、命令速查与法律声明 | 否 |
 
 `docs/porting/` 属**推导层**：只记录「上游怎么实现、本项目借鉴什么 / 不借鉴什么」的可回溯推导，不承担规则、契约或许可证决策；不得据其改写 `WC3-MELEE-RULES.md` 的 `R-x.y`、ADR、主 specs 或 `CODEBUDDY.md`。
+
+`docs/analysis/` 属**推导层（本项目源码分析）**：只记录「本项目源码怎样实现」的架构、调用链与算法语义，API 级说明由 `cargo doc` 从中文 rustdoc 生成；不承担规则、契约或许可证决策，也不与 `docs/porting/` 的上游考古结论互相覆盖。
 
 ## 分层索引（读者 × 稳定性）
 
@@ -25,6 +28,7 @@
 | 全体贡献者 | [`CODEBUDDY.md`](../CODEBUDDY.md) → [`CONTRIBUTING.md`](../CONTRIBUTING.md) → [`README.md`](../README.md) | 约定级（变更先改权威文件并说明影响面） |
 | 玩法 / 实现 owner | [`WC3-MELEE-RULES.md`](references/WC3-MELEE-RULES.md) §0 / §14 → [`openspec/specs/`](../openspec/specs/) | 规则级（规则编号不重排） |
 | 参考调研 / 考古 | [`UPSTREAM.md`](references/UPSTREAM.md) 矩阵 T1–T7 → [`docs/porting/00-索引.md`](porting/00-索引.md) | 证据级（固定提交锚）/ 推导级（就地更新） |
+| 实现 owner / 集成 | [`docs/analysis/00-索引.md`](analysis/00-索引.md) 分组与 owner 映射 → `openspec/specs/` | 推导级（源码锚就地刷新、门禁校验可打开） |
 | 合规 / 法律 | [`NOTICE.md`](../NOTICE.md) → [`ADR 0001`](decisions/0001-license.md) | 决策级（ADR 正文不删改，复核记录追加） |
 | 运维 / 排障 | [`README.md`](../README.md)「快速开始」→ `docs/development/windows.md`（待补，由 `docs-owner` 维护） | 辅助级 |
 
@@ -44,12 +48,13 @@
 - **`file:line` 锚**：写作 `路径:行号` 或 `路径:起止行`（如 `references/UPSTREAM.md:14`）；跨目录引用写相对仓库根的完整相对路径，便于全仓检索核对。
 - **实测**：行号 MUST 由 `grep -n` / Read 实测取得，不凭记忆、不采信转述；引用活文档时附小节标题或规则编号（如 `WC3-MELEE-RULES.md §14`），避免行号漂移后语义失效。
 - **上游锚**：参考项目内的锚写 `token/相对路径:行号` 并标明固定提交（见 [`UPSTREAM.md`](references/UPSTREAM.md) 开头表格，如 `UPSTREAM.md:14`），形式为 `W3AndroidEngine/core/...:95-104`（`warsmash` token 沿用于 `docs/porting/warsmash/**`，见 [`porting/00-索引.md`](porting/00-索引.md) 的 token→目录映射）；不写上游在本机的绝对路径。
-- **状态标记**：`[已核]` / `[待核]` / `[取舍]` / `【待确认】` 的含义见 [`docs/porting/00-索引.md`](porting/00-索引.md)；`【待确认】` 不得写成确定结论。
+- **本项目源码锚**：`docs/analysis/**` 内的锚写 `crates/<path>:行号` 或 `路径:起止行`，行号 MUST 由实测取得并由 `tools/scripts/check_analysis_docs.py` 校验真实可打开；不把上游项目名或本机绝对路径写进锚。
+- **状态标记**：`[已核]` / `[待核]` / `[取舍]` / `【待确认】` 的含义见 [`docs/porting/00-索引.md`](porting/00-索引.md) 与 [`docs/analysis/00-索引.md`](analysis/00-索引.md)；`【待确认】` 不得写成确定结论。
 
 ## 交叉引用规则
 
 - **自下而上**：推导层 / 证据层可引用权威层；权威层不引用推导层作为依据。文档与代码同步是硬条款（借鉴 Linux 内核 `process/4.Coding.rst:338-342`），实现变更后 MUST 回查本文分层索引、`UPSTREAM.md` 矩阵与受影响锚；文档贴代码防漂移（`doc-guide/kernel-doc.rst:9-10,47-49`）。
-- **职责分离**：`UPSTREAM.md` 管「上游参考项目」，`WC3-MELEE-RULES.md` 管「WC3 业务规则」，`docs/porting/` 管「推导过程」，`openspec/specs/` 管「系统该做什么」的规格化表达，ADR 管「为什么决定」；互不替代。
+- **职责分离**：`UPSTREAM.md` 管「上游参考项目」，`WC3-MELEE-RULES.md` 管「WC3 业务规则」，`docs/porting/` 管「上游考古推导过程」，`docs/analysis/` 管「本项目源码怎么实现」，`openspec/specs/` 管「系统该做什么」的规格化表达，ADR 管「为什么决定」；互不替代。
 - **owner 绑定**：文档归属由 `CODEBUDDY.md §9` 的 subagent 表与 `.codebuddy/agents/` 定义绑定（类比内核 `MAINTAINERS:7793-7805` 用 `F:` / `X:` 把文档绑到维护者）；新增文档或目录 MUST 同时更新本文分层索引、对应目录索引与 owner 定义，不允许只在某次会话里口头引用。
 - **不引入全局编号**：除 `docs/porting/**` 按知识库写作约定使用 `NN-主题-子主题.md` 与 `00-索引.md` 文件名序号外，其余文档不引入 `00-` 之类的编号前缀（Linux 内核唯一编号是 `process/1.Intro`～`8.Conclusion`）；`docs/porting/**` 的编号只增、不重排、不回收。
 
@@ -66,4 +71,5 @@
 | L3 推导层（vera20k） | [vera20k/00-索引.md](porting/vera20k/00-索引.md) |
 | L3 推导层（openwar3） | [openwar3/00-索引.md](porting/openwar3/00-索引.md) · [01-技能语义注册表与分派.md](porting/openwar3/details/01-技能语义注册表与分派.md) |
 | L3 推导层（对照 / 阶段 / 报告） | [comparison/00-索引.md](porting/comparison/00-索引.md) · [phases/00-索引.md](porting/phases/00-索引.md) · [reports/00-索引.md](porting/reports/00-索引.md) · [01-联机实现对照.md](porting/comparison/01-联机实现对照.md) · [02-经典相机与朝向对照.md](porting/comparison/02-经典相机与朝向对照.md) · [03-开局焦点与相机平移口径对照.md](porting/comparison/03-开局焦点与相机平移口径对照.md) · [04-开局镜头与朝向结构对照.md](porting/comparison/04-开局镜头与朝向结构对照.md) · [05-经典开局装配与拾取对照.md](porting/comparison/05-经典开局装配与拾取对照.md) · [06-技能系统本项目与openwar3对照.md](porting/comparison/06-技能系统本项目与openwar3对照.md) |
+| L3' 推导层（本项目源码分析） | [analysis/00-索引.md](analysis/00-索引.md) · [analysis/core/00-索引.md](analysis/core/00-索引.md) · [analysis/core/01-确定性内核与帧编排.md](analysis/core/01-确定性内核与帧编排.md) · [analysis/core/02-技能链与语义注册表.md](analysis/core/02-技能链与语义注册表.md) · [analysis/content/00-索引.md](analysis/content/00-索引.md) · [analysis/net/00-索引.md](analysis/net/00-索引.md) · [analysis/client/00-索引.md](analysis/client/00-索引.md) · [analysis/crosscutting/00-索引.md](analysis/crosscutting/00-索引.md) · [analysis/crosscutting/01-权威状态四处同步与版本号.md](analysis/crosscutting/01-权威状态四处同步与版本号.md) · [analysis/staging/00-索引.md](analysis/staging/00-索引.md) |
 | L4 过程 / 辅助 | [P8-human-orc-melee.md](roadmap/P8-human-orc-melee.md) · [1.0-gameplay-milestones.md](roadmap/1.0-gameplay-milestones.md) |

@@ -29,6 +29,7 @@ pub mod ability_runtime;
 pub mod ability_semantics;
 pub mod ability_spellapi_rules;
 pub mod ability_summon_rules;
+pub mod ability_ai_casting_rules;
 pub mod ability_system;
 pub mod ability_targeting;
 pub mod ability_wave_budget_reentry;
@@ -107,6 +108,7 @@ pub use ability_spellapi_rules::{
     spellapi_rule, spellapi_rules_by_code,
 };
 pub use ability_summon_rules::{SUMMON_RULES, SummonRule, SummonShape, is_many, summon_shape};
+pub use ability_ai_casting_rules::{AI_CAST_PHASES, AiCastPhase, CodeShape, cast_phase};
 pub use ability_system::*;
 pub use ability_targeting::{
     AREA_WAVE_RULES, AreaWaveRule, RuleTruthShape, SHARED_HANDLER_FROST_ARMOR, SHARED_HANDLER_NONE,

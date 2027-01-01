@@ -82,3 +82,4 @@ flowchart TD
 | JASS 只读视图 | `crates/w3-core/src/sim_match_world.rs:1693` |
 | 触发器探测 | `crates/w3-core/src/sim_match_world.rs:1701` |
 | AI 施法决策 | `crates/w3-core/src/sim_match_ai_casting.rs:39` |
+| AI 施法决策分层与友敌池（子 change 2.3） | `crates/w3-core/src/ability_ai_casting_rules.rs:1` |

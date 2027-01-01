@@ -228,33 +228,6 @@ def link_exists(root: Path, source: Path, target: str) -> bool:
     return any(candidate.exists() for candidate in candidates)
 
 
-def data_references(text: str, lines: list[str]) -> list[tuple[int, str]]:
-    """收集「作为数据引用」的路径形态：链接目标 / 代码块内容 / front matter 值 / 反引号路径。"""
-    refs: list[tuple[int, str]] = []
-    for lineno, line in enumerate(lines, 1):
-        for match in LINK_RE.finditer(line):
-            target = match.group(1).strip()
-            if target.startswith("<") and target.endswith(">"):
-                target = target[1:-1].strip()
-            target = target.split(" \"", 1)[0].strip()
-            if target.startswith(EXTERNAL_PREFIXES):
-                continue
-            refs.append((lineno, target.split("#", 1)[0].strip()))
-    fields = parse_front_matter(text)
-    if fields:
-        for value in fields.values():
-            refs.append((1, value))
-    for block in code_blocks(lines):
-        for offset, content_line in enumerate(block.content):
-            refs.append((block.start + 2 + offset, content_line))
-    for lineno, line in enumerate(lines, 1):
-        for match in INLINE_CODE_RE.finditer(line):
-            token = match.group(1)
-            if "/" in token or "\\" in token:
-                refs.append((lineno, token))
-    return refs
-
-
 def check_layout(root: Path, analysis: Path, analysis_md: list[Path]) -> list[str]:
     """LAYOUT：唯一入口、六类目录、无散落未分类文档、无资产文件入库。"""
     violations: list[str] = []
@@ -445,26 +418,39 @@ def check_diagrams(root: Path, scanned: list[Path]) -> list[str]:
 
 
 def check_no_asset(root: Path, scanned: list[Path]) -> list[str]:
-    """NO_ASSET：禁止 MPQ 派生资产 / 导出路径以数据引用形态出现。"""
+    """NO_ASSET：文档链接目标不得指向 MPQ 派生资产 / 导出目录。
+
+    源码分析正文与 mermaid 节点必然出现 `local_data/` 一类本机目录名，属说明性
+    文字而非数据引用；资产文件是否入库由 LAYOUT 的 no_asset_file 与
+    verify_all.py::asset_scan() 兜底，故本判据只看链接目标（与
+    check_development_docs.py 同口径）。
+    """
     violations: list[str] = []
     for path in scanned:
         path_rel = rel(root, path)
         text = read(path)
-        for lineno, ref in data_references(text, text.splitlines()):
-            low = ref.replace("\\", "/").lower()
-            parts = set(low.split("/"))
-            if ASSET_SUFFIX_RE.search(ref):
-                violations.append(
-                    f"reason=no_asset_asset_path path={path_rel} line={lineno} ref={ascii_value(ref)}"
-                )
-            if parts & EXPORT_DIR_MARKERS:
-                violations.append(
-                    f"reason=no_asset_export_dir path={path_rel} line={lineno} ref={ascii_value(ref)}"
-                )
-            if any(marker in low for marker in DATA_PATH_MARKERS):
-                violations.append(
-                    f"reason=no_asset_data_ref path={path_rel} line={lineno} ref={ascii_value(ref)}"
-                )
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in LINK_RE.finditer(line):
+                target = match.group(1).strip()
+                if target.startswith(EXTERNAL_PREFIXES):
+                    continue
+                target = target.split("#", 1)[0].strip()
+                low = target.replace("\\", "/").lower()
+                if ASSET_SUFFIX_RE.search(target):
+                    violations.append(
+                        f"reason=no_asset_asset_path path={path_rel} line={lineno} "
+                        f"ref={ascii_value(target)}"
+                    )
+                if set(low.split("/")) & EXPORT_DIR_MARKERS:
+                    violations.append(
+                        f"reason=no_asset_export_dir path={path_rel} line={lineno} "
+                        f"ref={ascii_value(target)}"
+                    )
+                if any(marker in low for marker in DATA_PATH_MARKERS):
+                    violations.append(
+                        f"reason=no_asset_data_ref path={path_rel} line={lineno} "
+                        f"ref={ascii_value(target)}"
+                    )
     return violations
 
 

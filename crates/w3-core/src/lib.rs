@@ -42,6 +42,7 @@ pub mod ability_targeting;
 pub mod ability_wave_budget_reentry;
 pub mod ability_wave_field;
 pub mod ability_wave_settlement_shapes;
+pub mod ai_difficulty_rules;
 pub mod angle;
 pub mod command;
 pub mod creep;
@@ -146,6 +147,10 @@ pub use ability_wave_field::{
 pub use ability_wave_settlement_shapes::{
     WAVE_SETTLEMENT_SHAPE_RULES, WaveRing, WaveSettlementRule, WaveSettlementShape, wave_half_ring,
     wave_settlement_rule, wave_settlement_shape, wave_shaped_amount,
+};
+pub use ai_difficulty_rules::{
+    AiDifficulty, DIFFICULTY_RULES, DifficultyRule, MELEE_INSANE, MELEE_NEWBIE, MELEE_NORMAL,
+    difficulty_code, difficulty_rule, engine_privilege, script_guard,
 };
 pub use angle::{ANGLE_SCALE, Angle, slope_speed_scale};
 pub use command::{Command, CommandError, CommandKind, CommandQueue};

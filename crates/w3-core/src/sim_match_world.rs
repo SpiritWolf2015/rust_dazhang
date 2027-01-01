@@ -1,5 +1,6 @@
 use super::*;
 use crate::ability_aura_broadcast::{aura_beneficiary_plan, aura_broadcast_effects};
+use crate::ai_economy_rules::deposit_amount;
 
 /// M6 只读派生：取玩法命令涉及的全部实体，用于「玩家命令仍有效」占位复核。
 ///
@@ -94,6 +95,20 @@ fn jass_gameplay_entities(kind: &GameplayCommandKind) -> Vec<EntityId> {
 }
 
 impl RtsMatch {
+    /// DEPOSIT 端一次性入账：只对该档 AI 目标席按 [`FrozenDefinitions`]
+    /// 冻结真值乘一次，仍穿既有 `upkeepShare` / `afterTax` 的 `R3.2`
+    /// 维护费 / 税收；真人席、未注入档与非特权档逐字节中性（ADR 0004）。
+    /// MUST NOT 改 pickup 携带量 / 矿点枯竭时程 / 迷雾权威态。
+    fn ai_deposit_amount(&self, player: u8, post_tax_amount: i64) -> i64 {
+        if !self.gameplay.ai.targets.contains(&player) {
+            return post_tax_amount;
+        }
+        let Some(difficulty) = self.defs.ai_difficulty() else {
+            return post_tax_amount;
+        };
+        deposit_amount(&self.defs, difficulty, post_tax_amount)
+    }
+
     pub(super) fn gather(&mut self, unit: EntityId, player: u8, mine: EntityId) {
         if !self.is_actionable(unit, player) {
             return;
@@ -182,11 +197,13 @@ impl RtsMatch {
             let eligible = combat.max_parallel_gatherers <= 0
                 || active_rank.is_some_and(|rank| (rank as i64) < combat.max_parallel_gatherers);
             if eligible {
+                let post_tax_gold = scale_damage_by_ratio(
+                    combat.gather_gold_base,
+                    combat.upkeep_percent(supply_used),
+                );
                 (
-                    scale_damage_by_ratio(
-                        combat.gather_gold_base,
-                        combat.upkeep_percent(supply_used),
-                    ),
+                    // 三档倍率只在 DEPOSIT 入账乘一次，真值由冻结定义注入。
+                    self.ai_deposit_amount(player, post_tax_gold),
                     // 查漏补缺 R3.2：木材此前完全不按维护费折减，与黄金 /
                     // 木材分别配置税率的结构不符；注入开启后按同一人口
                     // 档位查木材专用倍率（默认 100 中性、既有逐字节不变），

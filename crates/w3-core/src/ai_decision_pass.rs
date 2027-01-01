@@ -28,8 +28,13 @@
 //! 由唯一状态所有者在阶段 8 结算，本模块仍不写任何权威字段（ADR 0002 §5）。
 //! 维修 crew 只按权威受损建筑占用名额：内核无独立维修命令变体，
 //! MUST NOT 借 `Gather` / `Build` 冒充维修命令（既有命令面不变）。
-//! 三档差异只由 `difficulty_rule` 与形状表的查表列体现，不写散落 if 链；
-//! 形状数值真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入。
+//! 三档差异按「脚本守卫 + 只读引擎特权」分账：`difficulty_rule` 的语义列
+//! 驱动 Easy 缩短建造表 / 只升 1 级 / 延迟首波，`ai_difficulty_behavior`
+//! 的脚本守卫能力门驱动 Easy 跳过塔与二英雄；Insane 的 DEPOSIT 倍率与
+//! 波次帧只查 [`FrozenDefinitions`] 冻结真值，不写散落 if 链。四族策略按
+//! `census_race_code` 的真实族码经 `race_profile` 精确查表，MUST NOT 用
+//! 席位号合成族码 / 名字 / rawcode 白名单；数值真值 `[待核]` 按 ADR 0004
+//! 运行时读本机合法导出表注入，不冻结编译期玩法常量。
 //!
 //! 建造 pass 的稳定尾段由 `ai_hero_training_rules` 的「英雄池 → 兵营近战 /
 //! 远程兵 → 技能点 → 祭坛复活」四段纯函数分派承接：`Train` 落既有
@@ -49,12 +54,12 @@ use crate::ai_casting_rules::{
     CAST_COMMAND_CARD_ORDER, CAST_DECISION_ORDER, CAST_PASSES, CastAdmission, CastGate,
     cast_admission,
 };
+use crate::ai_difficulty_behavior::filter_guarded_commands;
 use crate::ai_difficulty_rules::{AiDifficulty, DifficultyRule, difficulty_code, difficulty_rule};
 use crate::ai_economy_rules::{
-    ECONOMY_PASSES, EconomyPass, expansion_delay_frames, repair_applies,
+    ECONOMY_PASSES, EconomyPass, expansion_delay_frames, harvest_slice_capacity, repair_applies,
 };
 use crate::ai_hero_training_rules::{TrainingView, hero_training_commands};
-use crate::ai_insane_rules::deposit_bonus_numerator;
 use crate::ai_race_profiles::{RaceProfile, race_profile};
 use crate::ai_worker_assignment_rules::{
     WorkerAssignmentInput, accumulate_harvest_plan, assign_workers, expansion_gather,
@@ -96,13 +101,6 @@ pub(super) const DECISION_PASS_ORDER: &[&str] = &[
     "casting",
 ];
 
-/// 合成形状族码映射：仅供经济采集切分的形状列使用（真值 `[待核]` 运行时注入）。
-///
-/// 建造表 MUST 用 `census_race_code` 的真实族码，不得复用本合成映射。
-fn shaped_race_code(target: u8) -> u8 {
-    target.saturating_sub(1) % 4 + 1
-}
-
 /// 内部命令统一构造：冻结帧 / 目标席 / 序号 0，到达序号保持 0（不入队）。
 fn internal_command(frame: Frame, target: u8, kind: GameplayCommandKind) -> GameplayCommand {
     GameplayCommand::new(frame, target, 0, kind)
@@ -132,7 +130,9 @@ fn push_economy(
         bound_gold_workers: view.bound_gold_workers.clone(),
         harvesting_workers: view.harvesting_workers.clone(),
     };
-    let plan = accumulate_harvest_plan(rule, profile, deposit_bonus_numerator(rule));
+    // 采集目标名额与 DEPOSIT 倍率严格分账：倍率只由冻结真值在权威结算
+    // 端乘一次，绝不拿形状列或席位号合成族码来冒充倍率（ADR 0004）。
+    let plan = accumulate_harvest_plan(rule, profile, harvest_slice_capacity(rule));
     // 维修 crew 名额在切片填充之前结算，且只消费既有权威态的 owned 投影。
     let assignment = assign_workers(defs, difficulty, &plan, &input);
     for pass in ECONOMY_PASSES {
@@ -184,12 +184,18 @@ fn push_build(
         return;
     };
     let outcome = run_build_loop(defs, race_code, difficulty, &view.build_input);
-    for kind in outcome.commands {
-        commands.push(internal_command(frame, target, kind));
-    }
     // 同一建造 pass 的稳定尾段：英雄 → 近战 / 远程兵 → 技能点 → 复活。
     // 四段只读冻结真值与既有权威态，命令仍逐条经既有校验门落地。
-    for kind in hero_training_commands(defs, &view.build_input, &view.training, race_code) {
+    let mut kinds = outcome.commands;
+    kinds.extend(hero_training_commands(
+        defs,
+        &view.build_input,
+        &view.training,
+        race_code,
+    ));
+    // 脚本守卫层能力门：Easy MUST 跳过塔与二英雄；只按稳定序过滤既有
+    // 命令变体，不新增 pass / 不写权威态 / 不改用名字白名单分派。
+    for kind in filter_guarded_commands(defs, difficulty, kinds) {
         commands.push(internal_command(frame, target, kind));
     }
 }
@@ -206,8 +212,9 @@ fn captain_plan(
     frame: Frame,
     difficulty: AiDifficulty,
     view: &DecisionView,
+    defs: &FrozenDefinitions,
 ) -> Option<(u8, EntityId)> {
-    if !captain_wave_due(frame.value(), difficulty) {
+    if !captain_wave_due(frame.value(), difficulty, defs) {
         return None;
     }
     let pick = pick_target(&view.captain.buckets, &view.captain.knowledge)?;
@@ -260,7 +267,12 @@ pub(super) fn decision_commands(
     let Some(rule) = difficulty_rule(difficulty_code(difficulty)) else {
         return Vec::new();
     };
-    let Some(profile) = race_profile(shaped_race_code(target)) else {
+    // 四族策略按 census 的冻结角色登记派生真实族码精确查表，MUST NOT
+    // 用席位号合成族码 / 名字 / rawcode 白名单分派（R1.2 / R12.7）。
+    let Some(race_code) = census_race_code(&view.build_input.census, defs) else {
+        return Vec::new();
+    };
+    let Some(profile) = race_profile(race_code) else {
         return Vec::new();
     };
     if !casting_pass_is_legality_first() {
@@ -521,7 +533,7 @@ pub(super) fn run_decision_pass(sim: &mut RtsMatch, frame: Frame, target: u8) ->
         let plan = sim
             .defs
             .ai_difficulty()
-            .and_then(|difficulty| captain_plan(frame, difficulty, &view));
+            .and_then(|difficulty| captain_plan(frame, difficulty, &view, &sim.defs));
         (commands, plan)
     };
     // 玩法命令逐条经同一 `validate_gameplay_command` + `apply_gameplay` 门；

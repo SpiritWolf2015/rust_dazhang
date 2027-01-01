@@ -34,16 +34,16 @@ use w3_core::{
     AbilityDef as CoreAbilityDef, AbilityLevelDef as CoreAbilityLevelDef, AbilityRace,
     AbilitySystemConstants, AbilitySystemDefinitions, AttackMode, BuybackConstants,
     CombatConstants, Command, CommandKind, CreepConstants, DefId,
-    DefinitionError as CoreDefinitionError, EffectDef, EffectKind, FactionMechanicsConstants,
-    FactionSlot, FactionUnitRole, Frame, FrozenDefinitions as CoreDefinitions, ItemCategory,
-    ItemDef as CoreItemDef, ItemShopConstants, ItemShopDefinitions, MatchConfig,
-    MeleeMechanismsConstants, NeutralBuildingInstance, NeutralBuildingKind, ReviveConstants,
-    RtsMatch, SCALE, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS, SYNTHETIC_BUYBACK_CONSTANTS,
-    SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS, SYNTHETIC_ITEM_SHOP_CONSTANTS,
-    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, ShopFixture, ShopShelf, SimFixed,
-    StaticPlacement, StaticWorld, TomeBonus, TownHallConstants, TownHallTier, UnitCostDef,
-    UnitDef as CoreUnitDef, UpgradeCostDef, UpgradeDef as CoreUpgradeDef, decode_effect_kind,
-    synthetic_item_shop_definitions,
+    DefinitionError as CoreDefinitionError, DifficultyBonusDef, EffectDef, EffectKind,
+    FactionMechanicsConstants, FactionSlot, FactionUnitRole, Frame,
+    FrozenDefinitions as CoreDefinitions, ItemCategory, ItemDef as CoreItemDef, ItemShopConstants,
+    ItemShopDefinitions, MatchConfig, MeleeMechanismsConstants, NeutralBuildingInstance,
+    NeutralBuildingKind, ReviveConstants, RtsMatch, SCALE, SYNTHETIC_ABILITY_SYSTEM_CONSTANTS,
+    SYNTHETIC_BUYBACK_CONSTANTS, SYNTHETIC_CREEP_CONSTANTS, SYNTHETIC_FACTION_MECHANICS,
+    SYNTHETIC_ITEM_SHOP_CONSTANTS, SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS,
+    ShopFixture, ShopShelf, SimFixed, StaticPlacement, StaticWorld, TomeBonus, TownHallConstants,
+    TownHallTier, UnitCostDef, UnitDef as CoreUnitDef, UpgradeCostDef,
+    UpgradeDef as CoreUpgradeDef, decode_effect_kind, synthetic_item_shop_definitions,
 };
 
 use crate::freeze::{FrozenError, freeze_f64};
@@ -413,7 +413,31 @@ fn lumber_resource_definitions(
 /// 的资源点定义并入单位定义链，类别集合在 builder 链末尾经
 /// [`CoreDefinitions::with_lumber_resources`] 冻结、同源进 `0xA3` 尾段；
 /// 缺表 / 空集不追加字节、既有身份逐字节不变。
+///
+/// 难度倍率真值（`ai-difficulty-behavior`）：本机合法导出表当前没有难度
+/// 倍率 / 波次帧列（`Misc/MechanismValues.yaml` 只有 `damage_matrix`），
+/// 故 [`freeze_definitions`] 只走空表中性回落；真值由
+/// [`freeze_definitions_with_difficulty_bonuses`] 的可选入口在运行时注入，
+/// builder 链最末尾经 [`CoreDefinitions::with_difficulty_bonuses`] 冻结、
+/// 同源进 `0xA4` 尾段。倍率保持 `[待核]`，MUST NOT 冻结进编译期常量
+/// 或写进仓库（ADR 0001 / 0004）。
 pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, InjectError> {
+    freeze_definitions_with_difficulty_bonuses(defs, &[])
+}
+
+/// 三档难度倍率真值的可选运行时注入入口（`ai-difficulty-behavior` / ADR 0004）。
+///
+/// `rows` 是人工用本机合法导出表 / 原版客户端核对后提供的可选真值行；
+/// 经 `build_difficulty_bonuses` 按「四列齐全才登记」口径转成冻结定义，在
+/// builder 链最末尾（[`CoreDefinitions::with_lumber_resources`] 之后、
+/// `inject_map_with_definitions` 组合内容身份之前）注入 `0xA4` 尾段。
+/// 空 `rows` / 缺任一真值列的行一律得到空表，`defs_hash` / `content_hash`
+/// 与 [`freeze_definitions`] 逐字节一致、既有行为不变；未登记难度档显式
+/// 中性、不回落编译期常量、不伪造真值（ADR 0001 / 0002 / 0004）。
+pub fn freeze_definitions_with_difficulty_bonuses(
+    defs: &ContentDefinitions,
+    rows: &[DifficultyBonusTruthRow],
+) -> Result<CoreDefinitions, InjectError> {
     let ability_levels = build_ability_levels(defs);
     let (lumber_units, lumber_resources) = lumber_resource_definitions(defs);
     let mut units: BTreeMap<DefId, CoreUnitDef> = defs
@@ -625,11 +649,66 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
             } else {
                 core.with_town_hall_upgrade(town_hall, town_hall_defs, tier_requirements)
             };
-            // 采木类别在 builder 链末尾冻结：非空才追加 `0xA3` 尾段进
-            // `defs_hash` / `content_hash`，空集时重算结果逐字节不变；
-            // 必须在 `inject_map_with_definitions` 组合内容身份之前完成。
-            Ok(core.with_lumber_resources(lumber_resources))
+            // 采木类别冻结：非空才追加 `0xA3` 尾段进 `defs_hash` /
+            // `content_hash`，空集时重算结果逐字节不变。
+            let core = core.with_lumber_resources(lumber_resources);
+            // 难度倍率真值在 builder 链最末尾冻结：非空才追加 `0xA4` 尾段，
+            // 空表一个字节都不追加、既有身份逐字节不变；必须在
+            // `inject_map_with_definitions` 组合内容身份之前完成。
+            Ok(core.with_difficulty_bonuses(build_difficulty_bonuses(rows)))
         })
+}
+
+/// 一档难度倍率的可选真值列（运行时注入，不是编译期常量表）。
+///
+/// 字段与 `w3-content` 的 `ConstantsPatch` 同口径用 `Option<i64>` 承载，
+/// 缺列即 `None`；本机导出表目前无对应列，故 [`freeze_definitions`] 传空
+/// 切片、真值由人工核对后经 [`freeze_definitions_with_difficulty_bonuses`]
+/// 注入，四列缺一即跳过该档不伪造 0 真值。数值语义由
+/// `w3-core::DifficultyBonusDef` 定义，本结构不冻结任何倍率 / 波次帧真值
+/// （ADR 0001 / 0004）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DifficultyBonusTruthRow {
+    /// 难度档码（`MELEE_NEWBIE=1` / `MELEE_NORMAL=2` / `MELEE_INSANE=3`）。
+    pub code: Option<i64>,
+    /// 存款入账倍率分子。
+    pub deposit_bonus_numerator: Option<i64>,
+    /// 首波延迟整数帧。
+    pub first_wave_delay_frames: Option<i64>,
+    /// 波间隔整数帧。
+    pub wave_gap_frames: Option<i64>,
+}
+
+/// 把可选真值行转成 `w3-core` 冻结定义表。
+///
+/// 只有「难度码列 + 三个真值列」全部存在才登记该档；缺任一列的行一律
+/// 跳过（显式中性不伪造真值），MUST NOT 用整数 0 冒充缺列真值：
+/// `w3-core` 的 `first_wave_frames` / `wave_gap_frames` 把已登记档视为
+/// 已注入并直接取该字段，0 会静默改写形状表的首波 / 波间隔值（显式失败
+/// 不静默降级）。已确认存在的列仍经 `u8_or` / `u32_or` / `u64_or` 做
+/// 显式 clamp，其 fallback 不可达。键序由 `BTreeMap` 稳定，同表重复构造
+/// 逐字节一致（ADR 0002 / 0004）。
+fn build_difficulty_bonuses(rows: &[DifficultyBonusTruthRow]) -> BTreeMap<u8, DifficultyBonusDef> {
+    let mut bonuses = BTreeMap::new();
+    for row in rows {
+        let (Some(code), Some(deposit), Some(first_wave), Some(wave_gap)) = (
+            row.code,
+            row.deposit_bonus_numerator,
+            row.first_wave_delay_frames,
+            row.wave_gap_frames,
+        ) else {
+            continue;
+        };
+        bonuses.insert(
+            u8_or(Some(code), 0),
+            DifficultyBonusDef {
+                deposit_bonus_numerator: u32_or(Some(deposit), 0),
+                first_wave_delay_frames: u64_or(Some(first_wave), 0),
+                wave_gap_frames: u64_or(Some(wave_gap), 0),
+            },
+        );
+    }
+    bonuses
 }
 
 /// 从内容层单位 / 升级定义冻结 AI 定义层造价与人口真值表。

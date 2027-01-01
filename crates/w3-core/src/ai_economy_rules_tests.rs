@@ -1,7 +1,26 @@
 //! `ai_economy_rules` 单元测试（同模块外置，守单文件代码预算）。
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::ai_difficulty_rules::{DIFFICULTY_RULES, MELEE_INSANE, MELEE_NEWBIE, MELEE_NORMAL};
+use crate::gameplay::DifficultyBonusDef;
+
+/// 三档倍率 / 波次帧的冻结真值注入夹具（合成原创整数 `[待核]`，非经典真值）。
+fn injected_defs() -> FrozenDefinitions {
+    let bonuses = BTreeMap::from([
+        (MELEE_NEWBIE, DifficultyBonusDef::default()),
+        (MELEE_NORMAL, DifficultyBonusDef::default()),
+        (
+            MELEE_INSANE,
+            DifficultyBonusDef {
+                deposit_bonus_numerator: 3,
+                ..DifficultyBonusDef::default()
+            },
+        ),
+    ]);
+    FrozenDefinitions::empty().with_difficulty_bonuses(bonuses)
+}
 
 /// 表形态判据：稳定升序、维修 MUST 先于采集、三类 pass 全覆盖。
 fn passes_are_wellformed(rows: &[EconomyPassRule]) -> bool {
@@ -90,12 +109,38 @@ fn shape_covers_repair_harvest_deposit_expansion() {
         tiers[0].as_slice() == &tiers[1][..1] && tiers[1].as_slice() == &tiers[2][..2],
         "reason=slices_must_accumulate_not_reorder"
     );
-    assert_eq!(deposit_factor(newbie), 1, "reason=newbie_deposit_shape");
-    assert_eq!(deposit_factor(normal), 1, "reason=normal_deposit_shape");
-    assert_eq!(deposit_factor(insane), 2, "reason=insane_deposit_shape");
+    let defs = injected_defs();
+    assert_eq!(
+        deposit_factor(&defs, AiDifficulty::Newbie),
+        1,
+        "reason=newbie_deposit_shape"
+    );
+    assert_eq!(
+        deposit_factor(&defs, AiDifficulty::Normal),
+        1,
+        "reason=normal_deposit_shape"
+    );
+    assert_eq!(
+        deposit_factor(&defs, AiDifficulty::Insane),
+        3,
+        "reason=insane_deposit_truth_is_injected"
+    );
     // 既有 afterTax / upkeepShare 结算后的入账额只在此处乘一次。
-    assert_eq!(deposit_amount(insane, 7), 14, "reason=deposit_mults_once");
-    assert_eq!(deposit_amount(newbie, 7), 7, "reason=neutral_deposit_shape");
+    assert_eq!(
+        deposit_amount(&defs, AiDifficulty::Insane, 7),
+        21,
+        "reason=deposit_mults_once"
+    );
+    assert_eq!(
+        deposit_amount(&defs, AiDifficulty::Newbie, 7),
+        7,
+        "reason=neutral_deposit_shape"
+    );
+    assert_eq!(
+        deposit_amount(&FrozenDefinitions::empty(), AiDifficulty::Insane, 7),
+        7,
+        "reason=uninjected_is_neutral"
+    );
     assert_eq!(
         expansion_patience(newbie),
         3,
@@ -134,26 +179,27 @@ fn reverse_validation_form_one_counterexamples() {
         !passes_are_wellformed(&defect_repair_after_harvest()),
         "reason=repair_after_harvest_defect_must_be_rejected"
     );
-    let insane = difficulty_rule(MELEE_INSANE).expect("reason=insane_row");
+    let defs = injected_defs();
+    let fixed = deposit_amount(&defs, AiDifficulty::Insane, 7);
     // 缺陷态：倍率乘两次（DEPOSIT 端重复入账）。
-    let defect_deposit_twice = deposit_amount(insane, deposit_amount(insane, 7));
+    let defect_deposit_twice = deposit_amount(&defs, AiDifficulty::Insane, fixed);
     assert_ne!(
-        defect_deposit_twice,
-        deposit_amount(insane, 7),
+        defect_deposit_twice, fixed,
         "reason=double_multiply_defect_must_differ"
     );
     // 缺陷态：pickup 端改携带量（等价于倍率作用在入账前额之外）。
-    let defect_pickup_bonus = 7i64 * 2 * 2;
+    let defect_pickup_bonus = 7i64 * 2 * 3;
     assert_ne!(
-        defect_pickup_bonus,
-        deposit_amount(insane, 7),
+        defect_pickup_bonus, fixed,
         "reason=pickup_carry_defect_must_differ"
     );
-    assert_eq!(
-        deposit_amount(insane, 7),
-        7 * i64::from(insane.harvest_factor_numerator),
-        "reason=fixed_state_multiplies_post_tax_once"
+    // 缺陷态：倍率冻结进编译期形状常量（等价 `PlusProfile` 原创数值冒充真值）。
+    let defect_frozen_constant = 7 * 2;
+    assert_ne!(
+        defect_frozen_constant, fixed,
+        "reason=frozen_constant_defect_must_differ"
     );
+    assert_eq!(fixed, 21, "reason=fixed_state_multiplies_post_tax_once");
     // 缺陷态：未登记档被静默回落到默认档（查表列被绕过）。
     let defect_fallback = difficulty_rule(4).or_else(|| DIFFICULTY_RULES.first());
     assert_eq!(difficulty_rule(4), None, "reason=exact_lookup_denies");

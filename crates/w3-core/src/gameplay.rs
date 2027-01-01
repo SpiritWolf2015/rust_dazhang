@@ -20,7 +20,7 @@ mod truth_tables;
 #[path = "ai_difficulty_injection.rs"]
 mod difficulty_injection;
 
-pub use truth_tables::{AiTruthDefinitions, UnitCostDef, UpgradeCostDef};
+pub use truth_tables::{AiTruthDefinitions, DifficultyBonusDef, UnitCostDef, UpgradeCostDef};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -528,6 +528,15 @@ pub struct FrozenDefinitions {
     /// `compute_defs_hash` 末尾 `0xA3` 独立段进 `defs_hash` /
     /// `content_hash` 快照头；空表逐字节不变。
     lumber_resources: BTreeSet<DefId>,
+    /// 三档难度倍率 / 波次帧的冻结定义层真值表（`ai-difficulty-behavior`）。
+    ///
+    /// 键为难度码，运行时由本机合法导出表注入、数值一律 `[待核]`；MUST NOT
+    /// 冻结进编译期玩法常量、MUST NOT 用 Computer+ 原创数值冒充经典真值。
+    /// 非空才经 `compute_defs_hash` 末尾 `0xA4` 独立段进入 `defs_hash` /
+    /// `content_hash` 快照头；空表逐字节不变。这是**定义层内容**，MUST NOT
+    /// 进每帧 `compute_state_hash()` / 快照字段集合 / `first_difference()`
+    /// （ADR 0002 §6-8 / ADR 0004 / R12.7）。
+    difficulty_bonuses: BTreeMap<u8, DifficultyBonusDef>,
     hash: u64,
 }
 
@@ -704,6 +713,8 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     // 不一致按既有内容身份校验显式拒绝（ADR 0004），不递增
     // `CONTENT_HASH_SCHEMA` / `SNAPSHOT_VERSION`，不改权威运行态。
     // v32：再在末尾追加 `0xA3` 采木资源点类别段（非空才写）。
+    // `ai-difficulty-behavior`：末尾 `0xA4` 三档倍率 / 波次帧段（非空才写），
+    // 空表字节链与 golden hash 逐字节不变；注入变化只改变定义层内容身份。
     truth_tables::hash_defs_tail(&mut hasher, defs);
     hasher.finish()
 }
@@ -768,6 +779,9 @@ impl FrozenDefinitions {
             // v32：采木资源点定义表默认空，由可选 builder 注入；空表不
             // 追加 `compute_defs_hash` 字节，既有调用点逐字节不变。
             lumber_resources: BTreeSet::new(),
+            // 三档倍率 / 波次帧默认空表，由可选 builder 注入；空表不追加
+            // `0xA4` 字节，既有四参数 `new` 与 golden hash 逐字节不变。
+            difficulty_bonuses: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;

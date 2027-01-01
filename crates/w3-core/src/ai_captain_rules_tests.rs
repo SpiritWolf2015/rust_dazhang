@@ -83,6 +83,7 @@ fn stable_order_and_exact_lookup() {
 /// 形状覆盖：首波 / 波间隔整数帧、复活按等级计价、ladder 稳定次序。
 #[test]
 fn shape_covers_wave_frames_revival_and_ladder() {
+    let defs = FrozenDefinitions::empty();
     assert!(
         ladder_is_stable(TARGET_LADDER),
         "reason=fixed_ladder_must_pass_predicate"
@@ -91,22 +92,22 @@ fn shape_covers_wave_frames_revival_and_ladder() {
     let normal = difficulty_rule(MELEE_NORMAL).expect("reason=normal_row");
     let insane = difficulty_rule(MELEE_INSANE).expect("reason=insane_row");
     assert_eq!(
-        first_wave_frames(AiDifficulty::Newbie),
+        first_wave_frames(&defs, AiDifficulty::Newbie),
         Some(240 * 30),
         "reason=newbie_first_wave_at_30_hz"
     );
     assert_eq!(
-        wave_gap_frames(AiDifficulty::Newbie),
+        wave_gap_frames(&defs, AiDifficulty::Newbie),
         Some(60 * 30),
         "reason=newbie_wave_gap_at_30_hz"
     );
     assert_eq!(
-        first_wave_frames(AiDifficulty::Normal),
+        first_wave_frames(&defs, AiDifficulty::Normal),
         Some(0),
         "reason=normal_has_no_delay_guard"
     );
     assert_eq!(
-        wave_gap_frames(AiDifficulty::Insane),
+        wave_gap_frames(&defs, AiDifficulty::Insane),
         Some(0),
         "reason=insane_has_no_gap_guard"
     );
@@ -138,6 +139,7 @@ fn shape_covers_wave_frames_revival_and_ladder() {
 /// 复活按基地价 / 未登记档查表必判红。
 #[test]
 fn reverse_validation_form_one_counterexamples() {
+    let defs = FrozenDefinitions::empty();
     assert!(
         ladder_is_stable(TARGET_LADDER),
         "reason=fixed_state_must_pass_ladder_predicate"
@@ -156,11 +158,11 @@ fn reverse_validation_form_one_counterexamples() {
     let defect_newbie_no_delay = 0u64;
     assert_ne!(
         defect_newbie_no_delay,
-        first_wave_frames(AiDifficulty::Newbie).expect("reason=row_exists"),
+        first_wave_frames(&defs, AiDifficulty::Newbie).expect("reason=row_exists"),
         "reason=newbie_guard_defect_must_differ"
     );
     assert_eq!(
-        first_wave_frames(AiDifficulty::Normal),
+        first_wave_frames(&defs, AiDifficulty::Normal),
         Some(defect_newbie_no_delay),
         "reason=normal_has_no_guard_by_design"
     );
@@ -185,4 +187,48 @@ fn reverse_validation_form_one_counterexamples() {
         "reason=base_price_defect_must_be_rejected"
     );
     assert_eq!(difficulty_rule(4), None, "reason=unknown_tier_has_no_row");
+}
+
+/// 形态①反例元断言：注入 0 档回落语义表占位，注入正数档才覆盖真值。
+#[test]
+fn injected_zero_falls_back_to_semantic_placeholder() {
+    use crate::gameplay::DifficultyBonusDef;
+    use std::collections::BTreeMap;
+    let rule = difficulty_rule(MELEE_NEWBIE).expect("reason=newbie_row");
+    let zero = FrozenDefinitions::empty().with_difficulty_bonuses(BTreeMap::from([(
+        MELEE_NEWBIE,
+        DifficultyBonusDef {
+            deposit_bonus_numerator: 1,
+            first_wave_delay_frames: 0,
+            wave_gap_frames: 0,
+        },
+    )]));
+    assert_eq!(
+        first_wave_frames(&zero, AiDifficulty::Newbie),
+        Some(rule.first_wave_delay_frames),
+        "reason=zero_injection_is_not_truth"
+    );
+    assert_eq!(
+        wave_gap_frames(&zero, AiDifficulty::Newbie),
+        Some(rule.wave_gap_frames),
+        "reason=zero_gap_injection_is_not_truth"
+    );
+    let positive = FrozenDefinitions::empty().with_difficulty_bonuses(BTreeMap::from([(
+        MELEE_NEWBIE,
+        DifficultyBonusDef {
+            deposit_bonus_numerator: 1,
+            first_wave_delay_frames: 90,
+            wave_gap_frames: 60,
+        },
+    )]));
+    assert_eq!(
+        first_wave_frames(&positive, AiDifficulty::Newbie),
+        Some(90),
+        "reason=positive_injection_overrides_placeholder"
+    );
+    assert_eq!(
+        wave_gap_frames(&positive, AiDifficulty::Newbie),
+        Some(60),
+        "reason=positive_gap_injection_overrides_placeholder"
+    );
 }

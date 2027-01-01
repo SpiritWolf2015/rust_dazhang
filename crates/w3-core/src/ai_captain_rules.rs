@@ -15,6 +15,7 @@
 //! 浮点秒周期按冻结的 30 Hz 换算成整数帧，不读墙钟。
 
 use crate::ai_difficulty_rules::{AiDifficulty, difficulty_code, difficulty_rule};
+use crate::gameplay::FrozenDefinitions;
 
 /// 单个 captain 编组的波次相位（稳定序）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -217,16 +218,30 @@ pub fn captain_rules(difficulty: AiDifficulty) -> impl Iterator<Item = &'static 
         .filter(move |rule| rule.difficulty == difficulty)
 }
 
-/// newbie 首波延迟整数帧（非 newbie 档为中性占位；真值 `[待核]`）。
+/// 首波延迟整数帧：冻结真值注入优先，未注入档取语义表的合成中性占位。
 ///
-/// 未登记档显式返回 `None`，不静默回落默认档（ADR 0004）。
-pub fn first_wave_frames(difficulty: AiDifficulty) -> Option<u64> {
-    difficulty_rule(difficulty_code(difficulty)).map(|rule| rule.first_wave_delay_frames)
+/// 真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入，MUST NOT 把
+/// 编译期形状占位冒充经典波次真值；未登记档显式返回 `None`，
+/// 不静默回落默认档；不把 0 当真值、显式中性不静默降级（ADR 0004）。
+pub fn first_wave_frames(defs: &FrozenDefinitions, difficulty: AiDifficulty) -> Option<u64> {
+    let rule = difficulty_rule(difficulty_code(difficulty))?;
+    Some(
+        defs.difficulty_bonus(rule.code)
+            // 不把 0 当真值、显式中性不静默降级：注入 0 档回落语义表占位。
+            .filter(|bonus| bonus.first_wave_delay_frames > 0)
+            .map_or(rule.first_wave_delay_frames, |b| b.first_wave_delay_frames),
+    )
 }
 
-/// newbie 波间隔整数帧（非 newbie 档为中性占位；真值 `[待核]`）。
-pub fn wave_gap_frames(difficulty: AiDifficulty) -> Option<u64> {
-    difficulty_rule(difficulty_code(difficulty)).map(|rule| rule.wave_gap_frames)
+/// 波间隔整数帧：注入 > 0 才取真值；不把 0 当真值、显式中性不静默降级。
+pub fn wave_gap_frames(defs: &FrozenDefinitions, difficulty: AiDifficulty) -> Option<u64> {
+    let rule = difficulty_rule(difficulty_code(difficulty))?;
+    Some(
+        defs.difficulty_bonus(rule.code)
+            // 不把 0 当真值、显式中性不静默降级：注入 0 档回落语义表占位。
+            .filter(|bonus| bonus.wave_gap_frames > 0)
+            .map_or(rule.wave_gap_frames, |b| b.wave_gap_frames),
+    )
 }
 
 /// 英雄复活价形状：`base + step × (level − 1)`，按等级计价而非基地价。

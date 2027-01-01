@@ -10,8 +10,9 @@
 //! 让 `w3-client` / `w3-relay` / `w3-app` 中既有的全字段字面量构造夹具
 //! 零改动即可编译；真值表按 `DefId` 稳定键序独立查表，不静默回落常量。
 //! 本模块同时承接定义哈希**尾部**的统一外置入口（沿用
-//! `gameplay_meta_slots.rs` 先例）：既有 `0xA1` 难度段与新增 `0xA2` 真值段
-//! 按原顺序编码，字节链一字不改、空表逐字节不变。
+//! `gameplay_meta_slots.rs` 先例）：既有 `0xA1` 难度段、`0xA2` 真值段、
+//! `0xA3` 采木资源点段与 `0xA4` 三档倍率 / 波次帧段按原顺序编码，字节链
+//! 一字不改、各段空表逐字节不变。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +25,28 @@ pub const DEFS_TRUTH_TAIL_TAG: u8 = 0xA2;
 
 /// 定义哈希采木资源点段的稳定 tag（追加在 `0xA2` 之后，空表不写字节）。
 pub const DEFS_LUMBER_TAIL_TAG: u8 = 0xA3;
+
+/// 定义哈希三档难度倍率 / 波次帧段的稳定 tag（追加在 `0xA3` 之后，空表不写字节）。
+///
+/// 段内只登记运行时注入的纯整数 `[待核]` 真值，不冻结编译期玩法常量；
+/// 非空才于字节链末尾追加，空表与既有 golden hash 逐字节不变（ADR 0004）。
+pub const DEFS_DIFFICULTY_TAIL_TAG: u8 = 0xA4;
+
+/// 单档难度的冻结倍率 / 波次帧真值（全整数，运行时由本机合法导出表注入）。
+///
+/// `deposit_bonus_numerator` 只在 DEPOSIT 入账乘一次且仍穿 `upkeepShare` /
+/// 税收；`first_wave_delay_frames` / `wave_gap_frames` 是冻结 30 Hz 整数帧。
+/// `Default` 全 0 只表示「该档未注入」的中性夹具，MUST NOT 冒充经典三档 /
+/// Computer+ 原创数值当经典真值（ADR 0001 / 0004 / R12.7）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct DifficultyBonusDef {
+    /// DEPOSIT 端一次性入账倍率分子（1 表示中性不改收益）。
+    pub deposit_bonus_numerator: u32,
+    /// 首波延迟整数帧（Easy 延迟首波，真值 `[待核]` 运行时注入）。
+    pub first_wave_delay_frames: u64,
+    /// 波间隔整数帧（真值 `[待核]` 运行时注入）。
+    pub wave_gap_frames: u64,
+}
 
 /// 单位 / 建筑的冻结造价与人口真值（全整数，运行时注入）。
 ///
@@ -181,6 +204,26 @@ impl FrozenDefinitions {
     pub fn is_lumber_resource(&self, def_id: DefId) -> bool {
         self.lumber_resources.contains(&def_id)
     }
+
+    /// 纯新增构造路径：注入「难度码 → 冻结倍率 / 波次帧真值」表，重算内容
+    /// 哈希。难度码取 [`crate::ai_difficulty_rules::AiDifficulty`] 的判别式，
+    /// 空表时 `compute_defs_hash` 不追加 `0xA4` 字节、既有 `defs_hash` /
+    /// `content_hash` 逐字节不变（ADR 0004，沿用 `0xA2` / `0xA3` 先例）。
+    pub fn with_difficulty_bonuses(mut self, bonuses: BTreeMap<u8, DifficultyBonusDef>) -> Self {
+        self.difficulty_bonuses = bonuses;
+        self.hash = crate::gameplay::compute_defs_hash(&self);
+        self
+    }
+
+    /// 三档难度倍率 / 波次帧表（只读，稳定难度码升序）。
+    pub fn difficulty_bonuses(&self) -> &BTreeMap<u8, DifficultyBonusDef> {
+        &self.difficulty_bonuses
+    }
+
+    /// 按难度码精确查冻结真值；未登记档显式返回 `None`，不回落编译期常量。
+    pub fn difficulty_bonus(&self, code: u8) -> Option<&DifficultyBonusDef> {
+        self.difficulty_bonuses.get(&code)
+    }
 }
 
 /// 定义哈希尾部统一外置入口：按既有字节链顺序调用 C3 / C10 两段、
@@ -198,6 +241,28 @@ pub fn hash_defs_tail(hasher: &mut StateHasher, defs: &FrozenDefinitions) {
     }
     hash_defs_truth_tail(hasher, &defs.truth);
     hash_defs_lumber_tail(hasher, &defs.lumber_resources);
+    hash_defs_difficulty_tail(hasher, &defs.difficulty_bonuses);
+}
+
+/// 定义哈希三档难度倍率 / 波次帧尾段：仅在表非空时于字节链末尾追加独立
+/// `0xA4` 段，按稳定难度码升序显式小端编码。空表逐字节不变、既有 `0xA2` /
+/// `0xA3` 契约编码与 golden hash 不受影响；注入变化即改变内容身份，联机
+/// 两端不一致按既有内容身份校验显式拒绝（ADR 0004）。
+pub fn hash_defs_difficulty_tail(
+    hasher: &mut StateHasher,
+    bonuses: &BTreeMap<u8, DifficultyBonusDef>,
+) {
+    if bonuses.is_empty() {
+        return;
+    }
+    hasher.write_u8(DEFS_DIFFICULTY_TAIL_TAG);
+    hasher.write_u64(bonuses.len() as u64);
+    for (&code, bonus) in bonuses {
+        hasher.write_u8(code);
+        hasher.write_u32(bonus.deposit_bonus_numerator);
+        hasher.write_u64(bonus.first_wave_delay_frames);
+        hasher.write_u64(bonus.wave_gap_frames);
+    }
 }
 
 /// 定义哈希采木资源点尾段（v32）：仅在类别表非空时于字节链末尾追加

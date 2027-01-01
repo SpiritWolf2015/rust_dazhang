@@ -56,27 +56,34 @@ fn four_phases_and_integer_frame_clocks_are_stable() {
 
 #[test]
 fn wave_due_is_integer_frame_only_and_unknown_tier_is_explicit() {
+    let defs = FrozenDefinitions::empty();
     // Newbie 首波延迟 7200 帧：秒数 / 浮点 dt 不得进入本判据。
-    assert_eq!(first_wave_frames(AiDifficulty::Newbie), Some(7200));
+    assert_eq!(first_wave_frames(&defs, AiDifficulty::Newbie), Some(7200));
     assert!(
-        !captain_wave_due(7199, AiDifficulty::Newbie),
+        !captain_wave_due(7199, AiDifficulty::Newbie, &defs),
         "reason=first_wave_gate"
     );
     assert!(
-        captain_wave_due(7200, AiDifficulty::Newbie),
+        captain_wave_due(7200, AiDifficulty::Newbie, &defs),
         "reason=first_wave_due"
     );
     assert!(
-        !captain_wave_due(7201, AiDifficulty::Newbie),
+        !captain_wave_due(7201, AiDifficulty::Newbie, &defs),
         "reason=gap_not_elapsed"
     );
     // Normal / Insane 用 30 Hz 攻击周期整数帧：0 / 30 / 60 到期，其余帧不复算。
     for difficulty in [AiDifficulty::Normal, AiDifficulty::Insane] {
-        assert!(captain_wave_due(0, difficulty));
-        assert!(captain_wave_due(30, difficulty));
-        assert!(captain_wave_due(60, difficulty));
-        assert!(!captain_wave_due(2, difficulty), "reason=no_float_dt");
-        assert!(!captain_wave_due(31, difficulty), "reason=no_wall_clock");
+        assert!(captain_wave_due(0, difficulty, &defs));
+        assert!(captain_wave_due(30, difficulty, &defs));
+        assert!(captain_wave_due(60, difficulty, &defs));
+        assert!(
+            !captain_wave_due(2, difficulty, &defs),
+            "reason=no_float_dt"
+        );
+        assert!(
+            !captain_wave_due(31, difficulty, &defs),
+            "reason=no_wall_clock"
+        );
     }
 }
 

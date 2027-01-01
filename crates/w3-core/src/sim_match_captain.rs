@@ -31,7 +31,7 @@ use crate::ai_captain_state_rules::{
     CaptainPhase, LadderBuckets, LadderCandidate, LadderKnowledge, bypass_fog_admits,
     expansion_is_known, next_phase, phase_frames, stable_candidates,
 };
-use crate::ai_insane_rules::KnowledgeQuestion;
+use crate::ai_insane_rules::{InsanePrivilege, KNOWLEDGE_QUESTIONS, KnowledgeQuestion, knows_gate};
 use crate::faction_mechanics::DayNightPhase;
 use crate::fog_of_war::FogSlot;
 
@@ -74,9 +74,19 @@ impl RtsMatch {
     /// 判据全按稳定键序枚举，不推进 RNG、不写任何权威字段。
     pub(super) fn captain_decision_view(&self, target: u8) -> CaptainDecisionView {
         let difficulty = self.defs.ai_difficulty();
+        // `bypassFog` 只作只读知识门：两问 MUST 全部经 `privileges` +
+        // `knows_gate` 精确查表命中 `Insane`，任一问越界即不授予；结论只
+        // 消费 `R10.5` 按玩家视角分槽的权威迷雾状态，MUST NOT 反写网格。
+        let gate_questions: &[KnowledgeQuestion] =
+            knows_gate(InsanePrivilege::BypassFog).unwrap_or(&[]);
         let mut knowledge = LadderKnowledge {
             bypass_fog: difficulty.is_some_and(|tier| {
-                bypass_fog_admits(tier, KnowledgeQuestion::EnemyExpansionVisible)
+                KNOWLEDGE_QUESTIONS
+                    .iter()
+                    .all(|&question| gate_questions.contains(&question))
+                    && KNOWLEDGE_QUESTIONS
+                        .iter()
+                        .all(|&question| bypass_fog_admits(tier, question))
             }),
             daylight: self.faction_mechanics.day_night.phase == DayNightPhase::Day,
             ..LadderKnowledge::default()

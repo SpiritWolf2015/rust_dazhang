@@ -17,8 +17,9 @@
 //! **倍率真值 `[待核]`，按 ADR 0004 运行时读本机合法导出表注入**。
 
 use crate::ai_difficulty_rules::{
-    AiDifficulty, DifficultyRule, difficulty_code, difficulty_rule, engine_privilege,
+    AiDifficulty, difficulty_code, difficulty_rule, engine_privilege,
 };
+use crate::gameplay::FrozenDefinitions;
 
 /// 两项引擎特权（稳定序）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,13 +100,21 @@ pub fn knows_gate(privilege: InsanePrivilege) -> Option<&'static [KnowledgeQuest
     }
 }
 
-/// DEPOSIT 端一次性倍率分子（形状为 `harvest_factor_numerator`）。
+/// DEPOSIT 端一次性倍率分子：只查 [`FrozenDefinitions`] 的冻结真值表。
 ///
-/// 倍率真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入；只在 DEPOSIT
-/// 入账乘一次、仍穿既有 `upkeepShare` / `afterTax` 的 `R3.2` 维护费 / 税收，
+/// 倍率真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入，MUST NOT
+/// 冻结进 `DIFFICULTY_RULES` 的编译期形状倍率 / Computer+ 原创数值。
+/// 只经 `privileges` → `engine_privilege` 精确查表命中 `Insane` 的
+/// `DepositBonus` 特权才授权；`Newbie` / `Normal` / 未登记档与未注入档
+/// 一律中性 `1`（显式失败、不静默授予特权）。只在 DEPOSIT 入账乘一次、
+/// 仍穿既有 `upkeepShare` / `afterTax` 的 `R3.2` 维护费 / 税收，
 /// MUST NOT 改 pickup 携带量 / 矿点枯竭时程 / 资源点权威状态。
-pub fn deposit_bonus_numerator(rule: &DifficultyRule) -> u32 {
-    rule.harvest_factor_numerator.max(1)
+pub fn deposit_bonus_numerator(defs: &FrozenDefinitions, difficulty: AiDifficulty) -> u32 {
+    if !privileges(difficulty).any(|item| item == InsanePrivilege::DepositBonus) {
+        return 1;
+    }
+    defs.difficulty_bonus(difficulty_code(difficulty))
+        .map_or(1, |bonus| bonus.deposit_bonus_numerator.max(1))
 }
 
 #[cfg(test)]

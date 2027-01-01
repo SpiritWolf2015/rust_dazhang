@@ -336,7 +336,7 @@ fn captain_four_phases_and_ladder_drive_real_army_orders() {
     let last = captain(&sim);
     assert!(last.retreats >= 1, "reason=retreat_count_is_authoritative");
     assert!(
-        !captain_wave_due(2, AiDifficulty::Insane),
+        !captain_wave_due(2, AiDifficulty::Insane, &injected_defs()),
         "reason=integer_frame_clock"
     );
 }

@@ -537,11 +537,26 @@ fn jass_injection_takes_priority_without_double_execution() {
     let snap_a = a.capture_snapshot();
     let snap_b = b.capture_snapshot();
     let snap_c = c.capture_snapshot();
-    // 非平凡性：同一夹具下 `run_decision_pass` 确实会驱动采木权威态，
-    // 若 JASS 链双跑决策器，`snap_a` 必与 `snap_b` 不再相等。
+    // 非平凡性：同一夹具下 `run_decision_pass` 确实会驱动采集权威态
+    // （四族真实族码的累积有序切片），若 JASS 链双跑决策器，`snap_a`
+    // 必与 `snap_b` 不再相等。
+    let gathered = |snapshot: &Snapshot| {
+        snapshot
+            .positions
+            .iter()
+            .map(|record| (record.entity, record.gameplay.gathered))
+            .collect::<Vec<(u64, i64)>>()
+    };
     assert!(
-        !snap_c.gameplay.lumber_harvest.workers.is_empty(),
+        gathered(&snap_c)
+            .iter()
+            .any(|&(entity, amount)| entity > 1 && amount > 0),
         "reason=decision_pass_fixture_is_observable"
+    );
+    assert_eq!(
+        gathered(&snap_a),
+        gathered(&snap_b),
+        "reason=jass_chain_does_not_double_run_decision_pass"
     );
     assert_eq!(
         snap_a.gameplay.lumber_harvest, snap_b.gameplay.lumber_harvest,

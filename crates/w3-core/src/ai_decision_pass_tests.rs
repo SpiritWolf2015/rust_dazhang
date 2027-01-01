@@ -5,8 +5,12 @@
 //! 三档稳定序 / 双实例逐帧一致、未注入态中性 `Gather` 回落逐字节不变与
 //! 形态①反例元断言（`CODEBUDDY.md §5` / ADR 0002 / ADR 0004 / R12.7）。
 
+use std::collections::BTreeMap;
+
 use super::*;
+use crate::ability_system::FactionSlot;
 use crate::ai_difficulty_rules::MELEE_NORMAL;
+use crate::faction_neutral::FactionUnitRole;
 use crate::gameplay::GameplayCommandQueue;
 
 /// 推进帧数：覆盖三档多次决策日程与波次周期。
@@ -19,9 +23,22 @@ const TIERS: [AiDifficulty; 3] = [
 ];
 
 fn defs(difficulty: Option<AiDifficulty>) -> FrozenDefinitions {
+    // 四族策略按 census 的冻结角色登记派生真实族码，不靠席位号合成族码。
+    let roles = BTreeMap::from([(
+        0u32,
+        FactionUnitRole {
+            slot: FactionSlot::First,
+            is_building: false,
+            requires_blight: false,
+            uprootable: false,
+            is_worker: true,
+            is_undead: false,
+        },
+    )]);
+    let base = FrozenDefinitions::empty().with_faction_unit_roles(roles);
     match difficulty {
-        Some(tier) => FrozenDefinitions::empty().with_ai_difficulty(tier),
-        None => FrozenDefinitions::empty(),
+        Some(tier) => base.with_ai_difficulty(tier),
+        None => base,
     }
 }
 

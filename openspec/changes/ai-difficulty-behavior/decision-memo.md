@@ -37,15 +37,20 @@
 
 ## 规则文档同步
 
-- 本批只成文、不新增玩法实现：**无需同步** `docs/references/WC3-MELEE-RULES.md` 的 `R-x.y` 实现状态 / §13.7 现状 / §15 变更记录 / 附录「规则 → 实现覆盖对照」（依据：本 change 只写 `openspec/changes/ai-difficulty-behavior/` 四件套与 `decision-memo.md`，互补口径下规则条文未变、M6 形态不改）；结论由 `verify_all.py::rule_doc_sync_check()` 做结构门禁、`critic` 清单第 13 项做内容层复核，实施 / 收口批次按 `CODEBUDDY.md §9` 各自给出结论。
+- **结论（实施 / 收口批次）：需要同步，已同步。** 本批是实施完成、触及玩法实现（非纯成文）；已由 `docs-owner` 在 `docs/references/WC3-MELEE-RULES.md` 追加 §15 变更记录，并在附录「规则 → 实现覆盖对照」R4 / R10 / R12 三行末列就地登记「部分落地」进展（依据：`CODEBUDDY.md §9` 玩法 change 收尾、`WC3-MELEE-RULES.md` §14 第 5 条）。
+- 内容口径：三态不升级、不重排编号、未改既有行口径；`verify_all.py::rule_doc_sync_check()` 对本小节做「存在且非空」的结构门禁通过，`critic` 清单第 13 项做内容层复核，不把规则编号引用冒充已实现、CPU 回归不冒充「规则已完整实现 / 已人工验收」。
 
 ## 移植文档同步
 
-- 本批**未触及** `docs/porting/**`：成文只写本 change 目录内文件；按 `openspec/config.yaml` 的 `rules.tasks` 豁免口径「未触及 / 未同步写明依据」登记。参考对照结论由实施 / 收口批次经 `port-doc-syncer` 按 token `openwar3` 完成同步，不把推导层结论写成权威事实。
+- **结论（实施 / 收口批次）：已触及、已同步。** 已由 `port-doc-syncer` 按上游 token `openwar3`（固定提交 `f66d2830`，MIT，`docs/references/UPSTREAM.md:15`，矩阵 T4 主参考 + T7）落盘 `docs/porting/openwar3/details/11-三档难度分层与只读知识门.md`（318 行，九段结构 + 6 张 mermaid + 逐锚说明表）。
+- 就地更新：`docs/porting/openwar3/00-索引.md`（篇目表 `| 11 |` 行 + 最近索引登记段）、`docs/porting/00-索引.md`、`docs/porting/comparison/00-索引.md`、`docs/porting/reports/00-索引.md` 四份索引；`docs/INDEX.md:72` 由 `docs-owner` 补第 11 篇逐文件登记。就地更新、编号不重排、不跨 token 堆放，归档前由 `port-doc-syncer` 按 token 完成同步（对应 `tasks.md` 3.3）。
+- 门禁结论：`python tools/scripts/check_porting_docs.py` → `files=37 violations=0 selftest=ok`、`Porting docs OK`；`python tools/scripts/check_encoding.py` 1741 文件全过；`index_orphan` / `porting_index_orphan` 均为 0，37 处唯一上游锚 / 13 个上游文件 `bad=0`。
+- `docs/porting/**` 是 L3 推导层、非权威，不覆盖 `CODEBUDDY.md` / `WC3-MELEE-RULES.md` / ADR / `openspec/specs`，不把推导层结论写成权威事实。
 
 ## 源码分析同步
 
-- 本批**不触及 `crates/**` 实现、无需落盘** `docs/analysis/**`：成文只写本 change 目录内文件；`design.md` 虽引用 `crates/` 路径作锚，但不新增 / 编辑源码分析篇目、不产生新的 `crates/<path>:行号` 篇目锚，按豁免口径登记「无需同步 + 依据」；实施批次按 `F:` owner 映射同步，`verify_all.py::analysis_doc_sync_check()` 做结构门禁。
+- **结论（实施 / 收口批次）：已触及 `crates/**` 实现、已同步。** 已由 `analysis-doc-syncer` 按 `docs/analysis/00-索引.md` 的 `F:` owner 映射同步 23 个 `docs/analysis/**` 文件：`core/18-AI形状表与决策编排.md` 主刷新三档 `DifficultyLayer` / `SCRIPT_GUARD_RULES` / `capability_allowed` / `filter_guarded_commands`、四族 `census_race_code`→`race_profile` 精确查表、`0xA4` 尾段 / DEPOSIT 一次入账、`bypassFog` 两问知识门、波次帧注入优先、33/33/33 与 golden hash 沿用；其余 13 篇纯锚平移 / `updated`，3 分组索引 + 总索引就地登记，无新增 / 改名 / 移出篇目。
+- 门禁结论：`python tools/scripts/check_analysis_docs.py` → `files=49 violations=0 selftest=ok`、19 项 selftest 缺陷态反向验证全过；`verify_all.py::analysis_doc_sync_check()` 对本小节做「存在且非空」的结构门禁通过，结论真伪由 `critic` 复核，锚行号由实测取得、不把推导层结论写成权威事实。
 
 ## 规格门
 
@@ -60,3 +65,13 @@
 - **成文**：`openspec validate ai-difficulty-behavior` 与 `openspec validate --all` 通过、`python tools/scripts/check_encoding.py` 通过；`python tools/scripts/verify_all.py --fingerprint ai-difficulty-behavior` 实算指纹回填「## 规格门」，宿主机 Python 结构门禁通过；完整 `verify_all.py` 的 cargo 两步待 VM、由实施 / 收口批次回传输出，不冒充已跑。
 - **主 specs 变化**：本批只成文、未归档、未合并 delta，主 `openspec/specs/` 无变化。
 - **如实登记**：真窗口 `8.x` / CI 双平台 / 双平台 golden hash / macOS · ARM64 · 其它 rustc 一律「待人工 / 待 VM」，AI 不代签；CPU 回归 MUST NOT 冒充「规则已完整实现 / 已人工验收」。
+- **实施 / 收口（VM `/srv/rust_dazhang`）**：`python3 tools/scripts/verify_all.py` → `Verification OK`；`cargo test -p w3-core --lib` 170 passed、`cargo test -p w3-core --test determinism` 35 passed、`cargo test -p w3-core --test ai_difficulty_behavior` 6 passed、`cargo fmt --all -- --check` 通过。
+- **本机只读门禁**：宿主机 `check_encoding.py` / `check_source_conventions.py` / `check_porting_docs.py` / `check_analysis_docs.py` 全绿。
+- **形态①反向验证（A-B 改坏验红）**：由 `sim-owner` 对「注入 0 档回落到语义表占位」实测 —— 临时删 `.filter` 后新测试 `FAILED reason=zero_injection_is_not_truth`、恢复后全绿，缺陷态未留存；按 `CODEBUDDY.md §5` 由 `critic` 清单第 11 项③ 复核。
+- **如实登记（实施 / 收口批次）**：真窗口 `8.x` / CI 双平台 `verify_all.py` / 双平台 golden hash 逐字节比对 / macOS · ARM64 · 其它 rustc 一律「待人工 / 待 VM」，AI 不代签。
+
+## 已知限制
+
+- **已知限制 1（底稿锚偏差，已就地订正、四件套不改）**：`design.md:53` 的 K2 底稿把 `openwar3/src/ai/index.ts:6-9` 标为 `AI_SCRIPT_RACES`；固定提交实测 `:6-9` 是四族脚本的四个 `import`，`AI_SCRIPT_RACES` 实为 `:72-77`、`SCRIPTS` 为 `:60-65`。四件套已锁定不改（改 `design.md` 会解锁规格门），移植新篇与索引已用准确锚 `index.ts:6-9,60-65,67-77,131-158`，`crates/w3-core/src/ai_difficulty_behavior.rs:8` 模块注释已就地订正为 `:60-65,72-77`。
+- **已知限制 2（陈旧版本号口径，登记为已知限制、四件套不改）**：`design.md:60` / `proposal.md:26` 残留「30→31」陈旧版本号口径；本子 change 实际沿用 `SNAPSHOT_VERSION` / `SIM_VERSION` / `PROTOCOL_VERSION` = 33/33/33 与 golden hash `0x005cec7bd6a5ed81`、不 bump。四件套已锁定不改，登记为已知限制、不解锁规格门。
+- **已知限制 3（导出表参考缺口，不臆造导出列）**：本机合法导出表已核无 AI 难度倍率 / 首波延迟 / 波间隔列（`Misc/MechanismValues.yaml` 唯一键 `damage_matrix`；`docs/references/EXPORT-YAML-SCHEMA.md:104-105` 已补登既有 `damage_matrix` 事实、不新增 AI 难度列），三档倍率 / 波次帧仍 `[待核]`、按 ADR 0004 运行时注入，属参考缺口、不冻结编译期常量、不臆造导出列（消项口径见「待确认项」）。

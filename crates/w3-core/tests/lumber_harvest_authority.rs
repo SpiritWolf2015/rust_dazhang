@@ -46,6 +46,19 @@ fn injected_defs() -> FrozenDefinitions {
     // R1.4：开启定义层建筑规则，使建筑 / 资源点的权威速度钳为 0。
     mechanisms.combat.rooted_ancients_block_move = true;
     let roles = BTreeMap::from([
+        // 四族策略按 census 冻结角色登记派生真实族码，工人 MUST 有本族
+        // 角色登记，否则决策编排显式不产出（不靠席位号合成族码）。
+        (
+            WORKER_DEF,
+            FactionUnitRole {
+                slot: FactionSlot::First,
+                is_building: false,
+                requires_blight: false,
+                uprootable: false,
+                is_worker: true,
+                is_undead: false,
+            },
+        ),
         (
             TREE_DEF,
             FactionUnitRole {

@@ -26,7 +26,7 @@ use crate::ai_captain_rules::{
 use crate::ai_difficulty_rules::AiDifficulty;
 use crate::ai_insane_rules::{InsanePrivilege, KnowledgeQuestion, knows_gate, privileges};
 use crate::entity::EntityId;
-use crate::gameplay::DefId;
+use crate::gameplay::{DefId, FrozenDefinitions};
 
 /// 六级 `pickTarget` 短路阶梯的层数（末项 `BaseFallback` 只作兜底、不参与六层）。
 pub const CAPTAIN_LADDER_LEVELS: usize = 6;
@@ -129,16 +129,17 @@ pub fn phase_frames(phase: CaptainPhase) -> u64 {
 
 /// 波次决策是否在本整数帧到期：上游浮点秒周期只以冻结 30 Hz 整数帧表达。
 ///
-/// `Newbie` 的首波延迟 / 波间隔取 `ai_captain_rules` 的查表形状，其余档用
-/// 攻击周期整数帧；未登记档显式返回 `false`，不静默回落默认档（ADR 0004）。
-pub fn captain_wave_due(frame: u64, difficulty: AiDifficulty) -> bool {
-    let Some(first) = first_wave_frames(difficulty) else {
+/// 首波延迟 / 波间隔由 `ai_captain_rules` 查 `FrozenDefinitions` 的冻结真值
+/// （注入优先、未注入取合成中性占位），零间隔档用攻击周期整数帧；未登记档
+/// 显式返回 `false`，不静默回落默认档（ADR 0004）。
+pub fn captain_wave_due(frame: u64, difficulty: AiDifficulty, defs: &FrozenDefinitions) -> bool {
+    let Some(first) = first_wave_frames(defs, difficulty) else {
         return false;
     };
     if frame < first {
         return false;
     }
-    let gap = wave_gap_frames(difficulty).unwrap_or(0);
+    let gap = wave_gap_frames(defs, difficulty).unwrap_or(0);
     let period = if gap > 0 {
         gap
     } else {

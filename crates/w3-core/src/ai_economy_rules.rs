@@ -16,6 +16,8 @@
 //! 本机合法导出表注入**；切片等级 / 耐心 / 倍率分子一律是合成中性形状。
 
 use crate::ai_difficulty_rules::{AiDifficulty, DifficultyRule, difficulty_code, difficulty_rule};
+use crate::ai_insane_rules::deposit_bonus_numerator;
+use crate::gameplay::FrozenDefinitions;
 
 /// 冻结的 30 Hz 整数帧换算口径（形状用，非玩法真值）。
 pub const SHAPED_LOGIC_FPS: u64 = 30;
@@ -119,19 +121,32 @@ pub fn repair_applies(difficulty: AiDifficulty) -> bool {
     difficulty_rule(difficulty_code(difficulty)).is_some()
 }
 
-/// DEPOSIT 端一次性入账倍率分子（形状为 `harvest_factor_numerator`）。
+/// 采集切片的目标名额形状（合成中性形状，真值 `[待核]` 运行时注入）。
 ///
-/// 倍率真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入；本函数只
-/// 登记形状，MUST NOT 在 pickup 端乘、MUST NOT 乘两次、MUST NOT 改携带量
-/// 或矿点枯竭时程，且仍受既有 `upkeepShare` / `afterTax` 经济规则约束。
-pub fn deposit_factor(rule: &DifficultyRule) -> u32 {
+/// 只查 `harvest_factor_numerator` 语义列，与 DEPOSIT 端倍率严格分账：
+/// 倍率只由 [`FrozenDefinitions`] 冻结真值给出，MUST NOT 拿名额形状列
+/// 冒充倍率，也 MUST NOT 把编译期形状冻结成 DEPOSIT 入账常量。
+pub fn harvest_slice_capacity(rule: &DifficultyRule) -> u32 {
     rule.harvest_factor_numerator.max(1)
 }
 
-/// DEPOSIT 端一次性入账的纯整数形状：入参是既有 `afterTax` / `upkeepShare`
-/// 结算后的入账额，倍率只在此处乘一次（无第二套资源账本）。
-pub fn deposit_amount(rule: &DifficultyRule, post_tax_amount: i64) -> i64 {
-    post_tax_amount.saturating_mul(i64::from(deposit_factor(rule)))
+/// DEPOSIT 端一次性入账倍率分子：只查冻结真值表并经 `Insane` 特权授权。
+///
+/// 倍率真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入；MUST NOT
+/// 在 pickup 端乘、MUST NOT 乘两次、MUST NOT 改携带量或矿点枯竭时程，
+/// 且仍受既有 `upkeepShare` / `afterTax` 经济规则约束。
+pub fn deposit_factor(defs: &FrozenDefinitions, difficulty: AiDifficulty) -> u32 {
+    deposit_bonus_numerator(defs, difficulty)
+}
+
+/// DEPOSIT 端一次性入账的纯整数结算：入参是既有 `afterTax` /
+/// `upkeepShare` 结算后的入账额，倍率只在此处乘一次（无第二套资源账本）。
+pub fn deposit_amount(
+    defs: &FrozenDefinitions,
+    difficulty: AiDifficulty,
+    post_tax_amount: i64,
+) -> i64 {
+    post_tax_amount.saturating_mul(i64::from(deposit_factor(defs, difficulty)))
 }
 
 /// 扩张耐心次数（合成中性形状；真值 `[待核]` 按 ADR 0004 运行时注入）。

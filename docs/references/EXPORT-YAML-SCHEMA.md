@@ -101,7 +101,8 @@ records:
 | `Units/*.yaml` | `UnitData` / `UnitBalance` / `UnitWeapons` / `UnitAbilities` / `AbilityData` / `ItemData` / `UpgradeData` / `AbilityBuffData` | 真实 SLK 表经 SYLK 解析 |
 | `Misc/*.yaml` | `MechanismValues` / `UnitRoles` / `ShopShelves` / `CampScripts` / `DropTables` / `NeutralCategories` / `UnitCombatTypes` / `DefIdAliases` | 内容层自定义结构表，War3 客户端不导出 |
 
-- `ShopShelves.yaml` 从 `Units/ItemData.slk` 逐条派生（`itemID` / `goldcost` / `class` / `stockMax` / `uses` / `usable` / `sellable`），效果三列保持中性；`MechanismValues.yaml` 为单行空对象；其余 6 张为空结构表。`source` 明写「无对应导出源」，不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
+- `ShopShelves.yaml` 从 `Units/ItemData.slk` 逐条派生（`itemID` / `goldcost` / `class` / `stockMax` / `uses` / `usable` / `sellable`），效果三列保持中性；`MechanismValues.yaml` 缺省为单行空对象，提供 `Units/MiscGame.txt` 时投射 `damage_matrix` 一列——按 `DamageBonus*` 七行固定序派生 7×8 百分比整数矩阵、手工拼成 JSON 字符串写进单个单元格，缺字段 / 列数不符 / 倍率文本非法显式报错、不给 `MiscGame.txt` 时回落中性空表（`crates/w3-export/src/export/misc.rs:394-402`；`crates/w3-export/src/export/misc_tests.rs:306-316`）；其余 6 张为空结构表。`Misc/*.yaml` 仍是内容层自定义结构表、非客户端导出（`docs/references/EXPORT-YAML-SCHEMA.md:102`），未投射时 `source` 明写「无对应导出源」、投射时改记 `Units/MiscGame.txt DamageBonus*` 派生来源，不编造任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。
+- 本轮不新增 AI 难度 / deposit / insane / wave 帧相关列：本机合法导出表无对应列，AI 难度倍率与波次帧数值真值仍 `[待核]`（属参考缺口；消项由人用本机合法导出表 / 原版客户端核对，按 ADR 0004 运行时注入、不冻结编译期常量），列名清单结构与章节编号不变。
 - 语义与 `tools/scripts/gen_misc_tables.py` 一致，但由 Rust 导出器自带，CLI 一次产出完整 12 张、不依赖外部 Python 运行时。
 - `recordCount` 恒等于 `records` 长度，由 `SlkTable::validate()` 校验。
 

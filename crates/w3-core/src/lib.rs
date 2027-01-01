@@ -48,6 +48,7 @@ pub mod ai_captain_rules;
 pub mod ai_captain_state;
 pub mod ai_captain_state_rules;
 pub mod ai_casting_rules;
+pub mod ai_difficulty_behavior;
 pub mod ai_difficulty_rules;
 pub mod ai_economy_rules;
 pub mod ai_hero_training_rules;
@@ -200,14 +201,15 @@ pub use fog_of_war::{
 pub use frame::{Frame, FrameClock};
 pub use gameplay::{
     ABILITY_BEHAVIOR_BITS, AbilityDef, AbilityLevelDef, AiState, AuraState, BehaviorSpec,
-    BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime, DefId, DefinitionError, EffectDef, EffectKind,
-    EffectOutcome, FrozenDefinitions, GameplayCommand, GameplayCommandError, GameplayCommandKind,
-    GameplayCommandQueue, HeroDeathRecord, HeroReviveState, HeroState, ItemDef, PlayerEconomy,
-    PlayerId, ProductionItem, ReviveCharge, ReviveConstants, ReviveCost, ReviveQueueItem,
-    SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, StatMods, TownHallConstants,
-    TownHallCost, TownHallTier, TownHallUpgradeCharge, TownHallUpgradeItem, TownHallUpgradeState,
-    UnitCostDef, UnitDef, UnitGameplayState, UpgradeCostDef, UpgradeDef, VictoryState, WaveState,
-    WorldGameplayState, decode_effect_kind, effect_kind_code, restore_by_percent,
+    BuffInstance, CONTENT_HASH_SCHEMA, CastRuntime, DefId, DefinitionError, DifficultyBonusDef,
+    EffectDef, EffectKind, EffectOutcome, FrozenDefinitions, GameplayCommand, GameplayCommandError,
+    GameplayCommandKind, GameplayCommandQueue, HeroDeathRecord, HeroReviveState, HeroState,
+    ItemDef, PlayerEconomy, PlayerId, ProductionItem, ReviveCharge, ReviveConstants, ReviveCost,
+    ReviveQueueItem, SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, StatMods,
+    TownHallConstants, TownHallCost, TownHallTier, TownHallUpgradeCharge, TownHallUpgradeItem,
+    TownHallUpgradeState, UnitCostDef, UnitDef, UnitGameplayState, UpgradeCostDef, UpgradeDef,
+    VictoryState, WaveState, WorldGameplayState, decode_effect_kind, effect_kind_code,
+    restore_by_percent,
 };
 pub use gameplay_architecture::{
     DefinitionLayerCounts, DefinitionTables, LAYER_FORMATION_OFFSETS, LAYERED_HASHED_FIELDS,

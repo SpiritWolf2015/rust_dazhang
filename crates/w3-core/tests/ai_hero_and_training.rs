@@ -837,8 +837,13 @@ fn jass_injection_takes_priority_without_double_execution() {
         snap_a.gameplay.lumber_harvest.workers.is_empty(),
         "reason=jass_priority_suppresses_decision_pass_harvest"
     );
+    // 四族真实族码的累积有序切片驱动采集权威态；往返工人在推进帧末
+    // 可能已回城清空，故以权威 `gathered` 计数作非平凡性判据。
     assert!(
-        !snap_c.gameplay.lumber_harvest.workers.is_empty(),
+        snap_c
+            .positions
+            .iter()
+            .any(|record| record.gameplay.gathered > 0),
         "reason=decision_pass_harvest_is_observable"
     );
     assert_eq!(

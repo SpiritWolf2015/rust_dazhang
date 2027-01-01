@@ -1,7 +1,26 @@
 //! `ai_insane_rules` 单元测试（同模块外置，守单文件代码预算）。
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::ai_difficulty_rules::{DIFFICULTY_RULES, MELEE_INSANE, MELEE_NEWBIE, MELEE_NORMAL};
+use crate::gameplay::DifficultyBonusDef;
+
+/// 三档倍率冻结真值注入夹具（合成原创整数 `[待核]`，非经典真值）。
+fn injected_defs() -> FrozenDefinitions {
+    let bonuses = BTreeMap::from([
+        (MELEE_NEWBIE, DifficultyBonusDef::default()),
+        (MELEE_NORMAL, DifficultyBonusDef::default()),
+        (
+            MELEE_INSANE,
+            DifficultyBonusDef {
+                deposit_bonus_numerator: 3,
+                ..DifficultyBonusDef::default()
+            },
+        ),
+    ]);
+    FrozenDefinitions::empty().with_difficulty_bonuses(bonuses)
+}
 
 /// 表形态判据：码升序、精确查表互逆、两项特权都只登记 `Insane`。
 fn table_is_wellformed(rows: &[InsanePrivilegeRule]) -> bool {
@@ -81,20 +100,33 @@ fn shape_covers_tiers_gate_and_deposit_bonus() {
         KNOWLEDGE_QUESTIONS.len() == 2 && INSANE_PRIVILEGES.len() == 2,
         "reason=map_known_data_is_not_registered_as_question"
     );
-    let newbie = difficulty_rule(MELEE_NEWBIE).expect("reason=newbie_row");
-    let normal = difficulty_rule(MELEE_NORMAL).expect("reason=normal_row");
+    let defs = injected_defs();
     let insane = difficulty_rule(MELEE_INSANE).expect("reason=insane_row");
-    assert_eq!(deposit_bonus_numerator(newbie), 1, "reason=newbie_no_bonus");
-    assert_eq!(deposit_bonus_numerator(normal), 1, "reason=normal_no_bonus");
     assert_eq!(
-        deposit_bonus_numerator(insane),
-        2,
-        "reason=insane_bonus_shape"
+        deposit_bonus_numerator(&defs, AiDifficulty::Newbie),
+        1,
+        "reason=newbie_no_bonus"
     );
     assert_eq!(
-        deposit_bonus_numerator(insane),
+        deposit_bonus_numerator(&defs, AiDifficulty::Normal),
+        1,
+        "reason=normal_no_bonus"
+    );
+    assert_eq!(
+        deposit_bonus_numerator(&defs, AiDifficulty::Insane),
+        3,
+        "reason=insane_bonus_truth_is_injected"
+    );
+    // 编译期形状倍率 MUST NOT 冒充注入真值；未注入态显式中性 `1`。
+    assert_ne!(
+        deposit_bonus_numerator(&defs, AiDifficulty::Insane),
         insane.harvest_factor_numerator,
-        "reason=bonus_is_shaped_by_rule_column"
+        "reason=shaped_column_must_not_be_the_truth"
+    );
+    assert_eq!(
+        deposit_bonus_numerator(&FrozenDefinitions::empty(), AiDifficulty::Insane),
+        1,
+        "reason=uninjected_is_neutral"
     );
     assert_eq!(
         engine_privilege(AiDifficulty::Insane),
@@ -131,13 +163,18 @@ fn reverse_validation_form_one_counterexamples() {
         Some(widened.as_slice()),
         "reason=fixed_gate_must_differ_from_widened_defect"
     );
-    // 缺陷态：倍率绕过规则行冻结进编译期常量并授予所有档。
+    // 缺陷态：倍率绕过冻结真值表冻结进编译期常量并授予所有档。
     let defect_frozen_constant = 2u32;
-    let newbie = difficulty_rule(MELEE_NEWBIE).expect("reason=newbie_row");
+    let defs = injected_defs();
     assert_ne!(
         defect_frozen_constant,
-        deposit_bonus_numerator(newbie),
+        deposit_bonus_numerator(&defs, AiDifficulty::Insane),
         "reason=frozen_constant_defect_must_differ"
+    );
+    assert_eq!(
+        deposit_bonus_numerator(&defs, AiDifficulty::Newbie),
+        1,
+        "reason=frozen_constant_is_not_granted_to_all_tiers"
     );
     assert_eq!(difficulty_rule(4), None, "reason=unknown_tier_has_no_row");
     let defect_fallback = difficulty_rule(4).or_else(|| DIFFICULTY_RULES.first());

@@ -2,7 +2,7 @@
 status: 在写
 owner: client-owner
 crates: crates/w3-client/ crates/w3-app/
-updated: 2027-01-01
+updated: 2027-01-02
 ---
 
 # 04 开局装配与 LAN 启动
@@ -32,13 +32,13 @@ Melee 开局把起始点、种族、席位、AI 玩家与 LAN 房间装配成一
 | `melee/lan_launch` | 启动身份校验与房间装配 | `crates/w3-client/src/melee/lan_launch.rs:190` |
 | `w3-app/real_melee` | 真实 Melee 注入入口 | `crates/w3-app/src/real_melee.rs:29` |
 
-`[已核]` `OPENING_IDS` 给出四族开局 ID 表，`inject_real_melee` 把真实 Melee 定义注入装配层；`w3-app::freeze_definitions` 把内容层定义冻结成内核定义（`crates/w3-app/src/real_melee.rs:15`；`crates/w3-app/src/real_melee.rs:29`；`crates/w3-app/src/inject.rs:416`）。
+`[已核]` `OPENING_IDS` 给出四族开局 ID 表，`inject_real_melee` 把真实 Melee 定义注入装配层；`w3-app::freeze_definitions` 把内容层定义冻结成内核定义（`crates/w3-app/src/real_melee.rs:15`；`crates/w3-app/src/real_melee.rs:29`；`crates/w3-app/src/inject.rs:424`）。
 
 ## 4. 调用链
 
 `[已核]` 链路为「`validate_launch_identity` 校验启动身份 → `room_assembly` 装配房间 → `SeatPlan` / `PlacementOwner` 分配席位 → `melee_start_commands_with_races` 生成开局命令 → `command.rs` 冻结三键 → `w3-core` 权威状态」；`project_sloc` 把导出的浮点起始点折算成 `SimFixed`（`crates/w3-client/src/melee/lan_launch.rs:167`；`crates/w3-client/src/melee/lan_start.rs:342`；`crates/w3-client/src/melee/start_locations.rs:37`）。
 
-来源锚：`crates/w3-client/src/melee/lan_launch.rs:266`、`crates/w3-app/src/inject.rs:416`
+来源锚：`crates/w3-client/src/melee/lan_launch.rs:266`、`crates/w3-app/src/inject.rs:424`
 
 ```mermaid
 flowchart TD
@@ -53,7 +53,7 @@ flowchart TD
     PROJECT --> CMDS
 ```
 
-上图节点对应 `crates/w3-client/src/melee/lan_launch.rs:266` 的对局启动、`crates/w3-app/src/inject.rs:416` 的定义冻结与 `crates/w3-client/src/melee/lan_start.rs:342` 的开局命令，逐锚说明见下表。
+上图节点对应 `crates/w3-client/src/melee/lan_launch.rs:266` 的对局启动、`crates/w3-app/src/inject.rs:424` 的定义冻结与 `crates/w3-client/src/melee/lan_start.rs:342` 的开局命令，逐锚说明见下表。
 
 | 图节点 | 语义 | 锚 |
 |---|---|---|
@@ -83,4 +83,4 @@ flowchart TD
 | 起始点投影 | `crates/w3-client/src/melee/start_locations.rs:37` |
 | 席位计划 | `crates/w3-client/src/melee/lan_seats.rs:65` |
 | 启动身份校验 | `crates/w3-client/src/melee/lan_launch.rs:167` |
-| 定义冻结 | `crates/w3-app/src/inject.rs:416` |
+| 定义冻结 | `crates/w3-app/src/inject.rs:424` |

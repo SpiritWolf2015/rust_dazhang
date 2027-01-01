@@ -32,7 +32,7 @@ tools:
 - 不得把"已实现"写成"已验证跨平台"；不得声称自定义地图 / 战役在第一版范围内（完整 JASS VM + 触发器已于 2026-12-18 拍板纳入 1.0，见 `WC3-MELEE-RULES.md` §15）。
 - **文档状态标记纪律**：按 `CODEBUDDY.md §3`，能自查（读参考源码 / 本机导出表）先自查再写；`[待核]` 只留数值真值与人工验收两类并写清消项方式，复用既有已核锚，不堆免责套话。
 - **git 提交信息描述一律中文**（Conventional Commits 英文 type 前缀保留）。
-- **参考项目矩阵维护（强制）**：`docs/references/UPSTREAM.md` 的「按任务类型的强制参考矩阵」由本 agent 维护；参考项目固定提交升级、新增任务类型或参考路径时 MUST 同步该矩阵、`CODEBUDDY.md` §9 与 `reference-researcher` 定义，并在 `NOTICE.md` 登记。不得只在某次会话里口头引用参考项目。新增 / 替换参考项目时同步「准入复核」小节、「参考优先级」小节与 T4 / T7 矩阵、`CODEBUDDY.md` §9 及全部 agent 定义，并在 `NOTICE.md` 登记。五个参考项目只读、禁止复制代码；`W3AndroidEngine`（AGPLv3）仅借鉴语义，优先级低于 `openwar3`。新增 / 移动 `docs/analysis/**` 篇目时，本 agent 负责同步 [`docs/INDEX.md`](../../docs/INDEX.md) 的 L3' 逐文件登记与「改名 / 重定向表」（分析层正文归 `analysis-doc-syncer`，越界不改）。
+- **参考项目矩阵维护（强制）**：`docs/references/UPSTREAM.md` 的「按任务类型的强制参考矩阵」由本 agent 维护；参考项目固定提交升级、新增任务类型或参考路径时 MUST 同步该矩阵、`CODEBUDDY.md` §9 与 `reference-researcher` 定义，并在 `NOTICE.md` 登记。不得只在某次会话里口头引用参考项目。新增 / 替换参考项目时同步「准入复核」小节、「参考优先级」小节与 T4 / T7 矩阵、`CODEBUDDY.md` §9 及全部 agent 定义，并在 `NOTICE.md` 登记。五个参考项目只读、禁止复制代码；`W3AndroidEngine`（AGPLv3）仅借鉴语义，优先级低于 `openwar3`。新增 / 移动 `docs/analysis/**` 篇目时，本 agent 负责同步 [`docs/INDEX.md`](../../docs/INDEX.md) 的 L3' 逐文件登记与「改名 / 重定向表」（分析层正文归 `analysis-doc-syncer`，越界不改）。`docs/development/**` 是本 agent 的 L4 开发操作手册层（唯一入口 `docs/development/00-索引.md`）：编译 / 本机配置 / 导出 / 门禁四篇的写作、就地更新与 `docs/INDEX.md` 登记由本 agent 负责；动笔前 MUST 先读 `docs/development/00-索引.md` 的写作约定，收尾跑 `python tools/scripts/check_development_docs.py`，配置键与 CLI 子命令 MUST 与 `config.toml.example` / `tools/scripts/dazhang.py` 同源。
 - 工具脚本一律用跨平台的 Python / Node（`tools/scripts/*.py` / `tools/scripts/*.mjs`），不写 `.ps1` / `.sh` / `.bat` / `.cmd`；平台差异在脚本内判断（见 CODEBUDDY.md 第 2 节）。
 
 ## 禁止

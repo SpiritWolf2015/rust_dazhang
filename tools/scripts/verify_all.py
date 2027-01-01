@@ -342,6 +342,29 @@ def analysis_doc_sync_check() -> bool:
     return True
 
 
+def development_doc_sync_hint() -> bool:
+    """变更提醒（只提示、不拦截）：最近提交触及开发文档单一事实源但未同步文档。
+
+    借 Linux scripts/checkpatch.pl 的「文件增删移是否需更新 MAINTAINERS」提醒
+    口径；CI 浅克隆没有 HEAD~1 时静默跳过，不作为门禁失败。
+    """
+    try:
+        result = subprocess.run(
+            ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            return True
+        files = result.stdout.splitlines()
+    except OSError:
+        return True
+    triggers = {"tools/scripts/dazhang.py", "config.toml.example"}
+    hit = [f for f in files if f in triggers or f.startswith("crates/w3-export/")]
+    if hit and not any(f.startswith("docs/development/") for f in files):
+        print(f"hint=development_docs_may_need_update sources={','.join(hit[:5])}")
+    return True
+
+
 def fingerprint_cli(change_name: str) -> int:
     """只读输出指定 active change 的四件套指纹；失败以英文结构化信息报错。"""
     if change_name not in active_change_names():
@@ -397,10 +420,15 @@ def main() -> int:
         "analysis docs (layout / frontmatter / index / dead links / anchors / diagrams / no-asset)",
         [sys.executable, "tools/scripts/check_analysis_docs.py"],
     )
+    ok &= run(
+        "development docs (layout / frontmatter / index / dead links / homesource / no-asset)",
+        [sys.executable, "tools/scripts/check_development_docs.py"],
+    )
     ok &= decision_memo_check()
     ok &= spec_gate_check()
     ok &= rule_doc_sync_check()
     ok &= analysis_doc_sync_check()
+    ok &= development_doc_sync_hint()
 
     if not ok:
         print("Verification FAILED", file=sys.stderr)

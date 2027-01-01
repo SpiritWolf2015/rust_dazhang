@@ -52,6 +52,8 @@ GPLv3 保证的是：任何分发的修改版都必须以同协议提供源码�
 
 ## 快速开始
 
+详细操作手册见 [`docs/development/00-索引.md`](docs/development/00-索引.md)：[克隆后如何编译](docs/development/01-克隆后如何编译.md) / [本机客户端与配置](docs/development/02-本机客户端与配置.md) / [导出 war3 资源](<docs/development/03-导出 war3 资源.md>) / [门禁与排障](docs/development/04-门禁与排障.md)；本段只留最短命令清单。
+
 统一运维入口是 `python tools/scripts/dazhang.py`，clone 后先跑 `--help` 自描述全部子命令、`doctor` 只读自检本机工具链与导出数据状态：
 
 ```bash

@@ -8,7 +8,7 @@
 - [x] 2.1 `ability-spell-handler-dispel`：驱散类逐 code 语义（`SPELL_HANDLERS` 的 `dispel` 8 个 code）。
 - [x] 2.2 `ability-spell-handler-summons`：召唤 / 变形 / 转化类逐 code 语义。
 - [x] 2.3 `ability-ai-casting-decisions`：`src/ai/casting.ts` 决策分层 / 友敌池 / 独立 pass 时钟 / 命令卡序。
-- [ ] 2.4 `ability-field-scheduling`：`src/sim/world.ts` 的持续场 / 波次整数帧调度。
+- [x] 2.4 `ability-field-scheduling`：`src/sim/world.ts` 的持续场 / 波次整数帧调度。
 - [ ] 2.5 `ability-target-admission`：目标允许与阵营承认。
 - [ ] 2.6 `ability-aura-passives`：光环 / 被动 / buff 深层语义与每帧重算。
 - [ ] 2.7 `ability-item-shop-skills`：道具 / 商店 / 回城类技能效果。

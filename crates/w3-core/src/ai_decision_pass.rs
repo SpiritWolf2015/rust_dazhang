@@ -30,6 +30,14 @@
 //! MUST NOT 借 `Gather` / `Build` 冒充维修命令（既有命令面不变）。
 //! 三档差异只由 `difficulty_rule` 与形状表的查表列体现，不写散落 if 链；
 //! 形状数值真值 `[待核]` 按 ADR 0004 运行时读本机合法导出表注入。
+//!
+//! 建造 pass 的稳定尾段由 `ai_hero_training_rules` 的「英雄池 → 兵营近战 /
+//! 远程兵 → 技能点 → 祭坛复活」四段纯函数分派承接：`Train` 落既有
+//! `enqueue_production` → `UnitGameplayState.production` → `complete_production`
+//! 队列，`LearnAbility` 落既有技能点门，`ReviveHero` 落既有费用 / 时间事务；
+//! 四段仍共用本模块唯一的 `validate_gameplay_command` + `apply_gameplay`
+//! 门，不新增权威字段 / 帧阶段 / 随机流 / 命令排序键 / 第二决策源，
+//! 建筑未完工 MUST 拒单（R4.1 / R4.2 / R6.3 / R12.7 / ADR 0002 §3-8）。
 
 use super::*;
 use crate::ai_build_array_rules::{
@@ -47,6 +55,7 @@ use crate::ai_difficulty_rules::{AiDifficulty, DifficultyRule, difficulty_code, 
 use crate::ai_economy_rules::{
     ECONOMY_PASSES, EconomyPass, expansion_delay_frames, repair_applies,
 };
+use crate::ai_hero_training_rules::{TrainingView, hero_training_commands};
 use crate::ai_insane_rules::{KnowledgeQuestion, deposit_bonus_numerator, knows_gate, privileges};
 use crate::ai_race_profiles::{RaceProfile, race_profile};
 use crate::ai_worker_assignment_rules::{
@@ -72,6 +81,8 @@ pub(super) struct DecisionView {
     pub wave_id: u32,
     /// 四族建造表消费的只读输入（含按单位类型重建的 census 与运行预算）。
     pub build_input: BuildLoopInput,
+    /// 英雄 / 兵营训练、技能点与祭坛复活的只读投影（不新增权威字段）。
+    pub training: TrainingView,
 }
 
 /// 决策编排的稳定 pass 序号（诊断 / 回归判据用，不进权威状态）。
@@ -174,6 +185,11 @@ fn push_build(
     };
     let outcome = run_build_loop(defs, race_code, difficulty, &view.build_input);
     for kind in outcome.commands {
+        commands.push(internal_command(frame, target, kind));
+    }
+    // 同一建造 pass 的稳定尾段：英雄 → 近战 / 远程兵 → 技能点 → 复活。
+    // 四段只读冻结真值与既有权威态，命令仍逐条经既有校验门落地。
+    for kind in hero_training_commands(defs, &view.build_input, &view.training, race_code) {
         commands.push(internal_command(frame, target, kind));
     }
 }
@@ -305,7 +321,9 @@ pub(super) fn pass_tag(kind: &GameplayCommandKind) -> u8 {
         GameplayCommandKind::Train { .. }
         | GameplayCommandKind::Research { .. }
         | GameplayCommandKind::Build { .. }
-        | GameplayCommandKind::UpgradeTownHall { .. } => 2,
+        | GameplayCommandKind::UpgradeTownHall { .. }
+        | GameplayCommandKind::LearnAbility { .. }
+        | GameplayCommandKind::ReviveHero { .. } => 2,
         GameplayCommandKind::SpawnWave { .. } => 3,
         GameplayCommandKind::Cast { .. } => 4,
         _ => 0,
@@ -321,6 +339,10 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
     let mut damaged_buildings = Vec::new();
     let mut owned = Vec::new();
     let mut cells = BTreeSet::new();
+    let mut heroes = Vec::new();
+    let mut altars = Vec::new();
+    let mut barracks = Vec::new();
+    let mut under_construction = BTreeSet::new();
     // `sim.units` 是 `BTreeMap<EntityId, _>`，天然稳定 `EntityId` 顺序。
     for (&id, unit) in &sim.units {
         // 冻结定义层 `lumber_resources` 类别表区分树木 / 木材资源点。
@@ -344,6 +366,29 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
             continue;
         }
         owned.push((id, unit.def_id));
+        // 训练链只读投影：类别表 / 角色登记 / 生产选项表数据驱动，
+        // 不按名字 / rawcode 分派、不新增任何权威运行态字段。
+        if sim.defs.is_hero(unit.def_id) {
+            if let Some(level) = unit.gameplay.hero.map(|hero| hero.level) {
+                heroes.push((id, unit.def_id, level));
+            }
+        }
+        if sim.defs.is_altar(unit.def_id) {
+            altars.push((id, unit.def_id));
+        } else if sim.defs.production_options().contains_key(&unit.def_id)
+            && sim
+                .defs
+                .faction_role(unit.def_id)
+                .is_some_and(|role| role.is_building)
+            && !sim.defs.is_town_hall(unit.def_id)
+        {
+            barracks.push((id, unit.def_id));
+        }
+        // 建筑未完工 MUST NOT 产兵 / 复活：既有 `Train { is_building: true }`
+        // 生产队列项与 v31 施工占位共用同一权威判据。
+        if unit.gameplay.production.iter().any(|item| item.is_building) {
+            under_construction.insert(id);
+        }
         // 受损建筑判据来自权威 `hp` / `max_hp` 与冻结建筑角色，只读消费。
         if unit.hp < unit.max_hp
             && sim
@@ -416,6 +461,45 @@ fn decision_view(sim: &RtsMatch, target: u8) -> DecisionView {
             producers,
             cells: cells.into_iter().collect(),
             town_hall_tier,
+        },
+        training: TrainingView {
+            heroes,
+            altars,
+            barracks,
+            // 死亡登记按稳定 `EntityId` 键序，等级由登记里的英雄状态快照
+            // 给出；复活真值仍由 `ReviveConstants` 在权威事务里结算。
+            dead_heroes: sim
+                .revive
+                .deaths
+                .iter()
+                .filter(|(hero, record)| {
+                    record.owner == target
+                        && sim
+                            .units
+                            .get(*hero)
+                            .is_some_and(|unit| !unit.alive && unit.owner == target)
+                })
+                .map(|(hero, record)| {
+                    (
+                        *hero,
+                        record.gameplay.hero.map(|state| state.level).unwrap_or(1),
+                    )
+                })
+                .collect(),
+            queued_revives: sim.revive.queue.keys().copied().collect(),
+            skill_points: sim.gameplay.abilities.hero_skill_points.clone(),
+            learned: sim.gameplay.abilities.ability_levels.clone(),
+            under_construction: {
+                let mut ids = under_construction;
+                ids.extend(
+                    sim.gameplay
+                        .building_placements
+                        .active
+                        .values()
+                        .map(|placement| placement.worker),
+                );
+                ids
+            },
         },
     }
 }

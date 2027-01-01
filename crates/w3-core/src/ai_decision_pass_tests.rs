@@ -114,6 +114,8 @@ fn fixture_view() -> DecisionView {
             cells: Vec::new(),
             town_hall_tier: TownHallTier::T1,
         },
+        // 无英雄 / 祭坛 / 兵营 / 技能点真值时训练链显式不产出。
+        training: TrainingView::default(),
     }
 }
 
@@ -476,6 +478,7 @@ fn truth_view(defs: &FrozenDefinitions) -> DecisionView {
             cells: vec![(2, 0), (0, 2)],
             town_hall_tier: TownHallTier::T1,
         },
+        training: TrainingView::default(),
     }
 }
 

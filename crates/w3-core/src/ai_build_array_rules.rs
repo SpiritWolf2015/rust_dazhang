@@ -456,7 +456,8 @@ struct ProducePlan {
 }
 
 /// 冻结单位造价 → 行费用；未登记显式返回 `None`（ADR 0004）。
-fn unit_row_cost(defs: &FrozenDefinitions, def_id: DefId) -> Option<RowCost> {
+/// 英雄 / 兵营训练链共用同一真值查表入口，不另立第二套造价口径。
+pub(crate) fn unit_row_cost(defs: &FrozenDefinitions, def_id: DefId) -> Option<RowCost> {
     let cost = defs.unit_cost(def_id)?;
     Some(RowCost {
         gold: cost.gold_cost,

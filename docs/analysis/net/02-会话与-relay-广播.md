@@ -11,7 +11,7 @@ updated: 2027-01-01
 
 ## 1. 背景
 
-局域网联机对战由 `w3-net` 客户端会话与 `w3-relay` 专用服务器角色承接。本篇回答「席位 / 大厅 / 帧收集 / 重连 / 广播如何组织」，对应 `session.rs` / `melee.rs` / `w3-relay/lib.rs` / `w3-relay/melee.rs`。
+局域网联机对战由 `w3-net` 客户端会话与 `w3-relay` 专用服务器角色承接。本篇回答「席位 / 大厅 / 帧收集 / 重连 / 广播如何组织」，对应 `session.rs` / `melee.rs` / `w3-relay/lib.rs` / `w3-relay/melee.rs`；零真人裁判观战 / 双 AI 开局批的增量细目见 [03-裁判观战席位与双AI开局批.md](03-裁判观战席位与双AI开局批.md)。
 
 ## 2. 结论
 

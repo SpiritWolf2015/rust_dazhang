@@ -19,7 +19,7 @@ updated: 2027-01-01
 
 `[已核]` `set_ai` 与帧内日程派生的只读消费点：`set_ai` 先过 `is_playable_ai_target` 合法目标校验，开启时用 `period_for(self.defs.ai_difficulty())` 写 `AiState.decision_period` 与 `next_decision_frame`；v30 起 `run_ai` 只转调外置编排 `run_ai_targets`，后者在目标重校验与共享日程推进处用 `injected_decision_period` 派生同一对既有字段，`None` 态仍走原有 `decision_period.max(1)` 分支，单目标形态逐字节不变（`crates/w3-core/src/sim_match_world.rs:260`；`crates/w3-core/src/sim_match_world.rs:268`；`crates/w3-core/src/sim_match_world.rs:1557`；`crates/w3-core/src/ai_multi_target_pass.rs:29`；`crates/w3-core/src/ai_multi_target_pass.rs:32`；`crates/w3-core/src/ai_multi_target_pass.rs:40`）。
 
-`[已核]` v30 的完整顺序为「`run_ai` → `run_ai_targets`（取 `AiState.targets` 稳定席位序快照 → `is_playable_ai_target` 重新校验与 `next_decision_frame` 判定 → 共享日程只推进一次）→ 逐目标 `run_ai_decision_chain`（注入脚本时 `run_jass_ai` 并 return → 注入态 `decision_pass::run_decision_pass` 并 return → 中性 `Gather` 回落，稳定 `EntityId` 序、`validate_gameplay_command` + `apply_gameplay` 同一门 → `run_ai_casting`）」；施法接缝在注入态由 `run_decision_pass` 末尾复用、在中性态由决策链末尾直接调用，脚本分支 return 前不调用；任一步都不写回命令队列、不注入重放、不新增第二套随机流、不改帧阶段（`crates/w3-core/src/sim_match_world.rs:1557`；`crates/w3-core/src/ai_multi_target_pass.rs:23`；`crates/w3-core/src/ai_multi_target_pass.rs:29`；`crates/w3-core/src/ai_multi_target_pass.rs:43`；`crates/w3-core/src/sim_match_world.rs:1565`；`crates/w3-core/src/sim_match_world.rs:1569`；`crates/w3-core/src/sim_match_world.rs:1578`；`crates/w3-core/src/sim_match_world.rs:1593`；`crates/w3-core/src/sim_match_world.rs:1604`；`crates/w3-core/src/ai_decision_pass.rs:340`）。
+`[已核]` v30 的完整顺序为「`run_ai` → `run_ai_targets`（取 `AiState.targets` 稳定席位序快照 → `is_playable_ai_target` 重新校验与 `next_decision_frame` 判定 → 共享日程只推进一次）→ 逐目标 `run_ai_decision_chain`（注入脚本时 `run_jass_ai` 并 return → 注入态 `decision_pass::run_decision_pass` 并 return → 中性 `Gather` 回落，稳定 `EntityId` 序、`validate_gameplay_command` + `apply_gameplay` 同一门 → `run_ai_casting`）」；施法接缝在注入态由 `run_decision_pass` 末尾复用、在中性态由决策链末尾直接调用，脚本分支 return 前不调用；任一步都不写回命令队列、不注入重放、不新增第二套随机流、不改帧阶段（`crates/w3-core/src/sim_match_world.rs:1557`；`crates/w3-core/src/ai_multi_target_pass.rs:23`；`crates/w3-core/src/ai_multi_target_pass.rs:29`；`crates/w3-core/src/ai_multi_target_pass.rs:43`；`crates/w3-core/src/sim_match_world.rs:1565`；`crates/w3-core/src/sim_match_world.rs:1569`；`crates/w3-core/src/sim_match_world.rs:1578`；`crates/w3-core/src/sim_match_world.rs:1593`；`crates/w3-core/src/sim_match_world.rs:1604`；`crates/w3-core/src/ai_decision_pass.rs:351`）。
 
 `[取舍]` 注入脚本分支优先于决策编排分支、决策编排分支优先于中性回落：三者共用既有共享日程与同源校验接缝，缺源脚本且未注入难度时整条新增路径不存在，故 `None` 态逐帧行为不受难度变量影响；v30 的 golden hash 重取来自目标编码段改形而非三档分支，两条结论不互相冒充（`crates/w3-core/src/sim_match_world.rs:1569`；`crates/w3-core/src/sim_match_world.rs:1578`；`crates/w3-core/src/ai_difficulty_injection_tests.rs:221`；`crates/w3-core/examples/golden_hash.rs:1017`）。
 
@@ -36,7 +36,7 @@ updated: 2027-01-01
 
 `[已核]` `AiState` 仍是四字段，第一项由 v18 的 `Option<PlayerId>` 改形为 v30 的 `BTreeSet<PlayerId>`「零 / 一 / 两个有序目标」，决策日程 / 周期 / 待处理状态由全部目标共享一份；注释要求四处同步：`WorldGameplayState::hash`（显式长度 + 稳定席位序码）、帧提交后快照（整体 clone）、恢复（整体 clone）与 `AiState::first_difference()`（`ai_targets` 独立诊断名）；日程派生只改既有 `decision_period` / `next_decision_frame` 的值，不扩字段（`crates/w3-core/src/gameplay.rs:1851`；`crates/w3-core/src/gameplay.rs:1854`；`crates/w3-core/src/gameplay.rs:1856`；`crates/w3-core/src/gameplay.rs:1876`；`crates/w3-core/src/gameplay.rs:2572`；`crates/w3-core/src/sim_match_state.rs:581`；`crates/w3-core/src/sim_match_state.rs:797`）。
 
-`[已核]` `sim_match.rs` 用 `#[path]` 把 `ai_difficulty_schedule.rs` / `ai_decision_pass.rs` / `ai_multi_target_pass.rs` 挂成同模块私有子模块，故 `super::difficulty_schedule::*`、`super::decision_pass::*`、`super::multi_target_pass::*` 可访问 `RtsMatch` 私有项而不需改 `pub` 边界（`crates/w3-core/src/sim_match.rs:897`；`crates/w3-core/src/sim_match.rs:901`；`crates/w3-core/src/sim_match.rs:906`；`crates/w3-core/src/ai_decision_pass.rs:20`；`crates/w3-core/src/ai_multi_target_pass.rs:14`）。
+`[已核]` `sim_match.rs` 用 `#[path]` 把 `ai_difficulty_schedule.rs` / `ai_decision_pass.rs` / `ai_multi_target_pass.rs` 挂成同模块私有子模块，故 `super::difficulty_schedule::*`、`super::decision_pass::*`、`super::multi_target_pass::*` 可访问 `RtsMatch` 私有项而不需改 `pub` 边界（`crates/w3-core/src/sim_match.rs:897`；`crates/w3-core/src/sim_match.rs:901`；`crates/w3-core/src/sim_match.rs:906`；`crates/w3-core/src/ai_decision_pass.rs:25`；`crates/w3-core/src/ai_multi_target_pass.rs:14`）。
 
 ## 4. 调用链
 
@@ -87,10 +87,10 @@ sequenceDiagram
 | `SCHED` → `TARGETS` | 严格递减三档周期 | `crates/w3-core/src/ai_difficulty_schedule.rs:24` |
 | `loop AiState.targets` | 稳定席位序逐目标调用 | `crates/w3-core/src/ai_multi_target_pass.rs:43` |
 | `alt jass_scripts 非空` | 脚本分支优先并 return | `crates/w3-core/src/sim_match_world.rs:1571` |
-| `alt 注入态无脚本` | 决策编排分支并 return | `crates/w3-core/src/ai_decision_pass.rs:340` |
+| `alt 注入态无脚本` | 决策编排分支并 return | `crates/w3-core/src/ai_decision_pass.rs:351` |
 | `alt 未注入态` | 中性 `Gather` 回落 | `crates/w3-core/src/sim_match_world.rs:1593` |
 | `GATE` → `APPLY` | 同源校验与执行、不入队 | `crates/w3-core/src/sim_match_world.rs:1605` |
-| `PASS` → `CAST` / `CHAIN` → `CAST` | 施法单一接缝两处复用 | `crates/w3-core/src/ai_decision_pass.rs:353` |
+| `PASS` → `CAST` / `CHAIN` → `CAST` | 施法单一接缝两处复用 | `crates/w3-core/src/ai_decision_pass.rs:364` |
 
 来源锚：`crates/w3-core/src/sim_match_world.rs:260`、`crates/w3-core/src/gameplay.rs:1854`
 

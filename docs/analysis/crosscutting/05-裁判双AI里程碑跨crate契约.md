@@ -19,7 +19,7 @@ updated: 2027-01-01
 
 `[已核]` golden hash 重取为 `final_hash=0xe9778c94635978a1`（41 行 / 1371 字节，sha256 `e1b3b9d401010d33f1a9ad286c5d41c968c3f7a5e50294d59344a33edbdc6b8c`），`GOLDEN_SCHEMA` 仍为 `golden-hash/1`；变化只来自 `WorldGameplayState::hash` 把 Option tag 换成显式长度 + `BTreeSet` 稳定席位码，example 本身不提交 `SetAi`、目标集合为空、命令 / 定义层 / 帧阶段 / 随机流不变（`crates/w3-core/examples/golden_hash.rs:1012`；`crates/w3-core/examples/golden_hash.rs:1017`；`crates/w3-core/examples/golden_hash.rs:1021`；`crates/w3-core/src/gameplay.rs:2535`）。
 
-`[已核]` `AiState` 四处同步跨学科成立：`WorldGameplayState::hash` / `Snapshot.gameplay.ai` 整体 clone / `restore_snapshot` 整体恢复 / `AiState::first_difference()` 的 `ai_targets` 独立诊断名都在 `w3-core`；`w3-net` 的 `validate_opening_batch` 只负责「每个 AI 席恰好一条 `SetAi`」的帧 0 批合法性，`w3-relay` 只封存并广播同一批，`w3-client` 只装配并上行同一批，四层都不各自维护目标集合的副本（`crates/w3-core/src/gameplay.rs:1834`；`crates/w3-core/src/gameplay.rs:2535`；`crates/w3-core/src/gameplay.rs:1856`；`crates/w3-core/src/sim_match_state.rs:583`；`crates/w3-core/src/sim_match_state.rs:795`；`crates/w3-net/src/melee.rs:608`；`crates/w3-relay/src/melee.rs:737`；`crates/w3-client/src/melee/lan_launch.rs:463`）。
+`[已核]` `AiState` 四处同步跨学科成立：`WorldGameplayState::hash` / `Snapshot.gameplay.ai` 整体 clone / `restore_snapshot` 整体恢复 / `AiState::first_difference()` 的 `ai_targets` 独立诊断名都在 `w3-core`；`w3-net` 的 `validate_opening_batch` 只负责「每个 AI 席恰好一条 `SetAi`」的帧 0 批合法性，`w3-relay` 只封存并广播同一批，`w3-client` 只装配并上行同一批，四层都不各自维护目标集合的副本（`crates/w3-core/src/gameplay.rs:1843`；`crates/w3-core/src/gameplay.rs:2535`；`crates/w3-core/src/gameplay.rs:1865`；`crates/w3-core/src/sim_match_state.rs:583`；`crates/w3-core/src/sim_match_state.rs:795`；`crates/w3-net/src/melee.rs:608`；`crates/w3-relay/src/melee.rs:737`；`crates/w3-client/src/melee/lan_launch.rs:463`）。
 
 `[取舍]` **AI 决策仍不进联机 `CommandBatch`、不新增第二套随机流**：`SetAi` 两条命令是唯一的开局控制输入，各端 `run_ai` → `run_ai_targets` → `run_ai_decision_chain` 从权威态重算决策，内部命令经同源校验门直接 `apply_gameplay`、不写回队列、不注入重放；`jass_world_view` 只读 match-owned 主 LCG 当前值，随机种族解析也不消耗 `RtsMatch` 主 LCG。Relay 不跑模拟、观战者不提交运行期输入，故双 AI 不构成第二条帧流来源（`crates/w3-core/src/ai_multi_target_pass.rs:9`；`crates/w3-core/src/ai_multi_target_pass.rs:44`；`crates/w3-core/src/sim_match_world.rs:1551`；`crates/w3-core/src/sim_match_world.rs:1592`；`crates/w3-core/src/sim_match_world.rs:1604`；`crates/w3-client/src/melee/lan_launch.rs:495`；`crates/w3-relay/src/melee.rs:656`；`crates/w3-client/src/melee/random_race.rs:6`）。
 
@@ -31,7 +31,7 @@ updated: 2027-01-01
 
 | crate | 本轮承重的跨 crate 契约 | 锚 |
 |---|---|---|
-| `w3-core` | `AiState.targets` 四处同步、三版本号之二、golden hash | `crates/w3-core/src/gameplay.rs:1834` |
+| `w3-core` | `AiState.targets` 四处同步、三版本号之二、golden hash | `crates/w3-core/src/gameplay.rs:1843` |
 | `w3-net` | `PROTOCOL_VERSION`、观战席、双 `SetAi` 开局批校验 | `crates/w3-net/src/melee.rs:530` |
 | `w3-relay` | 零真人大厅、帧 0 唯一封存、观战运行期拒绝 | `crates/w3-relay/src/melee.rs:687` |
 | `w3-client` | 随机族冻结解析、难度冻结注入、只读呈现 | `crates/w3-client/src/melee/random_race.rs:43` |
@@ -104,7 +104,7 @@ flowchart TD
 
 `[已核]` 「同一份冻结开局」由摘要串联：`MeleeOpening::digest_input` 把 `defs_hash` / `content_hash` / `seed` / 模式 / 真人数 / 有序席位与角色表 / canonical 批长度前缀字节按定宽小端串接，`ReadyClaim` 携带 FNV-1a digest；`try_seal` 要求规范批等于 Ready 摘要里的批、全部 Ready 的 `opening` 逐项一致，才写 `CommandLog` 并广播帧 0。随机族解析、难度注入、双 AI 目标派生的任何一端分叉都会在这条链上被显式拒绝（`crates/w3-net/src/melee.rs:224`；`crates/w3-net/src/melee.rs:236`；`crates/w3-net/src/melee.rs:280`；`crates/w3-relay/src/melee.rs:731`；`crates/w3-relay/src/melee.rs:734`；`crates/w3-relay/src/melee.rs:740`）。
 
-`[取舍]` 稳定序是跨 crate 的共同语言：内核 `BTreeSet<PlayerId>` 席位序、`w3-net` 的 `seats` / `roles` 升序拉链、客户端 `[SEAT_ONE, SEAT_TWO]` 席位数组、canonical 帧 0 批的稳定排序键逐层对齐，均不依赖 `HashMap` 迭代顺序或到达时间；命令键仍是 `ExecuteFrame → PlayerId → Sequence → Arrival`，本轮不新增命令变体 / proto tag / `EffectKind` 码（`crates/w3-core/src/gameplay.rs:1834`；`crates/w3-core/src/ai_multi_target_pass.rs:23`；`crates/w3-net/src/melee.rs:100`；`crates/w3-net/src/melee.rs:124`；`crates/w3-client/src/melee/lan_launch.rs:320`；`crates/w3-net/src/melee.rs:44`）。
+`[取舍]` 稳定序是跨 crate 的共同语言：内核 `BTreeSet<PlayerId>` 席位序、`w3-net` 的 `seats` / `roles` 升序拉链、客户端 `[SEAT_ONE, SEAT_TWO]` 席位数组、canonical 帧 0 批的稳定排序键逐层对齐，均不依赖 `HashMap` 迭代顺序或到达时间；命令键仍是 `ExecuteFrame → PlayerId → Sequence → Arrival`，本轮不新增命令变体 / proto tag / `EffectKind` 码（`crates/w3-core/src/gameplay.rs:1843`；`crates/w3-core/src/ai_multi_target_pass.rs:23`；`crates/w3-net/src/melee.rs:100`；`crates/w3-net/src/melee.rs:124`；`crates/w3-client/src/melee/lan_launch.rs:320`；`crates/w3-net/src/melee.rs:44`）。
 
 `[已核]` 反向验证也是跨层的：内核侧 `ai_multi_target_reverse_validation.rs` 与 `ai_three_tier_determinism.rs` 覆盖第二目标漏接哈希 / 快照 / 诊断与双目标 × 三档；网络侧 `m7_closure_sequence.rs` / `melee_session.rs` 把三版本号与帧 0 封存顺序钉成断言；客户端侧 `random_race_tests.rs` 用形态①反例覆盖「各端不同源 / 本地随机流 / 席位无关」，三侧合起来才构成 `CODEBUDDY.md §5` 要求的改坏验红证据形态（`crates/w3-core/tests/ai_multi_target_reverse_validation.rs:275`；`crates/w3-core/tests/ai_three_tier_determinism.rs:13`；`crates/w3-relay/tests/m7_closure_sequence.rs:249`；`crates/w3-relay/tests/melee_session.rs:141`；`crates/w3-client/src/melee/random_race_tests.rs:93`）。
 
@@ -121,7 +121,7 @@ flowchart TD
 | v30 历期段与四处同步登记 | `crates/w3-core/src/snapshot.rs:294` |
 | 三版本号之二 | `crates/w3-core/src/snapshot.rs:310`；`crates/w3-core/src/snapshot.rs:311` |
 | 三版本号之三 | `crates/w3-net/src/packet.rs:148` |
-| 目标集合权威态 | `crates/w3-core/src/gameplay.rs:1834` |
+| 目标集合权威态 | `crates/w3-core/src/gameplay.rs:1843` |
 | 目标段哈希编码 | `crates/w3-core/src/gameplay.rs:2535` |
 | v30 golden hash 重取 | `crates/w3-core/examples/golden_hash.rs:1021` |
 | 唯一编排点 | `crates/w3-core/src/ai_multi_target_pass.rs:22` |

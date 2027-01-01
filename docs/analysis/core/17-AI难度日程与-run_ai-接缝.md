@@ -31,10 +31,10 @@ updated: 2027-01-01
 | `sim_match` | `#[path]` 同模块外置 `difficulty_schedule` / `decision_pass` / `multi_target_pass` | `crates/w3-core/src/sim_match.rs:906` |
 | `sim_match_world` | `set_ai` / `run_ai` / `run_ai_decision_chain` / `run_jass_ai` 接缝 | `crates/w3-core/src/sim_match_world.rs:1553` |
 | `sim_match_ai_casting` | 施法单一接缝（由 `run_ai` 与决策 pass 复用） | `crates/w3-core/src/sim_match_ai_casting.rs:39` |
-| `gameplay` | `AiState` 四字段权威运行态（v30 有序目标集合） | `crates/w3-core/src/gameplay.rs:1832` |
+| `gameplay` | `AiState` 四字段权威运行态（v30 有序目标集合） | `crates/w3-core/src/gameplay.rs:1841` |
 | `ai_difficulty_injection_tests` | 三档日程形状 / 中性不变 / 反例元断言 | `crates/w3-core/src/ai_difficulty_injection_tests.rs:315` |
 
-`[已核]` `AiState` 仍是四字段，第一项由 v18 的 `Option<PlayerId>` 改形为 v30 的 `BTreeSet<PlayerId>`「零 / 一 / 两个有序目标」，决策日程 / 周期 / 待处理状态由全部目标共享一份；注释要求四处同步：`WorldGameplayState::hash`（显式长度 + 稳定席位序码）、帧提交后快照（整体 clone）、恢复（整体 clone）与 `AiState::first_difference()`（`ai_targets` 独立诊断名）；日程派生只改既有 `decision_period` / `next_decision_frame` 的值，不扩字段（`crates/w3-core/src/gameplay.rs:1820`；`crates/w3-core/src/gameplay.rs:1824`；`crates/w3-core/src/gameplay.rs:1834`；`crates/w3-core/src/gameplay.rs:1854`；`crates/w3-core/src/gameplay.rs:2535`；`crates/w3-core/src/sim_match_state.rs:578`；`crates/w3-core/src/sim_match_state.rs:792`）。
+`[已核]` `AiState` 仍是四字段，第一项由 v18 的 `Option<PlayerId>` 改形为 v30 的 `BTreeSet<PlayerId>`「零 / 一 / 两个有序目标」，决策日程 / 周期 / 待处理状态由全部目标共享一份；注释要求四处同步：`WorldGameplayState::hash`（显式长度 + 稳定席位序码）、帧提交后快照（整体 clone）、恢复（整体 clone）与 `AiState::first_difference()`（`ai_targets` 独立诊断名）；日程派生只改既有 `decision_period` / `next_decision_frame` 的值，不扩字段（`crates/w3-core/src/gameplay.rs:1838`；`crates/w3-core/src/gameplay.rs:1841`；`crates/w3-core/src/gameplay.rs:1843`；`crates/w3-core/src/gameplay.rs:1863`；`crates/w3-core/src/gameplay.rs:2535`；`crates/w3-core/src/sim_match_state.rs:578`；`crates/w3-core/src/sim_match_state.rs:792`）。
 
 `[已核]` `sim_match.rs` 用 `#[path]` 把 `ai_difficulty_schedule.rs` / `ai_decision_pass.rs` / `ai_multi_target_pass.rs` 挂成同模块私有子模块，故 `super::difficulty_schedule::*`、`super::decision_pass::*`、`super::multi_target_pass::*` 可访问 `RtsMatch` 私有项而不需改 `pub` 边界（`crates/w3-core/src/sim_match.rs:897`；`crates/w3-core/src/sim_match.rs:901`；`crates/w3-core/src/sim_match.rs:906`；`crates/w3-core/src/ai_decision_pass.rs:18`；`crates/w3-core/src/ai_multi_target_pass.rs:14`）。
 
@@ -92,7 +92,7 @@ sequenceDiagram
 | `GATE` → `APPLY` | 同源校验与执行、不入队 | `crates/w3-core/src/sim_match_world.rs:1593` |
 | `PASS` → `CAST` / `CHAIN` → `CAST` | 施法单一接缝两处复用 | `crates/w3-core/src/ai_decision_pass.rs:331` |
 
-来源锚：`crates/w3-core/src/sim_match_world.rs:258`、`crates/w3-core/src/gameplay.rs:1832`
+来源锚：`crates/w3-core/src/sim_match_world.rs:258`、`crates/w3-core/src/gameplay.rs:1841`
 
 ```mermaid
 flowchart TD
@@ -110,7 +110,7 @@ flowchart TD
     SNAP --> RESTORE[restore_snapshot 整体恢复]
 ```
 
-上图节点对应 `crates/w3-core/src/sim_match_world.rs:258` 的 `set_ai`、`crates/w3-core/src/gameplay.rs:1832` 的 `AiState` 与 `crates/w3-core/src/sim_match_state.rs:583` 的整体 clone，逐锚说明见下表。
+上图节点对应 `crates/w3-core/src/sim_match_world.rs:258` 的 `set_ai`、`crates/w3-core/src/gameplay.rs:1841` 的 `AiState` 与 `crates/w3-core/src/sim_match_state.rs:583` 的整体 clone，逐锚说明见下表。
 
 | 图节点 | 语义 | 锚 |
 |---|---|---|
@@ -149,5 +149,5 @@ flowchart TD
 | 决策编排分支 | `crates/w3-core/src/sim_match_world.rs:1566` |
 | 中性 `Gather` 回落 | `crates/w3-core/src/sim_match_world.rs:1581` |
 | `run_jass_ai` 与 `run_ai_casting` | `crates/w3-core/src/sim_match_world.rs:1665`；`crates/w3-core/src/sim_match_world.rs:1596` |
-| `AiState` 四字段（v30 有序目标集合） | `crates/w3-core/src/gameplay.rs:1832` |
+| `AiState` 四字段（v30 有序目标集合） | `crates/w3-core/src/gameplay.rs:1841` |
 | 三档日程稳定序夹具 | `crates/w3-core/src/ai_difficulty_injection_tests.rs:315` |

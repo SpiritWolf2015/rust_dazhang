@@ -43,7 +43,7 @@
 - **相对链接**：文档间一律用相对路径的 Markdown 链接（如 `[UPSTREAM.md](references/UPSTREAM.md)`、`[00-索引.md](porting/00-索引.md)`）；禁止在文档中写本机真实绝对路径作为仓库内固定值（本机路径只出现在 `config.toml.example` 的示例与 `UPSTREAM.md` 的本机记录中）。
 - **`file:line` 锚**：写作 `路径:行号` 或 `路径:起止行`（如 `references/UPSTREAM.md:14`）；跨目录引用写相对仓库根的完整相对路径，便于全仓检索核对。
 - **实测**：行号 MUST 由 `grep -n` / Read 实测取得，不凭记忆、不采信转述；引用活文档时附小节标题或规则编号（如 `WC3-MELEE-RULES.md §14`），避免行号漂移后语义失效。
-- **上游锚**：参考项目内的锚写 `token/相对路径:行号` 并标明固定提交（见 [`UPSTREAM.md`](references/UPSTREAM.md) 开头表格，如 `UPSTREAM.md:14`），形式为 `WarsmashModEngine/core/...:95-104`；不写上游在本机的绝对路径。
+- **上游锚**：参考项目内的锚写 `token/相对路径:行号` 并标明固定提交（见 [`UPSTREAM.md`](references/UPSTREAM.md) 开头表格，如 `UPSTREAM.md:14`），形式为 `W3AndroidEngine/core/...:95-104`（`warsmash` token 沿用于 `docs/porting/warsmash/**`，见 [`porting/00-索引.md`](porting/00-索引.md) 的 token→目录映射）；不写上游在本机的绝对路径。
 - **状态标记**：`[已核]` / `[待核]` / `[取舍]` / `【待确认】` 的含义见 [`docs/porting/00-索引.md`](porting/00-索引.md)；`【待确认】` 不得写成确定结论。
 
 ## 交叉引用规则

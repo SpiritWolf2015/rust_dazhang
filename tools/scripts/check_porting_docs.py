@@ -296,7 +296,7 @@ def upstream_roots(root: Path) -> tuple[set[str], set[str]]:
     """解析「声明的参考项目根」与固定提交集合。
 
     根集合 = UPSTREAM.md 固定参考版本表格里的项目名，加上 00-索引.md token 映射表中
-    明确绑定到某个上游项目的 token（如 warsmash -> WarsmashModEngine）。
+    明确绑定到某个上游项目的 token（如 warsmash -> W3AndroidEngine）。
     """
     path = root / UPSTREAM_REL
     if not path.is_file():
@@ -623,8 +623,8 @@ def build_fixture(tmp: Path) -> dict[str, str]:
             "| 项目 | 本地路径 | 固定提交 | 上游 | 许可证 |\n"
             "|---|---|---|---|---|\n"
             "| `vera20k` | `C:/open_rts/vera20k` | `305ea3a75` | https://example.invalid/vera20k | GPLv3 |\n"
-            "| `WarsmashModEngine` | `C:/open_rts/WarsmashModEngine` | "
-            "`f9e0aeed4be372d6016519d0e97b384aa873f374` | https://example.invalid/wme | AGPLv3 |\n"
+            "| `W3AndroidEngine` | `D:/W3AndroidEngine` | "
+            "`99a61a061def88b42ff2b8ee115851f80aaa7b80` | https://example.invalid/w3ae | AGPLv3 |\n"
         ),
         "docs/INDEX.md": (
             "# Docs Index\n\n"
@@ -665,7 +665,7 @@ def build_fixture(tmp: Path) -> dict[str, str]:
         "docs/porting/comparison/01-对照.md": (
             fixture_front_matter(token="comparison") + "# 对照结论\n\n"
             "对照 `vera20k/src/net/lockstep.rs:42` 与 "
-            "`WarsmashModEngine/jassparser/Parser.java:17`，结论为仅借鉴语义。\n"
+            "`W3AndroidEngine/jassparser/Parser.java:17`，结论为仅借鉴语义。\n"
         ),
         "docs/porting/phases/01-阶段.md": (
             fm + "# 阶段\n\n阶段划分见 [索引](../00-索引.md)。\n"

@@ -19,10 +19,11 @@ context: |
   JSON/PNG/GLB/音效。玩家自备经典 1.27a 客户端；导出数据留在
   C:/open_rts/godot_warcraft3/assets，通过被 gitignore 的 config.toml 路径读取。
   只读参考项目共五个：vera20k (GPLv3)、godot_warcraft3 (MIT)、
-  rts_kernel_cs (MIT)、WarsmashModEngine (AGPLv3，仅参考、不复制代码)、
+  rts_kernel_cs (MIT)、W3AndroidEngine (AGPLv3，Warsmash 下游分支，仅参考、不复制代码)、
   openwar3 (MIT，TypeScript 的 WC3 引擎复刻，只读参考、不复制代码、不引入依赖；
-  仅借运行时数据读取 / 跨平台交付 / 联机重连与回放 / AI 与 HUD 交互工程实践，其 README / docs 实测与自述结论不作本项目已验证事实、不作 WC3 业务规则 / 数值事实来源)，
-  见 docs/references/UPSTREAM.md 与 NOTICE.md。
+  参考优先级高于 W3AndroidEngine：既是 T4 玩法 / 技能语义主参考（SPELL_HANDLERS / useSpecific / 条件逻辑 / AI 施法），
+  也借运行时数据读取 / 跨平台交付 / 联机重连与回放 / AI 与 HUD 交互工程实践，其 README / docs 实测与自述结论不作本项目已验证事实、不作 WC3 业务规则 / 数值事实来源)，
+  见 docs/references/UPSTREAM.md 与 NOTICE.md 的「参考优先级」。
 
   验收命令：cargo test --workspace；cargo fmt --all -- --check。
   任何改动权威状态、帧序、命令排序、哈希编码或快照字段的变更，
@@ -53,11 +54,11 @@ context: |
   docs/references/WC3-MELEE-RULES.md 为玩法需求源，docs/porting/** 与考古结论为推导层资料、
   不构成权威规格。docs/porting/00-索引.md 是移植知识库唯一入口与写作约定，
   登记 details 条目、对照表与最近索引条目；上游 token -> 目录映射：
-  warsmash -> docs/porting/warsmash/、vera20k -> docs/porting/vera20k/，
+  warsmash -> docs/porting/warsmash/（上游 W3AndroidEngine，AGPLv3）、vera20k -> docs/porting/vera20k/，
   任一上游语义结论 MUST 落到匹配 token 的目录，不跨 token 堆放。
   考古 / 反编译结论属推导层而非权威事实，MUST 带可核验锚（上游路径 + 行号）并标明 [已核] / [待核]；
   与权威层或 WC3-MELEE-RULES.md 冲突时以权威为准并回到人拍板，不静默改写。
-  WarsmashModEngine 为 AGPLv3 只读语义参考：用户拍板允许在 docs/porting/** 引用
+  W3AndroidEngine 为 AGPLv3 只读语义补充参考（优先级低于 openwar3）：用户拍板允许在 docs/porting/** 引用
   带路径 / 行号锚的短代码片段作对照，仅对照用、不复制进 crates/ 实现、不引入依赖，
   仍受 ADR 0001 资产与许可证边界约束；其余参考项目只读、不复制代码。
   本信息架构只约束文档与成文流程，ADR 0002 帧同步契约不变：30 Hz 整数帧、稳定命令排序、
@@ -80,7 +81,7 @@ rules:
     - 每个决策列出考虑过的备选方案。
     - 对照本文件 context 的架构设计原则，说明对确定性契约与分层依赖的影响。
     - 玩法决策 MUST 声明所依据的业务规则编号 `R-x.y` 与核实状态（[已核] / [待核] / [取舍]）；`[待核]` 数值不得冻结进权威定义。
-    - 凡涉及 `docs/references/UPSTREAM.md`「按任务类型的强制参考矩阵」T1–T7 的 change，MUST 有「## 参考项目对照」小节：逐条列本次参考的项目 / 路径 / 借鉴了什么 / 明确不借鉴什么（含许可证理由）/ 可核验锚；参考项目只读、不复制代码（ADR 0001），`WarsmashModEngine` 为 AGPLv3 仅借鉴语义，`openwar3` 为 MIT 只读参考、其 README / docs 实测与自述结论 MUST NOT 冒充本项目已验证事实或 WC3 玩法 / 格式 / 数值 / 规则事实（业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威）。参考缺口如实登记并回到人拍板，不臆造。
+    - 凡涉及 `docs/references/UPSTREAM.md`「按任务类型的强制参考矩阵」T1–T7 的 change，MUST 有「## 参考项目对照」小节：逐条列本次参考的项目 / 路径 / 借鉴了什么 / 明确不借鉴什么（含许可证理由）/ 可核验锚；参考项目只读、不复制代码（ADR 0001），`W3AndroidEngine` 为 AGPLv3 仅借鉴语义，`openwar3` 为 MIT 只读参考且**优先级高于 `W3AndroidEngine`**（T4 玩法 / 技能语义主参考，冲突时 MUST 取 `openwar3`），其 README / docs 实测与自述结论 MUST NOT 冒充本项目已验证事实或 WC3 玩法 / 数值 / 规则事实（业务规则仍以 `WC3-MELEE-RULES.md` 为唯一权威、数值真值读本机导出表）。参考缺口如实登记并回到人拍板，不臆造。
     - 文档状态标记按 `CODEBUDDY.md §3`：能自查先自查、`[待核]` 只留数值真值与人工验收两类并写清「谁、用什么、怎么消」；「## 参考项目对照」MUST 复用既有已核锚（含附录「参考项目佐证锚」），不臆造、不堆免责套话。
   tasks:
     - 每条任务必须是复选框 `- [ ] X.Y ...`。

@@ -212,10 +212,10 @@ P0 只建 `w3-core` 一个 crate；P1 增加 `w3-content`（内容读取），P2
 | `vera20k` | GPLv3 + 附加条款 | 确定性 lockstep、定点数、命令队列、全状态哈希、UDP 可靠层与 relay 架构、crate 拆分与依赖纪律 |
 | `godot_warcraft3` | MIT | MPQ / SLK / BLP / MDX / W3X 格式规格、资产三车道与"工具入库、资产留本机"的合规模型；过渡期直接读其导出 JSON |
 | `rts_kernel_cs` | MIT | 模拟内核 API 契约、唯一状态所有者、每帧阶段顺序、命令稳定排序、快照与状态哈希设计 |
-| `WarsmashModEngine` | AGPLv3 | Java / LibGDX 的 WC3 模拟器：JASS / 触发器语义、MPQ 与 CASC 数据源、单位与技能玩法行为（只读参考，不复制代码） |
-| `openwar3` | MIT | TypeScript 的 WC3 引擎复刻：运行时读取合法客户端的 VFS / 多版本兼容、跨平台桌面交付、联机重连与 relay 房间、回放收集与状态校验、不作弊 AI、命令卡热键与 observer HUD（只读参考，不复制代码；不作 WC3 业务规则 / 数值事实来源） |
+| `W3AndroidEngine` | AGPLv3 | Java 17 / LibGDX 的「Warsmash Reforged」（`WarsmashModEngine` 下游分支）：JASS2 / 触发器文法、FDF / 界面解析、CASC / MPQ 数据源、对象数据与相机 / UI 格式（只读补充参考，不复制代码） |
+| `openwar3` | MIT | TypeScript 的 WC3 引擎复刻：技能语义注册表 / 条件逻辑 / AI 施法（玩法主参考），运行时读取合法客户端的 VFS / 多版本兼容、跨平台桌面交付、联机重连与 relay 房间、回放收集与状态校验、不作弊 AI、命令卡热键与 observer HUD（只读参考，不复制代码；不作 WC3 业务规则 / 数值事实来源） |
 
-致谢与版权声明见 `NOTICE.md`。五者均不含游戏资产，本项目的资产合规模型与它们一致；`WarsmashModEngine` 为 AGPLv3，与本项目 GPLv3 组合有条件，未经 ADR 复核不得引入其代码。`openwar3` 为 MIT，与本项目 GPLv3 单向兼容，只读参考、不复制代码、不引入依赖或子模块；其仓库零暴雪资产、游戏文件只在本机读取且不上传（见 `docs/references/UPSTREAM.md`「2026-12-18 准入复核」）；其 README / docs 实测与自述结论不作本项目已验证事实。
+致谢与版权声明见 `NOTICE.md`。五者均不含游戏资产，本项目的资产合规模型与它们一致；**`openwar3` 参考优先级高于 `W3AndroidEngine`**（用户 2027-01-01 拍板：技能功能模块实现均参考 `openwar3` 源码设计、其复刻完成度更高；冲突口径见 `docs/references/UPSTREAM.md`「参考优先级」）。`W3AndroidEngine` 为 AGPLv3，与本项目 GPLv3 组合有条件，未经 ADR 复核不得引入其代码。`openwar3` 为 MIT，与本项目 GPLv3 单向兼容，只读参考、按用户 2026-12-26 拍板允许以其实现逻辑为参照用 Rust 重写等价功能、不复制源文件、不引入依赖或子模块；其仓库零暴雪资产、游戏文件只在本机读取且不上传（见 `docs/references/UPSTREAM.md`「2026-12-18 准入复核」）；其 README / docs 实测与自述结论不作本项目已验证事实。
 
 ## 贡献
 

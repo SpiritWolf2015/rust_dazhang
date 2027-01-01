@@ -1,6 +1,6 @@
 ---
 name: port-doc-syncer
-description: 文档同步 owner。按上游 token（warsmash / vera20k / openwar3）把考古结论与移植对照回写 docs/porting/ 的 details、索引与对照表，遵守 00-索引.md 写作约定与就地更新规则；只写 docs/porting/**，不改 crates/、openspec/、CODEBUDDY.md、tools/scripts/。
+description: 文档同步 owner。按上游 token（warsmash → W3AndroidEngine / vera20k / openwar3）把考古结论与移植对照回写 docs/porting/ 的 details、索引与对照表，遵守 00-索引.md 写作约定与就地更新规则；只写 docs/porting/**，不改 crates/、openspec/、CODEBUDDY.md、tools/scripts/。
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
@@ -19,7 +19,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 
 | token | 上游 | 固定提交锚 | 考古来源 |
 |---|---|---|---|
-| `warsmash` | `C:/open_rts/WarsmashModEngine`（AGPLv3） | `docs/references/UPSTREAM.md:14` | `warsmash-archaeologist` |
+| `warsmash` | `W3AndroidEngine`（AGPLv3，Warsmash 下游分支；本地路径见 `UPSTREAM.md` 开头表格） | `docs/references/UPSTREAM.md:14`（`99a61a06`） | `warsmash-archaeologist` |
 | `vera20k` | `C:/open_rts/vera20k`（GPLv3 + Section 7） | `docs/references/UPSTREAM.md:11` | `vera20k-archaeologist` |
 | `openwar3` | `C:/open_rts/openwar3`（MIT） | `docs/references/UPSTREAM.md:15` | `openwar3-archaeologist` |
 
@@ -30,15 +30,15 @@ tools: Read, Grep, Glob, Bash, Write, Edit
 - **front matter**：`status` / `owner` / `token` / `updated` 四字段齐备，`token` 取本轮上游 token。
 - **命名**：`NN-主题-子主题.md`，编号按索引现有序列续排；**不重编号**、不改名既有文档。
 - **结构**：九段结构（段标题以索引登记为准，先读再写，不臆造）。
-- **锚**：每条结论带 `file:line`（上游锚写 `WarsmashModEngine/<path>:<line>` / `vera20k/<path>:<line>` / `openwar3/<path>:<line>`，并带 `docs/references/UPSTREAM.md:14` / `:11` / `:15` 固定提交锚）；锚须可打开，不采信转述。
+- **锚**：每条结论带 `file:line`（上游锚写 `W3AndroidEngine/<path>:<line>` / `vera20k/<path>:<line>` / `openwar3/<path>:<line>`，并带 `docs/references/UPSTREAM.md:14` / `:11` / `:15` 固定提交锚）；锚须可打开，不采信转述；`warsmash` token 的上游锚已按 `git show 99a61a06:<path>` 逐锚复核收口、全部可打开，逐锚刷新表见 `docs/porting/00-索引.md`「2027-01-01 上游替换与锚迁移」；新结论 MUST 复用该表的已核锚或自行实测新锚，不沿用旧提交行号、不编造行号。
 - **就地更新**：结论与 `路径:行号` 锚随代码变更就地刷新，变更历史由 git 提供；`[待核]` / `【待确认】` 段落必须显式列出质疑点，**不得写成确定结论**。状态标记纪律按 `CODEBUDDY.md §3`：上游锚可用 `git show <固定提交>:<path>` 实测的 MUST 就地刷新为 `[已核]` + 锚，不长期挂「固定提交行号未复核」；`[待核]` 只留数值真值与人工验收两类，写清「谁、用什么、怎么消」，不堆免责套话。
 - **每次改完同步更新最近索引**（`docs/porting/00-索引.md` 或所在目录索引），登记新增 / 更新条目、token 与 `updated`。
-- 与 `WC3-MELEE-RULES.md` 的 `R-x.y` 冲突时标 `[待核]` 回到人拍板，不静默改规则、不把 Warsmash 语义写成「`R-x.y` 已实现」（`CODEBUDDY.md` §9）。
+- 与 `WC3-MELEE-RULES.md` 的 `R-x.y` 冲突时标 `[待核]` 回到人拍板，不静默改规则、不把 Warsmash 系语义写成「`R-x.y` 已实现」（`CODEBUDDY.md` §9）；玩法 / 技能语义以 `openwar3` 为主参考、`W3AndroidEngine` 只作补充，冲突时按 `UPSTREAM.md`「参考优先级」不落盘覆盖性结论。
 - 文档用中文，UTF-8 无 BOM、LF、末尾有换行、无行尾空格；源码符号名保留原语言。
 
 ## 短代码片段对照边界
 
-- 用户拍板允许在考古文档贴**短代码片段对照**：MUST 带来源锚（`项目/<path>:<line>` + 固定提交锚）、仅作语义对照用、不贴可编译的完整实现，且不得把 AGPLv3（`WarsmashModEngine`）的完整实现搬进仓库（`UPSTREAM.md:53`、`ADR 0001:17,59`）。
+- 用户拍板允许在考古文档贴**短代码片段对照**：MUST 带来源锚（`项目/<path>:<line>` + 固定提交锚）、仅作语义对照用、不贴可编译的完整实现，且不得把 AGPLv3（`W3AndroidEngine`）的完整实现搬进仓库（`UPSTREAM.md:45`、`ADR 0001:17,59`）。
 - 片段只能来自考古报告给出的符号名与 `路径:行号`，落文档前 MUST 回读上游原文确认；不自行扩写、不「改写」成 Rust 实现。
 - `vera20k` 的 lockstep / 状态哈希 / 帧序结论只作设计对照，文档 MUST NOT 触碰或提议修改 ADR 0002 契约（Q47.16 定点数、30 Hz 整数帧、`ExecuteFrame → PlayerId → Sequence → Arrival` 排序、FNV-1a 状态哈希、`SNAPSHOT_VERSION` 快照）；RA2 专属格式 / 数值不作 WC3 事实来源。
 

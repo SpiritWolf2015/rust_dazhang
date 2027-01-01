@@ -2,18 +2,18 @@
 status: 在写
 owner: port-doc-syncer
 token: warsmash
-updated: 2026-12-20
+updated: 2027-01-01
 ---
 
 # 09 FDF 声明式文法与 UI 装载链（M8 考古对照结论）
 
-> **本轮同步说明**：本文件按 [`../00-索引.md`](../../00-索引.md) 写作约定取 08 之后下一个空号 09、就地更新、编号不重排，是 `docs/INDEX.md` 权威等级表的 **L3 推导层、非权威**；只记录对上游固定提交的只读考古推导与取舍，不覆盖 `CODEBUDDY.md` / `docs/references/WC3-MELEE-RULES.md` / ADR / `openspec/specs`，与权威冲突时回到人拍板、不静默改规则。输入为 `warsmash-archaeologist` 本轮对话内产出的《M8 FDF / UI 考古对照报告》，上游 token `warsmash`、固定提交 `f9e0aeed4be372d6016519d0e97b384aa873f374`（`docs/references/UPSTREAM.md:14`）、矩阵 T4 / T5（`docs/references/UPSTREAM.md:101-102`），落盘任务 `openspec/changes/m8-full-ui-alignment/tasks.md:29`。最近索引见 [`warsmash/00-索引.md`](../00-索引.md)，分层索引见 [`docs/INDEX.md`](../../../INDEX.md)。
-> **锚缩写与状态**：`W/` = `WarsmashModEngine/`（全路径相对项目根，篇内锚可据此直接打开）；全部 `W/` 锚由 `git show f9e0aeed4be372d6016519d0e97b384aa873f374:<path>` 实测，属固定提交 `[已核]`（约定 `docs/porting/00-索引.md:57-66`）。`[取舍]` 写明借鉴 / 不借鉴的理由与边界；`[待核]` 只留「数值真值需本机合法导出核对」与「真窗口人工验收」两类并写清「谁、用什么、怎么消」；`【待确认】` 不写成确定结论、不拿沉默当授权（`CODEBUDDY.md §3`）。
+> **本轮同步说明**：本文件按 [`../00-索引.md`](../../00-索引.md) 写作约定取 08 之后下一个空号 09、就地更新、编号不重排，是 `docs/INDEX.md` 权威等级表的 **L3 推导层、非权威**；只记录对上游固定提交的只读考古推导与取舍，不覆盖 `CODEBUDDY.md` / `docs/references/WC3-MELEE-RULES.md` / ADR / `openspec/specs`，与权威冲突时回到人拍板、不静默改规则。输入为 `warsmash-archaeologist` 本轮对话内产出的《M8 FDF / UI 考古对照报告》，上游 token `warsmash`、固定提交 `99a61a061def88b42ff2b8ee115851f80aaa7b80`（`docs/references/UPSTREAM.md:14`）、矩阵 T4 / T5（`docs/references/UPSTREAM.md:101-102`），落盘任务 `openspec/changes/m8-full-ui-alignment/tasks.md:29`。最近索引见 [`warsmash/00-索引.md`](../00-索引.md)，分层索引见 [`docs/INDEX.md`](../../../INDEX.md)。
+> **锚缩写与状态**：`W/` = `W3AndroidEngine/`（全路径相对项目根，篇内锚可据此直接打开）；全部 `W/` 锚由 `git show 99a61a061def88b42ff2b8ee115851f80aaa7b80:<path>` 实测，属固定提交 `[已核]`（约定 `docs/porting/00-索引.md:57-66`）。`[取舍]` 写明借鉴 / 不借鉴的理由与边界；`[待核]` 只留「数值真值需本机合法导出核对」与「真窗口人工验收」两类并写清「谁、用什么、怎么消」；`【待确认】` 不写成确定结论、不拿沉默当授权（`CODEBUDDY.md §3`）。
 > **合规边界**：AGPLv3 只读语义参考，只借鉴设计语义、不复制代码、不引入 Java / LibGDX / ANTLR 依赖（`docs/references/UPSTREAM.md:45`；`docs/decisions/0001-license.md:17,59,71,97`）；本文件**不贴上游代码片段**，只在 §5 / §9 给「符号名 + 锚」对照表与推导示意，不贴可编译完整实现 / MPQ 派生数值表 / 资产 / 内部涉密资料。`openwar3` 按 `docs/references/UPSTREAM.md:106` 在 T3 / T4 / T5 不作语义主参考、不作 WC3 业务规则事实来源；`vera20k` 本主题无新命中、不作回写 token、零虚构。
 
 ## 1. 背景
 
-`m8-full-ui-alignment`（用户 2026-12-20 拍板「1.0 版本添加完整 UI 对齐」）命中 `UPSTREAM.md` 矩阵 T4 / T5 的 `WarsmashModEngine` FDF / UI 格式语义（`docs/references/UPSTREAM.md:101-102`）。`tasks.md` 5.3 要求 apply 期由 `warsmash-archaeologist` 出带 `路径:行号` 锚的考古对照报告后，由 `port-doc-syncer` 按 token `warsmash` 完成 details 条目 / 最近索引 / 对照表就地回写（`openspec/changes/m8-full-ui-alignment/tasks.md:29`；`.../decision-memo.md:60-63`）。本文件回答「上游 FDF 声明式文法、布局解算、TOC 逐行装载、皮肤键名与字体运行时读取、`.jui` 专用 VM 分别是什么语义，以及本项目 `crates/w3-client/src/fdf_layout.rs` 对齐了哪些结构」。本文件是归档前移植文档同步、`docs/porting/**` 为非权威推导层，不作规格门 / 代码门 / 真窗口人工清单依据，不回填 / 不改写 `openspec/` 与 `crates/`（`docs/porting/00-索引.md:10,86`）。
+`m8-full-ui-alignment`（用户 2026-12-20 拍板「1.0 版本添加完整 UI 对齐」）命中 `UPSTREAM.md` 矩阵 T4 / T5 的 `W3AndroidEngine` FDF / UI 格式语义（`docs/references/UPSTREAM.md:101-102`）。`tasks.md` 5.3 要求 apply 期由 `warsmash-archaeologist` 出带 `路径:行号` 锚的考古对照报告后，由 `port-doc-syncer` 按 token `warsmash` 完成 details 条目 / 最近索引 / 对照表就地回写（`openspec/changes/m8-full-ui-alignment/tasks.md:29`；`.../decision-memo.md:60-63`）。本文件回答「上游 FDF 声明式文法、布局解算、TOC 逐行装载、皮肤键名与字体运行时读取、`.jui` 专用 VM 分别是什么语义，以及本项目 `crates/w3-client/src/fdf_layout.rs` 对齐了哪些结构」。本文件是归档前移植文档同步、`docs/porting/**` 为非权威推导层，不作规格门 / 代码门 / 真窗口人工清单依据，不回填 / 不改写 `openspec/` 与 `crates/`（`docs/porting/00-索引.md:10,86`）。
 
 ## 2. 结论
 
@@ -45,7 +45,7 @@ updated: 2026-12-20
 | `GameSkin` / `DynamicFontGeneratorHolder` / `DataSourceFDFParserBuilder` | 皮肤键名表、字体运行时生成器、DataSource 逐行解析器构造 | `W/core/src/com/etheller/warsmash/parsers/fdf/GameSkin.java:6-21`；`W/core/src/com/etheller/warsmash/parsers/fdf/DynamicFontGeneratorHolder.java:22-36`；`W/core/src/com/etheller/warsmash/parsers/fdf/DataSourceFDFParserBuilder.java:16-32` |
 | `common.jui` / `melee.jui` / `*.toc` / `*.fdf` | 客户端专用 VM 声明、`FramePositionBounds` 语义、TOC 逐行清单与 `SmashUI` 帧定义样例 | `W/resources/Scripts/common.jui:1-18,60,62-71,81,100-102,105-111`；`W/resources/Scripts/melee.jui:4,25-31,36-49,56-60,69-72`；`W/resources/UI/FrameDef/SmashFrameDef.toc:1-4` |
 
-`[已核]` 上表锚全部由固定提交 `f9e0aeed4be372d6016519d0e97b384aa873f374` 实测（`docs/references/UPSTREAM.md:14`）；`W/resources/Scripts/common.jui:1-18` 自述属客户端专用 VM，不作暴雪 `.j` 事实来源。
+`[已核]` 上表锚全部由固定提交 `99a61a061def88b42ff2b8ee115851f80aaa7b80` 实测（`docs/references/UPSTREAM.md:14`）；`W/resources/Scripts/common.jui:1-18` 自述属客户端专用 VM，不作暴雪 `.j` 事实来源。
 
 ## 4. 核心函数与调用链
 
@@ -132,7 +132,7 @@ sequenceDiagram
 
 ## 9. 源码定位
 
-| 锚（`W/` = `WarsmashModEngine/`，固定提交 `f9e0aeed4be372d6016519d0e97b384aa873f374`，`docs/references/UPSTREAM.md:14`） | 支撑结论 |
+| 锚（`W/` = `W3AndroidEngine/`，固定提交 `99a61a061def88b42ff2b8ee115851f80aaa7b80`，`docs/references/UPSTREAM.md:14`） | 支撑结论 |
 |---|---|
 | `W/fdfparser/antlr-src/FDF.g4:10-27,29-47,49-79,84-93,101-107,125-148` | 文法分层 / 四类 / 9 点 / 关键字（§2 / §3 / §5） |
 | `W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameClass.java:3-8`；`W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FramePoint.java:3-13`；`W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameTemplateEnvironment.java:6-28`；`W/fdfparser/src/com/etheller/warsmash/parsers/fdf/datamodel/FrameDefinition.java:22-26,27-53,40-46,48-53` | datamodel 枚举 / 模板表 / 继承覆盖（§2 / §3 / §5 / §6） |
@@ -145,4 +145,4 @@ sequenceDiagram
 | `crates/w3-client/src/fdf_layout.rs:16,198,218,289-320,310,359-389,479-485,489-535,660-676,678` | 本项目结构对照（§2 / §5 / §8） |
 | `docs/references/UPSTREAM.md:14,45,101-102,106`；`docs/decisions/0001-license.md:17,59,71,97`；`docs/decisions/0002-determinism.md`；`docs/porting/00-索引.md:45-55,57-66,70-75,77-86`；`openspec/changes/m8-full-ui-alignment/tasks.md:29` | 固定提交 / 矩阵 / 许可证 / 确定性 / 九段结构 / 任务来源（全篇） |
 
-`[待核]` 数值真值与 `【待确认】` 参考缺口（不写成确定结论）：本机与 Debian13 VM 无 `.fdf` / `.toc` / `.jui` / 字体载体（`openspec/changes/m8-full-ui-alignment/decision-memo.md:12`），坐标 / 尺寸真值须由 `content-owner` / 资产管线在本机合法客户端导出后核对（§7）；FDF / HUD 真窗口像素对齐由人工在真窗口比对、不代签、不冒充「已人工验收」（`CODEBUDDY.md §3`；`docs/decisions/0002-determinism.md`）；是否补齐本机导出载体、以及字体许可证拍板属 `【待确认】` 回到人拍板，不拿沉默当授权。全部 `W/` 锚由 `git show f9e0aeed4be372d6016519d0e97b384aa873f374:<path>` 实测（`docs/references/UPSTREAM.md:14`）；本文件为 L3 推导层、不覆盖权威层，不回填 / 不改写 `openspec/` 与 `crates/`（`docs/porting/00-索引.md:10,86`）。横向对照登记见 [`comparison/00-索引.md`](../../comparison/00-索引.md) 与 [`reports/00-索引.md`](../../reports/00-索引.md)。
+`[待核]` 数值真值与 `【待确认】` 参考缺口（不写成确定结论）：本机与 Debian13 VM 无 `.fdf` / `.toc` / `.jui` / 字体载体（`openspec/changes/m8-full-ui-alignment/decision-memo.md:12`），坐标 / 尺寸真值须由 `content-owner` / 资产管线在本机合法客户端导出后核对（§7）；FDF / HUD 真窗口像素对齐由人工在真窗口比对、不代签、不冒充「已人工验收」（`CODEBUDDY.md §3`；`docs/decisions/0002-determinism.md`）；是否补齐本机导出载体、以及字体许可证拍板属 `【待确认】` 回到人拍板，不拿沉默当授权。全部 `W/` 锚由 `git show 99a61a061def88b42ff2b8ee115851f80aaa7b80:<path>` 实测（`docs/references/UPSTREAM.md:14`）；本文件为 L3 推导层、不覆盖权威层，不回填 / 不改写 `openspec/` 与 `crates/`（`docs/porting/00-索引.md:10,86`）。横向对照登记见 [`comparison/00-索引.md`](../../comparison/00-索引.md) 与 [`reports/00-索引.md`](../../reports/00-索引.md)。

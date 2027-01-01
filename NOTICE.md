@@ -17,12 +17,12 @@
 | `vera20k` | GPLv3 + Section 7 附加条款；Copyright © 2026 Halvor Nikolai Rusten and VERA20K contributors | 确定性 lockstep、定点数、命令队列、全状态哈希、UDP 可靠层与 relay 架构、crate 拆分与依赖纪律 | `C:/open_rts/vera20k` |
 | `godot_warcraft3` | MIT；Copyright (c) 2026 李维民 | WC3 MPQ / SLK / BLP / MDX / W3X 格式规格、资产三车道与"工具入库、资产留本机"合规模型；P1 起读取其本机导出 JSON | `C:/open_rts/godot_warcraft3` |
 | `rts_kernel_cs` | MIT；Copyright (c) 2026 李维民 | 模拟内核 API 契约、唯一状态所有者、帧阶段顺序、命令稳定排序、快照与状态哈希设计 | `C:/open_rts/rts_kernel_cs` |
-| `WarsmashModEngine` | AGPLv3；作者 Retera（见其 `README.md`），根目录 `LICENSE` 为 AGPLv3 全文 | Java / LibGDX 的 WC3 模拟器：JASS / 触发器语义、MPQ 与 CASC 数据源、单位与技能玩法行为（只读参考，不复制代码） | `C:/open_rts/WarsmashModEngine` |
-| `openwar3` | MIT（Copyright (c) 2026 OpenWar3，见其 `LICENSE` 与 `README.md` Legal 段） | WC3 引擎复刻工程实践：运行时读取合法客户端的 VFS / CASC-MPQ 双挂载与多版本兼容、跨平台桌面交付、联机 host 权威与多人重连 / relay 房间、回放收集与状态校验、不作弊 AI、命令卡热键与 observer HUD、子系统文档化取证方法（MIT，与 GPLv3 单向兼容；按用户 2026-12-26 拍板允许以其实现逻辑为参照用 Rust 重写等价功能、保留 MIT 版权与许可声明并在此登记；不作 WC3 业务规则 / 数值事实来源） | `C:/open_rts/openwar3` |
+| `W3AndroidEngine` | AGPLv3；`README.md:14` 标注 AGPL-3.0、`README.md:351-353` Credits 段致谢 Retera 的 Warsmash 引擎，根目录 `LICENSE` 为 AGPLv3 全文 | Java 17 / LibGDX 的「Warsmash Reforged」（`WarsmashModEngine` 下游分支）：JASS2 解释器与文法、FDF / 界面解析、CASC / MPQ 数据源、对象数据与技能行为结构、相机 / 场景 / UI 格式、Android / 桌面启动器（只读补充参考，不复制代码） | `D:/gzcData/learn/projects/rust/open_rts/W3AndroidEngine` |
+| `openwar3` | MIT（Copyright (c) 2026 OpenWar3，见其 `LICENSE` 与 `README.md` Legal 段） | **参考优先级高于 `W3AndroidEngine`**：WC3 玩法 / 技能语义主参考（`SPELL_HANDLERS` / `useSpecific` / 条件逻辑 / AI 施法，这段时间技能功能模块的设计来源）；WC3 引擎复刻工程实践：运行时读取合法客户端的 VFS / CASC-MPQ 双挂载与多版本兼容、跨平台桌面交付、联机 host 权威与多人重连 / relay 房间、回放收集与状态校验、不作弊 AI、命令卡热键与 observer HUD、子系统文档化取证方法（MIT，与 GPLv3 单向兼容；按用户 2026-12-26 拍板允许以其实现逻辑为参照用 Rust 重写等价功能、保留 MIT 版权与许可声明并在此登记；不作 WC3 业务规则 / 数值事实来源） | `C:/open_rts/openwar3` |
 
 固定参考的提交与各自用途详见 [`docs/references/UPSTREAM.md`](docs/references/UPSTREAM.md)。
 
-MIT 条款要求保留版权与许可声明；`WarsmashModEngine` 为 AGPLv3，与本项目 GPLv3 组合有条件，未经 ADR 0001 复核不得引入其代码。若将来引入其中任一项目的代码片段，须在对应文件保留其原始版权头，并在此处登记来源与许可证。`openwar3` 为 MIT，与本项目 GPLv3 单向兼容：按用户 2026-12-26 拍板允许以其 `SPELL_HANDLERS` / `KNOWN_ABILITIES` / AI 等实现逻辑为参照**用 Rust 重写等价功能**、不复制 TypeScript 源文件、不引入依赖或子模块，并保留其 MIT 版权与许可声明；其仓库零暴雪资产、游戏文件只在本机读取且不上传其仓库零暴雪资产、游戏文件只在本机读取且不上传（见 `docs/references/UPSTREAM.md`「2026-12-18 准入复核」）。
+MIT 条款要求保留版权与许可声明；`W3AndroidEngine` 为 AGPLv3，与本项目 GPLv3 组合有条件，未经 ADR 0001 复核不得引入其代码（准入复核见 `docs/references/UPSTREAM.md`「2027-01-01 上游替换复核」）。按用户 2027-01-01 拍板，`openwar3` 参考优先级高于 `W3AndroidEngine`，玩法 / 技能语义以 `openwar3` 为主参考。若将来引入其中任一项目的代码片段，须在对应文件保留其原始版权头，并在此处登记来源与许可证。`openwar3` 为 MIT，与本项目 GPLv3 单向兼容：按用户 2026-12-26 拍板允许以其 `SPELL_HANDLERS` / `KNOWN_ABILITIES` / AI 等实现逻辑为参照**用 Rust 重写等价功能**、不复制 TypeScript 源文件、不引入依赖或子模块，并保留其 MIT 版权与许可声明；其仓库零暴雪资产、游戏文件只在本机读取且不上传其仓库零暴雪资产、游戏文件只在本机读取且不上传（见 `docs/references/UPSTREAM.md`「2026-12-18 准入复核」）。
 
 ## 第三方 crate 依赖（P3 w3-render）
 
@@ -42,7 +42,7 @@ P3 新增 `crates/w3-render`（wgpu 3D 渲染层）引入以下 crates.io 依赖
 - 上述均为 MIT / Apache-2.0 / Zlib 宽松许可，与本项目 GPLv3 兼容；均为 crates.io 依赖，版本由 `Cargo.lock` 锁定，**未复制任何上游源码进仓库**，沿用「本项目为独立从零编写」的声明。
 - `winit` 在本项目禁用默认 wayland / x11 features（本机离线缓存缺 `ab_glyph`），仅启用 `rwh_06`；不影响许可证结论。
 - 其余传递依赖未逐一核验，`Cargo.lock` 为依赖图权威清单。
-- `WarsmashModEngine`（AGPLv3）仍仅为只读参考，**未引入其代码**。
+- `W3AndroidEngine`（AGPLv3）仍仅为只读补充参考，**未引入其代码**。
 - 资产边界不变：导出 JSON / PNG / GLB 等资产留在本机，绝不入库（见 [ADR 0001](docs/decisions/0001-license.md)）。
 
 ## 第三方 crate 依赖（P4 / protobuf-payload）

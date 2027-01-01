@@ -26,7 +26,7 @@ disallowedTools: Write, Edit
 
 ## 只读与许可证边界
 
-- `openwar3` 为 MIT、与本项目 GPLv3 单向兼容：按用户 2026-12-26 拍板（ADR 0001 同日复核记录）允许以其实现逻辑为参照**用 Rust 重写等价功能**并在 `NOTICE.md` 登记来源与许可证，但**不复制 TypeScript 源文件**、不引入依赖 / 子模块；`WarsmashModEngine`（AGPLv3）仍只读语义参考、不复制代码。
+- `openwar3` 为 MIT、与本项目 GPLv3 单向兼容：按用户 2026-12-26 拍板（ADR 0001 同日复核记录）允许以其实现逻辑为参照**用 Rust 重写等价功能**并在 `NOTICE.md` 登记来源与许可证，但**不复制 TypeScript 源文件**、不引入依赖 / 子模块；`openwar3` 参考优先级高于 `W3AndroidEngine`（AGPLv3，Warsmash 下游分支）：玩法 / 技能语义冲突时以本项目结论为准，后者只读语义参考、不复制代码，不得反过来覆盖。
 - 零资产定义已按 openwar3 口径收窄：只排除暴雪资产文件与导出数据目录；引擎自研逻辑代码中的四字符 rawcode 分派键 / 行为语义注册表属 Original code、可入库。报告 MUST NOT 贴 MPQ 派生数值真值表 / 游戏资产 / 内部涉密资料。
 - 禁止任何远端同步命令（`push` / `fetch` / `pull` / `clone`），人工独占（`CODEBUDDY.md` §4）。
 - 报告结论不作 WC3 玩法 / JASS / 格式 / 数值 / 规则的事实来源（仍以 T3 / T4 / T5 与 `WC3-MELEE-RULES.md` 为准），不得据其声称 ADR 0002 跨平台确定性已达成。

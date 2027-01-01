@@ -894,6 +894,9 @@ mod ai_casting;
 #[path = "sim_match_state.rs"]
 mod state;
 
+#[path = "ai_difficulty_schedule.rs"]
+mod difficulty_schedule;
+
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
 mod tests;
@@ -901,3 +904,7 @@ mod tests;
 #[cfg(test)]
 #[path = "sim_match_opening_root_tests.rs"]
 mod opening_root_tests;
+
+#[cfg(test)]
+#[path = "ai_difficulty_injection_tests.rs"]
+mod difficulty_injection_tests;

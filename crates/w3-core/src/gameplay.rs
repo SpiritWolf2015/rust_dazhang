@@ -14,6 +14,9 @@
 #[path = "gameplay_meta_slots.rs"]
 mod meta_slots;
 
+#[path = "ai_difficulty_injection.rs"]
+mod difficulty_injection;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::OnceLock;
@@ -24,6 +27,7 @@ use crate::ability_runtime::AbilityRosterRuntimeState;
 use crate::ability_system::{
     AbilitySystemConstants, AbilitySystemDefinitions, AbilitySystemState, BuffCategory,
 };
+use crate::ai_difficulty_rules::AiDifficulty;
 use crate::creep::{
     CampScript, CreepConstants, DropTable, NeutralCategory, SYNTHETIC_CREEP_CONSTANTS,
 };
@@ -492,6 +496,13 @@ pub struct FrozenDefinitions {
     /// 由本机导出 `AbilityMetaData` 的 `useSpecific` 组运行时派生，
     /// 非空时追加进 `compute_defs_hash`；条件规则只在本表声明所需槽位时激活。
     ability_meta_slots: BTreeMap<(DefId, u8), u64>,
+    /// 近战 AI 难度的开局冻结输入（`ai-difficulty-injection` / R12.7）。
+    /// 这是**定义层内容**，非空才经 `compute_defs_hash` 末尾追加独立编码段
+    /// 进 `defs_hash` / `content_hash` 快照头，空段逐字节不变、既有四参数
+    /// `new` 与 golden hash 不受影响；MUST NOT 进每帧
+    /// `compute_state_hash()`（沿用 `jass_scripts` 字段注释口径）。注入变化
+    /// 即改变内容身份，联机两端不一致按既有内容身份校验显式拒绝（ADR 0004）。
+    ai_difficulty: Option<AiDifficulty>,
     hash: u64,
 }
 
@@ -668,6 +679,15 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
         &defs.ability_behaviors,
         &defs.ability_meta_slots,
     );
+    // AI 难度冻结输入段：只在非空时于字节链末尾追加独立编码，空段逐字节
+    // 不变、既有 golden hash 不受影响；`0xA1` 是稳定 tag、与既有段前缀
+    // 不冲突（既有段均以长度 / 结构字段起头，无 0xA1 前缀）。注入变化即
+    // 改变内容身份、联机两端不一致显式拒绝（ADR 0004），不递增
+    // `CONTENT_HASH_SCHEMA` / `SNAPSHOT_VERSION`。
+    if let Some(difficulty) = defs.ai_difficulty {
+        hasher.write_u8(0xA1);
+        hasher.write_u8(difficulty as u8);
+    }
     hasher.finish()
 }
 
@@ -722,6 +742,9 @@ impl FrozenDefinitions {
             // C10：MetaData 槽位规格默认空表，由可选 builder 注入；
             // 既有四参数 `new` 调用点与 `defs_hash` 逐字节不变。
             ability_meta_slots: BTreeMap::new(),
+            // AI 难度默认未注入（`None`），由可选 builder 注入；空段不追加
+            // `compute_defs_hash` 字节，既有四参数调用点逐字节不变。
+            ai_difficulty: None,
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;

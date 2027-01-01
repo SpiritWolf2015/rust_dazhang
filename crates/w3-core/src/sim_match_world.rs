@@ -260,8 +260,11 @@ impl RtsMatch {
         }
         if enabled {
             self.gameplay.ai.target = Some(target);
-            self.gameplay.ai.decision_period = 10;
-            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(10);
+            // 定义层只读分派：仅在冻结难度注入且规则行已登记时派生周期与
+            // 首帧日程；未注入态仍走既有 10 帧两行，逐字节不变（R12.7）。
+            let period = super::difficulty_schedule::period_for(self.defs.ai_difficulty());
+            self.gameplay.ai.decision_period = period;
+            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(u64::from(period));
         } else if self.gameplay.ai.target == Some(target) {
             self.gameplay.ai.target = None;
         }
@@ -1546,8 +1549,22 @@ impl RtsMatch {
         {
             return;
         }
-        let period = self.gameplay.ai.decision_period.max(1) as u64;
-        self.gameplay.ai.next_decision_frame = frame.value().saturating_add(period);
+        // 定义层只读分派（形态①）：取得目标后、日程推进处只读消费
+        // `defs.ai_difficulty()`，注入态按 `difficulty_rule` 的稳定形状
+        // 派生既有 `AiState` 两字段；`None` 态沿用既有 10 帧日程分支、
+        // 逐字节不变。不改中性回落命令、不写回命令队列、不注入重放、
+        // 不新增第二套随机流（R12.7 / ADR 0002）。
+        if let Some(period) = self
+            .defs
+            .ai_difficulty()
+            .and_then(super::difficulty_schedule::injected_decision_period)
+        {
+            self.gameplay.ai.decision_period = period;
+            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(u64::from(period));
+        } else {
+            let period = self.gameplay.ai.decision_period.max(1) as u64;
+            self.gameplay.ai.next_decision_frame = frame.value().saturating_add(period);
+        }
 
         // M6 / D3：注入脚本时改由整数 VM 的触发器事件 / 条件 / 动作决策，
         // 仍复用本接缝的日程、同源校验与「内部命令不入队」口径；缺源脚本

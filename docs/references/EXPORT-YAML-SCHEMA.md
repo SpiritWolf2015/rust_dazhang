@@ -7,7 +7,7 @@
 ```
 local_data/
   mpq/                      # 自备合法客户端的 war3 1.27a MPQ 原件
-  tables/Units/*.yaml       # 8 张真实 SLK 玩法表 + unitUI.yaml 模型映射 + 7 张 *MetaData.yaml 元数据表
+  tables/Units/*.yaml       # 8 张真实 SLK 玩法表 + unitUI.yaml 模型映射 + 8 张元数据表（7 张 *MetaData.yaml + 可选 Units/DestructableData.yaml 分类表）
   tables/Doodads/*.yaml     # Doodads.yaml 装饰物模型映射
   tables/Misc/*.yaml        # 8 张内容层结构表
   tables/TerrainArt/*.yaml  # tileset 表
@@ -19,7 +19,7 @@ local_data/
 
 `config.toml` 的 7 个键（`map_dir` / `tileset_table` / `minimap_image` / `tileset_dir` / `water_texture` / `models_dir` / `slk_dir`）指向上述目录；相对路径按进程 CWD 解析，建议从仓库根运行。`cargo run -p w3-app --example inject_export` 的 `<defs-dir>` 传 `local_data/tables`。
 
-`--defs-dir` 一次导出 12 张玩法定义表、3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`）与 7 张 `Units/*MetaData.yaml` 元数据表；后两类与玩法表共用同一个自研 SYLK 解析器和 schema。元数据表把 `ureq`/`urqa`/`urqc`/`urq1..8` 等四字符字段 ID 映射成 `Requires*` 可读字段名（Warsmash `CUnitData.java:176-179` 同口径），由 `w3_content::metadata::MetaData` 作合并层输入；`w3-app::load_unit_metadata` 可选加载，不进 `load_export_definitions` 的 12 张必需表口径、不进内容哈希。供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
+`--defs-dir` 一次导出 12 张玩法定义表、3 张表现层映射表（`Doodads/Doodads.yaml` / `Units/unitUI.yaml` / `TerrainArt/Terrain.yaml`）与 8 张 `Units/` 元数据 / 分类表（7 张 `*MetaData.yaml` + 新增 `Units/DestructableData.yaml`）；后两类与玩法表共用同一个自研 SYLK 解析器和 schema。元数据表把 `ureq`/`urqa`/`urqc`/`urq1..8` 等四字符字段 ID 映射成 `Requires*` 可读字段名（Warsmash `CUnitData.java:176-179` 同口径），由 `w3_content::metadata::MetaData` 作合并层输入；`w3-app::load_unit_metadata` 可选加载，不进 `load_export_definitions` 的 12 张必需表口径、不进内容哈希。新增的 `Units/DestructableData.yaml` 是**可选表**：列名实测 `DestructableID` / `category` / `tilesets` / `targType` / `armor` / `HP` / `goldRep` / `lumberRep` 等 57 列，由 `DestructableID` 主键与 `targType` 分类词（如 `tree`）/`HP`/`lumberRep` 四列给 `w3-content` 派生 `DestructableRow`，供 `w3-app` 注入 `w3-core` 的 `lumber_resources` 冻结类别集合，并把 EI 地图 doodads 落成中立不可移动的权威静态摆放；缺表时中性回落、类别集合为空、既有 `content_hash` 逐字节不变，不进 `load_export_definitions` 的 12 张必需表口径、不进 `w3-content` 的 `content_hash()`（注入态身份由 `w3-core` 定义哈希的 `0xA3` 采木真值尾段承载，非空才追加、随 `core_defs.content_hash()` 组合进对局身份），数值真值不冻结进编译期常量、产物不入库（ADR 0001 / ADR 0004）。供 `w3_content::ModelCatalog` 把 FourCC 映射到 glTF 逻辑路径；运行时只依赖自研导出产物，不读取只读参考项目的 JSON 表或 `asset-converted/` 目录。
 
 ## SlkTable YAML schema
 

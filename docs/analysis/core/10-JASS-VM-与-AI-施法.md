@@ -73,7 +73,7 @@ flowchart TD
 
 `[待核]` 完整 JASS VM 与触发器在 1.0 范围内的实现状态以 `WC3-MELEE-RULES.md` §0 与 `openspec/specs/` 为准，本篇只描述源码结构，不冒充「规则已完整实现」（`crates/w3-core/src/jass_vm.rs:31`）。
 
-`[待核]` 真窗口人工清单、CI 双平台验证归人工 / VM、AI 不代签；数值真值仍运行时读本机导出表（`crates/w3-content/src/definitions.rs:1122`）。
+`[待核]` 真窗口人工清单、CI 双平台验证归人工 / VM、AI 不代签；数值真值仍运行时读本机导出表（`crates/w3-content/src/definitions.rs:1154`）。
 
 ## 7. 源码定位
 

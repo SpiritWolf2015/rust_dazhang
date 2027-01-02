@@ -332,3 +332,55 @@ fn shape_or_synthetic_def_ids_never_land_in_training_commands() {
         "reason=race_is_from_frozen_roles"
     );
 }
+
+/// 伞 change 第 10 项 EI 实证根因复现：`supply_cap == 0`（开局导出表
+/// `fmade` 全是占位、无提供人口真值）时旧人口门让英雄 / 步兵训练恒返回
+/// `[]`；显式中性放行后祭坛必出英雄、兵营必出步兵，而注入真值使
+/// `supply_cap > 0` 且不足时人口门恢复严格（ADR 0004 `[待核]` 缺口）。
+#[test]
+fn missing_cap_truth_no_longer_blocks_hero_and_army_training() {
+    let defs = truth_defs();
+    let mut no_cap = input(&defs, TownHallTier::T1);
+    // EI 实跑 `budget=(..., ..., 0, 0)` 形态：无 `fmade` 真值注入。
+    no_cap.budget.supply_cap = 0;
+    let commands = hero_training_commands(&defs, &no_cap, &view(), 1);
+    assert_eq!(
+        train_defs(&commands),
+        vec![(altar_id(), HERO), (barracks_id(), MELEE)],
+        "reason=hero_and_melee_when_cap_truth_is_missing"
+    );
+    // 形态①反例元断言：撤掉中性放行的旧门把 0 当真实上限，在同一份
+    // 冻结真值费用下必失败，正式态必通过（缺陷态定义换边、断言不弱化）。
+    let hero_cost = unit_row_cost(&defs, HERO).expect("reason=hero_cost_truth");
+    let defect_can_afford = |budget: &BuildBudget, row: &RowCost| {
+        budget.gold >= row.gold.max(0)
+            && budget.lumber >= row.lumber.max(0)
+            && budget.supply_used.saturating_add(row.food_used.max(0)) <= budget.supply_cap
+    };
+    assert!(
+        !defect_can_afford(&no_cap.budget, &hero_cost),
+        "reason=legacy_gate_would_block_hero_training"
+    );
+    assert!(
+        no_cap.budget.can_afford(&hero_cost),
+        "reason=neutral_gate_admits_hero_training"
+    );
+    // 注入 `fmade` 真值使 `supply_cap > 0` 后严格检查：
+    // `supply_used + food_used = 1 + 1 > 1` 时英雄 / 步兵训练必拒单。
+    let mut strict = input(&defs, TownHallTier::T1);
+    strict.budget.supply_used = 1;
+    strict.budget.supply_cap = 1;
+    assert!(
+        !strict.budget.can_afford(&hero_cost),
+        "reason=injected_cap_restores_strict_population_gate"
+    );
+    assert!(
+        train_defs(&hero_training_commands(&defs, &strict, &view(), 1)).is_empty(),
+        "reason=strict_cap_blocks_all_training"
+    );
+    assert_ne!(
+        train_defs(&commands).len(),
+        train_defs(&hero_training_commands(&defs, &strict, &view(), 1)).len(),
+        "reason=neutral_and_strict_states_are_distinguishable"
+    );
+}

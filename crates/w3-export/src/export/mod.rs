@@ -111,12 +111,30 @@ pub const REQUIRED_PRESENTATION: &[(&str, &str)] = &[
     ("TerrainArt/Terrain.slk", "TerrainArt/Terrain.yaml"),
 ];
 
-/// 8 张内容层结构表（相对 `defs_dir` 的输出路径），单来源给 `misc` 复用。
+/// 4 张内容层结构表（相对 `defs_dir` 的输出路径），单来源给 `misc` 复用。
 pub const REQUIRED_MISC: &[&str] = &[
     "Misc/MechanismValues.yaml",
     "Misc/UnitRoles.yaml",
     "Misc/ShopShelves.yaml",
     "Misc/UnitCombatTypes.yaml",
+];
+
+/// 6 张 `Units/*UnitFunc.txt` 生产真值输入（归档内逻辑路径，可选）。
+///
+/// 真实 1.27a 的 `Trains=` / `Builds=` 是 `*UnitFunc.txt` 的 INI 键值，
+/// 不在任何 `.slk` 列里（`UnitMetaData.slk` 把 `utra` / `ubui` 登记为
+/// `slk: Profile` / `index: -1`）。它们与 [`OPTIONAL_TXT`] 的 txt 表共用
+/// [`parse_txt`] 三列 schema，只在导出编排中读入内存派生
+/// `Misc/UnitRoles.yaml` 的生产真值列：不新增必需表、不写 `defs_dir`、
+/// 不进 `load_export_definitions` 契约（ADR 0001 / 0004）。多归档优先级与
+/// 其余表一致；缺表显式中性、其它读取 / 解析错误立即失败。
+pub const UNIT_FUNC_PROFILES: &[&str] = &[
+    "Units\\CampaignUnitFunc.txt",
+    "Units\\HumanUnitFunc.txt",
+    "Units\\NeutralUnitFunc.txt",
+    "Units\\NightElfUnitFunc.txt",
+    "Units\\OrcUnitFunc.txt",
+    "Units\\UndeadUnitFunc.txt",
 ];
 
 /// 导出编排错误；错误文本一律英文、不含本机绝对路径（CODEBUDDY.md §3）。
@@ -260,8 +278,8 @@ pub fn export_txt_tables(
 /// 记录数」报告。
 ///
 /// 8 张 `Units/*.slk` 与 3 张映射表由 MPQ 解出后经同一个自研 SYLK 解析；
-/// 8 张 `Misc/*.yaml` 是内容层自定义结构表，由本模块自带逻辑生成，不依赖
-/// 外部 Python 运行时。
+/// 4 张 `Misc/*.yaml` 是内容层自定义结构表，由本模块自带逻辑生成，不依赖
+/// 外部 Python 运行时；角色表的生产真值列来自可选 `*UnitFunc.txt`。
 pub fn export_tables(
     archives: &[MpqArchive],
     defs_dir: &Path,
@@ -368,13 +386,26 @@ pub fn export_tables(
         Err(ExportError::MissingTable(_)) => None,
         Err(error) => return Err(error),
     };
-    for (name, table) in misc::build_misc_tables(
+    // `*UnitFunc.txt` 只在内存里参与角色表派生，不落盘、不进必需表契约。
+    let mut unit_func_profiles: Vec<(String, String)> = Vec::new();
+    for &logical in UNIT_FUNC_PROFILES {
+        let bytes = match read_from_archives(archives, logical) {
+            Ok(bytes) => bytes,
+            Err(ExportError::MissingTable(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        let text = String::from_utf8(bytes)
+            .map_err(|_| ExportError::NonUtf8(logical.replace('\\', "/")))?;
+        unit_func_profiles.push((logical.replace('\\', "/"), text));
+    }
+    for (name, table) in misc::build_misc_tables_with_profiles(
         &item_data,
         &unit_weapons,
         &unit_balance,
         &unit_abilities,
         &ability_data,
         misc_game.as_deref(),
+        &unit_func_profiles,
     )? {
         let relative = format!("Misc/{name}");
         yaml::write_table(&defs_dir.join(&relative), &table)?;

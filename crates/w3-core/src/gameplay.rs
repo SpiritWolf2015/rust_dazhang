@@ -537,6 +537,19 @@ pub struct FrozenDefinitions {
     /// 进每帧 `compute_state_hash()` / 快照字段集合 / `first_difference()`
     /// （ADR 0002 §6-8 / ADR 0004 / R12.7）。
     difficulty_bonuses: BTreeMap<u8, DifficultyBonusDef>,
+    /// 「工人 `DefId` → 可建造建筑 `DefId` 集合」的冻结定义层真值表
+    /// （本机合法导出表 `Builds=` 建造菜单列，ADR 0004 运行时注入）。
+    ///
+    /// 与 `truth.production_options`（`Trains=` 训练表，键为建筑 / 生产者、
+    /// 值为可训练单位）语义分工固定：`Place` / `Expand` 的工人建造只查
+    /// `can_build`，`Train` 训练只查 `can_produce`，两表 MUST NOT 混用
+    /// 查表入口（R1.2 / R13.3）。这是**冻结定义层内容**，非空才经
+    /// `compute_defs_hash` 末尾 `0xA5` 独立段进入 `defs_hash` /
+    /// `content_hash` 快照头；空表逐字节不变、既有四参数 `new` 与
+    /// golden hash 不受影响，MUST NOT 进每帧 `compute_state_hash()` /
+    /// 快照字段集合 / `first_difference()`、不 bump 三版本号
+    /// （ADR 0002 §6-8，沿用 `0xA2` / `0xA3` / `0xA4` 先例）。
+    build_options: BTreeMap<DefId, BTreeSet<DefId>>,
     hash: u64,
 }
 
@@ -715,6 +728,9 @@ fn compute_defs_hash(defs: &FrozenDefinitions) -> u64 {
     // v32：再在末尾追加 `0xA3` 采木资源点类别段（非空才写）。
     // `ai-difficulty-behavior`：末尾 `0xA4` 三档倍率 / 波次帧段（非空才写），
     // 空表字节链与 golden hash 逐字节不变；注入变化只改变定义层内容身份。
+    // `ai-behavior-full-completion-milestone` 第 10 项：`0xA4` 之后由
+    // `hash_defs_tail` 尾段链末尾追加 `0xA5` 建造菜单段调用（非空才写），
+    // 既有段编码一字不改、不递增 `CONTENT_HASH_SCHEMA` / 三版本号。
     truth_tables::hash_defs_tail(&mut hasher, defs);
     hasher.finish()
 }
@@ -782,6 +798,9 @@ impl FrozenDefinitions {
             // 三档倍率 / 波次帧默认空表，由可选 builder 注入；空表不追加
             // `0xA4` 字节，既有四参数 `new` 与 golden hash 逐字节不变。
             difficulty_bonuses: BTreeMap::new(),
+            // 建造菜单默认空表，由 `with_build_options` 注入；空表不追加
+            // `0xA5` 字节，既有四参数 `new` 与 golden hash 逐字节不变。
+            build_options: BTreeMap::new(),
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -2732,6 +2751,9 @@ impl WorldGameplayState {
     }
 }
 
+#[cfg(test)]
+#[path = "gameplay_build_options_tests.rs"]
+mod build_options_tests;
 #[cfg(test)]
 #[path = "gameplay_tests.rs"]
 mod tests;

@@ -45,6 +45,7 @@
 pub mod ability_hud;
 pub mod accumulator;
 pub mod app;
+pub mod behavior_evidence;
 pub mod camera;
 pub mod client;
 pub mod client_fonts;
@@ -74,6 +75,10 @@ pub use accumulator::{
     TICKS_PER_SECOND,
 };
 pub use app::{ClientApp, ClientError, HostClock, StepDriver};
+pub use behavior_evidence::{
+    BehaviorEvent, BehaviorEvidence, BuildingCategory, EVIDENCE_LOG_PREFIX, KINDS, UnitCategory,
+    building_category, unit_category,
+};
 pub use camera::{CameraAction, CameraState, MAX_ZOOM, MIN_ZOOM, OPENING_PAN, OPENING_ZOOM};
 pub use client::FixedStepClient;
 pub use faction::{FactionSelection, assemble_from_selection};

@@ -135,10 +135,14 @@ impl RtsMatch {
                     )
                 })
                 .unwrap_or((0, 0, 0, 0));
-            if gold < cost.gold_cost.max(0)
-                || lumber < cost.lumber_cost.max(0)
-                || supply_used.saturating_add(cost.food_used.max(0)) > supply_cap
-            {
+            // 人口真值缺列（`supply_cap <= 0`，开局导出表无 `fmade`
+            // 提供人口真值、属 `[待核]` 参考缺口）时显式中性放行人口门，
+            // MUST NOT 把 0 当真实上限静默拒单；注入真值使
+            // `supply_cap > 0` 后严格检查，不冻结编译期常量（ADR 0004）。
+            // 与决策侧 `BuildBudget::can_afford` 同口径；资源门一字不动。
+            let supply_gate =
+                supply_cap > 0 && supply_used.saturating_add(cost.food_used.max(0)) > supply_cap;
+            if gold < cost.gold_cost.max(0) || lumber < cost.lumber_cost.max(0) || supply_gate {
                 return;
             }
             let producer_def = self

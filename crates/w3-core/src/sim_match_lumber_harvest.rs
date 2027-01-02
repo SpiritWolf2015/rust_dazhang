@@ -6,9 +6,11 @@
 //! 不新增随机流、不改命令排序键**（ADR 0002 §2-4）。
 //! 资源点类别只查冻结定义层 `lumber_resources` 表（按 `DefId`），
 //! MUST NOT 用名字 / rawcode 白名单（R1.2 / R1.5）。
-//! 每趟携木量取冻结真值 `CombatConstants.gather_lumber_base`（默认 0
-//! 中性），往返整数帧由工人与资源点的权威 Q47.16 坐标纯整数派生，
-//! MUST NOT 冻结成编译期常量（ADR 0004）。
+//! 每趟携木量优先取冻结真值 `CombatConstants.gather_lumber_base`；
+//! 未注入时由 `lumber_trip_frames()` 的权威距离派生合成中性形状（与
+//! `gather_gold_base = 1` 每帧基准对称，见 `lumber_per_trip`），往返
+//! 整数帧由工人与资源点的权威 Q47.16 坐标纯整数派生，MUST NOT 冻结成
+//! 编译期常量或硬编码经典数值冒充真值（ADR 0004）。
 
 use super::*;
 use crate::lumber_harvest::{LumberPhase, LumberWorker};
@@ -52,13 +54,34 @@ impl RtsMatch {
             .clamp(MIN_TRIP_FRAMES, MAX_TRIP_FRAMES)
     }
 
-    /// 冻结真值：每趟携木量（默认 0 中性、注入后按本机导出表真值）。
-    fn lumber_per_trip(&self) -> i64 {
-        self.defs
-            .melee_mechanisms()
-            .combat
-            .gather_lumber_base
-            .max(0)
+    /// 每趟携木量：注入真值 > 0 时严格取 `gather_lumber_base`、既有行为
+    /// 不变；未注入时返回 `lumber_trip_frames(worker, tree).max(1)`。
+    ///
+    /// ① 未注入值是**合成中性形状、非经典真值**：本机合法导出表无
+    /// 「每趟采木量」列，MUST NOT 硬编码 10 木/趟一类经典数值冒充真值
+    /// （ADR 0004 `[待核]`）。
+    /// ② 形状由权威距离派生且与采金对称：采金侧
+    /// `CombatConstants::default().gather_gold_base = 1` 的中性形状是
+    /// 「每工人每帧 1 金」；采木整趟约 `2 × trip_frames` 帧（`ToTree`
+    /// 与 `Returning` 各一段），故每趟取 `trip_frames` 即「每工人每帧
+    /// 平均 0.5 木」，与采金同量级。`trip_frames` 来自工人↔树木
+    /// Q47.16 距离 / `SCALE` 并 clamp 到 `[MIN_TRIP_FRAMES,
+    /// MAX_TRIP_FRAMES]`，全整数、无浮点、不读墙钟；只解决「往返
+    /// 权威态产出恒 0 / 与采金差两个数量级」的自洽性。
+    /// ③ `[待核]` 真值按 ADR 0004 由本机合法导出表运行时注入覆盖，
+    /// `gather_lumber_base > 0` 时注入优先、直接返回真值。
+    ///
+    /// 不改 `CombatConstants::default()`、不改相位与权威态写入、
+    /// 不新增权威字段，故状态哈希 / 快照四处同步、三版本号与
+    /// golden hash 口径均不变。
+    fn lumber_per_trip(&self, worker: EntityId, tree: EntityId) -> i64 {
+        let truth = self.defs.melee_mechanisms().combat.gather_lumber_base;
+        if truth > 0 {
+            return truth;
+        }
+        i64::try_from(self.lumber_trip_frames(worker, tree))
+            .unwrap_or(i64::MAX)
+            .max(1)
     }
 
     /// `HarvestLumber` 命令的唯一事务入口：冻结定义层判据 → 存活 / 归属 /
@@ -118,7 +141,7 @@ impl RtsMatch {
                 continue;
             };
             let frames = self.lumber_trip_frames(id, worker.tree);
-            let per_trip = self.lumber_per_trip();
+            let per_trip = self.lumber_per_trip(id, worker.tree);
             let mut next = worker;
             next.remaining_frames = worker.remaining_frames.saturating_sub(1);
             if next.remaining_frames > 0 {

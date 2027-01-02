@@ -15,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m6_common::{ENEMY, HUMAN, ORDERS, config, opening, script_defs};
 use w3_core::ai_build_array_rules::{
-    BUILD_ARRAY_SEMANTICS, BuildBudget, BuildCensus, BuildLoopInput, ProduceRoute, RowTarget,
-    SHAPED_BUILD_PERIOD_SECONDS, attack_period_frames, build_array_rows, build_array_semantics,
-    build_pass_due, build_period_frames, census_race_code, census_role_code, rebuild_census,
-    resolve_row_target, run_build_loop,
+    BUILD_ARRAY_SEMANTICS, BuildBudget, BuildCensus, BuildLoopInput, ProduceRoute, RowCost,
+    RowTarget, SHAPED_BUILD_PERIOD_SECONDS, attack_period_frames, build_array_rows,
+    build_array_semantics, build_pass_due, build_period_frames, census_race_code, census_role_code,
+    rebuild_census, resolve_row_target, run_build_loop,
 };
 use w3_core::ai_research_tier_rules::{ResearchAdmission, select_research};
 use w3_core::{
@@ -632,5 +632,40 @@ fn reverse_validation_form_one_counterexamples() {
     assert_ne!(
         defect_consumed, outcome.consumed,
         "reason=skip_halt_defect_is_non_trivial"
+    );
+    // 缺陷态④：人口真值缺列（`supply_cap <= 0`）的中性门。旧实现把 0 当
+    // 真实上限，`food_used > 0` 的行必被拒单；新门显式中性放行，且注入
+    // `fmade` 真值使 `supply_cap > 0` 后仍严格沿用既有上限、不永久放行。
+    // 让旧实现必判红、新实现必通过，与帧 60 两类真值落权威态的判据同源。
+    let no_fmade = BuildBudget {
+        gold: 10,
+        lumber: 10,
+        supply_used: 0,
+        supply_cap: 0,
+    };
+    let food_cost = RowCost {
+        food_used: 1,
+        ..RowCost::default()
+    };
+    let defect_gate = no_fmade
+        .supply_used
+        .saturating_add(food_cost.food_used.max(0))
+        <= no_fmade.supply_cap;
+    assert!(
+        !defect_gate && no_fmade.can_afford(&food_cost),
+        "reason=neutral_supply_gate_defect_is_non_trivial"
+    );
+    let with_fmade = BuildBudget {
+        supply_cap: 1,
+        ..no_fmade
+    };
+    assert!(
+        with_fmade.can_afford(&food_cost)
+            && !BuildBudget {
+                supply_used: 1,
+                ..with_fmade
+            }
+            .can_afford(&food_cost),
+        "reason=injected_supply_cap_still_enforced"
     );
 }

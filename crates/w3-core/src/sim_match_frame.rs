@@ -152,6 +152,15 @@ impl RtsMatch {
         // 真正按开局相位发生。数值 `[待核]`、运行时读本机合法导出数据、
         // 不入库（ADR 0001 / 0004）。
         sim.faction_mechanics.day_night = sim.defs.faction_mechanics().opening_day_night();
+        // 开局玩家经济人口初值投影（与 `initialize_stock` /
+        // `initialize_from_definitions` / `day_night` 同精神：定义层冻结
+        // 真值 → 权威运行态初值）。静态预放实体已由上一行之前的
+        // `derive_static_placements()` 落地进 `self.units`，此处按稳定
+        // `EntityId` 序把 `unit_costs` 的 `fmade` / `fused` 真值累加进
+        // 既有 `PlayerEconomy.supply_cap` / `supply_used`；只投影创建
+        // 路径一次、不每帧重算、不与完工建筑增量路径叠加，缺表时
+        // 逐字节中性（ADR 0001 / 0002 / 0004 / R3.2）。
+        sim.initialize_player_economy();
         // C28 / D1：seed-before-script 注入时序。此调用在冻结定义注入、
         // 静态摆放派生之后、对局返回（首个 `step()` / 地图脚本类比）之前，
         // 等价 `openwar3/src/game/rts.ts:2288-2293`（seed 早于脚本）与
@@ -461,12 +470,19 @@ impl RtsMatch {
 
         // 7. 冻结本帧玩法命令并执行（费用事务提交 + 效果链，统一结算）。
         let due_gameplay = self.gameplay.commands.freeze_frame(frame);
+        // 采金持续结算的本帧瞬时判据：阶段 7 已显式 `Gather` 的工人由阶段 8
+        // 跳过，避免同帧二次入账，从而与「每帧显式 Gather 命令」基准一致。
+        // 该 `BTreeSet` 是阶段内派生、不进权威状态 / 哈希 / 快照 / 命令排序。
+        let mut explicit_gatherers = BTreeSet::new();
         for command in due_gameplay {
+            if let GameplayCommandKind::Gather { unit, .. } = command.kind {
+                explicit_gatherers.insert(unit);
+            }
             self.apply_gameplay(command, frame);
         }
 
         // 8. 推进玩法运行态（施法 / 引导、冷却、Buff 到期、光环 / 波次、生产 / 研究）。
-        self.advance_gameplay_timers(frame);
+        self.advance_gameplay_timers(frame, &explicit_gatherers);
 
         // 8b. 推进祭坛复活队列效果链（费用提交事务在阶段 7 已完成，此处仅执行
         //     剩余帧递减 / 事务性退款 / 恢复本体，两者分离见主 gameplay-systems/spec.md:19）。

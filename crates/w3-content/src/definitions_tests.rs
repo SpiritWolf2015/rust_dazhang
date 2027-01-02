@@ -515,6 +515,73 @@ fn unit_roles_table_is_parsed_and_changes_content_hash() {
     assert!(empty.unit_roles.is_empty());
 }
 
+/// 从合成角色表构造冻结定义（其余四类为空，隔离角色段哈希）。
+fn role_definitions(json: &str) -> FrozenDefinitions {
+    let roles = slk(json);
+    from_slk_tables(&DefinitionTables {
+        unit_roles: Some(&roles),
+        ..Default::default()
+    })
+    .expect("synthetic role table must parse")
+}
+
+#[test]
+fn unit_role_production_columns_are_parsed_and_entered_in_content_hash() {
+    // 真值列存在时按内容层自定义键解析，未知上游字段由 serde 忽略。
+    let defs = role_definitions(
+        r#"{"records":[
+            {"unitID":"R001","isBuilding":1,"isTownHall":0,"isAltar":1,"isProducer":1,
+             "trains":"H001,H002","builds":"","futureColumn":"kept out"},
+            {"unitID":"R002","isTownHall":1,"trains":"U001"},
+            {"unitID":"R001","isAltar":0}
+        ]}"#,
+    );
+    assert_eq!(defs.unit_roles.len(), 2, "reason=keep_first_sorted");
+    let altar = &defs.unit_roles[0];
+    assert_eq!(altar.unit_id, "R001");
+    assert!(altar.is_building);
+    assert!(!altar.is_town_hall);
+    assert!(altar.is_altar);
+    assert!(altar.is_producer);
+    assert_eq!(altar.trains, "H001,H002");
+    assert_eq!(altar.builds, "");
+    assert!(defs.unit_roles[1].is_town_hall);
+    assert_eq!(defs.unit_roles[1].trains, "U001");
+    assert!(
+        !defs.unit_roles[1].is_altar,
+        "reason=missing_column_is_neutral"
+    );
+
+    // 缺列 / 缺真值时尾段一个字节都不追加：既有 content_hash 逐字节不变。
+    let neutral = role_definitions(r#"{"records":[{"unitID":"R001"},{"unitID":"R002"}]}"#);
+    let unknown_field =
+        role_definitions(r#"{"records":[{"unitID":"R001","futureColumn":"x"},{"unitID":"R002"}]}"#);
+    assert_eq!(neutral.content_hash(), unknown_field.content_hash());
+    assert!(
+        neutral
+            .unit_roles
+            .iter()
+            .all(|row| !row.is_altar && !row.is_producer && row.trains.is_empty())
+    );
+    // 反向验证：若新字段没进哈希，下面三条都必然失败（旧实现下 B == A）。
+    assert_ne!(
+        defs.content_hash(),
+        neutral.content_hash(),
+        "reason=new_truth_must_change_identity"
+    );
+    let trains_only =
+        role_definitions(r#"{"records":[{"unitID":"R001","trains":"H001"},{"unitID":"R002"}]}"#);
+    assert_ne!(trains_only.content_hash(), neutral.content_hash());
+    assert_ne!(trains_only.content_hash(), defs.content_hash());
+    let builds_only =
+        role_definitions(r#"{"records":[{"unitID":"R001","builds":"B001"},{"unitID":"R002"}]}"#);
+    assert_ne!(builds_only.content_hash(), trains_only.content_hash());
+    let altar_only =
+        role_definitions(r#"{"records":[{"unitID":"R001","isAltar":1},{"unitID":"R002"}]}"#);
+    assert_ne!(altar_only.content_hash(), neutral.content_hash());
+    assert_ne!(altar_only.content_hash(), trains_only.content_hash());
+}
+
 #[test]
 fn invalid_record_count_is_rejected() {
     let units = slk(r#"{"recordCount":5,"records":[{"unitID":"AAAA"}]}"#);

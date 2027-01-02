@@ -427,3 +427,202 @@ fn first_unaffordable_row_halts_the_pass() {
         "reason=met_row_no_command"
     );
 }
+
+/// 伞 change 第 10 项 EI 阻断修复：`Place` / `Expand` 用工人 `Builds=`
+/// 建造菜单（`build_options` / `can_build`），`Train` 用 `Trains=` 训练表
+/// （`production_options` / `can_produce`），MUST NOT 混用查表入口。
+/// 形态①反例元断言：旧 `can_produce(工人, 祭坛)` 入口在该夹具下必失败，
+/// 新入口必选中工人，`run_build_loop` 的祭坛行（code 3）必不再 halt。
+#[test]
+fn place_route_selects_worker_from_build_menu_not_training_table() {
+    // 训练表键全是建筑 / 生产者，工人不在键里（EI 实测真值形态）；
+    // 建造菜单键只有工人，值为可建造建筑清单。
+    let training = BTreeMap::from([
+        (ALTAR, BTreeSet::from([HERO])),
+        (BARRACKS, BTreeSet::from([ARMY])),
+        (HALL_PRODUCER, BTreeSet::from([WORKER])),
+    ]);
+    let build_menu = BTreeMap::from([(WORKER, BTreeSet::from([ALTAR, SUPPLY]))]);
+    let defs = truth_defs()
+        .with_production_options(training)
+        .with_build_options(build_menu);
+    let view = input(&defs);
+    let used = BTreeSet::new();
+    let worker_id = EntityId::new(2).expect("reason=worker_entity_id");
+    let altar_id = EntityId::new(4).expect("reason=altar_entity_id");
+
+    // 缺陷态等价物：训练表不含「工人 → 祭坛」，任何候选都不可 `can_produce`
+    // 祭坛；建造菜单则明确登记该能力。旧查找入口必判红、新入口必判绿。
+    assert!(
+        !defs.can_produce(WORKER, ALTAR),
+        "reason=training_table_must_not_contain_worker_key"
+    );
+    assert!(
+        view.producers
+            .iter()
+            .all(|&(_, def_id)| !defs.can_produce(def_id, ALTAR)),
+        "reason=defective_old_lookup_must_fail"
+    );
+    assert!(
+        defs.can_build(WORKER, ALTAR),
+        "reason=build_menu_must_admit_altar"
+    );
+    assert_eq!(
+        first_producer(&defs, &view, ALTAR, &used, true),
+        Some(worker_id),
+        "reason=place_route_must_pick_worker"
+    );
+    assert_eq!(
+        first_producer(&defs, &view, HERO, &used, false),
+        Some(altar_id),
+        "reason=train_route_still_uses_production_options"
+    );
+    assert_eq!(
+        first_producer(&defs, &view, HERO, &used, true),
+        None,
+        "reason=build_menu_must_not_admit_hero"
+    );
+
+    // 让祭坛行确实未满足 census 阈值，直接观察 code 3 的 `Build` 落点。
+    let mut open = view.clone();
+    open.census.counts.remove(&ALTAR);
+    let outcome = run_build_loop(&defs, 1, AiDifficulty::Insane, &open);
+    assert_eq!(
+        outcome,
+        run_build_loop(&defs, 1, AiDifficulty::Insane, &open),
+        "reason=build_loop_must_be_deterministic"
+    );
+    assert_ne!(outcome.halted_at, Some(3), "reason=altar_row_must_not_halt");
+    assert!(
+        outcome.commands.iter().any(|kind| matches!(
+            kind,
+            GameplayCommandKind::Build { worker, unit_def, .. }
+                if *worker == worker_id && *unit_def == ALTAR
+        )),
+        "reason=altar_build_command_missing"
+    );
+}
+
+/// 伞 change 第 10 项 EI 收尾：人口上限真值缺列（`supply_cap <= 0`）
+/// 显式中性放行，注入 `fmade` 真值使 `supply_cap > 0` 后严格拒单。
+/// 形态①反例元断言：撤掉中性放行的旧门在缺列态必判红、注入态两实现一致。
+#[test]
+fn missing_supply_cap_truth_passes_neutrally_and_injected_cap_is_strict() {
+    // 合成原创整数形状（非导出真值）：占人口的训练行费用。
+    let cost = RowCost {
+        gold: 42,
+        lumber: 10,
+        food_used: 5,
+        food_made: 0,
+    };
+    let neutral = BuildBudget {
+        gold: 100,
+        lumber: 100,
+        supply_used: 0,
+        supply_cap: 0,
+    };
+    assert!(
+        neutral.can_afford(&cost),
+        "reason=missing_cap_truth_must_not_silently_reject"
+    );
+    // 金 / 木门不受人口中性放行影响，一字不动。
+    assert!(
+        !BuildBudget {
+            gold: 41,
+            ..neutral
+        }
+        .can_afford(&cost),
+        "reason=gold_gate_unchanged"
+    );
+    assert!(
+        !BuildBudget {
+            lumber: 9,
+            ..neutral
+        }
+        .can_afford(&cost),
+        "reason=lumber_gate_unchanged"
+    );
+    // 注入 `fmade` 真值使 `supply_cap > 0` 后人口门恢复严格。
+    let strict = BuildBudget {
+        supply_cap: 4,
+        ..neutral
+    };
+    let boundary = BuildBudget {
+        supply_cap: 5,
+        ..neutral
+    };
+    let crowded = BuildBudget {
+        supply_used: 2,
+        supply_cap: 6,
+        ..neutral
+    };
+    assert!(
+        !strict.can_afford(&cost),
+        "reason=injected_cap_restores_strict_gate"
+    );
+    assert!(
+        boundary.can_afford(&cost),
+        "reason=cap_boundary_is_inclusive"
+    );
+    assert!(
+        !crowded.can_afford(&cost),
+        "reason=used_plus_cost_is_checked"
+    );
+    // 形态①反例元断言：旧 `<= supply_cap` 门把缺列的 0 当真实上限，
+    // 在该夹具下必失败；正式态必通过，且注入真值后两实现逐项一致
+    //（防止中性放行退化为恒 true）。
+    let defect_can_afford = |budget: &BuildBudget, row: &RowCost| {
+        budget.gold >= row.gold.max(0)
+            && budget.lumber >= row.lumber.max(0)
+            && budget.supply_used.saturating_add(row.food_used.max(0)) <= budget.supply_cap
+    };
+    assert!(
+        !defect_can_afford(&neutral, &cost),
+        "reason=defect_state_must_fail"
+    );
+    assert_ne!(
+        defect_can_afford(&neutral, &cost),
+        neutral.can_afford(&cost),
+        "reason=defect_and_formal_states_are_distinguishable"
+    );
+    for budget in [strict, boundary, crowded] {
+        assert_eq!(
+            defect_can_afford(&budget, &cost),
+            budget.can_afford(&cost),
+            "reason=injected_cap_matches_legacy_strict_gate"
+        );
+    }
+}
+
+/// 两表都为空时按既有口径中性放行；非空才做各自表的数据驱动判定。
+#[test]
+fn empty_build_and_training_tables_pass_neutrally() {
+    let defs = truth_defs()
+        .with_production_options(BTreeMap::new())
+        .with_build_options(BTreeMap::new());
+    let view = input(&defs);
+    let used = BTreeSet::new();
+    assert!(defs.build_options().is_empty() && defs.production_options().is_empty());
+    assert_eq!(
+        first_producer(&defs, &view, ALTAR, &used, true),
+        Some(EntityId::new(2).expect("reason=worker_entity_id")),
+        "reason=empty_tables_neutral_for_place"
+    );
+    assert_eq!(
+        first_producer(&defs, &view, HERO, &used, false),
+        Some(EntityId::new(1).expect("reason=first_entity_id")),
+        "reason=empty_tables_neutral_for_train"
+    );
+    // 仅训练表非空时 `Train` 分支仍数据驱动，`Place` 分支仍中性放行。
+    let train_only = truth_defs().with_build_options(BTreeMap::new());
+    assert_eq!(
+        first_producer(&train_only, &view, HERO, &used, false),
+        Some(EntityId::new(4).expect("reason=altar_entity_id")),
+        "reason=train_table_still_data_driven"
+    );
+    assert_eq!(
+        first_producer(&train_only, &view, ALTAR, &used, true),
+        Some(EntityId::new(2).expect("reason=worker_entity_id")),
+        "reason=empty_build_menu_is_neutral"
+    );
+}

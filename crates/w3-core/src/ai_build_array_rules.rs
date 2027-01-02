@@ -411,10 +411,18 @@ pub struct BuildBudget {
 
 impl BuildBudget {
     /// 费用 / 人口三重门；全整数饱和运算，绝不半初始化权威经济。
+    ///
+    /// `supply_cap <= 0` 表示开局导出表无 `fmade` 提供人口真值、属
+    /// `[待核]` 参考缺口，显式中性放行人口门，MUST NOT 把 0 当真实上限
+    /// 静默拒单；与 `first_producer` 两表为空、`Build` ② 门真值缺列
+    /// 中性放行同族口径。注入 `fmade` 真值使 `supply_cap > 0` 后严格沿用
+    /// 既有 `supply_used + cost.food_used.max(0) <= supply_cap`，不冻结
+    /// 编译期经典人口上限常量（ADR 0004）。金 / 木门一律保留。
     pub fn can_afford(&self, cost: &RowCost) -> bool {
         self.gold >= cost.gold.max(0)
             && self.lumber >= cost.lumber.max(0)
-            && self.supply_used.saturating_add(cost.food_used.max(0)) <= self.supply_cap
+            && (self.supply_cap <= 0
+                || self.supply_used.saturating_add(cost.food_used.max(0)) <= self.supply_cap)
     }
 
     /// 从运行预算中扣除该行费用（K2 `total_gold` / `total_wood` 递减语义）。
@@ -477,7 +485,13 @@ pub(crate) fn unit_row_cost(defs: &FrozenDefinitions, def_id: DefId) -> Option<R
     })
 }
 
-/// 挑选首个能生产该 `DefId` 且本 pass 未占用的可操作实体（稳定 `EntityId` 序）。
+/// 挑选首个能产出该 `DefId` 且本 pass 未占用的可操作实体（稳定 `EntityId` 序）。
+///
+/// `Place` / `Expand`（`worker_only`）是工人 `Builds=` 建造菜单，只查
+/// `build_options` / `can_build`；`Train` 是 `Trains=` 训练表，只查
+/// `production_options` / `can_produce`，MUST NOT 混用查表入口
+/// （ADR 0004 / R1.2 / R13.3）。两表都为空时按既有口径中性放行
+/// （避免合成夹具回归挂红），各自表非空才做该表的数据驱动判定。
 fn first_producer(
     defs: &FrozenDefinitions,
     input: &BuildLoopInput,
@@ -485,9 +499,25 @@ fn first_producer(
     used: &BTreeSet<EntityId>,
     worker_only: bool,
 ) -> Option<EntityId> {
+    let options = if worker_only {
+        defs.build_options()
+    } else {
+        defs.production_options()
+    };
+    let registered = !options.is_empty();
     input.producers.iter().find_map(|&(id, def_id)| {
-        if used.contains(&id) || !defs.can_produce(def_id, wanted) {
+        if used.contains(&id) {
             return None;
+        }
+        if registered {
+            let capable = if worker_only {
+                defs.can_build(def_id, wanted)
+            } else {
+                defs.can_produce(def_id, wanted)
+            };
+            if !capable {
+                return None;
+            }
         }
         if worker_only && !defs.faction_role(def_id).is_some_and(|role| role.is_worker) {
             return None;

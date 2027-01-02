@@ -819,8 +819,14 @@ impl Default for MechanismValues {
 ///
 /// 列名是内容层自定义键（不是导出真值字段名）；`category` 是合成枚举码
 /// （0 = 非中立建筑，1..8 对应内核 `NeutralBuildingKind` 的 8 类），
-/// 不含任何四字符 rawcode / 具体技能名 / 单位名 / 数值。缺列一律走显式
-/// 默认（0 / false），不臆造语义、不冒充原版真值（ADR 0001 / 0004）。
+/// 不含任何四字符 rawcode / 具体技能名 / 单位名 / 数值。
+/// `isBuilding` / `isTownHall` / `isAltar` / `isProducer` 与 `trains` /
+/// `builds` 由真实导出列派生（`UnitBalance.isbldg` / `type`、
+/// `UnitAbilities.heroAbilList` 与 `Units/*UnitFunc.txt` 的 `Trains=` /
+/// `Builds=`），`trains` / `builds` 是逗号分隔的 `unitID` 原值串，供 app
+/// 层冻结 `altar_defs` / `production_options`，本层不做语义分派。
+/// 缺列一律走显式默认（0 / false / 空串），不臆造语义、不冒充原版真值
+/// （ADR 0001 / 0004）。
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct UnitRoleRow {
     #[serde(default, rename = "unitID", deserialize_with = "de_string")]
@@ -854,6 +860,24 @@ pub struct UnitRoleRow {
     /// 兑换 / 恢复 / 服务量（合成整数 `[待核]`，由本机导出表注入）。
     #[serde(default, rename = "serviceAmount", deserialize_with = "de_i64")]
     pub service_amount: i64,
+    /// 是否建筑（`UnitBalance.isbldg` 分类列；缺列 false）。
+    #[serde(default, rename = "isBuilding", deserialize_with = "de_bool")]
+    pub is_building: bool,
+    /// 是否主城（`UnitBalance.type` 分类词 TownHall；缺列 false）。
+    #[serde(default, rename = "isTownHall", deserialize_with = "de_bool")]
+    pub is_town_hall: bool,
+    /// 是否祭坛类建筑（建筑且可训练单位全是英雄；缺列 false）。
+    #[serde(default, rename = "isAltar", deserialize_with = "de_bool")]
+    pub is_altar: bool,
+    /// 是否生产者建筑（建筑且 `Trains=` 清单非空；缺列 false）。
+    #[serde(default, rename = "isProducer", deserialize_with = "de_bool")]
+    pub is_producer: bool,
+    /// `Trains=` 原值（逗号分隔 `unitID`，缺列空串）。
+    #[serde(default, rename = "trains", deserialize_with = "de_string")]
+    pub trains: String,
+    /// `Builds=` 原值（逗号分隔 `unitID`，缺列空串）。
+    #[serde(default, rename = "builds", deserialize_with = "de_string")]
+    pub builds: String,
 }
 
 /// 商店货架清单行（内容层自定义键，非导出真值字段名）。
@@ -1489,8 +1513,11 @@ fn parse_mechanisms(table: Option<&SlkTable>) -> Result<MechanismValues, Definit
 /// 解析可选单位角色表：按 `unitID` keep-first、按 id 升序；空主键行跳过。
 ///
 /// 该表是本机导出的合成映射（列名为内容层自定义键、类别码是合成枚举码），
-/// 非导出真值字段名；缺表返回空集（app 层仍按 SLK `race` 列稳定映射四族、
-/// 中立建筑类别为空，fallback 注释明写非真值，ADR 0001 / 0004）。
+/// 非导出真值字段名；`isBuilding` / `isTownHall` / `isAltar` / `isProducer`
+/// 与 `trains` / `builds` 由真实导出列派生、缺列走中性默认，未知上游字段
+/// 由 serde 忽略（schema 增长不破坏读取）。缺表返回空集（app 层仍按 SLK
+/// `race` 列稳定映射四族、中立建筑类别为空，fallback 注释明写非真值，
+/// ADR 0001 / 0004）。
 fn parse_unit_roles(table: Option<&SlkTable>) -> Result<Vec<UnitRoleRow>, DefinitionError> {
     let Some(table) = table else {
         return Ok(Vec::new());
@@ -2368,8 +2395,27 @@ fn hash_constants_patch(hasher: &mut ContentHasher, p: &ConstantsPatch) {
     }
 }
 
+/// 单位角色生产真值尾段的稳定 tag（沿用内核 `0xA2` / `0xA3` / `0xA4`
+/// 「非空才追加独立段」的口径；本段属内容层独立哈希器，不与内核 tag 冲突）。
+///
+/// 不递增 `CONTENT_HASH_SCHEMA`、不改既有角色段字节链：缺列 / 空表时一个
+/// 字节都不追加，既有 `content_hash` 逐字节不变；真值变化即改变内容身份，
+/// 联机两端不一致按既有身份校验显式拒绝（ADR 0004）。
+const UNIT_ROLE_BUILD_TAIL_TAG: u8 = 0xB1;
+
+/// 该行是否含非中性的生产真值（决定尾段是否追加）。
+fn unit_role_has_build_truth(row: &UnitRoleRow) -> bool {
+    row.is_building
+        || row.is_town_hall
+        || row.is_altar
+        || row.is_producer
+        || !row.trains.is_empty()
+        || !row.builds.is_empty()
+}
+
 /// 单位角色映射段显式小端编码进内容哈希（注入变化即改变 content_hash）。
-/// 与四类定义 / 机制段的编码同精神，按 `unit_id` 升序、逐字段定长编码。
+/// 与四类定义 / 机制段的编码同精神，按 `unit_id` 升序、逐字段定长编码；
+/// 末尾按非空条件追加生产真值独立段，新增字段全进哈希（ADR 0004）。
 fn hash_unit_roles(hasher: &mut ContentHasher, rows: &[UnitRoleRow]) {
     hasher.write_u64(rows.len() as u64);
     for row in rows {
@@ -2384,6 +2430,19 @@ fn hash_unit_roles(hasher: &mut ContentHasher, rows: &[UnitRoleRow]) {
         hasher.write_i64(row.y);
         hasher.write_str(&row.provided_unit_id);
         hasher.write_i64(row.service_amount);
+    }
+    if !rows.iter().any(unit_role_has_build_truth) {
+        return;
+    }
+    hasher.write_u8(UNIT_ROLE_BUILD_TAIL_TAG);
+    hasher.write_u64(rows.len() as u64);
+    for row in rows {
+        hasher.write_bool(row.is_building);
+        hasher.write_bool(row.is_town_hall);
+        hasher.write_bool(row.is_altar);
+        hasher.write_bool(row.is_producer);
+        hasher.write_str(&row.trains);
+        hasher.write_str(&row.builds);
     }
 }
 

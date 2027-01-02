@@ -913,9 +913,17 @@ mod build_placement;
 #[path = "sim_match_lumber_harvest.rs"]
 mod lumber_harvest;
 
+// 采金持续结算唯一推进点外置，与 v32 采木往返对称，守单文件代码预算。
+#[path = "sim_match_gold_gathering.rs"]
+mod gold_gathering;
+
 // v33 captain 四态机 / 六级 ladder 权威态唯一结算点外置，守单文件代码预算。
 #[path = "sim_match_captain.rs"]
 mod captain;
+
+// 开局玩家经济人口初值投影唯一落点外置，守单文件代码预算。
+#[path = "sim_match_player_economy.rs"]
+mod player_economy;
 
 #[cfg(test)]
 #[path = "sim_match_tests.rs"]
@@ -924,6 +932,11 @@ mod tests;
 #[cfg(test)]
 #[path = "sim_match_opening_root_tests.rs"]
 mod opening_root_tests;
+
+// 开局玩家经济人口初值投影的同模块外置回归，守单文件代码预算。
+#[cfg(test)]
+#[path = "sim_match_player_economy_tests.rs"]
+mod player_economy_tests;
 
 #[cfg(test)]
 #[path = "ai_difficulty_injection_tests.rs"]

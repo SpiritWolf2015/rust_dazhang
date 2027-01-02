@@ -532,13 +532,39 @@ fn cost_food_producer_and_tier_gates_reject_train() {
         "reason=gold_gate"
     );
 
-    // 人口上限不足：`supply_cap` 归零，同样显式拒单。
-    let mut crowded = restore(opening(&defs, RICH_GOLD, RICH_LUMBER, 0, false), &defs);
-    submit_train(&mut crowded, 1, ALTAR_ID, HERO, 2);
-    crowded.step();
+    // 人口上限真值缺列（`supply_cap == 0`）：显式中性放行，祭坛完工后
+    // 英雄训练必入队（EI 实证根因的缺陷态定义换边、断言强度不弱化）。
+    let mut no_cap = restore(opening(&defs, RICH_GOLD, RICH_LUMBER, 0, false), &defs);
+    submit_train(&mut no_cap, 1, ALTAR_ID, HERO, 2);
+    no_cap.step();
+    assert_eq!(
+        production_of(&no_cap, ALTAR_ID)
+            .iter()
+            .map(|item| item.unit_def)
+            .collect::<Vec<_>>(),
+        vec![HERO],
+        "reason=missing_cap_truth_passes_neutrally"
+    );
+    // 注入 `fmade` 真值使 `supply_cap > 0` 后人口门恢复严格：
+    // `supply_used + food_used = 1 + 1 > 1` 时显式拒单。
+    let mut strict_snapshot = opening(&defs, RICH_GOLD, RICH_LUMBER, 1, false);
+    strict_snapshot
+        .gameplay
+        .players
+        .entry(ENEMY)
+        .or_default()
+        .supply_used = 1;
+    let mut strict = restore(strict_snapshot, &defs);
+    submit_train(&mut strict, 1, ALTAR_ID, HERO, 2);
+    strict.step();
     assert!(
-        production_of(&crowded, ALTAR_ID).is_empty(),
-        "reason=food_gate"
+        production_of(&strict, ALTAR_ID).is_empty(),
+        "reason=injected_cap_restores_strict_food_gate"
+    );
+    assert_ne!(
+        production_of(&no_cap, ALTAR_ID),
+        production_of(&strict, ALTAR_ID),
+        "reason=neutral_and_strict_states_are_distinguishable"
     );
 
     // 生产者能力：工人未登记可生产英雄。

@@ -2,11 +2,13 @@
 //!
 //! War3 客户端不导出这些表；`ShopShelves.yaml` 从真实 `Units/ItemData.slk`
 //! 逐条派生货架行，`UnitCombatTypes.yaml` 从 `UnitWeapons.slk` 的 `atkType1`
-//! 与 `UnitBalance.slk` 的 `defType` 真值枚举派生合成类型码，其余 6 张生成
-//! 结构完整的空表、source 明写「无对应导出源」，不编造任何数值 / 原版字段名
-//! / rawcode（ADR 0001 / 0004）。语义与 `tools/scripts/gen_misc_tables.py`
-//! 一致，但由 Rust 导出器自带，让 CLI 一次产出完整 16 张表、不依赖外部
-//! Python 运行时。
+//! 与 `UnitBalance.slk` 的 `defType` 真值枚举派生合成类型码，`UnitRoles.yaml`
+//! 从 `UnitBalance.slk` / `UnitAbilities.slk` / `AbilityData.slk` 分类列与
+//! 真实 `Units/*UnitFunc.txt` 的 `Trains=` / `Builds=` 键值派生建筑类别与生产
+//! 真值，其余 5 张生成结构完整的空表、source 明写「无对应导出源」，不编造
+//! 任何数值 / 原版字段名 / rawcode（ADR 0001 / 0004）。语义与
+//! `tools/scripts/gen_misc_tables.py` 一致，但由 Rust 导出器自带，让 CLI 一次
+//! 产出完整 16 张表、不依赖外部 Python 运行时。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,7 +137,7 @@ const DAMAGE_BONUS_KEYS: [&str; 7] = [
 ];
 const DAMAGE_COLUMNS: usize = 8;
 const MECHANISM_DERIVED_SOURCE: &str = "derived from Units/MiscGame.txt DamageBonus* (R5.3 7x8 truth); damage_matrix as percentage integers (ADR 0001 / 0004)";
-const ROLES_DERIVED_SOURCE: &str = "derived from Units/UnitBalance.slk type (Peon, undead) + Units/UnitAbilities.slk abilList via AbilityData alias->code (Aroo); remaining flags neutral (ADR 0001 / 0004)";
+const ROLES_DERIVED_SOURCE: &str = "derived from Units/UnitBalance.slk type (Peon, undead, TownHall) / isbldg + Units/UnitAbilities.slk abilList via AbilityData alias->code (Aroo), heroAbilList + Units/*UnitFunc.txt Trains= / Builds= (SLK/txt export); remaining flags neutral (ADR 0001 / 0004)";
 
 /// 按已核固定序把枚举名映射为合成整数码；未知枚举返回 `None`，不臆造编号。
 fn enum_code(order: &[&str], value: &str) -> Option<u8> {
@@ -282,18 +284,123 @@ fn build_unit_combat_types(
     rows
 }
 
-/// 从真实 SLK 列派生 `UnitRoles.yaml` 的两个无歧义标志（M1 第三块）。
+/// 单个单位的生产真值：`Trains=` / `Builds=` 里的真实单位 ID 清单。
 ///
-/// `isWorker` 取 `UnitBalance.type` 分类含 Peon；`isUndead` 取同列分类词
-/// 含 `undead`（分类而非 race，供 C10 极性半额判定）；`uprootable` 取
-/// `UnitAbilities.abilList` 经 `AbilityData.alias → code` 映射含 Aroo
-/// （与 `crates/w3-app/src/real_melee.rs:90-91,119-133` 既有口径一致）。
-/// `requiresBlight` / `category` 无对应导出列，保持中性、不臆造。
+/// 两份清单都只保留 `UnitBalance.unitBalanceID` 列里实际存在的 ID，
+/// 不把 txt 里的占位 / 未知 ID 冒充本机定义（ADR 0004）。
+#[derive(Default)]
+struct ProductionTruth {
+    trains: Vec<String>,
+    builds: Vec<String>,
+}
+
+/// `UnitBalance.type` 分类词是否含给定标签（逗号分隔、大小写不敏感）。
+fn has_type_token(row: &BTreeMap<String, String>, token: &str) -> bool {
+    row.get("type").is_some_and(|types| {
+        types
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case(token))
+    })
+}
+
+/// 按 `UnitBalance.isbldg` 分类列收集建筑主键；非 `1` / 空值视为中性。
+fn is_building_row(row: &BTreeMap<String, String>) -> bool {
+    matches!(row.get("isbldg").map(|value| value.trim()), Some("1"))
+}
+
+/// `UnitAbilities.heroAbilList` 分类列的英雄主键集合。
+///
+/// `""` / `"_"` / `"-"` 是真实导出表的空值哨兵，一律视为缺列；
+/// 不按单位名 / rawcode / `unitUI.unitClass` 白名单判定英雄。
+fn hero_ids(unit_abilities: &SlkTableData) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for row in &unit_abilities.records {
+        let Some(id) = row.get("unitAbilID").map(|id| id.trim()) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let hero_abil = row
+            .get("heroAbilList")
+            .map(|list| list.trim())
+            .unwrap_or("");
+        if !hero_abil.is_empty() && hero_abil != "_" && hero_abil != "-" {
+            out.insert(id);
+        }
+    }
+    out
+}
+
+/// 从真实 `Units/*UnitFunc.txt` 派生「谁能训练谁 / 谁能建造谁」。
+///
+/// txt 走本项目自定义三列 `section` / `key` / `value` schema（与 `UI/*.txt`
+/// 同一解析器）；`section` 即单位 ID，只认 `Trains` / `Builds` 两个真实键。
+/// 重复段按输入顺序 keep-first，清单按原顺序去重、过滤到已知 `unitBalanceID`；
+/// 段头 / 键名 / 等号缺失等畸形输入经 `Txt` 错误显式上报，不静默产出空表。
+fn parse_production_profiles(
+    profiles: &[(String, String)],
+    known_ids: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, ProductionTruth>, ExportError> {
+    let mut out: BTreeMap<String, ProductionTruth> = BTreeMap::new();
+    for (logical, text) in profiles {
+        let table = super::parse_txt(text).map_err(|error| ExportError::Txt {
+            path: logical.clone(),
+            error,
+        })?;
+        for row in &table.records {
+            let key = row.get("key").map(|key| key.trim()).unwrap_or("");
+            if key != "Trains" && key != "Builds" {
+                continue;
+            }
+            let section = row.get("section").map(|id| id.trim()).unwrap_or("");
+            if section.is_empty() {
+                continue;
+            }
+            let mut ids = Vec::new();
+            let mut seen = BTreeSet::new();
+            for id in row
+                .get("value")
+                .map(|value| value.as_str())
+                .unwrap_or("")
+                .split(',')
+            {
+                let id = id.trim();
+                if known_ids.contains(id) && seen.insert(id) {
+                    ids.push(id.to_string());
+                }
+            }
+            let entry = out.entry(section.to_string()).or_default();
+            let slot = if key == "Trains" {
+                &mut entry.trains
+            } else {
+                &mut entry.builds
+            };
+            if slot.is_empty() {
+                *slot = ids;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 从真实 SLK 分类列与 `*UnitFunc.txt` 生产真值派生 `UnitRoles.yaml` 行。
+///
+/// `isWorker` / `isUndead` 取 `UnitBalance.type` 分类词 Peon / undead；
+/// `uprootable` 取 `UnitAbilities.abilList` 经 `AbilityData.alias → code`
+/// 映射含 Aroo；`isBuilding` 取 `isbldg`，`isTownHall` 取 `type` 分类词
+/// TownHall；`isProducer` 为「建筑且 `Trains=` 非空」，`isAltar` 为
+/// 「建筑且 `Trains=` 清单全部是 `heroAbilList` 分类出的英雄」，
+/// `trains` / `builds` 原值取 `Trains=` / `Builds=`。全部来自真实导出列，
+/// 不写任何具体四字符 ID / 单位名白名单（ADR 0001 / 0004）。
+/// 缺表 / 缺列时新列一律中性（0 / 空串）、`requiresBlight` / `category`
+/// 仍无可无歧义派生的真实列，保持不产出。
 fn build_unit_roles(
     unit_balance: &SlkTableData,
     unit_abilities: &SlkTableData,
     ability_data: &SlkTableData,
-) -> Vec<BTreeMap<String, String>> {
+    unit_func_profiles: &[(String, String)],
+) -> Result<Vec<BTreeMap<String, String>>, ExportError> {
     let mut alias_code: BTreeMap<&str, &str> = BTreeMap::new();
     for row in &ability_data.records {
         if let (Some(alias), Some(code)) = (row.get("alias"), row.get("code")) {
@@ -303,39 +410,37 @@ fn build_unit_roles(
             }
         }
     }
+    let mut known_ids: BTreeSet<&str> = BTreeSet::new();
     let mut workers = BTreeSet::new();
     let mut rooted = BTreeSet::new();
     let mut undead = BTreeSet::new();
+    let mut buildings = BTreeSet::new();
+    let mut town_halls = BTreeSet::new();
     for row in &unit_balance.records {
-        let Some(id) = row.get("unitBalanceID") else {
+        let Some(id) = row.get("unitBalanceID").map(|id| id.trim()) else {
             continue;
         };
-        let id = id.trim();
         if id.is_empty() {
             continue;
         }
-        let is_peon = row.get("type").is_some_and(|types| {
-            types
-                .split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case("peon"))
-        });
-        if is_peon {
+        known_ids.insert(id);
+        if has_type_token(row, "peon") {
             workers.insert(id.to_string());
         }
-        let is_undead = row.get("type").is_some_and(|types| {
-            types
-                .split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case("undead"))
-        });
-        if is_undead {
+        if has_type_token(row, "undead") {
             undead.insert(id.to_string());
+        }
+        if is_building_row(row) {
+            buildings.insert(id.to_string());
+        }
+        if has_type_token(row, "townhall") {
+            town_halls.insert(id.to_string());
         }
     }
     for row in &unit_abilities.records {
-        let Some(id) = row.get("unitAbilID") else {
+        let Some(id) = row.get("unitAbilID").map(|id| id.trim()) else {
             continue;
         };
-        let id = id.trim();
         if id.is_empty() {
             continue;
         }
@@ -353,33 +458,72 @@ fn build_unit_roles(
             }
         }
     }
-    let mut rows = Vec::new();
-    for id in workers
-        .iter()
-        .chain(rooted.iter())
-        .chain(undead.iter())
-        .collect::<BTreeSet<_>>()
-    {
+    let heroes = hero_ids(unit_abilities);
+    let production = parse_production_profiles(unit_func_profiles, &known_ids)?;
+    let mut altars = BTreeSet::new();
+    let mut producers = BTreeSet::new();
+    let mut builders = BTreeSet::new();
+    for (id, truth) in &production {
+        if !known_ids.contains(id.as_str()) {
+            continue;
+        }
+        if !truth.builds.is_empty() {
+            builders.insert(id.clone());
+        }
+        // 生产选项只登记建筑；txt 里 worker 的 Builds= 另由 builds 列承载。
+        if !buildings.contains(id) || truth.trains.is_empty() {
+            continue;
+        }
+        producers.insert(id.clone());
+        if truth
+            .trains
+            .iter()
+            .all(|unit| heroes.contains(unit.as_str()))
+        {
+            altars.insert(id.clone());
+        }
+    }
+    let mut universe: BTreeSet<String> = BTreeSet::new();
+    universe.extend(workers.iter().cloned());
+    universe.extend(rooted.iter().cloned());
+    universe.extend(undead.iter().cloned());
+    universe.extend(buildings.iter().cloned());
+    universe.extend(town_halls.iter().cloned());
+    universe.extend(producers.iter().cloned());
+    universe.extend(altars.iter().cloned());
+    universe.extend(builders.iter().cloned());
+    let flag = |set: &BTreeSet<String>, id: &str| u8::from(set.contains(id)).to_string();
+    let mut rows = Vec::with_capacity(universe.len());
+    for id in universe {
+        let truth = production.get(&id);
         let mut row = BTreeMap::new();
         row.insert("unitID".to_string(), id.clone());
+        row.insert("isWorker".to_string(), flag(&workers, &id));
+        row.insert("uprootable".to_string(), flag(&rooted, &id));
+        row.insert("isUndead".to_string(), flag(&undead, &id));
+        row.insert("isBuilding".to_string(), flag(&buildings, &id));
+        row.insert("isTownHall".to_string(), flag(&town_halls, &id));
+        row.insert("isAltar".to_string(), flag(&altars, &id));
+        row.insert("isProducer".to_string(), flag(&producers, &id));
         row.insert(
-            "isWorker".to_string(),
-            u8::from(workers.contains(id.as_str())).to_string(),
+            "trains".to_string(),
+            truth.map_or_else(String::new, |t| t.trains.join(",")),
         );
         row.insert(
-            "uprootable".to_string(),
-            u8::from(rooted.contains(id.as_str())).to_string(),
-        );
-        row.insert(
-            "isUndead".to_string(),
-            u8::from(undead.contains(id.as_str())).to_string(),
+            "builds".to_string(),
+            truth.map_or_else(String::new, |t| t.builds.join(",")),
         );
         rows.push(row);
     }
-    rows
+    Ok(rows)
 }
 
-/// 生成 8 张 Misc 表；返回「文件名 → 表」按 `REQUIRED_MISC` 顺序。
+/// 生成 4 张 Misc 表；返回「文件名 → 表」按 `REQUIRED_MISC` 顺序。
+///
+/// 不传 `*UnitFunc.txt` 真值时的夹具兼容入口：生产真值列全部中性，供既有
+/// 回归夹具复用；生产编排走 [`build_misc_tables_with_profiles`]
+/// （ADR 0004）。
+#[cfg(test)]
 pub fn build_misc_tables(
     item_data: &SlkTableData,
     unit_weapons: &SlkTableData,
@@ -388,9 +532,38 @@ pub fn build_misc_tables(
     ability_data: &SlkTableData,
     misc_game: Option<&str>,
 ) -> Result<Vec<(String, SlkTableData)>, ExportError> {
+    build_misc_tables_with_profiles(
+        item_data,
+        unit_weapons,
+        unit_balance,
+        unit_abilities,
+        ability_data,
+        misc_game,
+        &[],
+    )
+}
+
+/// 带 `Units/*UnitFunc.txt` 生产真值的完整装配入口（导出编排调用）。
+///
+/// 归档缺 `*UnitFunc.txt` 时传入空切片即可，新列显式中性；解析错误显式
+/// 上报、不静默降级（ADR 0001 / 0004）。
+pub fn build_misc_tables_with_profiles(
+    item_data: &SlkTableData,
+    unit_weapons: &SlkTableData,
+    unit_balance: &SlkTableData,
+    unit_abilities: &SlkTableData,
+    ability_data: &SlkTableData,
+    misc_game: Option<&str>,
+    unit_func_profiles: &[(String, String)],
+) -> Result<Vec<(String, SlkTableData)>, ExportError> {
     let mut shelves = build_shop_shelves(item_data)?;
     let mut combat = build_unit_combat_types(unit_weapons, unit_balance);
-    let mut roles = build_unit_roles(unit_balance, unit_abilities, ability_data);
+    let mut roles = build_unit_roles(
+        unit_balance,
+        unit_abilities,
+        ability_data,
+        unit_func_profiles,
+    )?;
     // 有 MiscGame.txt 时投射 R5.3 已核 7×8 倍率；缺省回落中性空表。
     let mut mechanism = vec![BTreeMap::new()];
     let mut mechanism_source = PLACEHOLDER_SOURCE;

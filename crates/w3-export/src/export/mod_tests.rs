@@ -2,7 +2,7 @@
 
 use super::{
     OPTIONAL_TXT, REQUIRED_METADATA, REQUIRED_MISC, REQUIRED_PRESENTATION, REQUIRED_UNITS,
-    should_export,
+    UNIT_FUNC_PROFILES, should_export,
 };
 
 #[test]
@@ -130,4 +130,35 @@ fn temporary_unused_and_versioned_variant_tables_are_excluded() {
     // 元断言：把前缀去掉后同一路径应恢复可导出，证明反例不是恒真。
     let repaired = "Custom_V0/Units/UnitData.slk".replace("Custom_V0/", "");
     assert!(should_export(&repaired), "reason=baseline_must_export");
+}
+
+#[test]
+fn unit_func_profiles_stay_outside_required_table_contract() {
+    assert_eq!(UNIT_FUNC_PROFILES.len(), 6, "reason=six_real_unit_func_txt");
+    for &logical in UNIT_FUNC_PROFILES {
+        assert!(logical.starts_with("Units\\"));
+        assert!(logical.ends_with("UnitFunc.txt"));
+        assert!(should_export(logical), "reason=should_export_{logical}");
+        assert!(
+            !REQUIRED_UNITS.contains(&logical),
+            "reason=not_a_required_slk"
+        );
+        assert!(
+            !REQUIRED_METADATA.iter().any(|&(path, _)| path == logical),
+            "reason=not_a_metadata_table"
+        );
+        assert!(
+            !REQUIRED_PRESENTATION
+                .iter()
+                .any(|&(path, _)| path == logical),
+            "reason=not_a_presentation_table"
+        );
+        assert!(
+            !OPTIONAL_TXT.iter().any(|&(path, _)| path == logical),
+            "reason=not_an_optional_txt_output"
+        );
+    }
+    // 生产真值只在内存里派生，不改 12 张生产必需表口径。
+    assert_eq!(REQUIRED_UNITS.len() + REQUIRED_MISC.len(), 12);
+    assert_eq!(REQUIRED_MISC.len(), 4);
 }

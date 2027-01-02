@@ -406,8 +406,32 @@ fn lumber_resource_definitions(
 /// AI 定义层真值（`ai-truth-definitions`）：四类真值表 / 类别登记在 builder
 /// 链尾部经 [`CoreDefinitions::with_unit_costs`] / `with_upgrade_costs` /
 /// `with_production_options` / `with_hero_revive` / `with_town_hall_upgrade`
-/// 冻结，`gold_cost` 等导出列逐项同源进 `0xA2` 定义哈希尾段；缺列 / 无源
-/// 一律空表显式降级，既有合成夹具与中性路径逐字节不变（ADR 0002 / 0004）。
+/// 冻结，`gold_cost` 等导出列逐项同源进 `0xA2` 定义哈希尾段。祭坛类别与
+/// 生产选项真值由 `Misc/UnitRoles.yaml` 的 `isAltar` / `isProducer` /
+/// `trains` 列运行时注入（自研导出器从本机合法导出的 `*UnitFunc.txt` 的
+/// `Trains=` 键派生），非空才接线；缺列 / 无源一律空表显式中性，既有合成
+/// 夹具与中性路径逐字节不变（ADR 0001 / 0002 / 0004）。
+///
+/// tier 需求链（伞 change 第 10 项 EI 实跑收尾）：本机合法导出表没有
+/// 「单位 → T2/T3 主城 tier 门槛」真值列，属 ADR 0004 合法 `[待核]` 参考
+/// 缺口。注入层 MUST NOT 臆造 T2/T3 门槛，而是由 `trains` / `builds` /
+/// 英雄类别真值列派生「已核查过的无门槛」显式中性 T1 登记，经既有
+/// [`CoreDefinitions::with_town_hall_upgrade`] 冻结；这样第 7 项「真值注入态
+/// 空需求链显式拒单」门不再把参考缺口当空链，祭坛 / 兵营完工后可出英雄
+/// 与步兵。经典 T2/T3 门槛仍待本机合法导出表运行时注入覆盖（注入优先、
+/// 缺列显式中性不静默降级）。
+///
+/// 建造菜单真值（`ai-behavior-full-completion-milestone` 第 10 项）：
+/// `Misc/UnitRoles.yaml` 的 `builds` 列（自研导出器从本机合法导出的
+/// `*UnitFunc.txt` 的 `Builds=` 键派生）由 [`build_build_options`] 转成
+/// 「工人 `DefId` → 可建造建筑 `DefId` 集合」，在 builder 链末尾经
+/// [`CoreDefinitions::with_build_options`] 按 ADR 0004 运行时注入，非空才
+/// 追加 `0xA5` 定义哈希尾段。缺列 / 空表 / 全占位清单一律显式中性：不调用
+/// builder、不追加 `0xA5` 字节，既有 `defs_hash` / `content_hash` 逐字节
+/// 不变；`0xA5` 只是冻结定义层内容，不进状态哈希 / 快照、不 bump 三版本号。
+/// `Builds=` 建造菜单与 `Trains=` 训练表 MUST NOT 混用：`Place` / `Expand`
+/// 建造只查 `can_build`，`Train` 训练只查 `can_produce`（ADR 0001 / 0002 /
+/// 0004 / R1.2）。
 ///
 /// 采木类别（`ai-harvest-lumber`）：`DestructableData.targType` 分类词派生
 /// 的资源点定义并入单位定义链，类别集合在 builder 链末尾经
@@ -429,8 +453,10 @@ pub fn freeze_definitions(defs: &ContentDefinitions) -> Result<CoreDefinitions, 
 ///
 /// `rows` 是人工用本机合法导出表 / 原版客户端核对后提供的可选真值行；
 /// 经 `build_difficulty_bonuses` 按「四列齐全才登记」口径转成冻结定义，在
-/// builder 链最末尾（[`CoreDefinitions::with_lumber_resources`] 之后、
-/// `inject_map_with_definitions` 组合内容身份之前）注入 `0xA4` 尾段。
+/// builder 链尾部（[`CoreDefinitions::with_lumber_resources`] 之后、
+/// `inject_map_with_definitions` 组合内容身份之前）注入 `0xA4` 尾段；其后
+/// 再由 [`build_build_options`] 视 `builds` 列非空追加 `0xA5` 尾段，哈希链
+/// 顺序由 `hash_defs_tail` 固定、与 builder 调用顺序无关。
 /// 空 `rows` / 缺任一真值列的行一律得到空表，`defs_hash` / `content_hash`
 /// 与 [`freeze_definitions`] 逐字节一致、既有行为不变；未登记难度档显式
 /// 中性、不回落编译期常量、不伪造真值（ADR 0001 / 0002 / 0004）。
@@ -631,19 +657,28 @@ pub fn freeze_definitions_with_difficulty_bonuses(
             let (unit_costs, upgrade_costs) = build_truth_costs(defs);
             let (hero_defs, altar_defs, town_hall_defs, tier_requirements) =
                 build_truth_categories(defs);
+            let production_options = build_production_options(defs);
             let core = core
                 .with_unit_costs(unit_costs)
-                .with_upgrade_costs(upgrade_costs)
-                // 本机导出表尚无 trains / builds 列：本批保持空表显式降级
-                // （后续子 change 再接「谁能生产谁」），不伪造生产选项。
-                .with_production_options(BTreeMap::new());
+                .with_upgrade_costs(upgrade_costs);
+            // 生产选项由 `UnitRoles.yaml` 的 `isProducer` / `trains` 列派生：
+            // 非空才经既有 builder 追加 `0xA2` 真值尾段；缺列 / 空表显式
+            // 中性，不覆盖默认表、不伪造「谁能生产谁」（ADR 0001 / 0004）。
+            let core = if production_options.is_empty() {
+                core
+            } else {
+                core.with_production_options(production_options)
+            };
             // 类别登记只在确有类别列真值时注入，避免覆盖已注入的冻结常量；
-            // 祭坛 / tier 需求无对应类别列时为空集合，显式降级不编造。
+            // 英雄 / 祭坛 / 主城集合缺列为空，tier 需求由 trains / builds /
+            // 英雄类别列派生显式中性 T1 登记（见 build_truth_categories）。
             let core = if hero_defs.is_empty() && altar_defs.is_empty() {
                 core
             } else {
                 core.with_hero_revive(revive, altar_defs, hero_defs)
             };
+            // 既有门控保持：主城集合与需求链同时为空才不调用 builder；
+            // 需求链非空时正常调用，非空才经 compute_defs_hash 改变同源口径。
             let core = if town_hall_defs.is_empty() && tier_requirements.is_empty() {
                 core
             } else {
@@ -652,10 +687,21 @@ pub fn freeze_definitions_with_difficulty_bonuses(
             // 采木类别冻结：非空才追加 `0xA3` 尾段进 `defs_hash` /
             // `content_hash`，空集时重算结果逐字节不变。
             let core = core.with_lumber_resources(lumber_resources);
-            // 难度倍率真值在 builder 链最末尾冻结：非空才追加 `0xA4` 尾段，
+            // 难度倍率真值在 builder 链尾部冻结：非空才追加 `0xA4` 尾段，
             // 空表一个字节都不追加、既有身份逐字节不变；必须在
             // `inject_map_with_definitions` 组合内容身份之前完成。
-            Ok(core.with_difficulty_bonuses(build_difficulty_bonuses(rows)))
+            let core = core.with_difficulty_bonuses(build_difficulty_bonuses(rows));
+            // 建造菜单真值在 builder 链末尾冻结：`builds` 列非空才经
+            // `with_build_options` 追加 `0xA5` 尾段，空表不调用 builder、
+            // 一个字节都不追加、既有身份逐字节不变；`Builds=` 建造菜单与
+            // `Trains=` 训练表 MUST NOT 混用（ADR 0001 / 0004 / R1.2）。
+            // 哈希链顺序由 `hash_defs_tail` 固定，与 builder 调用顺序无关。
+            let build_options = build_build_options(defs);
+            Ok(if build_options.is_empty() {
+                core
+            } else {
+                core.with_build_options(build_options)
+            })
         })
 }
 
@@ -765,11 +811,30 @@ fn build_truth_costs(
 /// - 英雄：`isHero` 布尔列，或 `UnitAbilities.heroAbilList` 分类列非空
 ///   （`""` / `"_"` / `"-"` 占位视为缺列，与 [`stable_def_id`] 同口径）。
 /// - 主城：`UnitBalance.type` 分类列含 [`TOWN_HALL_TYPE_TOKEN`] 分类词
-///   （逗号分隔、按导出原值精确比对分类词），不按单位名 / rawcode 判定。
-/// - 祭坛与 tier 需求：本机导出表无对应类别 / 需求列（`Misc/UnitRoles.yaml`
-///   无祭坛类别码、`UnitMetaData` 只描述 `Requires1..8` 字段名且按
-///   ADR 0002 不进哈希与快照），一律空集合 / 空表显式降级、不伪造。
-///   `tier_requirements` 返回类型保留后续子 change 接线空间。
+///   （逗号分隔、按导出原值精确比对分类词），不按单位名 / rawcode 判定；
+///   `UnitRoles.yaml` 的 `isTownHall` 是同源核对列，MUST NOT 另造一份可能
+///   不一致的主城集合。
+/// - 祭坛：`UnitRoles.yaml` 的 `isAltar` 列（由自研导出器从 `*UnitFunc.txt`
+///   的 `Trains=` 键派生：建筑且可训练单位全是英雄），经 [`definition_id`]
+///   转 `DefId` 登记；缺列 / 无命中为空集显式中性（ADR 0001 / 0004）。
+/// - tier 需求：本机合法导出表**无**「单位 → T2/T3 主城 tier 门槛」真值列
+///   （`Units/*UnitFunc.txt` 的 `Requires` / `Requires1` / `Requires2` 是升级
+///   ID 列表而非 tier 码；`Units/MiscMetaData.yaml` 只有 `Requires1..8`
+///   字段名；`Misc/MechanismValues.yaml` 唯一键 `damage_matrix`），属 ADR 0004
+///   合法 `[待核]` 参考缺口。本函数做的是**真值缺列时的显式无门槛中性登记**，
+///   不是经典 T2/T3 门槛真值：把每个有真值来源的 DefId 登记为
+///   [`TownHallTier::T1`]（无门槛），让 `w3-core` 第 7 项「真值注入态空需求链
+///   MUST 显式拒单」门不把参考缺口误判成空链；`required <= tier` 对 T1
+///   自然通过。键全部来自运行时本机合法导出表的 `UnitRoles.yaml` `trains` /
+///   `builds` 真值列（直接复用 [`build_production_options`] /
+///   [`build_build_options`] 的派生结果：经 [`definition_id`] 转 `DefId`、
+///   占位哨兵同口径过滤、缺列跳过）以及同类列派生的 `hero_defs` 集合；不按
+///   名字 / rawcode 白名单、不冻结编译期常量。
+///   `town_hall_defs` 里的主城 DefId 不登记，主城升级链另由
+///   `tier_chain_is_registered` 判定，本批 MUST NOT 臆造 T2/T3。`[待核]` 的
+///   T2/T3 门槛按 ADR 0004 由本机合法导出表运行时注入覆盖，注入优先、缺列
+///   显式中性而不静默降级；缺列 / 空角色表且无英雄类别列时整表为空，合成
+///   夹具逐字节不变（ADR 0001 / 0002 / 0004）。
 #[allow(clippy::type_complexity)]
 fn build_truth_categories(
     defs: &ContentDefinitions,
@@ -780,7 +845,9 @@ fn build_truth_categories(
     BTreeMap<DefId, TownHallTier>,
 ) {
     let mut hero_defs = BTreeSet::new();
+    let mut altar_defs = BTreeSet::new();
     let mut town_hall_defs = BTreeSet::new();
+    let mut tier_requirements: BTreeMap<DefId, TownHallTier> = BTreeMap::new();
     for unit in &defs.units {
         let id = definition_id(&unit.id);
         let hero_abil_list = unit.hero_abil_list.trim();
@@ -798,7 +865,104 @@ fn build_truth_categories(
             town_hall_defs.insert(id);
         }
     }
-    (hero_defs, BTreeSet::new(), town_hall_defs, BTreeMap::new())
+    // 英雄类别列（`isHero` / `heroAbilList`）是同一份运行时导出真值：显式
+    // 登记为 T1，避免英雄候选被空链拒单门误判。
+    for &id in &hero_defs {
+        tier_requirements.insert(id, TownHallTier::T1);
+    }
+    // 直接复用两张真值表 builder 的派生结果，不另写一份列解析 / 门控：
+    // 逗号分隔、逐项 trim、过滤空串 / `_` / `-` 占位、definition_id 转
+    // DefId、缺列 / 空表 / 全占位清单跳过，全部与生产 / 建造选项同源。
+    for options in build_production_options(defs).values() {
+        for &id in options {
+            tier_requirements.insert(id, TownHallTier::T1);
+        }
+    }
+    for options in build_build_options(defs).values() {
+        for &id in options {
+            tier_requirements.insert(id, TownHallTier::T1);
+        }
+    }
+    for row in &defs.unit_roles {
+        if row.is_altar {
+            altar_defs.insert(definition_id(&row.unit_id));
+        }
+    }
+    (hero_defs, altar_defs, town_hall_defs, tier_requirements)
+}
+
+/// 从 `UnitRoles.yaml` 的 `isProducer` / `trains` 列构造「生产者 → 可训练单位」表。
+///
+/// 真值来源：自研导出器从本机合法导出的 `*UnitFunc.txt` 的 `Trains=` 键派生
+/// `trains` 列（逗号分隔的被训练 `unitID` 原值），`isProducer` 标记建筑且该
+/// 键非空。键与集合成员一律经 [`definition_id`] FNV-1a 转 `DefId`；逐项
+/// `trim` 后过滤空串 / `_` / `-` 占位（与 [`stable_def_id`] 同口径），集合
+/// 稳定序由 `BTreeSet` 保证。`builds`（`Builds=` 建造菜单）MUST NOT 进
+/// 生产选项，由 [`build_build_options`] 单独接线进 `0xA5` 建造菜单段。
+/// 缺列 / 空表 / 全占位行一律跳过（沿用
+/// `build_difficulty_bonuses` 的「缺列跳过 / 显式拒绝」纪律），返回空表显式
+/// 中性，MUST NOT 伪造编译期「谁能生产谁」（ADR 0001 / 0002 / 0004）。
+fn build_production_options(defs: &ContentDefinitions) -> BTreeMap<DefId, BTreeSet<DefId>> {
+    let mut out: BTreeMap<DefId, BTreeSet<DefId>> = BTreeMap::new();
+    for row in &defs.unit_roles {
+        if !row.is_producer || row.trains.is_empty() {
+            continue;
+        }
+        let options: BTreeSet<DefId> = row
+            .trains
+            .split(',')
+            .map(str::trim)
+            .filter(|token| !token.is_empty() && *token != "_" && *token != "-")
+            .map(definition_id)
+            .collect();
+        // 全占位清单不登记键：否则 `production_options().contains_key()` 会把
+        // 无可训练单位的建筑误判成生产者（静默降级成假真值）。
+        if options.is_empty() {
+            continue;
+        }
+        out.insert(definition_id(&row.unit_id), options);
+    }
+    out
+}
+
+/// 从 `UnitRoles.yaml` 的 `builds` 列构造「工人 → 可建造建筑」表。
+///
+/// 真值来源：自研导出器从本机合法导出的 `*UnitFunc.txt` 的 `Builds=` 键
+/// 派生 `builds` 列（逗号分隔的可建造建筑 `unitID` 原值），经 ADR 0004
+/// 运行时注入、非空才追加 `0xA5` 定义哈希尾段。键与集合成员一律经
+/// [`definition_id`] FNV-1a 转 `DefId`；逐项 `trim` 后过滤空串 / `_` / `-`
+/// 占位（与 [`stable_def_id`] 同口径），集合稳定序由 `BTreeSet` 保证。
+/// 只登记值非空的行：否则 `build_options().contains_key()` 会把无建造菜单
+/// 的工人误判成建造者（显式中性、不静默降级成假真值）。
+///
+/// `Builds=` 建造菜单与 `Trains=` 训练表 MUST NOT 混用：本表键是工人、
+/// 值是可建造建筑，`Place` / `Expand` 建造只查 `can_build`；
+/// [`build_production_options`] 键是生产者 / 建筑、值是可训练单位，
+/// `Train` 训练只查 `can_produce`（ADR 0001 / 0002 / 0004 / R1.2）。
+/// 缺列 / 空表 / 全占位行一律跳过（沿用 `build_difficulty_bonuses` /
+/// [`build_production_options`] 的「缺列跳过 / 显式拒绝」纪律），返回空表
+/// 显式中性，MUST NOT 静默降级成 0 或伪造编译期「谁能建造谁」。
+fn build_build_options(defs: &ContentDefinitions) -> BTreeMap<DefId, BTreeSet<DefId>> {
+    let mut out: BTreeMap<DefId, BTreeSet<DefId>> = BTreeMap::new();
+    for row in &defs.unit_roles {
+        if row.builds.is_empty() {
+            continue;
+        }
+        let options: BTreeSet<DefId> = row
+            .builds
+            .split(',')
+            .map(str::trim)
+            .filter(|token| !token.is_empty() && *token != "_" && *token != "-")
+            .map(definition_id)
+            .collect();
+        // 全占位清单不登记键：否则 `build_options().contains_key()` 会把
+        // 无可建造建筑的工人误判成建造者（静默降级成假真值）。
+        if options.is_empty() {
+            continue;
+        }
+        out.insert(definition_id(&row.unit_id), options);
+    }
+    out
 }
 
 /// 内容层席位码 → 内核 `FactionSlot`；非法码回落到中立。

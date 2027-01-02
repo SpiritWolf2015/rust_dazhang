@@ -5,7 +5,8 @@
 //! 不打印真值（ADR 0001 / 0004）。验证四件事：
 //! ① 造价 / 人口 / 升级基础价逐项与导出列同源且同表重复构造逐字节一致；
 //! ② `0xA2` 定义哈希尾段只在真值非空时追加，缺列中性回落逐字节不变；
-//! ③ 英雄 / 主城由类别列派生，祭坛 / tier 需求 / 生产选项无源显式降级；
+//! ③ 英雄 / 主城由类别列派生，缺 `UnitRoles.yaml` 时祭坛 / 生产选项无源
+//!    显式降级，tier 需求按真值缺列显式中性登记 T1（不臆造 T2/T3）；
 //! ④ `CODEBUDDY.md §5` 形态①反向验证：漏注入 / 改坏真值的缺陷态必失败、
 //!    正式态必通过，元断言防「缺陷态必失败」退化成恒真。
 
@@ -16,8 +17,8 @@ use w3_content::{
     DefinitionTables, FrozenDefinitions as ContentDefinitions, SlkTable, from_slk_tables,
 };
 use w3_core::{
-    FrozenDefinitions, SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, UnitCostDef,
-    UpgradeCostDef,
+    FrozenDefinitions, SYNTHETIC_REVIVE_CONSTANTS, SYNTHETIC_TOWN_HALL_CONSTANTS, TownHallTier,
+    UnitCostDef, UpgradeCostDef,
 };
 
 /// 合成 `UnitBalance`：两行单位，第一行四列造价 / 人口真值 + 主城分类词，
@@ -117,10 +118,11 @@ fn unit_and_upgrade_costs_match_export_columns_and_are_stable() {
         }),
         "reason=upgrade_base_costs_are_frozen_and_tier_is_not_fabricated"
     );
-    // 本机导出表尚无 trains / builds 列：生产选项保持空表显式降级。
+    // 本夹具无 `UnitRoles.yaml` 的 `isProducer` / `trains` 列：生产选项
+    // 保持空表显式中性（真值列由运行时本机导出表注入，ADR 0004）。
     assert!(
         defs.production_options().is_empty(),
-        "reason=no_trains_builds_column_yet"
+        "reason=missing_producer_trains_columns"
     );
     assert_eq!(defs.produced_units(unit), None, "reason=unknown_producer");
     assert!(
@@ -204,17 +206,26 @@ fn category_truth_comes_from_export_classification_columns() {
         defs.town_hall_defs().contains(&unit),
         "reason=town_hall_registered"
     );
-    // 无祭坛类别列 / tier 需求列：空集合 / 空表显式降级。
+    // 本夹具无 `isAltar` 列：祭坛集合空表显式中性。
     assert!(!defs.is_altar(unit), "reason=no_altar_column");
     assert!(defs.altar_defs().is_empty(), "reason=altar_degraded");
+    // 本机合法导出表无 T2/T3 门槛真值列，但有 `heroAbilList` 英雄类别列：
+    // tier 需求是「真值缺列时的显式无门槛中性登记」，把英雄 DefId 登记为
+    // T1，不臆造经典 T2/T3 门槛（ADR 0004）。
     assert_eq!(
         defs.tier_requirement(unit),
-        None,
-        "reason=no_tier_requirement_column"
+        Some(TownHallTier::T1),
+        "reason=hero_column_registers_explicit_no_threshold"
     );
-    assert!(
-        defs.tier_requirements().is_empty(),
-        "reason=tier_requirements_degraded"
+    assert_eq!(
+        defs.tier_requirements(),
+        &BTreeMap::from([(unit, TownHallTier::T1)]),
+        "reason=tier_requirements_from_hero_column"
+    );
+    assert_eq!(
+        defs.tier_requirement(second_unit),
+        None,
+        "reason=placeholder_hero_column_is_not_registered"
     );
     // 走 with_hero_revive / with_town_hall_upgrade 时常量沿用已注入值，
     // 不因类别登记覆盖机制数值段的真值。

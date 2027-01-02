@@ -814,7 +814,13 @@ impl RtsMatch {
             if economy.gold < cost.gold || economy.lumber < cost.lumber {
                 return;
             }
-            if economy.supply_used.saturating_add(cost.food) > economy.supply_cap {
+            // 人口真值缺列（`supply_cap <= 0`，开局导出表无 `fmade`
+            // 提供人口真值、属 `[待核]` 参考缺口）时与 `enqueue_production` /
+            // `BuildBudget::can_afford` 同口径显式中性放行，注入真值使
+            // `supply_cap > 0` 后严格检查，不冻结编译期常量（ADR 0004）。
+            if economy.supply_cap > 0
+                && economy.supply_used.saturating_add(cost.food) > economy.supply_cap
+            {
                 return;
             }
             // 冻结扣费：确定性扣减，退款以 charges 登记为精确逆运算依据。
@@ -1265,7 +1271,13 @@ impl RtsMatch {
     }
 
     /// 推进全部可保存运行态；完成项在稳定顺序下统一提交。
-    pub(super) fn advance_gameplay_timers(&mut self, frame: Frame) {
+    /// `explicit_gatherers` 是阶段 7 已显式 `Gather` 的瞬时派生集合，
+    /// 只供阶段 8 末尾的采金持续结算去重，不进权威状态 / 哈希 / 快照。
+    pub(super) fn advance_gameplay_timers(
+        &mut self,
+        frame: Frame,
+        explicit_gatherers: &BTreeSet<EntityId>,
+    ) {
         let ids: Vec<EntityId> = self.units.keys().copied().collect();
         let mut finished_casts: Vec<(EntityId, DefId, EntityId)> = Vec::new();
         let mut finished_production: Vec<(EntityId, u8, DefId, bool)> = Vec::new();
@@ -1406,6 +1418,11 @@ impl RtsMatch {
         // `PlayerEconomy.lumber`；追加在既有阶段 8 末尾（同一阶段、
         // 不新增帧阶段 / 独立随机源），既有施工推进语义不变。
         self.advance_lumber_harvest();
+        // 采金持续结算：与 v32 采木往返对称，按稳定 `EntityId` 序对
+        // `gathered > 0` 的在采工人复用既有 `gather()` 入账一次，追加在
+        // 既有阶段 8 末尾（同一阶段、不新增帧阶段 / 独立随机源 / 第二个
+        // `apply_gameplay`）；复用既有权威字段、不新增四处同步项。
+        self.advance_gold_gathering(explicit_gatherers);
         // [取舍] v33 captain 作业推进不挂在本阶段：由 `step()` 阶段 5d
         // 的攻击汇入点推进，攻击对汇入阶段 6 的同一结算序列，避免本阶段
         // 二次调用 `resolve_attacks` 造成 `R6.4` 冷却双减与死亡通知延后。

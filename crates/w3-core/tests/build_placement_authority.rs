@@ -90,6 +90,13 @@ fn injected_defs() -> FrozenDefinitions {
     .expect("reason=definitions_valid")
     .with_unit_costs(costs)
     .with_production_options(options)
+    // `Build` 的 ②生产者能力门只查 `Builds=` 建造菜单；`Trains=` 训练表
+    // 由 `Train` 路径消费，两表 MUST NOT 混用（ADR 0004 / R1.2）。
+    // 不含 TOWER_DEF：验证建造菜单外的建筑被显式拒单并登记计数。
+    .with_build_options(BTreeMap::from([(
+        WORKER_DEF,
+        BTreeSet::from([BARRACKS_DEF]),
+    )]))
     .with_faction_unit_roles(roles)
 }
 

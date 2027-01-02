@@ -39,6 +39,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::accumulator::{FrameAdvance, TICKS_PER_SECOND};
+use crate::behavior_evidence::BehaviorEvidence;
 use crate::camera::{
     CameraAction, CameraState, OPENING_PAN, OPENING_ZOOM, PAN_STEP, YAW_STEP, ZOOM_STEP,
 };
@@ -347,6 +348,11 @@ pub struct ClientApp<P: StepDriver> {
     /// MUST NOT 反写权威状态 / FNV-1a 状态哈希 / v30 快照 /
     /// `first_difference()`（ADR 0002 §5）。
     hud_layout: FdfLayout,
+    /// AI 行为证据只读观察层：每呈现帧复用 `StepDriver::snapshot()` 的同一份
+    /// owned 只读快照拷贝派生四类事件，去重集合 / 上一帧摘要一律表现层专属，
+    /// MUST NOT 进权威状态 / 状态哈希 / 快照 / `first_difference()`
+    /// （ADR 0002 §5）。与本地 / 联机两条 `StepDriver` 实现共用同一接缝。
+    evidence: BehaviorEvidence,
 }
 
 impl<P: StepDriver + 'static> ClientApp<P> {
@@ -405,6 +411,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             frames: 0,
             last_error: None,
             team_palette: TeamPalette::default(),
+            evidence: BehaviorEvidence::new(),
         }
     }
 
@@ -1049,6 +1056,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.last_error
     }
 
+    /// 只读行为证据观察器（验收用）；去重集合是表现层专属数据。
+    pub fn behavior_evidence(&self) -> &BehaviorEvidence {
+        &self.evidence
+    }
+
     /// 最近一次输入是否因「选中集合全为不可移动实体」而无可执行目标。
     /// 表现层只读反馈位，供 HUD / 验收读取；不进权威状态 / 哈希 / 快照。
     pub fn no_movable_target(&self) -> bool {
@@ -1237,6 +1249,11 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         let (view, events) = self.driver.next_frame();
         let view = self.presentation_view(view);
         let snapshot = self.driver.snapshot();
+        // AI 行为证据只读观察：复用同一份 owned 快照拷贝，四类事件只在权威
+        // 状态变化时各打一次日志。经 `StepDriver` 接缝覆盖本地与联机两条
+        // 路径（联机即 `apply_frame` 推进后的权威状态），不改 `step()` 次数、
+        // 不提交命令、不新增权威状态字段。
+        self.evidence.observe(&snapshot);
         // 迷雾只由整数帧号与只读输入派生；随后把两组编号交给 `Scene`。
         let fog = self.observe_fog(&view, &snapshot, &events);
         self.scene

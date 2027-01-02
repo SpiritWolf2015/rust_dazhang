@@ -141,12 +141,13 @@ impl RtsMatch {
             .get(&unit_def)
             .map(|def| u64::from(def.train_frames))
             .unwrap_or(1);
-        // ② 生产者能力：生产选项表为空时按既有 `is_actionable` 中性放行，
-        // 非空才按 `can_produce` 数据驱动判定（不伪造真值）。
+        // ② 生产者能力：`Build` 是工人 `Builds=` 建造菜单，只查
+        // `build_options` / `can_build`；该表为空时按既有 `is_actionable`
+        // 中性放行，非空才做数据驱动判定（不伪造真值）。`Trains=` 训练表
+        // 由 `Train` 路径消费，两表 MUST NOT 混用查表入口（ADR 0004 / R1.2）。
+        // 显式拒单计数沿用 `placement_rejections`；①③④ 门不变。
         let producer_def = self.units.get(&worker).map(|unit| unit.def_id).unwrap_or(0);
-        if !self.defs.production_options().is_empty()
-            && !self.defs.can_produce(producer_def, unit_def)
-        {
+        if !self.defs.build_options().is_empty() && !self.defs.can_build(producer_def, unit_def) {
             self.reject_building_placement(unit_def);
             return;
         }
@@ -156,10 +157,16 @@ impl RtsMatch {
             return;
         }
         // ④ 费用 / 人口：先校验再扣费，绝不半初始化权威经济。
+        // 人口真值缺列（`supply_cap <= 0`）时与 `enqueue_production` /
+        // `BuildBudget::can_afford` 同口径显式中性放行，注入 `fmade`
+        // 真值使 `supply_cap > 0` 后严格检查（ADR 0004 `[待核]` 缺口），
+        // 不冻结编译期常量；资源门 / 扣费 / 施工格一字不动。
         let economy = self.gameplay.players.entry(player).or_default();
+        let supply_gate = economy.supply_cap > 0
+            && economy.supply_used.saturating_add(cost.food_used.max(0)) > economy.supply_cap;
         if economy.gold < cost.gold_cost.max(0)
             || economy.lumber < cost.lumber_cost.max(0)
-            || economy.supply_used.saturating_add(cost.food_used.max(0)) > economy.supply_cap
+            || supply_gate
         {
             self.reject_building_placement(unit_def);
             return;

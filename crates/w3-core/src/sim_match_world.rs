@@ -160,7 +160,7 @@ impl RtsMatch {
             if !eligible || remaining <= 0 {
                 // 超上限 / 已耗尽：不产金；绑定与计数已登记、经济条目与
                 // 既有路径一致总是存在，保证确定性与下游读取假设。
-                let _ = self.gameplay.players.entry(player).or_default();
+                let _ = self.ensure_player_economy(player);
                 return;
             }
             let tick = if per_tick > 0 { per_tick } else { gold_base };
@@ -180,7 +180,7 @@ impl RtsMatch {
                 .defs
                 .opening_upkeep_gold_percent(supply_used)
                 .map_or(gain, |percent| scale_damage_by_ratio(gain, percent));
-            let economy = self.gameplay.players.entry(player).or_default();
+            let economy = self.ensure_player_economy(player);
             economy.gold = economy.gold.saturating_add(credited);
             return;
         }
@@ -232,7 +232,7 @@ impl RtsMatch {
                 (0, 0)
             }
         };
-        let economy = self.gameplay.players.entry(player).or_default();
+        let economy = self.ensure_player_economy(player);
         economy.gold = economy.gold.saturating_add(gold_gain);
         economy.lumber = economy.lumber.saturating_add(lumber_gain);
     }
@@ -309,7 +309,7 @@ impl RtsMatch {
 
     /// 离开 / House 销毁清理的唯一所有者，不产生竞争状态。
     pub(super) fn leave(&mut self, player: u8) {
-        let economy = self.gameplay.players.entry(player).or_default();
+        let economy = self.ensure_player_economy(player);
         economy.active = false;
         economy.research = None;
     }
@@ -466,7 +466,7 @@ impl RtsMatch {
             return false;
         }
         {
-            let economy = self.gameplay.players.entry(player).or_default();
+            let economy = self.ensure_player_economy(player);
             if economy.gold < amount {
                 return false;
             }
@@ -751,7 +751,7 @@ impl RtsMatch {
     /// refund 与 charge 同样通过 `PlayerEconomy` 与三组状态进入哈希 / 快照。
     pub(super) fn refund_revive(&mut self, hero: EntityId) {
         if let Some(charge) = self.revive.charges.remove(&hero) {
-            let economy = self.gameplay.players.entry(charge.owner).or_default();
+            let economy = self.ensure_player_economy(charge.owner);
             economy.gold = economy.gold.saturating_add(charge.gold);
             economy.lumber = economy.lumber.saturating_add(charge.lumber);
         }
@@ -827,7 +827,7 @@ impl RtsMatch {
             .unwrap_or(1);
         let cost = self.defs.revive_cost(level);
         {
-            let economy = self.gameplay.players.entry(player).or_default();
+            let economy = self.ensure_player_economy(player);
             // 资源不足显式拒绝：不改变任何权威状态，不免费复活。
             if economy.gold < cost.gold || economy.lumber < cost.lumber {
                 return;
@@ -1017,7 +1017,7 @@ impl RtsMatch {
         let hp_percent = mechanisms.buyback_hp_percent;
         let mana_percent = mechanisms.buyback_mana_percent;
         {
-            let economy = self.gameplay.players.entry(player).or_default();
+            let economy = self.ensure_player_economy(player);
             if economy.gold < cost.gold || economy.lumber < cost.lumber {
                 return;
             }
@@ -1109,7 +1109,7 @@ impl RtsMatch {
     /// 三组权威状态进入哈希 / 快照（D4）。
     pub(super) fn refund_town_hall_upgrade(&mut self, town_hall: EntityId) {
         if let Some(charge) = self.town_hall.charges.remove(&town_hall) {
-            let economy = self.gameplay.players.entry(charge.owner).or_default();
+            let economy = self.ensure_player_economy(charge.owner);
             economy.gold = economy.gold.saturating_add(charge.gold);
             economy.lumber = economy.lumber.saturating_add(charge.lumber);
         }

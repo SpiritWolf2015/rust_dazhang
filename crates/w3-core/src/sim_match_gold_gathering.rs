@@ -136,7 +136,7 @@ impl RtsMatch {
     /// `PlayerEconomy.gold`，不触碰其它经济字段。
     pub(super) fn gold_deposit(&mut self, player: u8, carried_gold: i64) {
         let credited = scale_damage_by_ratio(carried_gold, self.gold_upkeep_percent(player));
-        let economy = self.gameplay.players.entry(player).or_default();
+        let economy = self.ensure_player_economy(player);
         economy.gold = economy.gold.saturating_add(credited);
     }
 

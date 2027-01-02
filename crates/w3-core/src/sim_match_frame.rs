@@ -157,9 +157,11 @@ impl RtsMatch {
         // 真值 → 权威运行态初值）。静态预放实体已由上一行之前的
         // `derive_static_placements()` 落地进 `self.units`，此处按稳定
         // `EntityId` 序把 `unit_costs` 的 `fmade` / `fused` 真值累加进
-        // 既有 `PlayerEconomy.supply_cap` / `supply_used`；只投影创建
-        // 路径一次、不每帧重算、不与完工建筑增量路径叠加，缺表时
-        // 逐字节中性（ADR 0001 / 0002 / 0004 / R3.2）。
+        // 既有 `PlayerEconomy.supply_cap` / `supply_used`；首次建槽时
+        // `ensure_player_economy` 一并投影开局金木真值一次。无静态预放、全由
+        // 帧零 `Spawn` 创建实体的路径由 `project_spawned_unit_economy` 承接。
+        // 只投影一次、不每帧重算、不与完工建筑增量路径叠加，缺表时
+        // 逐字节中性（ADR 0001 / 0002 / 0004 / R3.1 / R3.2）。
         sim.initialize_player_economy();
         // C28 / D1：seed-before-script 注入时序。此调用在冻结定义注入、
         // 静态摆放派生之后、对局返回（首个 `step()` / 地图脚本类比）之前，
@@ -644,6 +646,9 @@ impl RtsMatch {
                 unit.gameplay.mana = DEFAULT_UNIT_MANA;
                 unit.gameplay.max_mana = DEFAULT_UNIT_MANA;
                 self.insert_created_unit(id, unit);
+                // 帧零 Spawn 开局路径（静态摆放表为空时）在此首次建立玩家经济并
+                // 投影开局金木与人口真值；后续训练 / 完工产物不重复发放（R3.1/R3.2）。
+                self.project_spawned_unit_economy(id, command.player_id);
                 self.push_event(frame, id, EventKind::Spawned);
             }
             CommandKind::Move {

@@ -161,7 +161,7 @@ impl RtsMatch {
         // `BuildBudget::can_afford` 同口径显式中性放行，注入 `fmade`
         // 真值使 `supply_cap > 0` 后严格检查（ADR 0004 `[待核]` 缺口），
         // 不冻结编译期常量；资源门 / 扣费 / 施工格一字不动。
-        let economy = self.gameplay.players.entry(player).or_default();
+        let economy = self.ensure_player_economy(player);
         let supply_gate = economy.supply_cap > 0
             && economy.supply_used.saturating_add(cost.food_used.max(0)) > economy.supply_cap;
         if economy.gold < cost.gold_cost.max(0)
@@ -283,7 +283,7 @@ impl RtsMatch {
         if self.defs.item_shop().is_town_hall_def(unit_def) {
             self.item_shop.town_halls.insert(id, unit_def);
         }
-        let economy = self.gameplay.players.entry(owner).or_default();
+        let economy = self.ensure_player_economy(owner);
         economy.produced = economy.produced.saturating_add(1);
         economy.supply_used = economy.supply_used.saturating_add(def.supply);
         if !is_building {

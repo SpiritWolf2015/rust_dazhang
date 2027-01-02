@@ -195,7 +195,7 @@ impl RtsMatch {
                 is_building,
             });
         }
-        self.gameplay.players.entry(player).or_default();
+        self.ensure_player_economy(player);
     }
 
     pub(super) fn cancel_train(&mut self, producer: EntityId, index: u32) {
@@ -277,7 +277,7 @@ impl RtsMatch {
             .get(&upgrade)
             .map(|def| def.research_frames)
             .unwrap_or(0);
-        let economy = self.gameplay.players.entry(player).or_default();
+        let economy = self.ensure_player_economy(player);
         // 按运行时真值扣费与登记在同一事务里完成；准入门已在上面以
         // 只读投影校验过足额，绝不半初始化权威经济。
         economy.gold -= charge.0;
@@ -506,7 +506,7 @@ impl RtsMatch {
         }
         // 精确扣费（唯一写入路径）并冻结扣费登记。
         {
-            let economy = self.gameplay.players.entry(player).or_default();
+            let economy = self.ensure_player_economy(player);
             economy.gold -= shelf.price;
         }
         let instance =
@@ -535,7 +535,7 @@ impl RtsMatch {
         let Some(charge) = self.item_shop.charges.remove(&seq) else {
             return;
         };
-        let economy = self.gameplay.players.entry(charge.owner).or_default();
+        let economy = self.ensure_player_economy(charge.owner);
         economy.gold = economy.gold.saturating_add(charge.gold);
         self.record_item_fact(
             frame,
@@ -913,7 +913,7 @@ impl RtsMatch {
         let mut bag = bag;
         bag.set(slot, None);
         self.item_shop.bags.insert(hero, bag);
-        let economy = self.gameplay.players.entry(player).or_default();
+        let economy = self.ensure_player_economy(player);
         economy.gold = economy.gold.saturating_add(price);
         // P18 R7.4：固定回购比例 + 交互距离成交登记进权威运行态
         // （按稳定实例 EntityId，进哈希 / 快照 / `first_difference()` 四处）。
@@ -1300,7 +1300,7 @@ impl RtsMatch {
                         .map(|unit| unit.owner)
                         .unwrap_or(NEUTRAL_OWNER);
                     if owner != NEUTRAL_OWNER {
-                        let economy = self.gameplay.players.entry(owner).or_default();
+                        let economy = self.ensure_player_economy(owner);
                         economy.gold = economy.gold.saturating_add(per_settle);
                     }
                 }

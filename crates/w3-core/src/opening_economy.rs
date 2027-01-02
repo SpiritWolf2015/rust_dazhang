@@ -23,8 +23,9 @@ pub const DEFS_OPENING_ECONOMY_TAIL_TAG: u8 = 0xA6;
 /// 全部字段为可选整数：未注入（`None`）不追加定义哈希字节、不改变既有
 /// 合成路径逐字节行为；注入值经 `compute_defs_hash` 进入 `defs_hash` /
 /// `content_hash` 快照头，联机两端不一致按既有内容身份校验显式拒绝。
-/// 创建对局时由 `initialize_player_economy()` 把开局金木投影成帧零权威
-/// `PlayerEconomy.gold` / `lumber`；维护费在唯一 `gather()` 入账路径按
+/// 首次建立玩家经济时由 `ensure_player_economy()` 把开局金木投影成帧零权威
+/// `PlayerEconomy.gold` / `lumber`（覆盖静态预放与帧零 `Spawn` 两条路径）；
+/// 维护费在唯一 `gather()` 入账路径按
 /// 留存倍率一次性结算，不重复扣税。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct OpeningEconomyDef {

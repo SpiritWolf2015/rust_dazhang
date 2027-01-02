@@ -308,7 +308,7 @@ impl RtsMatch {
             if amount <= 0 {
                 continue;
             }
-            let economy = self.gameplay.players.entry(owner).or_default();
+            let economy = self.ensure_player_economy(owner);
             economy.lumber = economy.lumber.saturating_add(amount);
         }
     }
@@ -396,7 +396,7 @@ impl RtsMatch {
                     self.gold_deposit(owner, next.carried_gold);
                 } else if !next.is_gold && next.carried_lumber > 0 {
                     let amount = next.carried_lumber;
-                    let economy = self.gameplay.players.entry(owner).or_default();
+                    let economy = self.ensure_player_economy(owner);
                     economy.lumber = economy.lumber.saturating_add(amount);
                 }
                 next.carried_gold = 0;

@@ -16,11 +16,18 @@
 //! 并计算确定性的内容哈希。这些结构同样是中立、纯整数的读取结果，不含
 //! `SimFixed`、不依赖 `w3-core`；由 app 层在冻结边界转换后注入对局。
 //!
+//! ## 命令卡与 UI 真值段（`command_card_truth`）
+//!
+//! `CommandCardTruth` 从导出表派生表现层只读的分族集合、生产者 / 工人映射与
+//! 可选格位 / 热键 / 图标路径；缺列保持中性，不进 `w3-core` 权威状态 / 哈希 /
+//! 快照（ADR 0001 / ADR 0002 / ADR 0004 / R13.1）。
+//!
 //! ## 资产边界（ADR 0001）
 //!
 //! 本 crate 只包含读取器。它读取的 JSON 派生自玩家本机合法获得的经典客户端，
 //! 必须留在本机；其中任何文件都不得提交进本仓库。测试使用合成 fixture。
 
+pub mod command_card_truth;
 pub mod definitions;
 pub mod gltf;
 pub mod heightfield;
@@ -34,6 +41,7 @@ pub mod targs_words;
 pub mod texture_array;
 pub mod textures;
 
+pub use command_card_truth::{CommandCardTruth, command_card_def_id};
 pub use definitions::{
     AbilityBehaviorRow, AbilityCatalogRow, AbilityDef, AbilityLevelRow, AbilityMetaSlotRow,
     BEHAVIOR_BIT_AREA_DAMAGE, BEHAVIOR_BIT_CHANNEL, BEHAVIOR_BIT_DAMAGE, BEHAVIOR_BIT_DISPEL,

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use w3_content::{
     CenterOffset, DoodadPlacement, ModelCatalog, ParsedMap, RgbaImage, TerrainHeightfield,
-    TextureArray, TextureArrayBuilder, UnitPlacement, Wc3ModelSource, load_rgba, load_tileset,
+    TextureArray, TextureArrayBuilder, UnitPlacement, Wc3ModelSource, load_rgba, load_table,
 };
 use w3_render::{
     BakedModel, BillboardNodeGroup, SceneVertex, StaticMarker, StaticShape, TerrainMesh,
@@ -673,11 +673,34 @@ fn assemble_map_assets(
     dynamic_units: bool,
 ) -> Result<RealMap, RealMapError> {
     let mut map = assemble_map_geometry(parsed, dynamic_units)?;
-    if let Some(dir) = &paths.tileset_dir {
-        map.terrain_tiles = Some(load_tileset(dir).map_err(|error| RealMapError::Texture {
-            path: dir.clone(),
-            message: error.to_string(),
-        })?);
+    // 多 tileset 地表混合：按当前地图高度场与 `Terrain.yaml` 派生草 / 泥土 /
+    // 雪地贴图层集合，按地图切换目录；缺 profile 目录时回落到显式配置。
+    let terrain_table = paths
+        .tileset_table
+        .as_ref()
+        .and_then(|path| load_table(path).ok());
+    let profile =
+        crate::tileset_profile::derive_tileset_profile(&parsed.heightfield, terrain_table.as_ref());
+    let textures_root = paths
+        .ui_texture_dir
+        .as_ref()
+        .and_then(|dir| dir.parent())
+        .or_else(|| paths.tileset_dir.as_ref().and_then(|dir| dir.parent()))
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    if let Some(dir) = crate::tileset_profile::resolve_tileset_dir(
+        &textures_root,
+        &profile,
+        paths.tileset_dir.as_ref(),
+    ) {
+        map.terrain_tiles = Some(
+            crate::tileset_profile::load_profile_tileset(&dir, &profile).map_err(|error| {
+                RealMapError::Texture {
+                    path: dir.clone(),
+                    message: error,
+                }
+            })?,
+        );
     }
     if let Some(image) = &paths.minimap_image {
         // 第一级来源：`config.toml` 指向的本机合法真实底图优先。

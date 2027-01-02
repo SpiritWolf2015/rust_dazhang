@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use w3_content::{ParsedMap, SlkTable, load_table};
+use w3_content::{CommandCardTruth, DefinitionTables, ParsedMap, SlkTable, load_table};
 use w3_core::{AiDifficulty, DefId, FactionSlot, FrozenDefinitions, OpeningEconomyDef};
 
 use crate::inject::{
@@ -25,6 +25,56 @@ const RACES: [(&str, FactionSlot); 4] = [
     ("undead", FactionSlot::Third),
     ("nightelf", FactionSlot::Fourth),
 ];
+
+/// 可选命令卡字段表（`Buttonpos` / `Hotkey` / `Icon` 列存在时生效）。
+///
+/// 当前 16 张必需导出表与 UI 明文 txt 均不含这三类实际值列；缺此表时
+/// 命令卡的可选格位 / 热键 / 图标映射保持显式中性，不臆造（R13.1 / ADR 0004）。
+const OPTIONAL_COMMAND_CARD_TABLE: &str = "Units/CommandCard.yaml";
+
+/// 从本机导出目录装配命令卡与 UI 真值段，供 `w3-client` 只读消费。
+///
+/// 该段在 `w3-core::FrozenDefinitions` 中无对应字段，故不经内核 builder 注入、
+/// 不进 `defs_hash` / `content_hash` / 状态哈希 / 快照；缺表 / 缺列时由
+/// [`CommandCardTruth::from_tables`] 返回显式中性段（ADR 0001 / ADR 0002 / ADR 0004）。
+pub fn load_command_card_truth(directory: &Path) -> Result<CommandCardTruth, String> {
+    let required = |file: &str| {
+        let path = directory.join(file);
+        if !path.exists() {
+            return Err(format!(
+                "melee command card: reason=table_missing table={file}"
+            ));
+        }
+        load_table(&path)
+            .map_err(|_| format!("melee command card: reason=table_read_failed table={file}"))
+    };
+    let optional = |file: &str| {
+        let path = directory.join(file);
+        if !path.exists() {
+            return Ok(None);
+        }
+        load_table(&path)
+            .map(Some)
+            .map_err(|_| format!("melee command card: reason=table_read_failed table={file}"))
+    };
+    let data = required("Units/UnitData.yaml")?;
+    let balance = required("Units/UnitBalance.yaml")?;
+    let units = required("Units/UnitAbilities.yaml")?;
+    let abilities = required("Units/AbilityData.yaml")?;
+    let roles = optional("Misc/UnitRoles.yaml")?;
+    let ui = optional(OPTIONAL_COMMAND_CARD_TABLE)?;
+    Ok(CommandCardTruth::from_tables(
+        &DefinitionTables {
+            unit_data: Some(&data),
+            unit_balance: Some(&balance),
+            unit_abilities: Some(&units),
+            ability_data: Some(&abilities),
+            unit_roles: roles.as_ref(),
+            ..DefinitionTables::default()
+        },
+        ui.as_ref(),
+    ))
+}
 
 /// R3.1 / R3.2 1.27a 经典 Melee 开局经济拍板真值（2027-01-02 用户拍板，
 /// `docs/references/WC3-MELEE-RULES.md:134`）：500 金 / 150 木、三档采金
@@ -53,6 +103,21 @@ pub fn inject_real_melee(
     directory: &Path,
     teams: [u8; 2],
 ) -> Result<Injection, String> {
+    let (injection, _) = inject_real_melee_with_command_card_truth(map, directory, teams)?;
+    Ok(injection)
+}
+
+/// 真实 Melee 注入并同步返回表现层只读命令卡真值段。
+///
+/// 返回的 [`Injection`]（含 `defs_hash` / `content_hash` / 冻结定义）与
+/// [`inject_real_melee`] 逐字节一致；额外派生的 [`CommandCardTruth`] 不进
+/// `w3-core` 权威状态 / 状态哈希 / 快照，供 `w3-client` 只读消费
+/// （ADR 0002 / ADR 0004 / R13.1）。
+pub fn inject_real_melee_with_command_card_truth(
+    map: &ParsedMap,
+    directory: &Path,
+    teams: [u8; 2],
+) -> Result<(Injection, CommandCardTruth), String> {
     let defs = load_export_definitions(directory)?;
     let mut injection =
         inject_map_with_definitions(map, &defs).map_err(|error| error.to_string())?;
@@ -64,6 +129,23 @@ pub fn inject_real_melee(
     let balance = table("Units/UnitBalance.yaml")?;
     let units = table("Units/UnitAbilities.yaml")?;
     let abilities = table("Units/AbilityData.yaml")?;
+    let roles = table("Misc/UnitRoles.yaml")?;
+    let ui = if directory.join(OPTIONAL_COMMAND_CARD_TABLE).exists() {
+        Some(table(OPTIONAL_COMMAND_CARD_TABLE)?)
+    } else {
+        None
+    };
+    let command_card = CommandCardTruth::from_tables(
+        &DefinitionTables {
+            unit_data: Some(&data),
+            unit_balance: Some(&balance),
+            unit_abilities: Some(&units),
+            ability_data: Some(&abilities),
+            unit_roles: Some(&roles),
+            ..DefinitionTables::default()
+        },
+        ui.as_ref(),
+    );
     injection.definitions = freeze_classes(
         injection.definitions,
         [&data, &balance, &units, &abilities],
@@ -73,7 +155,7 @@ pub fn inject_real_melee(
         injection.world.identity(),
         injection.definitions.content_hash(),
     );
-    Ok(injection)
+    Ok((injection, command_card))
 }
 
 /// 联机装配入口：在既有真实 Melee 注入之上显式注入三档 AI 难度（可选冻结输入）。

@@ -2165,8 +2165,9 @@ pub enum GameplayCommandKind {
     // `ExecuteFrame → PlayerId → Sequence → Arrival` 稳定排序执行；
     // 校验 / 哈希编码 / 穷尽分发三处同步（ADR 0002 §3 / §6）。
     // 命令只登记玩法机制输入，逐 30 Hz 整数帧结算由
-    // `FactionMechanicsState::settle` 确定性完成；fog 可见性 MUST
-    // 表现层只读派生，MUST NOT 由任何命令写进权威状态（R10.5 / §0.3 T3）。
+    // `FactionMechanicsState::settle` 确定性完成；fog 可见性由
+    // `fog_of_war` 权威态结算并进哈希 / 快照，本组命令 MUST NOT
+    // 直接写 fog 网格（R10.5 / §0.3 T3）。
     // -----------------------------------------------------------------------
     /// 腐地建造约束（R4.6）：登记一个腐地扩张源与初始腐地格。
     /// `cell_x` / `cell_y` 为整数网格坐标，`source` MUST 非 `EntityId::NONE`。

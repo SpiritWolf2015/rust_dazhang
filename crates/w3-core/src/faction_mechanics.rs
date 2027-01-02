@@ -10,11 +10,13 @@
 //!   四处同步进 FNV-1a 状态哈希 / `Snapshot` / `first_difference()` /
 //!   `restore_snapshot`（`CODEBUDDY.md §5`）。
 //!
-//! R10.5 / §0.3 T3 边界（Q2' 已拍板）：迷雾 / 视野**可见性** MUST
-//! 表现层只读派生；本模块只登记「隐身目标判定 / 反隐 / 视线阻挡 /
-//! 昼夜相位」这类**玩法机制输入与判定结果**，MUST NOT 存放当前可见 /
-//! 已探索 / 视野可见性网格等 fog 派生结果。vera20k fog 进哈希属于
-//! 对照差异 D1，明确不借鉴。
+//! R10.5 / §0.3 T3 边界（2026-12-18 拍板修订）：迷雾 / 视野三态网格、
+//! 当前可见集合与已探索层由 [`crate::fog_of_war`] 作为 `w3-core` 按玩家
+//! 视角分槽的**权威状态**持有，MUST 进 FNV-1a 状态哈希 / 快照 /
+//! `first_difference()` / 恢复；表现层只读消费、MUST NOT 反写权威状态。
+//! 本模块只登记「隐身目标判定 / 反隐 / 视线阻挡 / 昼夜相位」这类
+//! **玩法机制输入与判定结果**，MUST NOT 另存当前可见 / 已探索 /
+//! 视野可见性网格，避免第二套迷雾权威态（ADR 0002 §5-8）。
 //!
 //! 回血条件建模为定义层枚举 [`RegenCondition`]（`NONE / ALWAYS /
 //! BLIGHT / DAY / NIGHT`，参考对照 R9 只借语义、AGPLv3 零代码复制），
@@ -453,9 +455,9 @@ pub struct FactionFact {
 ///
 /// **R10.5 边界**：`detected` 是「隐身目标是否被反隐单位揭示」的
 /// 玩法判定结果，`sight_blockers` 是「哪些实体阻挡视线」的机制输入，
-/// 二者都不是迷雾当前可见 / 已探索 / 视野可见性网格；后者 MUST
-/// 表现层只读派生，MUST NOT 进权威状态 / 哈希 / 快照 /
-/// `first_difference()`。
+/// 二者都不是迷雾当前可见 / 已探索 / 视野可见性网格；后者由
+/// [`crate::fog_of_war`] 作为 `w3-core` 权威态持有并四处同步，本模块
+/// MUST NOT 另存第二套（R10.5 / §0.3 T3 / ADR 0002 §5-8）。
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct FactionMechanicsState {
     /// R4.6 腐地覆盖格（建造合法性查表，稳定 `(x, y)` 顺序）。

@@ -24,6 +24,8 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 wgpu = "30"
 # 结构化日志门面：追帧超限 / 资源失败以英文 key=value 明确报告（CODEBUDDY.md §3）。
 log = "0.4"
+# 只读导出 YAML 表的单元格解析（MIT/Apache-2.0，已在 Cargo.lock 中）。
+serde_json = "1"
 # 轻量 UI 依赖：egui 家族 0.37.0，取 MIT 一侧（与 GPLv3 兼容，ADR 0001 / design D4）。
 # 启用 default_fonts 使用内置开源字体（Ubuntu Font Licence 1.0，见 NOTICE.md），
 # 不加载任何资产文件；内置字体无 CJK 字形，故 HUD 文案为 ASCII。

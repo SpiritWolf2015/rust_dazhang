@@ -206,6 +206,28 @@ pub struct Texts {
     pub allies_panel: &'static str,
     pub chat_panel: &'static str,
     pub read_only_hint: &'static str,
+    /// 训练进度条标题（`Training (Ns)`）。
+    pub training: &'static str,
+    /// 英雄独立六格背包标题。
+    pub inventory: &'static str,
+    /// 英雄技能网格标题。
+    pub abilities: &'static str,
+    /// 黄金不足禁用提示。
+    pub insufficient_gold: &'static str,
+    /// 木材不足禁用提示。
+    pub insufficient_lumber: &'static str,
+    /// 人口不足禁用提示。
+    pub insufficient_supply: &'static str,
+    /// 法力不足禁用提示。
+    pub insufficient_mana: &'static str,
+    /// 冷却中禁用提示。
+    pub on_cooldown: &'static str,
+    /// 英雄面板标题。
+    pub hero: &'static str,
+    /// 队列标题。
+    pub queue: &'static str,
+    /// 禁用态标签。
+    pub disabled: &'static str,
 }
 
 /// 文案档位（表现层只读，不进权威状态 / 哈希 / 快照）。
@@ -346,6 +368,17 @@ pub const ZH: Texts = Texts {
     allies_panel: "盟友（只读）",
     chat_panel: "聊天（只读）",
     read_only_hint: "只读信息，不生成权威命令",
+    training: "训练中",
+    inventory: "物品栏",
+    abilities: "技能",
+    insufficient_gold: "黄金不足",
+    insufficient_lumber: "木材不足",
+    insufficient_supply: "人口不足",
+    insufficient_mana: "法力不足",
+    on_cooldown: "冷却中",
+    hero: "英雄",
+    queue: "队列",
+    disabled: "不可用",
 };
 
 /// ASCII 基线 HUD 文案：缺字体中性回落与显式 ASCII 路径共用。
@@ -458,6 +491,17 @@ pub const ASCII: Texts = Texts {
     allies_panel: "Allies (read-only)",
     chat_panel: "Chat (read-only)",
     read_only_hint: "Read-only info; no authoritative command",
+    training: "Training",
+    inventory: "Inventory",
+    abilities: "Abilities",
+    insufficient_gold: "Not enough gold",
+    insufficient_lumber: "Not enough lumber",
+    insufficient_supply: "Not enough supply",
+    insufficient_mana: "Not enough mana",
+    on_cooldown: "Cooldown",
+    hero: "Hero",
+    queue: "Queue",
+    disabled: "Disabled",
 };
 
 /// 前置菜单 / 大厅 / 房间文案（i18n，纯展示数据）。

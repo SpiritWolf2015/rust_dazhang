@@ -52,27 +52,27 @@ pub const fn slot(x: u8, y: u8) -> u8 {
 // `1xx` / `2xx` / `9xx` 段与技能 / 升级 / 物品类别内唯一 ID，避免与任何
 // 权威 `DefId` 混淆。这些编号只用来组织定义表，不进权威状态。
 /// 按钮标识基准。
-const BTN_BASE: DefId = 70_000;
-const BTN_MOVE: DefId = BTN_BASE + 1;
-const BTN_ATTACK: DefId = BTN_BASE + 2;
-const BTN_STOP: DefId = BTN_BASE + 3;
-const BTN_GATHER: DefId = BTN_BASE + 4;
-const BTN_BUILD_MENU: DefId = BTN_BASE + 5;
-const BTN_TRAIN_MENU: DefId = BTN_BASE + 6;
-const BTN_CANCEL: DefId = BTN_BASE + 7;
-const BTN_BUILD_ALTAR: DefId = BTN_BASE + 8;
-const BTN_BUILD_FARM: DefId = BTN_BASE + 9;
-const BTN_BUILD_BARRACKS: DefId = BTN_BASE + 10;
-const BTN_BUILD_SMITHY: DefId = BTN_BASE + 11;
-const BTN_BUILD_HALL: DefId = BTN_BASE + 12;
-const BTN_TRAIN_MELEE: DefId = BTN_BASE + 13;
-const BTN_TRAIN_RANGED: DefId = BTN_BASE + 14;
-const BTN_TRAIN_SIEGE: DefId = BTN_BASE + 15;
-const BTN_TRAIN_HERO: DefId = BTN_BASE + 16;
-const BTN_SHOP_ITEM: DefId = BTN_BASE + 17;
+pub(crate) const BTN_BASE: DefId = 70_000;
+pub(crate) const BTN_MOVE: DefId = BTN_BASE + 1;
+pub(crate) const BTN_ATTACK: DefId = BTN_BASE + 2;
+pub(crate) const BTN_STOP: DefId = BTN_BASE + 3;
+pub(crate) const BTN_GATHER: DefId = BTN_BASE + 4;
+pub(crate) const BTN_BUILD_MENU: DefId = BTN_BASE + 5;
+pub(crate) const BTN_TRAIN_MENU: DefId = BTN_BASE + 6;
+pub(crate) const BTN_CANCEL: DefId = BTN_BASE + 7;
+pub(crate) const BTN_BUILD_ALTAR: DefId = BTN_BASE + 8;
+pub(crate) const BTN_BUILD_FARM: DefId = BTN_BASE + 9;
+pub(crate) const BTN_BUILD_BARRACKS: DefId = BTN_BASE + 10;
+pub(crate) const BTN_BUILD_SMITHY: DefId = BTN_BASE + 11;
+pub(crate) const BTN_BUILD_HALL: DefId = BTN_BASE + 12;
+pub(crate) const BTN_TRAIN_MELEE: DefId = BTN_BASE + 13;
+pub(crate) const BTN_TRAIN_RANGED: DefId = BTN_BASE + 14;
+pub(crate) const BTN_TRAIN_SIEGE: DefId = BTN_BASE + 15;
+pub(crate) const BTN_TRAIN_HERO: DefId = BTN_BASE + 16;
+pub(crate) const BTN_SHOP_ITEM: DefId = BTN_BASE + 17;
 /// P19 三命令按钮定义（4×3 命令卡内的稳定格位，合成原创编译期整数）。
-const BTN_PATROL: DefId = BTN_BASE + 18;
-const BTN_HOLD_POSITION: DefId = BTN_BASE + 19;
+pub(crate) const BTN_PATROL: DefId = BTN_BASE + 18;
+pub(crate) const BTN_HOLD_POSITION: DefId = BTN_BASE + 19;
 
 /// 命令卡类别（当前卡 ID）。表现层局部状态，MUST NOT 进入权威状态 /
 /// 状态哈希 / 快照；子菜单栈存的就是这个枚举的序列（D3）。
@@ -123,6 +123,9 @@ pub enum CardCommand {
     TrainUnit { unit_def: DefId, is_building: bool },
     /// 取消（既有 `GameplayCommandKind::CancelTrain`）。
     CancelTrain,
+    /// 商店购买物品（既有 `GameplayCommandKind::BuyItem`）；`item_def == 0`
+    /// 表示未指定具体货品的占位格，MUST NOT 误映射为 `Gather`（R13.1 / R9.1）。
+    ShopItem { item_def: DefId },
 }
 
 /// 一格定义记录：按钮 → 命令 + 快捷键 + 格位，键位与命令解耦。
@@ -171,14 +174,39 @@ impl CommandCard {
     }
 }
 
+/// 按钮的只读展示元数据（图标路径 / 标签 / 费用 / 提示文案）。
+///
+/// 从本机导出真值派生，纯表现层数据，MUST NOT 进入权威状态、状态哈希
+/// 或快照（ADR 0002 / ADR 0004 / R13.1）。`label` / `tooltip` 属 UI 文案、
+/// MUST NOT 写入日志。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ButtonMeta {
+    /// 本机导出的图标相对路径（如 `ReplaceableTextures/CommandButtons/BTNFootman`）。
+    pub icon_path: Option<String>,
+    /// 按钮展示名（导出真值派生，缺项时为空）。
+    pub label: String,
+    /// 提示文本（含热键与费用，由展示层按 i18n 文案拼装）。
+    pub tooltip: String,
+    /// 黄金费用（真值缺失保持 0）。
+    pub gold_cost: i64,
+    /// 木材费用（真值缺失保持 0）。
+    pub lumber_cost: i64,
+    /// 法力费用（真值缺失保持 0）。
+    pub mana_cost: i64,
+}
+
 /// 表现层只读定义表：多张卡 + 「`DefId` → 选中集合类型」查表。
 ///
 /// 可注入 `InputState`（DIP）；反向验证通过注入退化目录（全局静态键表）
 /// 经真实 `apply` 路径证明 chords 断言失败（C5 / D9）。
+/// `truth_cards` / `button_meta` 为本机导出表真值派生段，纯表现层只读，
+/// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 / R13.1）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandCatalog {
     cards: BTreeMap<CardId, CommandCard>,
-    def_kinds: BTreeMap<DefId, CardKind>,
+    pub(crate) def_kinds: BTreeMap<DefId, CardKind>,
+    pub(crate) truth_cards: BTreeMap<(DefId, CardId), CommandCard>,
+    pub(crate) button_meta: BTreeMap<DefId, ButtonMeta>,
 }
 
 /// 构造一格按钮的辅助函数，`slot` 用统一公式计算。
@@ -450,7 +478,12 @@ impl CommandCatalog {
         // 表只读派生，MUST NOT 反写权威状态 / 进哈希 / 快照（ADR 0002）。
         let def_kinds = command_card_def_kinds();
 
-        Self { cards, def_kinds }
+        Self {
+            cards,
+            def_kinds,
+            truth_cards: BTreeMap::new(),
+            button_meta: BTreeMap::new(),
+        }
     }
 
     /// FNV 单路径装配接缝（`p20` 批次 C）：命令卡 12 格由当前对局
@@ -495,7 +528,15 @@ impl CommandCatalog {
         CommandCard::new(
             CardId::Shop,
             &[
-                btn(BTN_SHOP_ITEM, 0, 0, 'g', C::Gather, "Item"),
+                // 商店格映射到既有 `BuyItem` 命令面，MUST NOT 误映射为 `Gather`（R13.1 / R9.1）。
+                btn(
+                    BTN_SHOP_ITEM,
+                    0,
+                    0,
+                    'g',
+                    C::ShopItem { item_def: 0 },
+                    "Item",
+                ),
                 btn(BTN_CANCEL, 3, 2, 'c', C::CancelTrain, "Cancel"),
             ],
         )
@@ -508,7 +549,12 @@ impl CommandCatalog {
         cards: BTreeMap<CardId, CommandCard>,
         def_kinds: BTreeMap<DefId, CardKind>,
     ) -> Self {
-        Self { cards, def_kinds }
+        Self {
+            cards,
+            def_kinds,
+            truth_cards: BTreeMap::new(),
+            button_meta: BTreeMap::new(),
+        }
     }
 
     /// 取一张卡的 12 格定义；缺卡返回空卡（显式保守，不 panic）。
@@ -517,6 +563,42 @@ impl CommandCatalog {
             id,
             buttons: [None; CARD_SLOTS],
         })
+    }
+
+    /// 取指定选中实体定义 + 卡类别的 12 格真值卡；未注入该实体真值卡时
+    /// 回落到按卡类别的目录卡（D3 / R13.1）。纯只读派生。
+    pub fn card_for_def(&self, def_id: DefId, id: CardId) -> CommandCard {
+        self.truth_cards
+            .get(&(def_id, id))
+            .copied()
+            .or_else(|| self.truth_cards.get(&(def_id, CardId::Main)).copied())
+            .unwrap_or_else(|| self.card(id))
+    }
+
+    /// 取按钮真值元数据；缺项返回 `None`（不臆造图标 / 费用）。
+    pub fn button_meta(&self, def_id: DefId) -> Option<&ButtonMeta> {
+        self.button_meta.get(&def_id)
+    }
+
+    /// 注入一条按钮真值元数据（表现层只读，不触碰权威状态 / 哈希 / 快照）。
+    pub fn with_button_meta(mut self, def_id: DefId, meta: ButtonMeta) -> Self {
+        self.button_meta.insert(def_id, meta);
+        self
+    }
+
+    /// 已注入真值卡的实体定义集合（稳定 `BTreeMap` 顺序）。
+    pub fn truth_card_def_ids(&self) -> Vec<DefId> {
+        self.truth_cards
+            .keys()
+            .map(|(def_id, _)| *def_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// 按钮真值元数据条数（只读回归用）。
+    pub fn button_meta_count(&self) -> usize {
+        self.button_meta.len()
     }
 
     /// 由 `DefId` 查选中集合类型；未登记项回退通用 `Combat`（按只读查表

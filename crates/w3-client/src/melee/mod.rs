@@ -21,6 +21,7 @@ pub mod random_race;
 pub mod real_match;
 pub mod setup;
 pub mod start_locations;
+pub mod truth_command_card;
 
 pub use ai::AiScript;
 pub use command_card::{

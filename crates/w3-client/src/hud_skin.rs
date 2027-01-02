@@ -824,6 +824,10 @@ pub(super) fn draw_minimap_region(
 }
 
 /// 选中信息画入肖像边上的状态区；没有选中时保留空面板。
+///
+/// 英雄选中时画独立英雄面板（肖像 / HP-MP 双条 / 等级 / 技能网格 / 六格背包）；
+/// 生产建筑训练中画 `Training (Ns)` 进度条与队列格；二者均不复用 4×3 命令卡空槽
+/// （R4.1 / R7 / R13.1 / R13.5）。
 pub(super) fn draw_selection_region(
     ui: &mut Ui,
     model: &HudModel,
@@ -831,6 +835,14 @@ pub(super) fn draw_selection_region(
     layout: &ConsoleLayout,
     skin: HudSkinTextures,
 ) {
+    if let Some(hero) = &model.hero_panel {
+        draw_hero_panel(ui, model, hero, texts, layout, skin);
+        return;
+    }
+    if let Some(training) = &model.training {
+        draw_training_progress(ui, model, training, texts, layout, skin);
+        return;
+    }
     let Some(panel) = &model.selection_panel else {
         return;
     };
@@ -883,7 +895,7 @@ pub(super) fn draw_selection_region(
     );
 }
 
-/// 动作图标不参与命令翻译；人族训练和建造子卡尚使用既有示意分类。
+/// 动作图标的既有槽位回落（真值图标缺失时按槽名查皮肤图集）。
 fn command_icon(button: ButtonDef, race: Race, skin: HudSkinTextures) -> Option<egui::TextureId> {
     let slot = match button.command {
         CardCommand::MoveAim => "icon_move",
@@ -907,12 +919,16 @@ fn command_icon(button: ButtonDef, race: Race, skin: HudSkinTextures) -> Option<
             "Hall" => "icon_town_hall",
             _ => return None,
         },
+        CardCommand::ShopItem { .. } => "icon_cancel",
         _ => return None,
     };
     skin.get(slot)
 }
 
 /// 直接按原目录格位绘制，第四列跨越瓦片边界也使用同一个点击矩形。
+///
+/// 空格位画禁用态，不复用为英雄装备栏；禁用按钮（冷却 / 资源不足 / 法力不足）
+/// 显示 tooltip 但不生成命令（R13.1 / `melee-presentation-parity`）。
 pub(super) fn draw_command_region(
     ui: &mut Ui,
     model: &HudModel,
@@ -920,49 +936,345 @@ pub(super) fn draw_command_region(
     layout: &ConsoleLayout,
     skin: HudSkinTextures,
 ) {
+    // 未注入真值视图的兼容入口（诊断 / 旧回归）：直接由 12 格定义表构造视图，
+    // 保持既有槽位、热键与图标行为逐字节不变。
+    let views: Vec<Option<crate::command_button_view::CommandButtonView>> =
+        if model.command_buttons.iter().any(Option::is_some) {
+            model.command_buttons.to_vec()
+        } else {
+            (0..HUD_CARD_SLOTS)
+                .map(|index| {
+                    model
+                        .command_card
+                        .as_ref()
+                        .and_then(|card| card.at(index as u8))
+                        .map(|button| crate::command_button_view::CommandButtonView {
+                            slot: button.slot,
+                            def_id: button.def_id,
+                            command: button.command,
+                            hotkey: (button.hotkey != ' ').then_some(button.hotkey),
+                            label: button.label.to_owned(),
+                            icon_path: None,
+                            icon_index: None,
+                            tooltip: format!("[{}] {}", button.hotkey, button.label),
+                            disabled: None,
+                        })
+                })
+                .collect()
+        };
     for row in 0..HUD_CARD_ROWS {
         for column in 0..HUD_CARD_COLUMNS {
             let index = slot(column as u8, row as u8);
             let cell = layout.command_cell(column, row);
-            let Some(button) = model.command_card.as_ref().and_then(|card| card.at(index)) else {
+            let Some(view) = views.get(index as usize).and_then(|slot| slot.as_ref()) else {
                 ui.painter()
                     .rect_filled(cell, CornerRadius::ZERO, SKIN_DISABLED);
                 continue;
             };
+            let disabled = view.disabled.is_some();
             let response =
                 ui.interact(cell, ui.scope_id().with(("command", index)), Sense::click());
-            let color = if response.hovered() {
+            let color = if disabled {
+                SKIN_DISABLED
+            } else if response.hovered() {
                 SKIN_BUTTON_ACTIVE.gamma_multiply(1.25)
             } else {
                 SKIN_BUTTON_ACTIVE
             };
             ui.painter().rect_filled(cell, CornerRadius::ZERO, color);
             let painter = ui.painter().with_clip_rect(cell);
-            if let Some(icon) = command_icon(button, model.faction.local_race, skin) {
-                let tint = if response.hovered() {
+            let icon = skin.dynamic_icon(view.icon_index).or_else(|| {
+                model.command_card.as_ref().and_then(|card| {
+                    card.at(index)
+                        .and_then(|button| command_icon(button, model.faction.local_race, skin))
+                })
+            });
+            if let Some(icon) = icon {
+                let tint = if disabled {
+                    Color32::from_gray(110)
+                } else if response.hovered() {
                     Color32::WHITE
                 } else {
                     Color32::from_gray(235)
                 };
                 paint_skin(&painter, cell.shrink(2.0), Some(icon), tint);
-            } else {
+            } else if let Some(hotkey) = view.hotkey {
                 let font_size = (cell.height() * 0.32).clamp(8.0, 19.0);
                 painter.text(
                     cell.center(),
                     egui::Align2::CENTER_CENTER,
-                    button.hotkey,
+                    hotkey,
                     egui::FontId::proportional(font_size),
-                    SKIN_TEXT,
+                    if disabled {
+                        Color32::DARK_GRAY
+                    } else {
+                        SKIN_TEXT
+                    },
                 );
             }
             paint_button_border(&painter, cell, skin.button_border);
-            let response = response.on_hover_text(format!("[{}] {}", button.hotkey, button.label));
-            if response.clicked() {
-                interaction.command_hotkey = Some(button.hotkey);
-                interaction.command_action = Some(compat_action(button.command));
+            if let Some(hotkey) = view.hotkey {
+                painter.text(
+                    pos2(cell.max.x - 8.0, cell.min.y + 7.0),
+                    egui::Align2::CENTER_CENTER,
+                    hotkey,
+                    egui::FontId::proportional(9.0),
+                    SKIN_TEXT,
+                );
+            }
+            let response = response.on_hover_text(view.tooltip.clone());
+            if response.clicked() && !disabled {
+                if let Some(hotkey) = view.hotkey {
+                    interaction.command_hotkey = Some(hotkey);
+                }
+                interaction.command_action = Some(compat_action(view.command));
             }
         }
     }
+}
+
+/// 绘制英雄面板：肖像 + HP/MP 双条 + 等级 + 技能网格 + 独立六格 Inventory。
+fn draw_hero_panel(
+    ui: &mut Ui,
+    model: &HudModel,
+    hero: &crate::hero_panel::HeroPanelView,
+    texts: &Texts,
+    layout: &ConsoleLayout,
+    skin: HudSkinTextures,
+) {
+    let painter = ui.painter();
+    let portrait = layout.rect(431.0, 309.0, 579.0, 449.0);
+    let icon = hero
+        .portrait_icon_index
+        .and_then(|index| skin.dynamic_icon(Some(index)));
+    // 底栏图集已画出肖像外框，开孔内只放肖像。
+    paint_skin(&painter, portrait.shrink(4.0), icon, Color32::WHITE);
+    let font_size = (layout.bottom.height() / 16.0).clamp(9.0, 18.0);
+    let badge = pos2(portrait.max.x - 12.0, portrait.min.y + 11.0);
+    painter.circle_filled(badge, 10.0, Color32::from_rgb(30, 48, 30));
+    painter.text(
+        badge,
+        egui::Align2::CENTER_CENTER,
+        hero.level.to_string(),
+        egui::FontId::proportional(font_size),
+        SKIN_TEXT,
+    );
+    let hp_bar = layout.rect(431.0, 457.0, 579.0, 475.0);
+    let mana_bar = layout.rect(431.0, 479.0, 579.0, 495.0);
+    draw_console_bar(
+        painter,
+        hp_bar,
+        hero.hp as f32 / hero.max_hp.max(1) as f32,
+        Color32::from_rgb(84, 196, 84),
+        SKIN_HP_BG,
+    );
+    draw_console_bar(
+        painter,
+        mana_bar,
+        hero.mana as f32 / hero.max_mana.max(1) as f32,
+        Color32::from_rgb(72, 132, 236),
+        Color32::from_rgb(20, 28, 72),
+    );
+    let details = layout.rect(615.0, 290.0, 1008.0, 493.0);
+    let text_painter = painter.with_clip_rect(details);
+    text_painter.text(
+        pos2(details.min.x + 6.0, details.min.y),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "{} {} | {} {} | {} {}/{} | {} {}/{}",
+            texts.hero,
+            hero.hero,
+            texts.level,
+            hero.level,
+            texts.hp,
+            hero.hp,
+            hero.max_hp,
+            texts.mana,
+            hero.mana,
+            hero.max_mana
+        ),
+        egui::FontId::proportional(font_size),
+        SKIN_TEXT,
+    );
+    // 技能按钮网格（最多 4 格，冷却 / 法力不足禁用态变暗）。
+    let ability_top = details.min.y + font_size * 1.8;
+    let cell = vec2(46.0, 46.0);
+    for (index, ability) in hero.abilities.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(
+                details.min.x + 6.0 + index as f32 * (cell.x + 4.0),
+                ability_top,
+            ),
+            cell,
+        );
+        let disabled = ability.disabled.is_some();
+        text_painter.rect_filled(
+            rect,
+            CornerRadius::ZERO,
+            if disabled {
+                SKIN_DISABLED
+            } else {
+                SKIN_BUTTON_ACTIVE
+            },
+        );
+        if let Some(icon) = skin.dynamic_icon(ability.icon_index) {
+            paint_skin(
+                &text_painter.with_clip_rect(rect),
+                rect.shrink(2.0),
+                Some(icon),
+                if disabled {
+                    Color32::from_gray(110)
+                } else {
+                    Color32::WHITE
+                },
+            );
+        }
+        let mut tip = format!("{} #{}", texts.abilities, ability.ability);
+        if let Some(reason) = ability.disabled {
+            tip.push_str(" - ");
+            tip.push_str(&reason.label(texts));
+        }
+        let _ = ui
+            .interact(
+                rect,
+                ui.scope_id().with(("hero_ability", index)),
+                Sense::click(),
+            )
+            .on_hover_text(tip);
+    }
+    // 独立六格 Inventory：仅英雄面板出现，与 4×3 命令卡格位分离。
+    let inv_top = ability_top + cell.y + font_size * 1.6;
+    text_painter.text(
+        pos2(details.min.x + 6.0, inv_top - font_size * 1.2),
+        egui::Align2::LEFT_TOP,
+        texts.inventory,
+        egui::FontId::proportional(font_size),
+        SKIN_TEXT,
+    );
+    for slot in &hero.inventory {
+        let rect = Rect::from_min_size(
+            pos2(
+                details.min.x + 6.0 + slot.slot_index as f32 * (cell.x + 4.0),
+                inv_top,
+            ),
+            cell,
+        );
+        text_painter.rect_filled(rect, CornerRadius::ZERO, SKIN_DISABLED);
+        if let Some(icon) = skin.dynamic_icon(slot.icon_index) {
+            paint_skin(
+                &text_painter.with_clip_rect(rect),
+                rect.shrink(2.0),
+                Some(icon),
+                Color32::WHITE,
+            );
+        }
+        if slot.quantity > 1 {
+            text_painter.text(
+                pos2(rect.max.x - 6.0, rect.max.y - 6.0),
+                egui::Align2::RIGHT_BOTTOM,
+                slot.quantity.to_string(),
+                egui::FontId::proportional(font_size * 0.7),
+                SKIN_TEXT,
+            );
+        }
+    }
+    let _ = model;
+}
+
+/// 绘制生产建筑 `Training (Ns)` 进度条与等待队列格（只读派生）。
+fn draw_training_progress(
+    ui: &mut Ui,
+    model: &HudModel,
+    training: &crate::command_button_view::TrainingProgressView,
+    texts: &Texts,
+    layout: &ConsoleLayout,
+    skin: HudSkinTextures,
+) {
+    let painter = ui.painter();
+    let portrait = layout.rect(431.0, 309.0, 579.0, 449.0);
+    let icon = training
+        .queue
+        .first()
+        .and_then(|slot| skin.dynamic_icon(slot.icon_index));
+    paint_skin(&painter, portrait.shrink(4.0), icon, Color32::WHITE);
+    let details = layout.rect(615.0, 290.0, 1008.0, 493.0);
+    let clipped = painter.with_clip_rect(details);
+    let font_size = (layout.bottom.height() / 14.0).clamp(9.0, 22.0);
+    clipped.text(
+        pos2(details.center().x, details.top()),
+        egui::Align2::CENTER_TOP,
+        &training.label,
+        egui::FontId::proportional(font_size),
+        SKIN_TEXT,
+    );
+    let bar = Rect::from_min_size(
+        pos2(details.min.x + 12.0, details.top() + font_size * 2.0),
+        vec2(details.width() - 24.0, 10.0),
+    );
+    clipped.rect_filled(bar, CornerRadius::ZERO, SKIN_HP_BG);
+    clipped.rect_filled(
+        Rect::from_min_size(bar.min, vec2(bar.width() * training.fraction, bar.height())),
+        CornerRadius::ZERO,
+        SKIN_GOLD,
+    );
+    // 队列格：按稳定序号顺序绘制图标与序号（与只读 `production` 一致）。
+    let cell = vec2(38.0, 38.0);
+    let row_top = bar.max.y + 10.0;
+    for (index, item) in training.queue.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(
+                details.min.x + 12.0 + index as f32 * (cell.x + 4.0),
+                row_top,
+            ),
+            cell,
+        );
+        clipped.rect_filled(rect, CornerRadius::ZERO, SKIN_BUTTON_ACTIVE);
+        if let Some(icon) = skin.dynamic_icon(item.icon_index) {
+            paint_skin(
+                &clipped.with_clip_rect(rect),
+                rect.shrink(2.0),
+                Some(icon),
+                Color32::WHITE,
+            );
+        }
+        clipped.text(
+            pos2(rect.max.x - 4.0, rect.max.y - 4.0),
+            egui::Align2::RIGHT_BOTTOM,
+            (item.sequence + 1).to_string(),
+            egui::FontId::proportional(font_size * 0.65),
+            SKIN_TEXT,
+        );
+    }
+    clipped.text(
+        pos2(details.min.x + 12.0, row_top + cell.y + 8.0),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "{} {} | {} {}",
+            texts.queue,
+            training.queue.len(),
+            texts.production,
+            training.current_unit_def
+        ),
+        egui::FontId::proportional(font_size * 0.75),
+        SKIN_TEXT,
+    );
+    let _ = model;
+}
+
+/// 绘制一段底栏进度条（背景 + 填充）。
+fn draw_console_bar(
+    painter: &egui::Painter,
+    rect: Rect,
+    fraction: f32,
+    fill: Color32,
+    bg: Color32,
+) {
+    painter.rect_filled(rect, CornerRadius::ZERO, bg);
+    let filled = Rect::from_min_size(
+        rect.min,
+        vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()),
+    );
+    painter.rect_filled(filled, CornerRadius::ZERO, fill);
 }
 
 /// 底栏的小地图、肖像 / 状态、命令卡分区。

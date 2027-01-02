@@ -631,12 +631,12 @@ fn creep_sleep_settles_at_night_with_nocturnal_exception() {
 }
 
 // ---------------------------------------------------------------------------
-// 3.4 fog 路径隔离回归：fog 可见性 MUST 表现层只读派生
+// 3.4 fog 路径隔离回归：表现层派生视图 MUST NOT 反写权威雾态
 // ---------------------------------------------------------------------------
 
-/// 表现层由 owned `read_view()` 只读派生 fog 可见性（当前可见 / 已探索 /
-/// 视野范围），MUST NOT 进权威状态 / compute_state_hash / 快照 /
-/// first_difference（R10.5 / §0.3 T3 / 对照差异 D1）。
+/// 表现层由 owned `read_view()` 只读派生局部可见集合，任意改动该派生结果
+/// MUST NOT 反写 `w3-core` 的 `fog_of_war` 权威态 / `compute_state_hash` /
+/// 快照 / `first_difference`（R10.5 / §0.3 T3 / ADR 0002 §5）。
 #[test]
 fn fog_visibility_is_presentation_only_and_has_zero_authoritative_impact() {
     let (sim, content) = base_match();

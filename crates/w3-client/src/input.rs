@@ -730,7 +730,22 @@ impl InputState {
         });
         self.current_card = card;
         self.key_actions.clear();
-        self.key_actions = self.catalog.key_actions(card);
+        // 真值目录按选中实体定义查卡；未注入真值卡时与 `key_actions(card)` 一致。
+        let primary_def = self
+            .selection
+            .iter()
+            .filter_map(|id| self.entity_defs.get(id).copied())
+            .next();
+        self.key_actions = match primary_def {
+            Some(def_id) => self
+                .catalog
+                .card_for_def(def_id, card)
+                .filled()
+                .into_iter()
+                .map(|button| (button.hotkey, button.command))
+                .collect(),
+            None => self.catalog.key_actions(card),
+        };
     }
 
     /// 最近一次输入是否因全为不可移动实体而无可执行目标（明确反馈位）。
@@ -1385,6 +1400,17 @@ impl InputState {
                 Ok(vec![self.gameplay(
                     view,
                     GameplayCommandKind::CancelTrain { producer, index: 0 },
+                )])
+            }
+            CardCommand::ShopItem { item_def } => {
+                // 商店格只映射到既有 `BuyItem` 命令面，绝不误发 `Gather`（R13.1 / R9.1）。
+                let unit = self.first_selected().ok_or(InputError::NoSelection)?;
+                Ok(vec![self.gameplay(
+                    view,
+                    GameplayCommandKind::BuyItem {
+                        unit,
+                        item: item_def,
+                    },
                 )])
             }
         }

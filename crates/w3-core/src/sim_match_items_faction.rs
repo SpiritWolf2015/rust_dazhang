@@ -1266,7 +1266,7 @@ impl RtsMatch {
     ///
     /// 结算前记录事实序号，结算后把新增事实按稳定 `seq` 顺序转成只读
     /// `EventKind` 事实事件供表现层消费；历史事件 MUST NOT 进权威哈希
-    /// （ADR 0002 §5-6）。fog 可见性 MUST 表现层只读派生，本方法
+    /// （ADR 0002 §5-6）。fog 可见性由 `fog_of_war` 权威态结算，本方法
     /// MUST NOT 把 fog 可见性写进 `faction_mechanics`（R10.5 / §0.3 T3）。
     pub(super) fn advance_faction_mechanics(&mut self, frame: Frame) {
         self.advance_faction_mechanics_frame(frame);

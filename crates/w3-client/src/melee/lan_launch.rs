@@ -525,8 +525,7 @@ pub fn run_match(launch: &LaunchConfig) {
     )
     .unwrap_or_else(|error| panic!("lan_melee: reason=melee_start_assembly_failed error={error}"));
     let opening = &classic.batch;
-    let catalog = CommandCatalog::from_definitions(frozen)
-        .unwrap_or_else(|error| panic!("lan_melee: reason=command_catalog_failed error={error}"));
+    let (command_truth, catalog) = build_truth_command_catalog(defs_dir, frozen);
 
     let batch = opening.canonical_batch().unwrap_or_else(|error| {
         log::error!(target: "w3_client", "canonical opening batch failed: error={}", error);
@@ -604,22 +603,14 @@ pub fn run_match(launch: &LaunchConfig) {
     let [race_one, race_two] = assembly.races;
     RuntimeModelPlan::from_faction(FactionSelection::with_races(race_one, race_two))
         .bind_seats(&mut library);
-    let one = seat_model_keys(race_one);
-    let two = seat_model_keys(race_two);
-    library.bind_seat(SEAT_ONE, one.unit, one.building);
-    library.bind_seat(SEAT_TWO, two.unit, two.building);
-    let (bound, start_locations) = bind_classic_opening_entities(
+    bind_seat_models(&mut library, race_one, race_two);
+    let start_locations = bind_classic_opening_entities_with_logging(
         &mut library,
         &classic,
-        &parsed.units,
-        &real_map.entity_models,
+        &parsed,
+        &real_map,
         &derived,
-    )
-    .unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "opening entity bindings failed: error={}", error);
-        panic!("lan_melee: reason=opening_entity_bindings_failed error={error}");
-    });
-    log::info!(target: "w3_client", "opening entity bindings assembled: bound={}", bound);
+    );
 
     // 裁判席 0 不是权威席，镜头焦点取席 1 的只读开局布阵，不绑定本席。
     let focus = if referee {
@@ -649,6 +640,14 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_cjk_font_dir(paths.fonts_dir)
         .with_fdf_dir(paths.fdf_dir)
         .with_command_catalog(catalog)
+        .with_command_icon_sources(
+            &command_truth,
+            paths
+                .ui_texture_dir
+                .as_ref()
+                .and_then(|dir| dir.parent())
+                .unwrap_or(std::path::Path::new("local_data/textures")),
+        )
         .with_local_mine(local_mine)
         .with_resource_targets(resource_targets)
         .with_start_locations(start_locations)
@@ -664,6 +663,60 @@ pub fn run_match(launch: &LaunchConfig) {
     app.with_read_only_view(referee)
         .run()
         .expect("lan_melee: reason=window_run_failed");
+}
+
+/// 由本机导出真值装配命令卡目录（D3 / R13.1 / ADR 0004）。
+///
+/// 失败显式报错，不静默回落编译期 `1xx–4xx` 常量表。
+fn build_truth_command_catalog(
+    defs_dir: &Path,
+    frozen: &w3_core::FrozenDefinitions,
+) -> (w3_content::CommandCardTruth, CommandCatalog) {
+    let truth = w3_app::real_melee::load_command_card_truth(defs_dir).unwrap_or_else(|error| {
+        panic!("lan_melee: reason=command_card_truth_failed error={error}")
+    });
+    let costs = crate::melee::truth_command_card::load_production_costs(defs_dir);
+    let catalog = CommandCatalog::from_truth(frozen, &truth, &costs)
+        .unwrap_or_else(|error| panic!("lan_melee: reason=command_catalog_failed error={error}"));
+    log::info!(
+        target: "w3_client",
+        "command card truth loaded: producers={} workers={} icons={} scope=presentation_only",
+        truth.producer_trains.len(),
+        truth.worker_builds.len(),
+        truth.icon_paths.len(),
+    );
+    (truth, catalog)
+}
+
+/// 按房间选族绑定两席表现层模型键（纯表现层，不触碰权威开局命令）。
+fn bind_seat_models(library: &mut w3_render::ModelLibrary, race_one: Race, race_two: Race) {
+    let one = seat_model_keys(race_one);
+    let two = seat_model_keys(race_two);
+    library.bind_seat(SEAT_ONE, one.unit, one.building);
+    library.bind_seat(SEAT_TWO, two.unit, two.building);
+}
+
+/// 开局实体与只读模型的表现层绑定（纯表现层，不触碰权威开局命令）。
+fn bind_classic_opening_entities_with_logging(
+    library: &mut w3_render::ModelLibrary,
+    classic: &crate::melee::classic_opening::ClassicOpening,
+    parsed: &w3_content::ParsedMap,
+    real_map: &crate::real_map::RealMap,
+    derived: &crate::runtime_models::DerivedPlacementSources,
+) -> std::collections::BTreeSet<u64> {
+    let (bound, start_locations) = bind_classic_opening_entities(
+        library,
+        classic,
+        &parsed.units,
+        &real_map.entity_models,
+        derived,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "opening entity bindings failed: error={}", error);
+        panic!("lan_melee: reason=opening_entity_bindings_failed error={error}");
+    });
+    log::info!(target: "w3_client", "opening entity bindings assembled: bound={}", bound);
+    start_locations
 }
 
 /// Ready 摘要核对与 `ReadyClaim` 上行（唯一合法握手路径，p26 / D4）。

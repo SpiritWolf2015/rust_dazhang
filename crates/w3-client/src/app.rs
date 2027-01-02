@@ -286,6 +286,10 @@ pub struct ClientApp<P: StepDriver> {
     /// 已上传的 egui 皮肤纹理句柄；`TextureHandle` drop 会释放纹理，
     /// 故 MUST 由 `ClientApp` 持有到窗口结束，不能只在局部作用域借用。
     hud_skin_handles: Vec<egui::TextureHandle>,
+    /// 本机导出命令卡 / 英雄 / 背包图标路径 → 动态图标表下标（稳定序）。
+    command_icon_indices: BTreeMap<String, usize>,
+    /// 暂存的动态图标 RGBA8 图像（按稳定路径序上传，缺项显式报告）。
+    command_icon_images: BTreeMap<String, RgbaImage>,
 
     window: Option<Arc<Window>>,
     gpu: Option<GpuContext>,
@@ -403,6 +407,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             textures: None,
             hud_skin_images: HudSkinImages::default(),
             hud_skin_handles: Vec::new(),
+            command_icon_indices: BTreeMap::new(),
+            command_icon_images: BTreeMap::new(),
             window: None,
             gpu: None,
             egui_ctx: egui::Context::default(),
@@ -841,6 +847,46 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self
     }
 
+    /// 注入本机合法 UI PNG 图标真值路径与纹理根目录（表现层只读，仓库零资产）。
+    ///
+    /// 图标路径按稳定升序映射到动态图标表下标；单张缺失 / 解码失败以英文
+    /// 结构化 `key=value` 日志明确报告并只降级该格，不阻断对局（ADR 0001）。
+    pub fn with_command_icon_sources(
+        mut self,
+        truth: &w3_content::CommandCardTruth,
+        textures_root: &std::path::Path,
+    ) -> Self {
+        self.command_icon_indices = crate::melee::truth_command_card::icon_indices(truth);
+        for (path, _) in &self.command_icon_indices {
+            let file = std::path::Path::new(path);
+            let candidate = if file.extension().is_some() {
+                textures_root.join(file)
+            } else {
+                textures_root.join(file).with_extension("png")
+            };
+            match w3_content::load_rgba(&candidate) {
+                Ok(image) => {
+                    self.command_icon_images.insert(path.clone(), image);
+                }
+                Err(error) => {
+                    log::warn!(
+                        target: "w3_client",
+                        "command icon unavailable: path={} reason=decode_failed error={} scope=presentation_only fallback=procedural_skin",
+                        path,
+                        error
+                    );
+                }
+            }
+        }
+        log::info!(
+            target: "w3_client",
+            "command icons loaded: count={} total={} scope=presentation_only",
+            self.command_icon_images.len(),
+            self.command_icon_indices.len()
+        );
+        self
+    }
+
     /// 注入可选的本机合法导出字体目录（表现层只读，仓库零资产）。
     /// 缺字体时由 `client_fonts` 中性回落 `default_fonts` + ASCII 文案。
     pub fn with_cjk_font_dir(mut self, dir: Option<PathBuf>) -> Self {
@@ -912,10 +958,34 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             }
             self.hud_skin_handles.push(handle);
         }
+        for (path, image) in std::mem::take(&mut self.command_icon_images) {
+            let Some(&index) = self.command_icon_indices.get(&path) else {
+                continue;
+            };
+            let width = image.width as usize;
+            let height = image.height as usize;
+            if width == 0 || height == 0 || image.pixels.len() != width * height * 4 {
+                log::warn!(
+                    target: "w3_client",
+                    "command icon rejected: path={} reason=invalid_rgba_dimensions scope=presentation_only fallback=procedural_skin",
+                    path
+                );
+                continue;
+            }
+            let color = egui::ColorImage::from_rgba_unmultiplied([width, height], &image.pixels);
+            let handle = self.egui_ctx.load_texture(
+                format!("w3_client_command_icon_{index}"),
+                color,
+                Default::default(),
+            );
+            ids.dynamic_icons[index] = Some(handle.id());
+            self.hud_skin_handles.push(handle);
+        }
         log::info!(
             target: "w3_client",
-            "hud skin textures uploaded: count={} scope=presentation_only",
-            ids.len()
+            "hud skin textures uploaded: count={} dynamic_icons={} scope=presentation_only",
+            ids.len(),
+            ids.dynamic_icons.iter().filter(|icon| icon.is_some()).count()
         );
         ids
     }
@@ -1080,7 +1150,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         if let Some(catalog) = &self.command_catalog {
             model = model.with_catalog(catalog.clone());
         }
-        model
+        model.with_presentation_views(
+            snapshot,
+            events,
+            &self.texts,
+            self.command_icon_indices.clone(),
+        )
     }
 
     /// 真实定义目录读取当前只读快照，包括首帧后新增的实体；不预测编号。
@@ -1528,6 +1603,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
                 hud::CommandAction::Move | hud::CommandAction::Attack => {
                     InputAction::ContextAction(self.cursor)
                 }
+                hud::CommandAction::BuyItem => InputAction::Hotkey('g'),
             })
         };
         // `gpu` 的不可变借用仍在，故只记录待处理动作；由

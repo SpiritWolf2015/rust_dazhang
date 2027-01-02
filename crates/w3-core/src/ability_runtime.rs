@@ -19,7 +19,8 @@
 //! （P3 / D3 / R2 / ADR 0001 / 0004）。批次 2 曾保持 `SNAPSHOT_VERSION` /
 //! `SIM_VERSION` 为 10；批次 3 已 bump 10→11 并按 v11 新实现重取 golden
 //! hash，不沿用 v10 基线。MUST NOT 声称双平台 / 全平台确定性已验证。
-//! 表现层只读派生、MUST NOT 反写权威状态（R10.5 / ADR 0002 §5）。
+//! 迷雾 / 视野由 `fog_of_war` 权威态持有，表现层只读消费、
+//! MUST NOT 反写权威状态（R10.5 / ADR 0002 §5）。
 
 use std::collections::{BTreeMap, BTreeSet};
 

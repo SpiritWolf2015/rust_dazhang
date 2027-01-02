@@ -280,8 +280,8 @@ impl RtsMatch {
 
     /// P9 / Q2 / Q4 族特色机制权威状态的只读 owned 拷贝（只读投影）。
     /// 表现层只能消费 owned 投影，MUST NOT 反写权威状态（ADR 0002 §5）；
-    /// fog 可见性 MUST 由表现层只读派生，MUST NOT 进本投影
-    /// （R10.5 / §0.3 T3）。
+    /// fog 可见性由 [`Self::fog_of_war_state`] 单独投影，MUST NOT 混入
+    /// 本投影（R10.5 / §0.3 T3）。
     pub fn faction_mechanics_state(&self) -> FactionMechanicsState {
         self.faction_mechanics.clone()
     }
@@ -302,7 +302,7 @@ impl RtsMatch {
 
     /// 四族建造约束 + 8 类中立建筑权威运行态的只读 owned 拷贝。
     ///
-    /// 只读投影，供表现层只读派生（R10.5），MUST NOT 反写权威状态；
+    /// 只读投影，供表现层只读消费（R10.5），MUST NOT 反写权威状态；
     /// 与 `compute_state_hash` / `first_difference` / `Snapshot.gameplay`
     /// 四处同步（ADR 0002 §6-8 / CODEBUDDY.md §5）。
     pub fn neutral_building_state(&self) -> NeutralBuildingState {

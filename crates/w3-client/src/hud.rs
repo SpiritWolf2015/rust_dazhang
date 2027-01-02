@@ -24,10 +24,12 @@ use w3_core::{
     BAG_SLOTS, DayNightPhase, DefId, EntityId, Event, EventKind, LeashPhase, NEUTRAL_OWNER, SCALE,
     Snapshot, TownHallTier, WorldView,
 };
-use w3_render::{TeamPalette, display_hints};
+use w3_render::TeamPalette;
 
 #[path = "hud_skin.rs"]
 mod skin;
+#[path = "hud_status_overlay.rs"]
+mod status_overlay;
 pub use skin::{
     HUD_CARD_COLUMNS, HUD_CARD_ROWS, HUD_CARD_SLOTS, MINIMAP_PROCEDURAL_GRID, bottom_region_rects,
     procedural_minimap_backdrop, skin_palette,
@@ -43,7 +45,8 @@ use crate::input::ScreenMapper;
 use crate::melee::EntityKind;
 use crate::melee::Race;
 use crate::melee::command_card::{
-    CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT, GRID_WIDTH, slot,
+    CARD_SLOTS, CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT,
+    GRID_WIDTH, slot,
 };
 use crate::viewport::ViewportLayout;
 
@@ -53,8 +56,11 @@ use crate::viewport::ViewportLayout;
 /// `TextureId` 供绘制层 `painter.image(...)` 使用。字段与
 /// [`crate::real_map::HUD_SKIN_SLOTS`] 一一对应，无 id 的槽退化为既有
 /// 程序化皮肤。纯表现层，MUST NOT 进权威状态 / 哈希 / 快照（ADR 0002 §5）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudSkinTextures {
+    /// 动态命令卡 / 技能 / 背包图标表下标 → 纹理 id（稳定路径序）。
+    pub dynamic_icons:
+        [Option<egui::TextureId>; crate::melee::truth_command_card::MAX_COMMAND_ICONS],
     pub bottom_tile: Option<egui::TextureId>,
     pub portrait_tile: Option<egui::TextureId>,
     pub command_tile: Option<egui::TextureId>,
@@ -72,7 +78,34 @@ pub struct HudSkinTextures {
     pub icons: [Option<egui::TextureId>; crate::real_map::HUD_SKIN_SLOTS.len()],
 }
 
+impl Default for HudSkinTextures {
+    fn default() -> Self {
+        Self {
+            dynamic_icons: [None; crate::melee::truth_command_card::MAX_COMMAND_ICONS],
+            bottom_tile: None,
+            portrait_tile: None,
+            command_tile: None,
+            strip_tile: None,
+            button_border: None,
+            portrait_mask: None,
+            hp_fill: None,
+            mana_fill: None,
+            icon_gold: None,
+            icon_lumber: None,
+            icon_supply: None,
+            clock_frame: None,
+            clock_sky: None,
+            icons: [None; crate::real_map::HUD_SKIN_SLOTS.len()],
+        }
+    }
+}
+
 impl HudSkinTextures {
+    /// 按稳定下标取动态图标纹理 id；越界返回 `None`。
+    pub fn dynamic_icon(&self, index: Option<usize>) -> Option<egui::TextureId> {
+        index.and_then(|slot| self.dynamic_icons.get(slot).copied().flatten())
+    }
+
     /// 按槽名取纹理 id；未知槽名返回 `None`。
     pub fn get(&self, slot: &str) -> Option<egui::TextureId> {
         match slot {
@@ -215,6 +248,14 @@ pub struct HudUnit {
     pub id: u64,
     pub hp: i64,
     pub max_hp: i64,
+    /// 法力值（只读快照派生，英雄蓝条用）。
+    pub mana: i64,
+    /// 最大法力值（只读快照派生）。
+    pub max_mana: i64,
+    /// 英雄等级徽章（非英雄为 `None`）。
+    pub hero_level: Option<u32>,
+    /// 本地视角迷雾可见性（敌方单位不可见时不绘制血条 / 徽章，R10.5）。
+    pub visible: bool,
     pub owner: u8,
     pub alive: bool,
     pub selected: bool,
@@ -798,6 +839,8 @@ pub enum CommandAction {
     Train,
     Build,
     Cancel,
+    /// 商店购买物品（与 `Gather` 严格分离）。
+    BuyItem,
 }
 
 impl CommandAction {
@@ -813,6 +856,7 @@ impl CommandAction {
             Self::Train => "Train",
             Self::Build => "Build",
             Self::Cancel => "Cancel",
+            Self::BuyItem => "Buy",
         }
     }
 }
@@ -1185,6 +1229,17 @@ pub struct HudModel {
     pub grouped_ids: BTreeSet<u64>,
     /// 调试态队伍色点开关（表现层专属，默认关闭）。
     pub debug_team_dots: bool,
+    /// 12 格命令按钮视图（图标 / 热键 / 禁用态 / tooltip 只读派生）。
+    pub command_buttons: [Option<crate::command_button_view::CommandButtonView>; CARD_SLOTS],
+    /// 生产建筑训练进度与队列格（只读派生，非生产建筑为 `None`）。
+    pub training: Option<crate::command_button_view::TrainingProgressView>,
+    /// 英雄面板（肖像 / HP-MP 双条 / 等级 / 技能网格 / 独立六格背包）；
+    /// 非英雄恒为 `None`（R7 / R13.1 / R13.5）。
+    pub hero_panel: Option<crate::hero_panel::HeroPanelView>,
+    /// 只读战斗表现反馈投影（光环 / 弹道 / 命中，不进权威状态）。
+    pub combat_feedback: crate::combat_feedback::CombatFeedbackView,
+    /// 本机导出图标路径 → 动态图标表下标（表现层只读）。
+    pub icon_indices: BTreeMap<String, usize>,
 }
 
 /// 把世界 X/Y 归一化到小地图 `[0, 1]`（仅 v 至多一次北朝上翻转）。
@@ -1421,7 +1476,15 @@ fn derive_command_card(
             catalog.primary_card(&kinds)
         }
     };
-    Some(catalog.card(card_id))
+    // 真值目录按选中实体定义派生当前卡（主基地农民训练 / 工人建造 / 生产队列），
+    // 未注入该实体真值卡时回落到按卡类别的目录卡（D3 / R13.1）。
+    let primary_def = selected
+        .iter()
+        .find_map(|unit| entity_defs.get(&unit.id).copied());
+    Some(match primary_def {
+        Some(def_id) => catalog.card_for_def(def_id, card_id),
+        None => catalog.card(card_id),
+    })
 }
 
 /// 把定义表动作投射成既有 [`CommandAction`]（兼容字段，信息有损；
@@ -1437,6 +1500,7 @@ fn compat_action(command: CardCommand) -> CommandAction {
         CardCommand::OpenBuildMenu => CommandAction::Build,
         CardCommand::OpenTrainMenu | CardCommand::TrainUnit { .. } => CommandAction::Train,
         CardCommand::CancelTrain => CommandAction::Cancel,
+        CardCommand::ShopItem { .. } => CommandAction::BuyItem,
     }
 }
 
@@ -1516,15 +1580,18 @@ impl HudModel {
         local_player: u8,
         fog_grid: Option<&FogGrid>,
     ) -> Self {
+        let visible_ids = fog_grid
+            .map(|grid| grid.visible_entity_ids(view))
+            .unwrap_or_default();
         let units: Vec<HudUnit> = view
             .entities
             .iter()
             .map(|entity| {
-                let max_hp = snapshot
+                let position = snapshot
                     .positions
                     .iter()
-                    .find(|position| position.entity == entity.id)
-                    .map_or(entity.hp.max(1), |position| position.max_hp.max(1));
+                    .find(|position| position.entity == entity.id);
+                let max_hp = position.map_or(entity.hp.max(1), |position| position.max_hp.max(1));
                 let world_f64 = [
                     entity.x as f64 / SCALE as f64,
                     entity.y as f64 / SCALE as f64,
@@ -1540,6 +1607,13 @@ impl HudModel {
                     id: entity.id,
                     hp: entity.hp,
                     max_hp,
+                    mana: position.map_or(0, |position| position.gameplay.mana),
+                    max_mana: position.map_or(0, |position| position.gameplay.max_mana),
+                    hero_level: position
+                        .and_then(|position| position.gameplay.hero.map(|hero| hero.level)),
+                    visible: fog_grid.is_none()
+                        || entity.owner == local_player
+                        || visible_ids.contains(&entity.id),
                     owner: entity.owner,
                     alive: entity.alive,
                     selected: selection.contains(&entity.id),
@@ -1642,6 +1716,11 @@ impl HudModel {
             heroes,
             grouped_ids: BTreeSet::new(),
             debug_team_dots: false,
+            command_buttons: [const { None }; CARD_SLOTS],
+            training: None,
+            hero_panel: None,
+            combat_feedback: crate::combat_feedback::CombatFeedbackView::derive(snapshot, events),
+            icon_indices: BTreeMap::new(),
         }
     }
 
@@ -1739,10 +1818,59 @@ impl HudModel {
         self.debug_team_dots = enabled;
         self
     }
+
+    /// 注入只读表现层视图：命令按钮禁用态 / 训练进度队列 / 英雄面板 /
+    /// 战斗反馈。所有输入均为只读快照、事实事件拷贝与表现层真值目录，
+    /// MUST NOT 反写模拟状态或进入状态哈希 / 快照（ADR 0002 / R13.1 / R13.5）。
+    pub fn with_presentation_views(
+        mut self,
+        snapshot: &Snapshot,
+        events: &[Event],
+        texts: &Texts,
+        icon_indices: BTreeMap<String, usize>,
+    ) -> Self {
+        let selection = self
+            .units
+            .iter()
+            .filter(|unit| unit.selected && unit.alive)
+            .map(|unit| unit.id)
+            .collect::<BTreeSet<_>>();
+        let catalog = self
+            .catalog
+            .clone()
+            .unwrap_or_else(|| CommandCatalog::for_race(self.faction.local_race));
+        self.icon_indices = icon_indices;
+        if let Some(card) = &self.command_card {
+            self.command_buttons = crate::command_button_view::derive_command_buttons(
+                card,
+                &catalog,
+                snapshot,
+                &selection,
+                self.local_player,
+                texts,
+                &self.icon_indices,
+            );
+        }
+        self.training = crate::command_button_view::derive_training_progress(
+            snapshot,
+            &selection,
+            &catalog,
+            texts,
+            &self.icon_indices,
+        );
+        self.hero_panel = crate::hero_panel::derive_hero_panel(
+            snapshot,
+            &selection,
+            &catalog,
+            &self.icon_indices,
+        );
+        self.combat_feedback = crate::combat_feedback::CombatFeedbackView::derive(snapshot, events);
+        self
+    }
 }
 
 /// 把线性 RGBA 转成 egui 颜色。
-fn to_color(color: [f32; 4]) -> egui::Color32 {
+pub(super) fn to_color(color: [f32; 4]) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(
         (color[0].clamp(0.0, 1.0) * 255.0) as u8,
         (color[1].clamp(0.0, 1.0) * 255.0) as u8,
@@ -1842,47 +1970,14 @@ fn draw_impl(
         .show(ctx, |ui| {
             let painter = ui.painter().with_clip_rect(layout.content_rect());
             for unit in model.units.iter().filter(|unit| unit.alive) {
-                let hints = display_hints(
-                    model.team_palette.color_index(unit.owner),
-                    unit.hp,
-                    unit.max_hp,
-                    unit.selected,
+                status_overlay::draw_unit_status(
+                    &painter,
+                    model,
+                    unit,
+                    model.grouped_ids.contains(&unit.id) || show_all_dots,
                 );
-                let team_color = to_color(hints.team_color);
-                let center = egui::pos2(unit.screen[0], unit.screen[1]);
-                // 2.5px 队伍色点仅对选中 / 编组 / 调试态显示，消除全场紫点
-                // （R13.6 / design D5）。
-                if unit.selected || model.grouped_ids.contains(&unit.id) || show_all_dots {
-                    painter.circle_filled(center, 2.5, team_color);
-                }
-                // 仅选中单位：贴合真实模型包围盒的选中框 + 血条。
-                if let Some(ring) = hints.selection_ring {
-                    let mut frame = egui::Rect::from_min_max(
-                        egui::pos2(unit.bounds_min[0], unit.bounds_min[1]),
-                        egui::pos2(unit.bounds_max[0], unit.bounds_max[1]),
-                    );
-                    // 最小尺寸 12×12：极小 / 远处模型也能看到选中框。
-                    if frame.width() < 12.0 || frame.height() < 12.0 {
-                        frame = egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0));
-                    }
-                    painter.rect_stroke(
-                        frame,
-                        egui::CornerRadius::ZERO,
-                        egui::Stroke::new(1.5, to_color(ring)),
-                        egui::StrokeKind::Outside,
-                    );
-                    let bar = egui::Rect::from_min_size(
-                        egui::pos2(frame.min.x, frame.min.y - 6.0),
-                        egui::vec2(frame.width().max(12.0), 3.0),
-                    );
-                    painter.rect_filled(bar, egui::CornerRadius::ZERO, egui::Color32::DARK_RED);
-                    let filled = egui::Rect::from_min_size(
-                        bar.min,
-                        egui::vec2(bar.width() * hints.hp_fraction, 3.0),
-                    );
-                    painter.rect_filled(filled, egui::CornerRadius::ZERO, team_color);
-                }
             }
+            status_overlay::draw_combat_feedback_overlay(&painter, model);
         });
 
     if !assets.text_enabled {

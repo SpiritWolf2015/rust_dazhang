@@ -457,5 +457,162 @@ class ValidateAllFallbackTests(unittest.TestCase):
             self.assertIn(fallback, broken)
 
 
+class FailureSummaryTests(unittest.TestCase):
+    """`main()` 失败项汇总 / 行缓冲的正式态与缺陷态回归（含反向验证）。
+
+    外部子进程与函数型门禁全部用 mock 隔离，不执行真实 cargo / openspec；
+    复用 `ValidateAllFallbackTests._main_commands` 的同款手法，按
+    `run.call_args_list` 锁死命令列表与执行顺序。
+    """
+
+    # main() 在 active change 为空时的全部 run() 命令，列表顺序即执行顺序。
+    EXPECTED_COMMANDS = [
+        [sys.executable, "tools/scripts/check_encoding.py"],
+        [sys.executable, "tools/scripts/check_code_budget.py"],
+        [sys.executable, "tools/scripts/check_source_conventions.py"],
+        [sys.executable, "tools/scripts/check_commit_messages.py"],
+        ["cargo", "fmt", "--all", "--", "--check"],
+        ["cargo", "test", "--workspace"],
+        v.openspec_validate_all_command(),
+        [sys.executable, "tools/scripts/check_porting_docs.py"],
+        [sys.executable, "tools/scripts/check_analysis_docs.py"],
+        [sys.executable, "tools/scripts/check_development_docs.py"],
+    ]
+
+    # 函数型门禁标签 -> 模块属性名，顺序与 main() 调用顺序一致。
+    FUNCTION_GATES = (
+        ("asset scan", "asset_scan"),
+        ("decision memo", "decision_memo_check"),
+        ("spec gate", "spec_gate_check"),
+        ("rule doc sync", "rule_doc_sync_check"),
+        ("analysis doc sync", "analysis_doc_sync_check"),
+    )
+
+    @classmethod
+    def _run_main(cls, failing_labels=(), failing_gates=()):
+        """跑一遍 `main()`，返回 (退出码, stdout, stderr, 命令列表)。
+
+        `failing_labels` / `failing_gates` 指定要判红的项，其余全绿；用于构造
+        正式态与各类缺陷态，不触碰真实仓库状态。
+        """
+        def fake_run(label, command):
+            if label in failing_labels:
+                print(f"[fail] {label}: exit 1", file=sys.stderr)
+                return False
+            return True
+
+        with contextlib.ExitStack() as stack:
+            run = stack.enter_context(mock.patch.object(v, "run", side_effect=fake_run))
+            stack.enter_context(mock.patch.object(v, "active_change_names", return_value=[]))
+            for label, attr in cls.FUNCTION_GATES:
+                stack.enter_context(
+                    mock.patch.object(v, attr, return_value=label not in failing_gates)
+                )
+            stack.enter_context(
+                mock.patch.object(v, "development_doc_sync_hint", return_value=True)
+            )
+            out, err = io.StringIO(), io.StringIO()
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            code = v.main()
+        return code, out.getvalue(), err.getvalue(), [c.args[1] for c in run.call_args_list]
+
+    @staticmethod
+    def _summary_line(output: str) -> str | None:
+        """取汇总行；不存在返回 None，供缺陷态反向验证使用。"""
+        for line in output.splitlines():
+            if line.startswith("failed_checks="):
+                return line
+        return None
+
+    def test_green_main_has_no_failed_checks(self):
+        """① 正式态全绿：stdout 含 `Verification OK`、退出 0、无 failed_checks=。"""
+        code, out, err, commands = self._run_main()
+        self.assertEqual(code, 0)
+        self.assertIn("Verification OK", out)
+        self.assertNotIn("failed_checks=", out + err)
+        self.assertEqual(err, "")
+        self.assertEqual(commands, self.EXPECTED_COMMANDS)
+
+    def test_single_run_failure_reports_label(self):
+        """② 缺陷态：单一 run() 失败 -> failed_checks=<label>，返回码仍 1。"""
+        label = "cargo fmt"
+        code, out, err, commands = self._run_main(failing_labels=(label,))
+        self.assertEqual(code, 1)
+        self.assertIn("Verification FAILED", err)
+        self.assertEqual(self._summary_line(out + err), f"failed_checks={label}")
+        self.assertIn(label, out + err)
+        # 全部 check 仍跑完：命令列表与执行顺序一字不变。
+        self.assertEqual(commands, self.EXPECTED_COMMANDS)
+
+    def test_multiple_failures_follow_execution_order(self):
+        """③ 多个 check 失败：汇总按执行顺序逗号连接，含 run 标签与函数型门禁名。"""
+        code, out, err, commands = self._run_main(
+            failing_labels=("cargo fmt", "cargo test"),
+            failing_gates=("asset scan", "rule doc sync"),
+        )
+        # 执行顺序：cargo fmt / cargo test -> asset scan -> rule doc sync。
+        expected = "failed_checks=cargo fmt,cargo test,asset scan,rule doc sync"
+        self.assertEqual(code, 1)
+        self.assertEqual(self._summary_line(out + err), expected)
+        self.assertEqual(commands, self.EXPECTED_COMMANDS)
+        # 汇总紧邻 Verification FAILED，CI 日志末尾直接可见。
+        self.assertEqual(err.splitlines()[-2:], [expected, "Verification FAILED"])
+
+    def test_long_run_label_is_kept_verbatim(self):
+        """③ 补强：带左括号说明的长标签原样进汇总，不被截断或改名。"""
+        label = "development docs (layout / frontmatter / index / dead links / homesource / no-asset)"
+        code, out, err, _ = self._run_main(
+            failing_labels=(label,), failing_gates=("spec gate",)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(self._summary_line(out + err), f"failed_checks={label},spec gate")
+
+    def test_reverse_validation_missing_summary_is_caught(self):
+        """④ A-B 反向验证：汇总退化成空串后，正式态断言族必失败（非恒真门）。"""
+        _, out, err, _ = self._run_main(failing_labels=("cargo fmt",))
+        self.assertEqual(self._summary_line(out + err), "failed_checks=cargo fmt")
+        with mock.patch.object(v, "failure_summary", return_value=""):
+            code, out_b, err_b, commands = self._run_main(failing_labels=("cargo fmt",))
+        broken = out_b + err_b
+        self.assertEqual(code, 1)  # 门禁语义不变：汇总缺失仍判红、仍返回 1
+        self.assertEqual(commands, self.EXPECTED_COMMANDS)
+        self.assertIn("Verification FAILED", broken)
+        self.assertIsNone(self._summary_line(broken))
+        # 元断言：②③ 的正式态断言在「没有汇总」的缺陷态必然抛 AssertionError。
+        with self.assertRaises(AssertionError):
+            self.assertIn("failed_checks=cargo fmt", broken)
+        with self.assertRaises(AssertionError):
+            self.assertEqual(self._summary_line(broken), "failed_checks=cargo fmt")
+
+    def test_reverse_validation_green_assertion_family_is_not_vacuous(self):
+        """④ 元断言：① 的 `assertNotIn` 断言族在全绿却凭空出汇总的缺陷态必失败。"""
+        green_with_spurious_summary = "Verification OK\nfailed_checks=cargo fmt\n"
+        self.assertIn("Verification OK", green_with_spurious_summary)
+        with self.assertRaises(AssertionError):
+            self.assertNotIn("failed_checks=", green_with_spurious_summary)
+
+    def test_line_buffering_reconfigure_is_guarded(self):
+        """行缓冲：支持 reconfigure 的文本流切成行缓冲，StringIO 跳过且不抛异常。"""
+        class FakeStdout(io.StringIO):
+            """CI 管道里的 TextIOWrapper 替身，只记录 reconfigure 调用。"""
+
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+
+            def reconfigure(self, **kwargs):
+                self.calls.append(kwargs)
+
+        fake = FakeStdout()
+        with contextlib.redirect_stdout(fake):
+            v.enable_line_buffering()
+        self.assertEqual(fake.calls, [{"line_buffering": True}])
+        plain = io.StringIO()
+        self.assertFalse(hasattr(plain, "reconfigure"))
+        with contextlib.redirect_stdout(plain):
+            v.enable_line_buffering()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,35 @@ CRATES_REF_PATTERN = re.compile(r"\bcrates/[A-Za-z0-9_.-]+/")
 TASKS_CHECKBOX_RE = re.compile(rb"(?m)^((?:[ \t]*-[ \t]+)+)\[[ xX]\]")
 
 
+def enable_line_buffering() -> None:
+    """把 stdout 切成行缓冲，消除 CI 管道里 stdout / stderr 日志顺序倒置。
+
+    CI 的 stdout 是管道（块缓冲），而 `[fail]` 与 `Verification FAILED` 走无缓冲
+    的 stderr；失败信息先刷出、`[check]` 执行清单到进程退出时才刷出，导致要在
+    长日志里翻找失败原因。仅对支持 `reconfigure` 的文本流生效（单测用 StringIO
+    替换 stdout 时跳过），不改变任何输出文本内容，也不新增额外噪音。
+    """
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+
+
+def record(failed: list[str], label: str, ok: bool) -> bool:
+    """登记一项门禁结果：失败时按执行顺序追加标签，返回原值不改变门禁语义。"""
+    if not ok:
+        failed.append(label)
+    return ok
+
+
+def checked_run(failed: list[str], label: str, command: list[str]) -> bool:
+    """执行一条 run() 门禁并登记失败标签；命令列表与执行顺序不变。"""
+    return record(failed, label, run(label, command))
+
+
+def failure_summary(failed: list[str]) -> str:
+    """把失败标签按执行顺序拼成英文结构化汇总行。"""
+    return f"failed_checks={','.join(failed)}"
+
+
 def run(label: str, command: list[str]) -> bool:
     """执行一条检查命令，打印结果并返回是否成功。"""
     print(f"[check] {label}")
@@ -392,50 +421,64 @@ def fingerprint_cli(change_name: str) -> int:
 
 
 def main() -> int:
+    # 先切行缓冲：后续 [check] 行与末尾汇总 / 结果要按真实顺序实时刷出。
+    enable_line_buffering()
+    # 按执行顺序收集失败标签；门禁语义仍由 ok 累积，全部 check 一律跑完。
+    failed: list[str] = []
     ok = True
-    ok &= run("encoding (UTF-8 no BOM, LF)", [sys.executable, "tools/scripts/check_encoding.py"])
-    ok &= run(
-        "code budget (file / function lines)",
+    ok &= checked_run(
+        failed, "encoding (UTF-8 no BOM, LF)",
+        [sys.executable, "tools/scripts/check_encoding.py"],
+    )
+    ok &= checked_run(
+        failed, "code budget (file / function lines)",
         [sys.executable, "tools/scripts/check_code_budget.py"],
     )
-    ok &= run(
-        "source conventions (comments / logs / scripts)",
+    ok &= checked_run(
+        failed, "source conventions (comments / logs / scripts)",
         [sys.executable, "tools/scripts/check_source_conventions.py"],
     )
-    ok &= run(
-        "commit messages (Chinese description / Conventional Commits)",
+    ok &= checked_run(
+        failed, "commit messages (Chinese description / Conventional Commits)",
         [sys.executable, "tools/scripts/check_commit_messages.py"],
     )
-    ok &= run("cargo fmt", ["cargo", "fmt", "--all", "--", "--check"])
-    ok &= run("cargo test", ["cargo", "test", "--workspace"])
+    ok &= checked_run(failed, "cargo fmt", ["cargo", "fmt", "--all", "--", "--check"])
+    ok &= checked_run(failed, "cargo test", ["cargo", "test", "--workspace"])
 
     for name in active_change_names():
-        ok &= run(f"openspec validate {name}", openspec_command(name))
+        ok &= checked_run(failed, f"openspec validate {name}", openspec_command(name))
 
     # 兜底：归档后 active change 可能为空，上面的逐 change 校验不再覆盖任何
     # 主 spec；追加一条非 strict 的全量校验，保证主 specs 始终进门禁。
-    ok &= run("openspec validate --all (main specs)", openspec_validate_all_command())
+    ok &= checked_run(
+        failed, "openspec validate --all (main specs)", openspec_validate_all_command(),
+    )
 
-    ok &= asset_scan()
-    ok &= run(
+    ok &= record(failed, "asset scan", asset_scan())
+    ok &= checked_run(
+        failed,
         "porting docs (layout / frontmatter / index / dead links / anchors / snippets / no-asset)",
         [sys.executable, "tools/scripts/check_porting_docs.py"],
     )
-    ok &= run(
+    ok &= checked_run(
+        failed,
         "analysis docs (layout / frontmatter / index / dead links / anchors / diagrams / no-asset)",
         [sys.executable, "tools/scripts/check_analysis_docs.py"],
     )
-    ok &= run(
+    ok &= checked_run(
+        failed,
         "development docs (layout / frontmatter / index / dead links / homesource / no-asset)",
         [sys.executable, "tools/scripts/check_development_docs.py"],
     )
-    ok &= decision_memo_check()
-    ok &= spec_gate_check()
-    ok &= rule_doc_sync_check()
-    ok &= analysis_doc_sync_check()
+    ok &= record(failed, "decision memo", decision_memo_check())
+    ok &= record(failed, "spec gate", spec_gate_check())
+    ok &= record(failed, "rule doc sync", rule_doc_sync_check())
+    ok &= record(failed, "analysis doc sync", analysis_doc_sync_check())
+    # 只提示、不拦截的提醒不进失败项汇总。
     ok &= development_doc_sync_hint()
 
     if not ok:
+        print(failure_summary(failed), file=sys.stderr)
         print("Verification FAILED", file=sys.stderr)
         return 1
     print("Verification OK")

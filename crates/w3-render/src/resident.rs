@@ -117,6 +117,7 @@ pub struct SceneRead<'a> {
     pub terrain_texture_layers: Option<&'a TerrainTextureLayers>,
     pub static_markers: &'a [StaticMarker],
     pub static_model_vertices: &'a [SceneVertex],
+    pub blight_vertices: &'a [SceneVertex],
     pub billboard_node_groups: &'a [BillboardNodeGroup],
     pub billboard_defect: BillboardDefectMode,
     pub entity_models: &'a BTreeMap<String, BakedModel>,
@@ -147,6 +148,7 @@ pub(crate) fn write_scene_vertices(
     out.reserve(
         terrain.indices.len()
             + read.static_model_vertices.len()
+            + read.blight_vertices.len()
             + dynamic_model_estimate
             + (read.instances_len + read.static_markers.len()) * 12,
     );
@@ -164,6 +166,8 @@ pub(crate) fn write_scene_vertices(
             ));
         }
     }
+    // 腐地贴图层覆盖在地形之上、静态模型之下；按稳定格序由客户端只读派生。
+    out.extend_from_slice(read.blight_vertices);
     // 逐帧节点 billboard：由当前相机逆旋转射线重算局部旋转并围绕 pivot
     // 展开，写入常驻 `expanded_static` 槽位（不每帧新建整份顶点流）。
     let static_models: &[SceneVertex] = if let Some(camera) = camera

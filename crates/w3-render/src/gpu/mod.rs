@@ -1467,6 +1467,15 @@ impl GpuContext {
         })
     }
 
+    /// 运行时追加真实贴图层后更新 GPU `texture_2d_array`（表现层懒装配接缝）。
+    ///
+    /// 只重建管线资源（bind group / 纹理)，不改变窗口配置、深度视图、
+    /// 顶点布局与着色器；用于运行期实体首次出现时按真实 glTF 烘焙并上传贴图。
+    /// 纯表现层数据，MUST NOT 改变模拟推进 / 状态哈希 / 快照。
+    pub fn update_scene_textures(&mut self, textures: &w3_content::TextureArray) {
+        self.resources = build_pipeline(&self.device, &self.queue, self.format, Some(textures));
+    }
+
     /// 设置 3D 内容区矩形（纯表现层）；`Resize` 后由宿主按新尺寸重设。
     /// 不合法 / 越界矩形显式忽略并保留原值，绝不静默拉伸视口。
     pub fn set_scene_viewport(&mut self, rect: SceneViewport) {

@@ -14,7 +14,9 @@ use crate::gpu::{
     CAMERA_HORIZONTAL, CAMERA_NEAR_PLANE, CAMERA_OPENING_PRESET, Camera,
     camera_preset_pitch_degrees,
 };
-use crate::model::{ModelLibrary, REASON_ASSET_MISSING, TeamPalette, team_color};
+use crate::model::{
+    ModelLibrary, REASON_ASSET_MISSING, REASON_MODEL_KEY_MISSING, TeamPalette, team_color,
+};
 use crate::model_geometry::{
     BakedModel, ENTITY_DISPLAY_SCALE, MODEL_DISPLAY_SCALE, ModelTransform, expand_model_with_team,
 };
@@ -435,6 +437,8 @@ pub struct Scene {
     /// 真实地图静态摆放的 glTF 模型（已按位姿预展开成 `SceneVertex`）。
     /// 由装配层注入，`build_vertices` 直接拼接；`consume` 不触碰。
     static_model_vertices: Vec<SceneVertex>,
+    /// 腐地贴图的预展开地面四边形（按只读权威腐地格派生），纯表现层数据。
+    blight_vertices: Vec<SceneVertex>,
     /// 逐帧 billboard 的「pivot + 局部偏移」顶点组元数据（按装配期顺序）。
     /// 由装配层经 [`Scene::set_billboard_node_groups`] 注入，只在
     /// `build_vertices_with_occlusion` 每帧只读派生接缝内消费；纯表现层
@@ -533,14 +537,12 @@ pub(crate) fn instance_vertices(
             return expand_model_with_team(model, &transform, instance.team);
         }
     }
-    // 真实网格缺失（本机资产缺失 / 键未烘焙）：保留程序化标记作为最后
-    // 兜底，但 MUST 以英文结构化 `key=value` 日志明确报告，
-    // MUST NOT 静默降级、MUST NOT 冒充真实 glTF 网格（Q3 / C9 / D7）。
-    // 每帧每实体只记一次诊断在 `consume` 完成；这里只按实例位姿展开
-    // 明确默认几何（不同 key 不同形状，可辨），不改变模拟推进 / 哈希。
-    let mut vertices = Vec::new();
-    append_typed_marker(&mut vertices, instance, terrain, key);
-    vertices
+    // 真实网格缺失（本机资产缺失 / 键未烘焙）：显式不绘制该实例，
+    // MUST NOT 生成程序化几何（用户明确要求「不要再搞几何体」）；
+    // 具体 entity / key / 期望 glTF / 补导命令由 `consume` 以英文结构化
+    // `level=error` 报告，MUST NOT 改变模拟推进 / 状态哈希 / 快照。
+    let _ = (terrain, key);
+    Vec::new()
 }
 
 /// 本帧节点期望的世界旋转：正式态由当前相机逆旋转射线导出。
@@ -962,6 +964,7 @@ struct MarkerPose {
 }
 
 impl MarkerPose {
+    #[cfg(test)]
     fn from_instance(instance: &Instance) -> Self {
         Self {
             x: instance.x,
@@ -1009,6 +1012,7 @@ fn append_tetra(
 }
 
 /// 追加一个朝向标记（四面体）作为单位占位呈现，贴地并应用队伍色。
+#[cfg(test)]
 fn append_unit_marker(vertices: &mut Vec<SceneVertex>, instance: &Instance, terrain: &TerrainMesh) {
     let color = team_color(instance.team);
     append_tetra(
@@ -1099,6 +1103,7 @@ fn append_cone(
 
 /// 按类型键分派几何；不同键输出不同形状（design D5）。
 /// 全部为程序化几何、零资产读取，且不写回任何权威状态。
+#[cfg(test)]
 pub(crate) fn append_typed_marker(
     vertices: &mut Vec<SceneVertex>,
     instance: &Instance,
@@ -1225,11 +1230,19 @@ impl Scene {
             .collect();
         self.fallback_diagnostics.clear();
         for (id, reason, key) in fresh {
-            log::warn!(
-                target: "w3_render",
-                "model fallback: {} entity={} key={:?} scope=presentation_only",
-                reason, id, key
-            );
+            if reason == REASON_MODEL_KEY_MISSING || reason == REASON_ASSET_MISSING {
+                log::error!(
+                    target: "w3_render",
+                    "model missing: {} entity={} key={:?} scope=presentation_only action=skip_geometry hint=\"check Units/unitUI.yaml file and local_data/models gltf export\"",
+                    reason, id, key
+                );
+            } else {
+                log::error!(
+                    target: "w3_render",
+                    "model fallback rejected: {} entity={} key={:?} scope=presentation_only action=skip_geometry",
+                    reason, id, key
+                );
+            }
         }
         for (id, (reason, _)) in diagnostics {
             self.fallback_diagnostics.insert(id, reason);
@@ -1432,8 +1445,16 @@ impl Scene {
 
     /// 对所有实例做视觉插值；只改表现层 `x` / `y`。
     pub fn interpolate_all(&mut self, alpha: f32) {
-        for instance in self.instances.values_mut() {
-            instance.interpolate(alpha);
+        self.interpolate_all_except(alpha, &BTreeSet::new());
+    }
+
+    /// 对除 `static_ids` 之外的实例做视觉插值；扎根古树 / 静止建筑 MUST 静止渲染。
+    /// `alpha` 只来自累加器余数，只存在于表现层，不进权威状态 / 哈希 / 快照。
+    pub fn interpolate_all_except(&mut self, alpha: f32, static_ids: &BTreeSet<u64>) {
+        for (&id, instance) in self.instances.iter_mut() {
+            if !static_ids.contains(&id) {
+                instance.interpolate(alpha);
+            }
         }
     }
 
@@ -1466,6 +1487,12 @@ impl Scene {
     /// 纯表现层数据，`consume` 不触碰。
     pub fn set_static_model_vertices(&mut self, vertices: Vec<SceneVertex>) {
         self.static_model_vertices = vertices;
+    }
+
+    /// 注入腐地贴图四边形（由只读权威腐地格 / 不死族建筑占地派生）。
+    /// 纯表现层数据，`consume` 不触碰、不反写权威状态 / 哈希 / 快照。
+    pub fn set_blight_vertices(&mut self, vertices: Vec<SceneVertex>) {
+        self.blight_vertices = vertices;
     }
 
     /// 注入静态树 / 装饰物的逐帧 billboard 节点组（pivot + 局部偏移范围）。
@@ -1541,6 +1568,7 @@ impl Scene {
             terrain_texture_layers: self.terrain_texture_layers.as_ref(),
             static_markers: &self.static_markers,
             static_model_vertices: &self.static_model_vertices,
+            blight_vertices: &self.blight_vertices,
             billboard_node_groups: &self.billboard_node_groups,
             billboard_defect: self.billboard_defect,
             entity_models: &self.entity_models,
@@ -1577,6 +1605,7 @@ impl Scene {
             terrain_texture_layers: self.terrain_texture_layers.as_ref(),
             static_markers: &self.static_markers,
             static_model_vertices: &self.static_model_vertices,
+            blight_vertices: &self.blight_vertices,
             billboard_node_groups: &self.billboard_node_groups,
             billboard_defect: self.billboard_defect,
             entity_models: &self.entity_models,

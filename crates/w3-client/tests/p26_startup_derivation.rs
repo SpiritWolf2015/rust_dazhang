@@ -775,6 +775,25 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
     assert_eq!(bound, fx.defs.static_placements().len() + 12);
     let view = sim.read_view();
     let ground = terrain();
+    // 真实网格可用时屏幕包围盒来自烘焙模型；缺网格不再生成程序化几何。
+    let mut baked_models = BTreeMap::new();
+    for entity in &view.entities {
+        if let Some(key) = lib.entity_binding(entity.id) {
+            baked_models.entry(key.to_string()).or_insert_with(|| {
+                let p = |x: f32, y: f32| [x, y, 0.5];
+                w3_render::BakedModel {
+                    triangles: vec![w3_render::BakedTriangle::colored(
+                        [p(-0.5, -0.5), p(0.5, -0.5), p(0.0, 0.5)],
+                        [[0.0, 0.0, 1.0]; 3],
+                        [[1.0; 4]; 3],
+                    )],
+                }
+            });
+        }
+    }
+    for key in baked_models.keys() {
+        lib.insert(key.clone(), w3_render::Model::default());
+    }
     let mut scene = Scene::default();
     scene.consume(
         FrameInput {
@@ -783,6 +802,7 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
         },
         &lib,
     );
+    scene.set_entity_models(baked_models);
     for (w, h) in [(1920.0, 1080.0), (1440.0, 1080.0)] {
         let viewport = ViewportLayout::new(w, h).content_viewport(1.0);
         let [_, _, width, height] = viewport.rect();
@@ -825,14 +845,24 @@ fn derived_presentation_bindings_keep_p24_viewport_boxes() {
             "reason=all_derived_entities_are_in_front_of_camera viewport={w}:{h}"
         );
         let boxes = scene.entity_screen_boxes(&ground, &projection);
+        // 派生静态摆放实体由预展开真实 glTF 顶点呈现，动态屏幕盒只覆盖
+        // 开局实体；缺真实网格时不再生成程序化占位几何。
+        let dynamic_count = view
+            .entities
+            .iter()
+            .filter(|entity| !lib.is_static_only(entity.id))
+            .count();
         assert_eq!(
             boxes.len(),
-            view.entities.len(),
+            dynamic_count,
             "reason=viewport_not_regressed viewport={w}:{h}"
         );
         assert!(
-            derived.entity_ids.iter().all(|id| boxes.contains_key(id)),
-            "reason=derived_entities_have_models_or_markers viewport={w}:{h}"
+            derived
+                .entity_ids
+                .iter()
+                .all(|id| lib.is_static_only(*id) || boxes.contains_key(id)),
+            "reason=derived_entities_have_real_models viewport={w}:{h}"
         );
     }
     // 只读绑定不反写权威状态：哈希 / 派生身份与装配前一致。

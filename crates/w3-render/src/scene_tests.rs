@@ -172,9 +172,12 @@ fn build_vertices_is_deterministic_and_skips_missing_models() {
     let a = scene.build_vertices(&mesh);
     let b = scene.build_vertices(&mesh);
     assert_eq!(a, b, "顶点生成必须可复现");
-    // 地形 6 索引 + 1 个单位标记 12 顶点 = 18。
-    assert_eq!(a.len(), mesh.indices.len() + 12);
-    assert!(a.iter().any(|v| v.surface < 0.0), "应含单位标记");
+    // 缺真实模型时必须显式跳过几何，不再降级程序化四面体。
+    assert_eq!(a.len(), mesh.indices.len());
+    assert_eq!(
+        scene.fallback_diagnostics().get(&1),
+        Some(&REASON_MODEL_KEY_MISSING)
+    );
 }
 
 fn test_instance(key: &str, team: u8) -> Instance {
@@ -495,8 +498,8 @@ fn dynamic_real_models_replace_typed_markers_and_are_stable() {
     );
     let mesh = terrain();
     let before = scene.build_vertices(&mesh);
-    // 程序化几何：四面体 12 顶点。
-    assert_eq!(before.iter().filter(|v| v.surface < 0.0).count(), 12);
+    // 缺真实模型时顶点流里只有地形，不生成程序化几何。
+    assert_eq!(before.iter().filter(|v| v.surface < 0.0).count(), 0);
 
     let mut models = BTreeMap::new();
     models.insert("peasant".to_string(), baked_model(30));
@@ -513,7 +516,7 @@ fn dynamic_real_models_replace_typed_markers_and_are_stable() {
 }
 
 #[test]
-fn missing_entity_model_falls_back_to_programmatic_marker() {
+fn missing_entity_model_is_skipped_without_geometry() {
     let mut library = ModelLibrary::default();
     library.insert("peasant", crate::model::Model::default());
     library.bind_entity(1, "peasant");
@@ -526,16 +529,16 @@ fn missing_entity_model_falls_back_to_programmatic_marker() {
         },
         &library,
     );
-    // 注入了其它键的模型，peasant 无绑定 → 回退四面体。
+    // 注入了其它键的模型，peasant 无真实网格 → 显式跳过，不画几何体。
     let mut models = BTreeMap::new();
     models.insert("soldier".to_string(), baked_model(10));
     scene.set_entity_models(models);
     let mesh = terrain();
     let vertices = scene.build_vertices(&mesh);
+    assert_eq!(vertices.len(), mesh.indices.len());
     assert_eq!(
-        vertices.iter().filter(|v| v.surface < 0.0).count(),
-        12,
-        "缺键回退到程序化几何"
+        scene.fallback_diagnostics().get(&1),
+        Some(&REASON_ASSET_MISSING)
     );
 }
 

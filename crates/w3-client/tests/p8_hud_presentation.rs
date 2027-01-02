@@ -1427,7 +1427,7 @@ fn q3_r1_eight_defs_have_no_precise_real_mesh() {
 
 /// 本机资产缺失（干净环境 / CI，无 `config.toml`）时显式、可诊断回退：
 /// 段键解析成功但 `entity_models` 为空 → `reason=asset_missing` 记录 +
-/// 明确默认几何（四面体，12 顶点，可辨），MUST NOT 静默、
+/// 显式跳过几何绘制（不生成程序化占位），MUST NOT 静默、
 /// MUST NOT 只在「无本机资产」时才可诊断（注入无键 DefId 同理）。
 #[test]
 fn q3_missing_asset_is_explicitly_diagnosable_with_clear_fallback() {
@@ -1447,8 +1447,12 @@ fn q3_missing_asset_is_explicitly_diagnosable_with_clear_fallback() {
         Some(&REASON_ASSET_MISSING),
         "reason=asset_missing_must_be_recorded"
     );
-    // 回退几何仍可辨（四面体 12 顶点），不是空 / 黑屏。
-    assert_eq!(dynamic_vertex_count(&scene), 12, "明确默认几何可辨");
+    // 缺真实网格时不生成几何体，只由英文结构化错误显式报告。
+    assert_eq!(
+        dynamic_vertex_count(&scene),
+        0,
+        "no_geometry_on_missing_asset"
+    );
     // 模型键仍是段真实键（不是 "default"），只缺真实网格、不缺键。
     let key = scene
         .instances()
@@ -1561,7 +1565,7 @@ fn reverse_validation_q3_degenerate_fails_the_same_assertion() {
         !orc_runtime_entity_renders_real_mesh(&degenerate),
         "reason=degenerate_q3_must_fail"
     );
-    // 元断言：退化态确实产 "default" 四面体，正式态确实产真实网格。
+    // 元断言：退化态确实产 "default" 且跳过几何，正式态确实产真实网格。
     let mut scene = Scene::default();
     scene.set_entity_models(all_real_meshes());
     let view = runtime_view(94, LOCAL_PLAYER, 3 * 65536);
@@ -1579,7 +1583,7 @@ fn reverse_validation_q3_degenerate_fails_the_same_assertion() {
             .and_then(|i| i.model_key.as_deref()),
         Some("default")
     );
-    assert_eq!(dynamic_vertex_count(&scene), 12, "四面体占位");
+    assert_eq!(dynamic_vertex_count(&scene), 0, "degenerate_skips_geometry");
     let faction = FactionSelection::with_races(Race::Orc, Race::Orc);
     assert!(orc_runtime_entity_renders_real_mesh(&faction_library(
         faction

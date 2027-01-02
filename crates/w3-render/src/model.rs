@@ -6,7 +6,7 @@
 //! 本 crate 不提交任何资产（见 ADR 0001）。所有动画采样都是纯表现层
 //! `f32` 运算，绝不写回模拟状态。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use glam::{Mat4, Quat, Vec3};
@@ -549,6 +549,8 @@ pub struct ModelLibrary {
     bindings: BTreeMap<u8, String>,
     /// 按实体 ID 绑定的类型标签（表现层专属，不进权威状态）。
     entity_bindings: BTreeMap<u64, String>,
+    /// 已由预展开真实 glTF 静态顶点呈现的派生实体：不再绘制动态占位几何。
+    static_only_entities: BTreeSet<u64>,
     /// 运行时动态实体的席位段模型键（Q3，表现层只读，装配期注入）。
     seat_bindings: BTreeMap<u8, SeatModels>,
 }
@@ -565,7 +567,21 @@ impl ModelLibrary {
     /// 按实体 ID 绑定类型标签，使不同单位类型呈现不同几何；
     /// 该绑定是纯表现层数据，MUST NOT 进入权威状态、状态哈希或快照。
     pub fn bind_entity(&mut self, entity_id: u64, key: &str) {
+        self.static_only_entities.remove(&entity_id);
         self.entity_bindings.insert(entity_id, key.to_string());
+    }
+
+    /// 标记实体由静态预展开的真实 glTF 顶点呈现（地图装饰 / 树木派生实体）。
+    /// 动态实例不再绘制任何占位几何，也不产生 `model_key_missing` 告警；
+    /// 纯表现层只读绑定，MUST NOT 反写权威状态 / 哈希 / 快照。
+    pub fn bind_static_only(&mut self, entity_id: u64) {
+        self.entity_bindings.remove(&entity_id);
+        self.static_only_entities.insert(entity_id);
+    }
+
+    /// 只读查询实体是否由静态真实模型顶点呈现。
+    pub fn is_static_only(&self, entity_id: u64) -> bool {
+        self.static_only_entities.contains(&entity_id)
     }
 
     /// 注入某席位（`owner`）的段模型键（Q3，装配期按 `FactionSelection`
@@ -627,6 +643,13 @@ impl ModelLibrary {
     /// 只读派生、确定性（同一 `EntityView` + 同一席位表 → 同一键与原因），
     /// 不反写模拟状态、不进哈希 / 快照（ADR 0002）。
     pub fn resolve_with_reason(&self, entity: &EntityView) -> ModelResolution {
+        // ⓪ 已由静态预展开真实 glTF 呈现的派生实体：不绘制动态实例，不算缺键。
+        if self.static_only_entities.contains(&entity.id) {
+            return ModelResolution {
+                key: None,
+                reason: None,
+            };
+        }
         // ① 装配期 frame-0 实体：精确类型绑定优先（P8.0 既有 12 键）。
         if let Some(key) = self.entity_bindings.get(&entity.id) {
             return self.finish_resolve(key.clone());

@@ -377,10 +377,11 @@ fn bind_opening_models(
         })?;
     // 派生静态摆放：登记段索引 ↔ 实际已生成实体 ID，纯只读绑定模型键。
     for (slot, (entity_id, placement_index)) in derived.pairs().enumerate() {
-        // `w3-app` 的 doodads 静态摆放段是树木 / 装饰物权威实体，非经典
-        // 开局单位：只读表现层由 `map.doodads` 标记消费，不进
-        // `LAN_OPENING_SEAT_KEYS` / `OpeningModelKeys` 绑定、不反写权威状态。
+        // `w3-app` 的 doodads 静态摆放段已由装配期真实 glTF 顶点预展开绘制；
+        // 对应派生权威实体标记为静态呈现，不再绘制动态占位几何、不产生
+        // `model_key_missing` 告警，MUST NOT 反写权威状态。
         if slot >= doodad_start {
+            library.bind_static_only(entity_id);
             continue;
         }
         let placement = placements.get(placement_index).ok_or_else(|| {

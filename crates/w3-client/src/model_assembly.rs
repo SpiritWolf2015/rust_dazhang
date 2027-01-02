@@ -16,7 +16,7 @@
 //!   去重收集进 [`AssembledModels::failures`]，供可玩入口在缺经典开局模型键时
 //!   显式报出「缺哪个 glTF / 哪张贴图」，不静默冒充成功。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use w3_content::{
@@ -70,6 +70,8 @@ pub struct AssembledModels {
     pub entity_models: BTreeMap<String, BakedModel>,
     /// 上传 GPU 的 `texture_2d_array` 数据。
     pub textures: TextureArray,
+    /// 保留 URI → 层映射的构建器，供运行期实体懒烘焙增量追加贴图。
+    pub texture_builder: TextureArrayBuilder,
     pub stats: ModelStats,
     /// 模型加载 / 烘焙失败明细（glTF 绝对路径 + 英文结构化原因），装配期按
     /// 稳定遍历顺序去重收集，不改变烘焙结果、模型键与贴图层次。供可玩入口把
@@ -166,6 +168,8 @@ fn placement_origin(position: &w3_content::Position3, terrain: &TerrainMesh) -> 
 struct ModelCache {
     catalog: ModelCatalog,
     baked: BTreeMap<(PathBuf, bool), BakedModel>,
+    /// 已显式报错并读跳过的 glTF 路径（同一路径只报一次，不重复刷屏）。
+    failed: BTreeSet<(PathBuf, bool)>,
     /// 统一贴图数组构建器：加载模型时按 URI 去重登记贴图并分配层。
     textures: TextureArrayBuilder,
     /// 地图 `mainTilesetName`（如 "Lordaeron Summer"），用于可替换树贴图季节
@@ -182,6 +186,7 @@ impl ModelCache {
         Self {
             catalog,
             baked: BTreeMap::new(),
+            failed: BTreeSet::new(),
             textures: TextureArrayBuilder::default(),
             tileset_name,
             source,
@@ -210,25 +215,33 @@ impl ModelCache {
         self.textures.build()
     }
 
-    /// 按 glTF 路径取烘焙模型（带缓存）；失败返回 `None`、记录英文警告，
-    /// 并把「路径 + 具体原因」去重收集进 [`Self::failures`]。
+    /// 按 glTF 路径取烘焙模型（带缓存）；失败返回 `None`、以英文结构化错误显式
+    /// 报告具体路径与原因，并把明细去重收集进 [`Self::failures`]。
+    /// 无三角形特效模型（水面波纹 / 气泡等）按只读跳过处理，不生成几何体。
     fn get(&mut self, path: &Path, dynamic: bool) -> Option<&BakedModel> {
         let key = (path.to_path_buf(), dynamic);
         if self.baked.contains_key(&key) {
             self.hits += 1;
             return self.baked.get(&key);
         }
+        if self.failed.contains(&key) {
+            return None;
+        }
+        let report = |reason: &str| {
+            log::error!(
+                target: "w3_client",
+                "model skipped: path={} {} scope=presentation_only action=skip_geometry hint=\"reexport glTF from local MPQ with w3-export\"",
+                path.display(),
+                reason
+            );
+        };
         let loaded = load_wc3_gltf(path, self.tileset_name.as_deref(), self.source);
         let mesh = match loaded {
             Ok(model) => model.mesh,
             Err(error) => {
                 let reason = format!("reason=load_failed error={error}");
-                log::warn!(
-                    target: "w3_client",
-                    "model skipped: path={} {}",
-                    path.display(),
-                    reason
-                );
+                report(&reason);
+                self.failed.insert(key);
                 self.record_failure(path, reason);
                 return None;
             }
@@ -248,22 +261,15 @@ impl ModelCache {
             bake_model_with_layers(&mesh, &layers)
         };
         if baked.is_empty() {
-            log::warn!(
-                target: "w3_client",
-                "model skipped: path={} reason=empty_mesh",
-                path.display()
-            );
+            report("reason=empty_mesh");
+            self.failed.insert(key);
             self.record_failure(path, "reason=empty_mesh");
             return None;
         }
         if baked.triangle_count() > MAX_TRIANGLES_PER_MODEL {
             let reason = format!("reason=too_many_triangles count={}", baked.triangle_count());
-            log::warn!(
-                target: "w3_client",
-                "model skipped: path={} {}",
-                path.display(),
-                reason
-            );
+            report(&reason);
+            self.failed.insert(key);
             self.record_failure(path, reason);
             return None;
         }
@@ -484,6 +490,7 @@ pub fn assemble_models(
         billboard_node_groups,
         entity_models,
         textures,
+        texture_builder: cache.textures,
         stats,
         failures: cache.failures,
     }
@@ -1068,6 +1075,7 @@ mod tests {
                 layer_count: 0,
                 pixels: Vec::new(),
             },
+            texture_builder: TextureArrayBuilder::default(),
             stats: ModelStats::default(),
             failures: Vec::new(),
         };

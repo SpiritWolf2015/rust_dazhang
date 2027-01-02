@@ -196,7 +196,7 @@ fn hud_fdf_seam(
         && proj.contains(".slots()")
         && melee.contains(".with_fdf_dir(")
         && lan.contains(".with_fdf_dir(")
-        && fdf.contains("fallback=procedural_skin")
+        && fdf.contains("action=skip_fdf_layout")
 }
 
 /// 反例元断言：去掉任一环接缝必失败，证明判据不是恒真的空判据。
@@ -242,7 +242,7 @@ fn assert_seam_is_not_tautological() {
     assert!(!hud_fdf_seam(
         APP_SRC, HUD_SRC, SKIN_SRC, PROJ_SRC, MELEE_SRC, &no_lan, FDF_SRC
     ));
-    let no_fallback = FDF_SRC.replace("fallback=procedural_skin", "fallback_DISABLED");
+    let no_fallback = FDF_SRC.replace("action=skip_fdf_layout", "fallback_DISABLED");
     assert_ne!(no_fallback, FDF_SRC, "reason=replacement_changed_source");
     assert!(!hud_fdf_seam(
         APP_SRC,

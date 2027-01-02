@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui_wgpu::ScreenDescriptor;
-use w3_content::RgbaImage;
+use w3_content::{RgbaImage, TextureArrayBuilder};
 use w3_core::{CommandError, DefId, EntityId, Event, GameplayCommandError, Snapshot, WorldView};
 use w3_render::{
     BakedModel, BillboardNodeGroup, Camera, FrameInput, FrameProducer, GpuContext, ModelLibrary,
@@ -56,6 +56,7 @@ use crate::input::{
 use crate::melee::EntityKind;
 use crate::melee::command_card::CommandCatalog;
 use crate::real_map::HudSkinImages;
+use crate::runtime_model_catalog::{RuntimeModelCatalog, build_blight_vertices, load_blight_image};
 use crate::runtime_models::RuntimeModelPlan;
 use crate::viewport::{ContentViewport, ViewportLayout};
 
@@ -353,6 +354,20 @@ pub struct ClientApp<P: StepDriver> {
     /// MUST NOT 进权威状态 / 状态哈希 / 快照 / `first_difference()`
     /// （ADR 0002 §5）。与本地 / 联机两条 `StepDriver` 实现共用同一接缝。
     evidence: BehaviorEvidence,
+    /// 运行时 `DefId → 真实 glTF` 数据驱动线索表（表现层只读派生）。
+    runtime_catalog: Option<RuntimeModelCatalog>,
+    /// `models_dir` 用于缺失资源报错时给出具体补导路径。
+    models_dir: Option<PathBuf>,
+    /// 统一贴图数组构建器：懒烘焙新实体模型时增量追加贴图并更新 GPU。
+    texture_builder: Option<TextureArrayBuilder>,
+    /// 动态实体类型键 → 真实烘焙模型（懒烘焙后同步到 `Scene`）。
+    entity_models: BTreeMap<String, BakedModel>,
+    /// 腐地 PNG 在统一 `TextureArray` 中的层索引。
+    blight_layer: Option<f32>,
+    /// 上一帧已构造的腐地格集合（稳定序，相同时不重建顶点）。
+    blight_cells: BTreeSet<(i32, i32)>,
+    /// 扎根古树 / 静止建筑实体 ID：插值 MUST 跳过，保持静止渲染。
+    static_entity_ids: BTreeSet<u64>,
 }
 
 impl<P: StepDriver + 'static> ClientApp<P> {
@@ -412,6 +427,13 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             last_error: None,
             team_palette: TeamPalette::default(),
             evidence: BehaviorEvidence::new(),
+            runtime_catalog: None,
+            models_dir: None,
+            texture_builder: None,
+            entity_models: BTreeMap::new(),
+            blight_layer: None,
+            blight_cells: BTreeSet::new(),
+            static_entity_ids: BTreeSet::new(),
         }
     }
 
@@ -778,7 +800,21 @@ impl<P: StepDriver + 'static> ClientApp<P> {
 
     /// 注入动态实体类型键 → 真实烘焙模型（纯表现层）。
     pub fn with_entity_models(mut self, models: BTreeMap<String, BakedModel>) -> Self {
+        self.entity_models = models.clone();
         self.scene.set_entity_models(models);
+        self
+    }
+
+    /// 注入 `DefId → 真实 glTF` 数据驱动目录与贴图构建器（懒烘焙运行期实体）。
+    pub fn with_runtime_model_catalog(
+        mut self,
+        catalog: RuntimeModelCatalog,
+        models_dir: Option<PathBuf>,
+        builder: TextureArrayBuilder,
+    ) -> Self {
+        self.runtime_catalog = Some(catalog);
+        self.models_dir = models_dir;
+        self.texture_builder = Some(builder);
         self
     }
 
@@ -1235,7 +1271,152 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self.mapper(width, height)
     }
 
+    /// 按只读权威 `Snapshot.positions` 懒烘焙运行期实体的真实 glTF 模型。
+    ///
+    /// 与 `AssetMissing` / `ModelKeyMissing` 不同：`DefId` 来自权威快照而非
+    /// `EntityView.speed` 启发式，因此祭坛 / 兵营 / 英雄 / 古树都能命中真实
+    /// `unitUI.yaml` 的 `file` 列；任何解析失败以英文结构化错误列出
+    /// `entity` / `def_id` / `expected_gltf` / 补导命令，并跳过几何绘制。
+    /// 全程表现层只读派生，MUST NOT 反写权威状态 / 哈希 / 快照。
+    fn sync_runtime_models(&mut self, snapshot: &Snapshot) {
+        let Some(catalog) = self.runtime_catalog.take() else {
+            return;
+        };
+        let mut builder = self.texture_builder.take();
+        let models_dir = self
+            .models_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("local_data/models"));
+        let mut new_models = BTreeMap::new();
+        let mut reported = BTreeSet::new();
+        for position in &snapshot.positions {
+            let entity = position.entity;
+            let def_id = position.def_id;
+            if self.library.is_static_only(entity) || def_id == 0 {
+                continue;
+            }
+            let result = match builder.as_mut() {
+                Some(textures) => catalog.bake_entity_model(
+                    entity,
+                    def_id,
+                    &models_dir,
+                    textures,
+                    &mut new_models,
+                ),
+                None => Err(format!(
+                    "runtime_model_bake: reason=texture_builder_unavailable entity={entity} def_id={def_id}"
+                )),
+            };
+            match result {
+                Ok(key) => {
+                    self.library
+                        .insert(key.clone(), w3_render::Model::default());
+                    self.library.bind_entity(entity, &key);
+                }
+                Err(error) => {
+                    if reported.insert(def_id) {
+                        log::error!(target: "w3_client", "{}", error);
+                    }
+                    self.library.bind_static_only(entity);
+                }
+            }
+        }
+        if !new_models.is_empty() {
+            self.entity_models.extend(new_models);
+            self.scene.set_entity_models(self.entity_models.clone());
+            if let (Some(textures), Some(gpu)) = (builder.as_ref(), self.gpu.as_mut()) {
+                let array = textures.build();
+                gpu.update_scene_textures(&array);
+                self.textures = Some(array);
+            }
+        }
+        self.static_entity_ids.clear();
+        for (&id, &rooted) in &snapshot.faction_mechanics.rooted_ancients {
+            if rooted {
+                self.static_entity_ids.insert(id.value());
+            }
+        }
+        for position in &snapshot.positions {
+            if snapshot
+                .defs
+                .faction_role(position.def_id)
+                .is_some_and(|role| role.is_building && !role.uprootable)
+            {
+                self.static_entity_ids.insert(position.entity);
+            }
+        }
+        self.sync_blight_overlay(snapshot);
+        self.runtime_catalog = Some(catalog);
+        self.texture_builder = builder;
+    }
+
+    /// 按只读权威腐地格与不死族建筑占地派生真实腐地贴图四边形。
+    fn sync_blight_overlay(&mut self, snapshot: &Snapshot) {
+        let Some(layer) = self.blight_layer else {
+            return;
+        };
+        let mut cells = snapshot.faction_mechanics.blight_cells.clone();
+        let cell_size = self.terrain.cell_size;
+        for position in &snapshot.positions {
+            if !position.alive {
+                continue;
+            }
+            let is_undead_building =
+                snapshot
+                    .defs
+                    .faction_role(position.def_id)
+                    .is_some_and(|role| {
+                        role.is_building && role.slot.code() == w3_core::FactionSlot::Third.code()
+                    });
+            if !is_undead_building {
+                continue;
+            }
+            let scale = crate::real_map::WORLD_SCALE as f32 / w3_core::SCALE as f32;
+            let x = position.x as f32 * scale;
+            let y = position.y as f32 * scale;
+            let cx = ((x - self.terrain.origin[0]) / cell_size).floor() as i32;
+            let cy = ((y - self.terrain.origin[1]) / cell_size).floor() as i32;
+            cells.insert((cx, cy));
+        }
+        if cells == self.blight_cells {
+            return;
+        }
+        let vertices = build_blight_vertices(&cells, &self.terrain, cell_size, layer);
+        self.scene.set_blight_vertices(vertices);
+        self.blight_cells = cells;
+    }
+
+    /// 窗口创建前把真实腐地 PNG 追加到统一贴图数组，取得层索引。
+    fn prepare_blight_texture(&mut self) {
+        let path = self
+            .runtime_catalog
+            .as_ref()
+            .and_then(|catalog| catalog.blight_texture.clone());
+        match load_blight_image(path.as_deref()) {
+            Ok(image) => {
+                if let Some(builder) = self.texture_builder.as_mut() {
+                    let layer = builder.push("@blight_overlay", &image) as f32;
+                    self.blight_layer = Some(layer);
+                    self.textures = Some(builder.build());
+                    log::info!(
+                        target: "w3_client",
+                        "blight texture loaded: path={} layer={} scope=presentation_only",
+                        path.as_deref().map(|p| p.display().to_string()).unwrap_or_default(),
+                        layer
+                    );
+                }
+            }
+            Err(error) => log::error!(target: "w3_client", "{}", error),
+        }
+    }
+
     fn render_one(&mut self) -> Result<(), RenderError> {
+        // 只交出当前只读视图与事件拷贝；逻辑帧推进绝不在此发生。
+        let (view, events) = self.driver.next_frame();
+        let view = self.presentation_view(view);
+        let snapshot = self.driver.snapshot();
+        // 数据驱动模型绑定与腐地派生：只读消费权威快照，不改 step() / 哈希。
+        self.sync_runtime_models(&snapshot);
         let gpu = self
             .gpu
             .as_ref()
@@ -1244,11 +1425,6 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             .window
             .as_ref()
             .ok_or_else(|| RenderError::GpuUnavailable("window not ready".into()))?;
-
-        // 只交出当前只读视图与事件拷贝；逻辑帧推进绝不在此发生。
-        let (view, events) = self.driver.next_frame();
-        let view = self.presentation_view(view);
-        let snapshot = self.driver.snapshot();
         // AI 行为证据只读观察：复用同一份 owned 快照拷贝，四类事件只在权威
         // 状态变化时各打一次日志。经 `StepDriver` 接缝覆盖本地与联机两条
         // 路径（联机即 `apply_frame` 推进后的权威状态），不改 `step()` 次数、
@@ -1265,9 +1441,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             },
             &self.library,
         );
-        // alpha 只来自累加器余数，仅存在于表现层。
+        // alpha 只来自累加器余数，仅存在于表现层；扎根古树 / 静止建筑不插值。
         let alpha = self.driver.interpolation_alpha();
-        self.scene.interpolate_all(alpha);
+        self.scene
+            .interpolate_all_except(alpha, &self.static_entity_ids);
         // 每帧参数逼近沿用 `CameraState::apply` / `set_initial_view` 既有
         // 表现层入口（Warsmash `applyAtRate*` / `moveToAndFace` 语义），不另立
         // 第二套相机口径；`ScreenProjection` 仍与 `Camera::matrix` 同源。
@@ -1581,6 +1758,7 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         };
         let size = window.inner_size();
         log::info!(target: "w3_client", "window created: width={} height={} scale_factor={}", size.width, size.height, window.scale_factor());
+        self.prepare_blight_texture();
         let mut gpu = match GpuContext::new_with_textures(
             &window,
             size.width,
@@ -1614,9 +1792,9 @@ impl<P: StepDriver + 'static> ApplicationHandler<()> for ClientApp<P> {
         // FDF 布局缺源 / 非法格式：英文结构化日志明确报告并中性回落到
         // 既有程序化皮肤布局，逐帧身份与 30 Hz 整数帧推进不变。
         if let FdfFallback::ProceduralSkin(reason) = self.hud_layout.fallback() {
-            log::warn!(
+            log::error!(
                 target: "w3_client",
-                "hud fdf layout unavailable: reason={} key=fdf_dir scope=presentation_only fallback=procedural_skin",
+                "hud fdf layout unavailable: reason={} key=fdf_dir scope=presentation_only action=skip_fdf_layout hint=\"run w3-export --fdf-dir\"",
                 reason
             );
         }

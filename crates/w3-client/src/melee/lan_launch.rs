@@ -518,6 +518,10 @@ pub fn run_match(launch: &LaunchConfig) {
         frozen.clone(),
         session,
     );
+    // 数据驱动真实 glTF 目录：DefId → unitUI.yaml file → 本机 glTF，
+    // 供运行期新完工建筑 / 英雄 / 单位懒烘焙，不落合成段代表键。
+    let (runtime_catalog, paths) = load_runtime_catalog(&parsed);
+
     // 派生段呈现投影：登记段索引 ↔ 内核实际生成的实体 ID（纯只读）。
     let derived = DerivedPlacementSources::new(frozen, &driver.sim().static_placement_state())
         .unwrap_or_else(|error| {
@@ -566,18 +570,14 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_entity_models(real_map.entity_models)
         .with_textures(Some(real_map.textures))
         .with_hud_skin_images(real_map.hud_skin_images)
-        // CJK 字体目录由 gitignored 本机配置提供，缺源中性回落 default_fonts + ASCII。
-        .with_cjk_font_dir(
-            load_paths(Path::new("config.toml"))
-                .ok()
-                .and_then(|paths| paths.fonts_dir),
+        .with_runtime_model_catalog(
+            runtime_catalog,
+            paths.models_dir.clone(),
+            real_map.texture_builder,
         )
-        // FDF 布局目录与前置菜单同一配置键，缺源由 HUD 中性回落程序化皮肤。
-        .with_fdf_dir(
-            load_paths(Path::new("config.toml"))
-                .ok()
-                .and_then(|paths| paths.fdf_dir),
-        )
+        // CJK 字体目录与 FDF 布局目录由 gitignored 本机配置提供；缺项显式报错。
+        .with_cjk_font_dir(paths.fonts_dir)
+        .with_fdf_dir(paths.fdf_dir)
         .with_command_catalog(catalog)
         .with_start_locations(start_locations)
         .with_classic_binding_source(classic, parsed.units.clone(), derived)
@@ -622,6 +622,36 @@ fn submit_ready_claim(
         log::error!(target: "w3_client", "ready send failed: error={}", error);
         panic!("lan_melee: reason=send_ready_failed error={error}");
     });
+}
+
+/// 读取本机 config.toml 并构造数据驱动运行时模型目录（纯表现层只读）。
+fn load_runtime_catalog(
+    parsed: &w3_content::ParsedMap,
+) -> (
+    crate::runtime_model_catalog::RuntimeModelCatalog,
+    crate::real_map::RealMapPaths,
+) {
+    let paths = load_paths(Path::new("config.toml")).unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "runtime model config failed: error={}", error);
+        panic!("lan_melee: reason=runtime_model_config_failed error={error}");
+    });
+    let catalog = crate::runtime_model_catalog::RuntimeModelCatalog::load(
+        paths
+            .models_dir
+            .as_deref()
+            .unwrap_or(Path::new("local_data/models")),
+        paths
+            .slk_dir
+            .as_deref()
+            .unwrap_or(Path::new("local_data/tables")),
+        paths.tileset_dir.as_deref(),
+        parsed.heightfield.main_tileset_name.as_deref(),
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "runtime model catalog failed: error={}", error);
+        panic!("lan_melee: reason=runtime_model_catalog_failed error={error}");
+    });
+    (catalog, paths)
 }
 
 #[cfg(test)]

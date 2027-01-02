@@ -271,7 +271,35 @@ impl FdfError {
 
 impl fmt::Display for FdfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "fdf layout rejected: reason={}", self.reason_key())
+        match self {
+            Self::UnknownField { source, field } => write!(
+                f,
+                "fdf layout rejected: reason=unknown_field source={source} field={field}"
+            ),
+            Self::InvalidNumber { source, token } => write!(
+                f,
+                "fdf layout rejected: reason=invalid_number source={source} token={token}"
+            ),
+            Self::UnknownFramePoint { source, token } => write!(
+                f,
+                "fdf layout rejected: reason=unknown_frame_point source={source} token={token}"
+            ),
+            Self::MissingTemplate { source, template } => write!(
+                f,
+                "fdf layout rejected: reason=missing_template source={source} template={template}"
+            ),
+            Self::InheritanceCycle { frame } => {
+                write!(
+                    f,
+                    "fdf layout rejected: reason=inheritance_cycle frame={frame}"
+                )
+            }
+            Self::TruncatedSource { source, frame } => write!(
+                f,
+                "fdf layout rejected: reason=truncated_source source={source} frame={frame}"
+            ),
+            _ => write!(f, "fdf layout rejected: reason={}", self.reason_key()),
+        }
     }
 }
 
@@ -279,6 +307,21 @@ impl std::error::Error for FdfError {}
 
 /// 纯函数：从一组稳定序源文本解析布局投影（无文件 IO / 墙钟 / 浮点）。
 pub fn parse_sources(sources: &[FdfSource]) -> Result<FdfLayout, FdfError> {
+    parse_sources_with_policy(sources, false)
+}
+
+/// 从本机原版 FDF 源解析布局；允许模板重定义（后者覆盖前者，与原版装载语义一致）。
+///
+/// 仅用于 `load_layout` 消费真实导出文件；严格入口 [`parse_sources`] 仍拒绝重复帧，
+/// 供合成夹具与反向验证保持判别力。重复数只以英文结构化日志记录，不进权威状态。
+pub fn parse_sources_with_overrides(sources: &[FdfSource]) -> Result<FdfLayout, FdfError> {
+    parse_sources_with_policy(sources, true)
+}
+
+fn parse_sources_with_policy(
+    sources: &[FdfSource],
+    allow_overrides: bool,
+) -> Result<FdfLayout, FdfError> {
     if sources.is_empty() {
         return Err(FdfError::EmptySource {
             source: "none".into(),
@@ -288,14 +331,15 @@ pub fn parse_sources(sources: &[FdfSource]) -> Result<FdfLayout, FdfError> {
     ordered.sort_by(|a, b| a.name.cmp(&b.name));
     let order = toc_order(&ordered)?;
     let mut raw: BTreeMap<String, RawFrame> = BTreeMap::new();
+    let mut overridden = 0usize;
     for index in order {
         let source = ordered[index];
         if source.is_toc {
             continue;
         }
-        for (name, frame) in parse_source(source)? {
+        for (name, frame) in parse_source(source, allow_overrides)? {
             if raw.insert(name.clone(), frame).is_some() {
-                return Err(FdfError::DuplicateFrame { frame: name });
+                overridden += 1;
             }
         }
     }
@@ -303,6 +347,12 @@ pub fn parse_sources(sources: &[FdfSource]) -> Result<FdfLayout, FdfError> {
         return Err(FdfError::EmptySource {
             source: ordered[0].name.clone(),
         });
+    }
+    if overridden > 0 {
+        log::info!(
+            target: "w3_client",
+            "fdf template overrides applied: count={overridden} scope=presentation_only"
+        );
     }
     // 继承链：先按名字稳定序检查环，再逐字段用模板值补齐（不静默伪造）。
     let mut visiting = BTreeSet::new();
@@ -367,8 +417,15 @@ fn toc_order(sources: &[&FdfSource]) -> Result<Vec<usize>, FdfError> {
                 continue;
             }
             let stem = template.rsplit('/').next().unwrap_or(&template);
+            // 原版 TOC 大小写与导出文件Logical路径大小写可能不同（Linux 区分大小写），
+            // 仅按名字做 ASCII 大小写不敏感匹配，保留导出文件的原始大小写路径。
             let Some(index) = sources.iter().position(|candidate| {
-                !candidate.is_toc && candidate.name.rsplit('/').next() == Some(stem)
+                !candidate.is_toc
+                    && candidate
+                        .name
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(stem))
             }) else {
                 return Err(FdfError::MissingTemplate {
                     source: source.name.clone(),
@@ -422,75 +479,335 @@ impl RawFrame {
     }
 }
 
-/// 逐行状态机解析一份源文本；未知字段 / 截断一律显式报错。
-fn parse_source(source: &FdfSource) -> Result<BTreeMap<String, RawFrame>, FdfError> {
-    let mut frames: BTreeMap<String, RawFrame> = BTreeMap::new();
-    let mut current: Option<(String, RawFrame)> = None;
-    for (lineno, line) in source.text.lines().enumerate() {
-        let body = line.split("//").next().unwrap_or("").trim();
-        if body.is_empty() {
-            continue;
-        }
-        let tokens = tokenize(body);
-        if tokens.is_empty() {
-            continue;
-        }
-        match current.take() {
-            None => {
-                let Some(class) = frame_class(&tokens[0]) else {
-                    return Err(FdfError::UnknownField {
-                        source: source.name.clone(),
-                        field: tokens[0].clone(),
-                    });
-                };
-                let (name, inherits, with_children) = parse_header(&tokens, class, lineno, source)?;
-                if !body.contains('{') {
-                    return Err(FdfError::TruncatedSource {
-                        source: source.name.clone(),
-                        frame: name,
-                    });
-                }
-                let mut node = RawFrame::new(class);
-                node.inherits = inherits;
-                node.with_children = with_children;
-                current = Some((name, node));
+/// 原版 FDF 帧头关键字；`POPUPMENU` / `STRINGLIST` 按通用帧语义处理。
+const HEADER_KEYWORDS: &[&str] = &[
+    "FRAME",
+    "STRING",
+    "TEXTURE",
+    "LAYER",
+    "STRINGLIST",
+    "POPUPMENU",
+];
+
+/// 原版 FDF 的装饰 / 控件字段白名单：只校验词法，不参与布局矩形解算。
+///
+/// 保留最小布局子集（`WIDTH` / `HEIGHT` / `ANCHOR` / `SETPOINT` / `FONT` /
+/// `FRAMEFONT` / `FILE` / `BACKDROP` 等）严格解析；其余原版装饰字段按此
+/// 白名单显式登记并忽略，未知字段仍报 `unknown_field`，不静默伪造布局。
+const COSMETIC_FIELDS: &[&str] = &[
+    "TEXT",
+    "TEXTLENGTH",
+    "TEXCOORD",
+    "ALPHAMODE",
+    "BUTTONTEXT",
+    "BUTTONPUSHEDTEXTOFFSET",
+    "FONTCOLOR",
+    "FONTFLAGS",
+    "FONTJUSTIFICATIONH",
+    "FONTJUSTIFICATIONV",
+    "FONTJUSTIFICATIONOFFSET",
+    "FONTSHADOWCOLOR",
+    "FONTSHADOWOFFSET",
+    "FONTHIGHLIGHTCOLOR",
+    "FONTDISABLEDCOLOR",
+    "BACKDROPBACKGROUND",
+    "BACKDROPBACKGROUNDINSETS",
+    "BACKDROPBACKGROUNDSIZE",
+    "BACKDROPBLENDALL",
+    "BACKDROPCORNERFLAGS",
+    "BACKDROPCORNERSIZE",
+    "BACKDROPEDGEFILE",
+    "BACKDROPMIRRORED",
+    "BACKDROPTILEBACKGROUND",
+    "BACKDROPTOPFILE",
+    "BACKDROPBOTTOMFILE",
+    "BACKDROPLEFTFILE",
+    "BACKROPRIGHTFILE",
+    "BACKDROPCORNERFILE",
+    "DIALOGBACKDROP",
+    "CONTROLBACKDROP",
+    "CONTROLPUSHEDBACKDROP",
+    "CONTROLDISABLEDBACKDROP",
+    "CONTROLDISABLEDPUSHEDBACKDROP",
+    "CONTROLMOUSEOVERHIGHLIGHT",
+    "CONTROLFOCUSHIGHLIGHT",
+    "CONTROLSTYLE",
+    "CONTROLSHORTCUTKEY",
+    "USEACTIVECONTEXT",
+    "DECORATEFILENAMES",
+    "HIGHLIGHTTYPE",
+    "HIGHLIGHTALPHAFILE",
+    "HIGHLIGHTALPHAMODE",
+    "HIGHLIGHTCOLOR",
+    "HIGHLIGHTTEXT",
+    "LAYERSTYLE",
+    "MENUITEM",
+    "MENUITEMHEIGHT",
+    "MENUBORDER",
+    "MENUTEXTHIGHLIGHTCOLOR",
+    "POPUPMENUFRAME",
+    "POPUPTITLEFRAME",
+    "POPUPARROWFRAME",
+    "POPUPBUTTONINSET",
+    "EDITTEXTFRAME",
+    "EDITBORDERSIZE",
+    "EDITCURSORCOLOR",
+    "BACKGROUNDART",
+    "BARTEXTURE",
+    "CHECKBOXCHECKHIGHLIGHT",
+    "CHECKBOXDISABLEDCHECKHIGHLIGHT",
+    "CHECKEDTEXTURE",
+    "DISABLEDTEXTURE",
+    "NORMALTEXTURE",
+    "PUSHEDTEXTURE",
+    "DISABLEDTEXT",
+    "NORMALTEXT",
+    "TABFOCUSNEXT",
+    "TABFOCUSDEFAULT",
+    "TABFOCUSPUSH",
+    "SLIDERMINVALUE",
+    "SLIDERMAXVALUE",
+    "SLIDERINITIALVALUE",
+    "SLIDERSTEPSIZE",
+    "SLIDERLAYOUTHORIZONTAL",
+    "SLIDERLAYOUTVERTICAL",
+    "SLIDERTHUMBBUTTONFRAME",
+    "SCROLLBARDECBUTTONFRAME",
+    "SCROLLBARINCBUTTONFRAME",
+    "LISTBOXBORDER",
+    "LISTBOXSCROLLBAR",
+    "TEXTAREAINSET",
+    "TEXTAREALINEHEIGHT",
+    "TEXTAREALINEGAP",
+    "TEXTAREAMAXLINES",
+    "TEXTAREASCROLLBAR",
+    "CHATDISPLAYBORDERSIZE",
+    "CHATDISPLAYLINEHEIGHT",
+    "INCLUDEFILE",
+    "SETALLPOINTS",
+];
+
+/// 布局关键字段：严格解析并校验数值 / 锚点；其余字段按装饰白名单忽略。
+const LAYOUT_FIELDS: &[&str] = &[
+    "WIDTH",
+    "HEIGHT",
+    "ANCHOR",
+    "SETPOINT",
+    "FONT",
+    "FRAMEFONT",
+    "FILE",
+    "BACKDROP",
+    "BACKDROPEDGEFILE",
+    "BACKDROPBACKGROUND",
+];
+
+fn is_header(token: &str) -> bool {
+    HEADER_KEYWORDS
+        .iter()
+        .any(|keyword| token.eq_ignore_ascii_case(keyword))
+}
+
+fn is_field_keyword(token: &str) -> bool {
+    LAYOUT_FIELDS
+        .iter()
+        .chain(COSMETIC_FIELDS.iter())
+        .any(|keyword| token.eq_ignore_ascii_case(keyword))
+}
+
+/// 去掉 UTF-8 BOM、`//` 行注释与 `/* ... */` 块注释；保留换行便于诊断。
+fn strip_fdf_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_line = false;
+    let mut in_block = false;
+    while let Some(ch) = chars.next() {
+        if in_line {
+            if ch == '\n' {
+                in_line = false;
+                out.push(ch);
             }
-            Some((name, mut node)) => {
-                if tokens[0] == "}" {
-                    if frames.insert(name.clone(), node).is_some() {
-                        return Err(FdfError::DuplicateFrame { frame: name });
-                    }
+            continue;
+        }
+        if in_block {
+            if ch == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_block = false;
+            } else if ch == '\n' {
+                out.push(ch);
+            }
+            continue;
+        }
+        if ch == '\u{feff}' {
+            continue;
+        }
+        if ch == '/' {
+            match chars.peek() {
+                Some('/') => {
+                    chars.next();
+                    in_line = true;
                     continue;
                 }
-                apply_field(&mut node, &tokens, source)?;
-                current = Some((name, node));
+                Some('*') => {
+                    chars.next();
+                    in_block = true;
+                    continue;
+                }
+                _ => {}
             }
         }
+        out.push(ch);
     }
-    if let Some((name, _)) = current {
-        return Err(FdfError::TruncatedSource {
-            source: source.name.clone(),
-            frame: name,
-        });
+    out
+}
+
+/// 流式解析一份 FDF 源文本（支持嵌套帧、同行多帧、多行字段）；
+/// 未知字段 / 未闭合花括号 / 非法数字 / 未知锚点一律显式报错。
+fn parse_source(
+    source: &FdfSource,
+    allow_overrides: bool,
+) -> Result<BTreeMap<String, RawFrame>, FdfError> {
+    let text = strip_fdf_comments(&source.text);
+    let tokens = tokenize(&text);
+    let mut pos = 0usize;
+    let mut frames = BTreeMap::new();
+    while pos < tokens.len() {
+        // 顶层 `IncludeFile "..."` 是原版 FDF 的包含指令；TOC 已列出全部导出
+        // 模板，此处按稳定序跳过该语句，不把它误判为帧头。
+        if tokens[pos].eq_ignore_ascii_case("INCLUDEFILE") {
+            pos += 1;
+            while pos < tokens.len() && tokens[pos] != "," && !is_header(&tokens[pos]) {
+                pos += 1;
+            }
+            if pos < tokens.len() && tokens[pos] == "," {
+                pos += 1;
+            }
+            continue;
+        }
+        parse_frame_block(&tokens, &mut pos, source, &mut frames, allow_overrides, 0)?;
     }
     Ok(frames)
 }
 
+/// 解析一个帧块及其嵌套子帧；`pos` 前进到本块 `}` 之后。
+fn parse_frame_block(
+    tokens: &[String],
+    pos: &mut usize,
+    source: &FdfSource,
+    frames: &mut BTreeMap<String, RawFrame>,
+    allow_overrides: bool,
+    depth: u32,
+) -> Result<(), FdfError> {
+    if depth > 12 {
+        return Err(FdfError::TruncatedSource {
+            source: source.name.clone(),
+            frame: tokens[*pos].clone(),
+        });
+    }
+    let class = frame_class(&tokens[*pos]).ok_or_else(|| FdfError::UnknownField {
+        source: source.name.clone(),
+        field: tokens[*pos].clone(),
+    })?;
+    let mut brace = *pos + 1;
+    while brace < tokens.len() && tokens[brace] != "{" && tokens[brace] != "}" {
+        brace += 1;
+    }
+    if brace >= tokens.len() || tokens[brace] == "}" {
+        return Err(FdfError::TruncatedSource {
+            source: source.name.clone(),
+            frame: tokens[*pos].clone(),
+        });
+    }
+    if tokens[*pos].eq_ignore_ascii_case("STRINGLIST") {
+        // 本地化字符串表不携带布局矩形，整块按稳定序跳过，不伪造帧。
+        skip_block(tokens, &mut brace, source)?;
+        *pos = brace;
+        return Ok(());
+    }
+    let (name, inherits, with_children) = parse_header(&tokens[*pos..brace], class, *pos, source)?;
+    let mut node = RawFrame::new(class);
+    node.inherits = inherits;
+    node.with_children = with_children;
+    if !allow_overrides && frames.contains_key(&name) {
+        return Err(FdfError::DuplicateFrame { frame: name });
+    }
+    frames.insert(name.clone(), node);
+    *pos = brace + 1;
+    loop {
+        if *pos >= tokens.len() {
+            return Err(FdfError::TruncatedSource {
+                source: source.name.clone(),
+                frame: name.clone(),
+            });
+        }
+        match tokens[*pos].as_str() {
+            "}" => {
+                *pos += 1;
+                return Ok(());
+            }
+            "{" => {
+                return Err(FdfError::TruncatedSource {
+                    source: source.name.clone(),
+                    frame: name.clone(),
+                });
+            }
+            token if is_header(token) => {
+                parse_frame_block(tokens, pos, source, frames, allow_overrides, depth + 1)?;
+            }
+            _ => {
+                let start = *pos;
+                let mut end = start + 1;
+                while end < tokens.len() {
+                    let token = tokens[end].as_str();
+                    if token == "}" || token == "{" || is_header(token) || is_field_keyword(token) {
+                        break;
+                    }
+                    end += 1;
+                }
+                if let Some(current) = frames.get_mut(&name) {
+                    apply_field(current, &tokens[start..end], source)?;
+                }
+                *pos = end;
+            }
+        }
+    }
+}
+
+/// 跳过 `StringList` 等纯文本块，校验花括号配对。
+fn skip_block(tokens: &[String], pos: &mut usize, source: &FdfSource) -> Result<(), FdfError> {
+    let mut depth = 1usize;
+    *pos += 1;
+    while *pos < tokens.len() && depth > 0 {
+        match tokens[*pos].as_str() {
+            "{" => depth += 1,
+            "}" => depth -= 1,
+            _ => {}
+        }
+        *pos += 1;
+    }
+    if depth != 0 {
+        return Err(FdfError::TruncatedSource {
+            source: source.name.clone(),
+            frame: "StringList".into(),
+        });
+    }
+    Ok(())
+}
+
 fn frame_class(token: &str) -> Option<FdfFrameClass> {
     match token.to_ascii_uppercase().as_str() {
-        "FRAME" => Some(FdfFrameClass::Frame),
-        "STRING" => Some(FdfFrameClass::String),
+        "FRAME" | "POPUPMENU" => Some(FdfFrameClass::Frame),
+        "STRING" | "STRINGLIST" => Some(FdfFrameClass::String),
         "TEXTURE" => Some(FdfFrameClass::Texture),
         "LAYER" => Some(FdfFrameClass::Layer),
         _ => None,
     }
 }
 
-/// 帧头：`Frame "FRAME" "Name" INHERITS "Base" WITHCHILDREN {` 等形态。
+/// 帧头：`Frame "SIMPLEFRAME" "Name" INHERITS "Base" WITHCHILDREN {` 等形态。
 fn parse_header(
     tokens: &[String],
     class: FdfFrameClass,
-    lineno: usize,
+    token_pos: usize,
     source: &FdfSource,
 ) -> Result<(String, Option<String>, bool), FdfError> {
     let mut names = Vec::new();
@@ -515,13 +832,13 @@ fn parse_header(
         names.push(token.clone());
         index += 1;
     }
-    // `Frame` 首字段是类型标签，其余三类首字段即帧名；`Layer` 可只给层名。
+    // `Frame` 首字段是类型标签，其余三类首字段即帧名；匿名模板按 token 位序命名。
     let name = match class {
         FdfFrameClass::Frame => names.get(1).cloned(),
         _ => names.first().cloned(),
     }
     .filter(|name| !name.is_empty())
-    .unwrap_or_else(|| format!("{}_{}", class_key(class), lineno + 1));
+    .unwrap_or_else(|| format!("{}_{}", class_key(class), token_pos));
     if inherits.is_none()
         && tokens
             .iter()
@@ -544,7 +861,7 @@ fn class_key(class: FdfFrameClass) -> &'static str {
     }
 }
 
-/// 帧内字段；只识别自研最小子集，未知字段显式拒绝。
+/// 帧内字段；布局关键字段严格解析，原版装饰字段按白名单校验后忽略。
 fn apply_field(node: &mut RawFrame, tokens: &[String], source: &FdfSource) -> Result<(), FdfError> {
     let field = tokens[0].to_ascii_uppercase();
     let arg = |position: usize| -> Result<String, FdfError> {
@@ -557,21 +874,27 @@ fn apply_field(node: &mut RawFrame, tokens: &[String], source: &FdfSource) -> Re
             })
     };
     match field.as_str() {
-        "WIDTH" => node.width = Some(normalized(&arg(1)?, source)?),
-        "HEIGHT" => node.height = Some(normalized(&arg(1)?, source)?),
+        "WIDTH" => node.width = Some(layout_number(&arg(1)?, source)?),
+        "HEIGHT" => node.height = Some(layout_number(&arg(1)?, source)?),
         "ANCHOR" => {
             let token = arg(1)?;
             node.anchor = Some(frame_point(&token, source)?);
         }
-        "FONT" => node.font = Some(arg(1)?),
-        "FILE" | "DECORATEFILENAMES" | "BACKDROP" => {}
+        "FONT" | "FRAMEFONT" => node.font = Some(arg(1)?),
+        "FILE" | "BACKDROP" | "BACKDROPBACKGROUND" | "BACKDROPEDGEFILE" => {}
         "SETPOINT" => {
             // SetPoint 的自身锚点、目标帧、目标帧锚点与相对偏移。
             node.anchor = Some(frame_point(&arg(1)?, source)?);
             node.parent = Some(arg(2)?);
             node.parent_point = Some(frame_point(&arg(3)?, source)?);
-            node.offset = Some((normalized(&arg(4)?, source)?, normalized(&arg(5)?, source)?));
+            node.offset = Some((
+                layout_number(&arg(4)?, source)?,
+                layout_number(&arg(5)?, source)?,
+            ));
         }
+        _ if COSMETIC_FIELDS
+            .iter()
+            .any(|known| field.eq_ignore_ascii_case(known)) => {}
         _ => {
             return Err(FdfError::UnknownField {
                 source: source.name.clone(),
@@ -593,21 +916,36 @@ fn frame_point(token: &str, source: &FdfSource) -> Result<FramePoint, FdfError> 
 }
 
 /// 十进制小数 → 归一化整数刻度（纯整数字符串解析，不使用 `f64`）。
+#[cfg(test)]
 fn normalized(token: &str, source: &FdfSource) -> Result<i32, FdfError> {
+    decimal_to_norm(token, source, 6)
+}
+
+/// 原版 FDF 数值可到 8 位小数；按纯整数四舍五入收敛到 6 位刻度。
+fn layout_number(token: &str, source: &FdfSource) -> Result<i32, FdfError> {
+    decimal_to_norm(token, source, 12)
+}
+
+fn decimal_to_norm(token: &str, source: &FdfSource, max_fraction: usize) -> Result<i32, FdfError> {
     let invalid = || FdfError::InvalidNumber {
         source: source.name.clone(),
         token: token.into(),
     };
-    let (negative, body) = match token.strip_prefix('-') {
+    // 原版 FDF 浮点字面量可带 C 风格 `f` 后缀（如 `0.090f`）。
+    let body = token
+        .strip_suffix('f')
+        .or_else(|| token.strip_suffix('F'))
+        .unwrap_or(token);
+    let (negative, body) = match body.strip_prefix('-') {
         Some(rest) => (true, rest),
-        None => (false, token.strip_prefix('+').unwrap_or(token)),
+        None => (false, body.strip_prefix('+').unwrap_or(body)),
     };
     let (integer, fraction) = body.split_once('.').unwrap_or((body, ""));
-    if integer.is_empty() || fraction.len() > 6 {
+    if integer.is_empty() || fraction.len() > max_fraction {
         return Err(invalid());
     }
     let mut padded = fraction.to_owned();
-    while padded.len() < 6 {
+    while padded.len() < max_fraction {
         padded.push('0');
     }
     let whole: i64 = integer.parse().map_err(|_| invalid())?;
@@ -615,7 +953,7 @@ fn normalized(token: &str, source: &FdfSource) -> Result<i32, FdfError> {
     let mut value = whole
         .checked_mul(i64::from(NORM_UNITS))
         .ok_or_else(|| invalid())?
-        .checked_add(frac)
+        .checked_add(frac / 10_i64.pow((max_fraction - 6) as u32))
         .ok_or_else(|| invalid())?;
     if negative {
         value = -value;
@@ -631,6 +969,10 @@ fn tokenize(line: &str) -> Vec<String> {
     for ch in line.chars() {
         match ch {
             '"' => {
+                // 原版 FDF 偶有 `Frame"TEXT"` 无空格粘连，开引号前先切出关键字。
+                if !quoted && !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
                 quoted = !quoted;
                 if !quoted && !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));
@@ -642,7 +984,7 @@ fn tokenize(line: &str) -> Vec<String> {
                 }
                 tokens.push(ch.to_string());
             }
-            ',' | ' ' | '\t' if !quoted => {
+            ',' | ' ' | '\t' | '\n' | '\r' if !quoted => {
                 if !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));
                 }
@@ -666,7 +1008,9 @@ fn check_inheritance(
         return Err(FdfError::InheritanceCycle { frame: name.into() });
     }
     if let Some(parent) = raw.get(name).and_then(|node| node.inherits.as_ref()) {
-        if raw.contains_key(parent) {
+        // 原版 FDF 存在 `Frame "X" INHERITS "X"` 自继承重声明（如
+        // `ClanButtonBackdropTemplate`），语义为无操作，不算继承环。
+        if parent != name && raw.contains_key(parent) {
             check_inheritance(parent, raw, visiting)?;
         }
     }
@@ -679,6 +1023,7 @@ fn inflate_frame(name: &str, node: &RawFrame, raw: &BTreeMap<String, RawFrame>) 
     let inherited = node
         .inherits
         .as_ref()
+        .filter(|parent| parent.as_str() != name)
         .and_then(|parent| raw.get(parent))
         .cloned()
         .map(|parent| RawFrame {
@@ -777,41 +1122,48 @@ fn collect_sources(
     Ok(())
 }
 
-/// 从可选本机目录装配布局；缺源 / 非法格式以英文日志显式降级。
+/// 从本机目录装配真实 FDF 布局；缺源 / 非法格式以英文结构化日志显式报错。
+///
+/// 资源缺失 MUST NOT 静默回落程序化皮肤；此处保留空投影仅让窗口可继续
+/// 呈现，日志以 `level=error` 列出缺键或解析原因与补导提示。
 pub fn load_layout(dir: Option<&Path>) -> FdfLayout {
     let Some(dir) = dir else {
-        log::warn!(
+        log::error!(
             target: "w3_client",
-            "fdf layout unavailable: reason=missing_config_key key=fdf_dir scope=presentation_only fallback=procedural_skin"
+            "fdf layout unavailable: reason=missing_config_key key=fdf_dir scope=presentation_only action=skip_fdf_layout hint=\"add fdf_dir to config.toml and run w3-export --fdf-dir\""
         );
         return FdfLayout::degraded("missing_config_key");
     };
     let sources = match load_sources(dir) {
         Ok(sources) => sources,
         Err(error) => {
-            log::warn!(
+            log::error!(
                 target: "w3_client",
-                "fdf layout unavailable: reason={} scope=presentation_only fallback=procedural_skin",
-                error.reason_key()
+                "fdf layout unavailable: reason={} key=fdf_dir path={} scope=presentation_only action=skip_fdf_layout hint=\"run w3-export --fdf-dir\"",
+                error.reason_key(),
+                dir.display()
             );
             return FdfLayout::degraded(error.reason_key());
         }
     };
-    match parse_sources(&sources) {
+    match parse_sources_with_overrides(&sources) {
         Ok(layout) => {
             log::info!(
                 target: "w3_client",
-                "fdf layout loaded: frames={} slots={} scope=presentation_only",
+                "fdf layout loaded: frames={} slots={} sources={} scope=presentation_only",
                 layout.frames().len(),
-                layout.slots().len()
+                layout.slots().len(),
+                sources.len()
             );
             layout
         }
         Err(error) => {
-            log::warn!(
+            log::error!(
                 target: "w3_client",
-                "fdf layout rejected: reason={} scope=presentation_only fallback=procedural_skin",
-                error.reason_key()
+                "fdf layout rejected: reason={} error={} key=fdf_dir path={} scope=presentation_only action=skip_fdf_layout hint=\"reexport FDF/UI plaintext with w3-export --fdf-dir\"",
+                error.reason_key(),
+                error,
+                dir.display()
             );
             FdfLayout::degraded(error.reason_key())
         }

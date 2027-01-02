@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use w3_content::{
     CenterOffset, DoodadPlacement, ModelCatalog, ParsedMap, RgbaImage, TerrainHeightfield,
-    TextureArray, UnitPlacement, Wc3ModelSource, load_rgba, load_tileset,
+    TextureArray, TextureArrayBuilder, UnitPlacement, Wc3ModelSource, load_rgba, load_tileset,
 };
 use w3_render::{
     BakedModel, BillboardNodeGroup, SceneVertex, StaticMarker, StaticShape, TerrainMesh,
@@ -474,15 +474,15 @@ pub fn load_paths(config_path: &Path) -> Result<RealMapPaths, RealMapError> {
         }
     }
     if fdf_dir.is_none() {
-        log::warn!(
+        log::error!(
             target: "w3_client",
-            "fdf config key missing: key=fdf_dir scope=presentation_only fallback=procedural_skin"
+            "fdf config key missing: key=fdf_dir scope=presentation_only action=skip_fdf_layout hint=\"set fdf_dir in config.toml and run w3-export --fdf-dir\""
         );
     }
     if fonts_dir.is_none() {
-        log::warn!(
+        log::error!(
             target: "w3_client",
-            "font config key missing: key=fonts_dir scope=presentation_only fallback=default_fonts"
+            "font config key missing: key=fonts_dir scope=presentation_only action=skip_cjk_text hint=\"set fonts_dir in config.toml and run w3-export --fonts-dir\""
         );
     }
     let map_dir = map_dir.ok_or_else(|| RealMapError::MissingConfig {
@@ -600,6 +600,7 @@ fn assemble_map_geometry(parsed: &ParsedMap, dynamic_units: bool) -> Result<Real
             layer_count: 0,
             pixels: Vec::new(),
         },
+        texture_builder: TextureArrayBuilder::default(),
         terrain_texture_layers: None,
         hud_skin_images: HudSkinImages::default(),
         minimap_icon_specs: crate::minimap_raster::icon_specs(parsed),
@@ -629,6 +630,8 @@ pub struct RealMap {
     pub entity_models: BTreeMap<String, BakedModel>,
     /// 上传 GPU 的统一贴图数组（`texture_2d_array`）；空数组 = 顶点色路径。
     pub textures: TextureArray,
+    /// 统一贴图数组构建器（保留 URI 去重映射，供运行期懒烘焙）。
+    pub texture_builder: TextureArrayBuilder,
     /// 地形 GPU 平铺贴图层索引；`None` 时地形回退 CPU 顶点色。
     /// 装配层把 6 张 tileset + 1 张水贴图追加到 `textures` 后生成，供
     /// `Scene::set_terrain_texture_layers` 注入，纯表现层数据。
@@ -738,6 +741,7 @@ fn assemble_map_assets(
     map.static_model_vertices = assembled.static_vertices;
     map.billboard_node_groups = assembled.billboard_node_groups;
     map.textures = assembled.textures;
+    map.texture_builder = assembled.texture_builder;
     map.model_stats = assembled.stats;
     let failures = assembled.failures;
     map.entity_models = assembled.entity_models;

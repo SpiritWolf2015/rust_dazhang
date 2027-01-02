@@ -65,6 +65,7 @@ pub mod net_driver;
 pub mod presentation;
 pub mod real_map;
 pub mod rejoin;
+pub mod runtime_model_catalog;
 pub mod runtime_models;
 pub mod viewing;
 pub mod viewport;

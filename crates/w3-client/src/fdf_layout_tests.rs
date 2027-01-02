@@ -302,3 +302,40 @@ fn layout_derivation_keeps_state_hash_snapshot_and_first_difference() {
     assert_eq!(reference.capture_snapshot(), candidate.capture_snapshot());
     assert_eq!(w3_core::SNAPSHOT_VERSION, 33);
 }
+
+/// 本机存在真实 FDF 导出目录时，投影 MUST 命中真实帧而不降级。
+/// CI / 无本机资产环境自动跳过，不伪造导出数据。
+#[test]
+fn real_exported_fdf_layout_is_loaded_without_degradation() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|crates| crates.parent())
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("local_data/ui");
+    if !dir.is_dir() {
+        return;
+    }
+    let layout = load_layout(Some(&dir));
+    assert!(
+        !layout.is_degraded(),
+        "reason=real_fdf_layout_degraded fallback={:?}",
+        layout.fallback()
+    );
+    assert!(
+        layout.frames().len() > 500,
+        "reason=real_fdf_frames_missing count={}",
+        layout.frames().len()
+    );
+    assert!(
+        layout.rect_for("ConsoleUI").is_some(),
+        "reason=console_ui_frame_missing"
+    );
+    assert!(
+        layout.rect_for("ResourceBarFrame").is_some(),
+        "reason=resource_bar_frame_missing"
+    );
+    assert!(
+        layout.rect_for("ScoreScreenTabTextSelected").is_some(),
+        "reason=glued_frame_text_header_missing"
+    );
+}

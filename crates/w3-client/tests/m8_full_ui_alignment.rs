@@ -115,7 +115,7 @@ fn seam_sources(
         && fonts.contains("FontData::from_owned")
         && fonts.contains("set_fonts")
         && fdf.contains("pub fn parse_sources")
-        && fdf.contains("fallback=procedural_skin")
+        && fdf.contains("action=skip_fdf_layout")
         && skin.contains("load_hud_skin_images")
         && skin.contains("scope=presentation_only")
         && ui.contains("pub fn draw_with_texts")
@@ -204,7 +204,7 @@ fn fdf_layout_is_presentation_only_and_frame_independent() {
 #[test]
 fn illegal_fdf_and_missing_keys_degrade_explicitly() {
     assert!(FDF_SRC.contains("scope=presentation_only"));
-    assert!(FDF_SRC.contains("fallback=procedural_skin"));
+    assert!(FDF_SRC.contains("action=skip_fdf_layout"));
     assert!(REAL_MAP_SRC.contains("fdf config key missing"));
     assert!(REAL_MAP_SRC.contains("font config key missing"));
     let degraded = load_layout(None);
@@ -406,7 +406,7 @@ fn cjk_fonts_and_i18n_are_runtime_only() {
     assert_eq!(menu_texts(UiLocale::Fallback), &MENU_ASCII);
     assert_eq!(menu_texts(UiLocale::Ascii), &MENU_ASCII);
     assert!(I18N_SRC.contains("pub const ZH"));
-    assert!(FONTS_SRC.contains("fallback=default_fonts"));
+    assert!(FONTS_SRC.contains("action=skip_cjk_text"));
 
     let ctx = egui::Context::default();
     assert_eq!(
@@ -423,12 +423,40 @@ fn cjk_fonts_and_i18n_are_runtime_only() {
         "reason=default_fonts_enabled"
     );
 
-    // 合成字体字节（最小 TrueType 头 + 填充，不来自任何本机导出 / 不入库）。
+    // 合成字体字节（最小 TrueType 头 + cmap format 4 覆盖 U+4E2D，不来自任何本机导出 / 不入库）。
     let dir = std::env::temp_dir().join("w3_m8_font_test");
     std::fs::create_dir_all(&dir).unwrap();
     let font = dir.join("synthetic.ttf");
-    let mut bytes = vec![0x00u8, 0x01, 0x00, 0x00];
-    bytes.extend_from_slice(&[0u8; 32]);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0x0001_0000u32.to_be_bytes()); // sfnt 版本
+    bytes.extend_from_slice(&1u16.to_be_bytes()); // numTables
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // searchRange
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // entrySelector
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
+    bytes.extend_from_slice(b"cmap"); // 表目录项
+    bytes.extend_from_slice(&0u32.to_be_bytes()); // checksum
+    bytes.extend_from_slice(&28u32.to_be_bytes()); // cmap 表偏移
+    bytes.extend_from_slice(&44u32.to_be_bytes()); // cmap 表长度（12+32）
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // cmap version
+    bytes.extend_from_slice(&1u16.to_be_bytes()); // cmap numTables
+    bytes.extend_from_slice(&3u16.to_be_bytes()); // platformID
+    bytes.extend_from_slice(&1u16.to_be_bytes()); // encodingID
+    bytes.extend_from_slice(&12u32.to_be_bytes()); // format4 子表偏移（28+12=40）
+    bytes.extend_from_slice(&4u16.to_be_bytes()); // format
+    bytes.extend_from_slice(&32u16.to_be_bytes()); // length
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // language
+    bytes.extend_from_slice(&4u16.to_be_bytes()); // segCountX2（两段）
+    bytes.extend_from_slice(&4u16.to_be_bytes()); // searchRange
+    bytes.extend_from_slice(&1u16.to_be_bytes()); // entrySelector
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
+    bytes.extend_from_slice(&0x4E2Du16.to_be_bytes()); // endCode[0]
+    bytes.extend_from_slice(&0xFFFFu16.to_be_bytes()); // endCode[1]
+    bytes.extend_from_slice(&0u16.to_be_bytes()); // reservedPad
+    bytes.extend_from_slice(&0x4E2Du16.to_be_bytes()); // startCode[0]
+    bytes.extend_from_slice(&0xFFFFu16.to_be_bytes()); // startCode[1]
+    bytes.extend_from_slice(&(1u16.wrapping_sub(0x4E2D)).to_be_bytes()); // idDelta[0]
+    bytes.extend_from_slice(&1u16.to_be_bytes()); // idDelta[1]
+    bytes.extend_from_slice(&[0u8; 4]); // idRangeOffset[0..1]
     std::fs::write(&font, &bytes).unwrap();
     let (fonts, outcome) = w3_client::client_fonts::font_definitions(Some(&dir));
     assert_eq!(outcome, w3_client::client_fonts::FontOutcome::Cjk);

@@ -115,12 +115,12 @@ HUD 所有数据 SHALL 只从只读 `WorldView`、事实事件与只读 `Snapsho
 
 ### Requirement: 经典键位与命令卡 12 格 / 两级 chords
 
-HUD SHALL 显示 4 列 × 3 行 = 12 格命令卡，随选中集合类型（单位 / 建筑 / 英雄 / 商店）切换，由编译期整数 `DefId` 组织的表现层只读定义表按 `slot = y * 4 + x` 落格（键位与命令解耦、MUST NOT 用建筑名字符串白名单，`R13.1` / `R13.3` / `R1.2`）。经典键 `M` / `A` / `S` / `G` / `B` / `T` / `Esc` 与命令卡点击 SHALL 汇入同一输入翻译链生成既有命令（`R13.2` / `R13.6`）。两级 chords（`B` 开建造子菜单、第二键选建筑；生产建筑训练键）与子菜单栈 / 放置态 SHALL 支持且为表现层局部只读状态；`Esc` SHALL 取消子菜单 / 放置态、不生成命令（`R13.3`）。以上数据全部只读派生，MUST NOT 进权威状态 / 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 3）定义的快照（ADR 0002）。具体键位字母 `[待核]`、不冻结进权威定义、不入库（ADR 0001 / ADR 0004）。
+HUD SHALL 显示 4 列 × 3 行 = 12 格命令卡，随选中集合类型切换，由本机合法导出真值（`Trains` / `Builds` / `Buttonpos` / 热键）派生的表现层只读定义表按 `slot = y * 4 + x` 落格（键位与命令解耦、MUST NOT 用建筑名字符串白名单，`R13.1` / `R13.3` / `R1.2`）。经典键 `M` / `A` / `S` / `G` / `B` / `T` / `Esc` 与命令卡点击 SHALL 汇入同一输入翻译链生成既有命令（`R13.2` / `R13.6`）。两级 chords 与子菜单栈 / 放置态 SHALL 支持、为表现层局部只读状态，`Esc` 取消而不生成命令（`R13.3`）。以上只读派生 MUST NOT 进权威状态 / 哈希 / `SNAPSHOT_VERSION`（当前 33）快照（ADR 0002）。
 
 #### Scenario: 命令卡 12 格随选中类型切换（R13.1）
 
 - **WHEN** 玩家由选中农民改选生产建筑（兵营 / 主城）
-- **THEN** 命令卡由定义表重建为 12 格、内容随选中类型变化，格位按 `slot = y * 4 + x` 落格、键位与命令解耦；`compute_state_hash()` 与 `capture_snapshot()` 字节不变（ADR 0002）
+- **THEN** 命令卡由导出真值定义表重建为 12 格、内容随选中类型变化，格位按 `slot = y * 4 + x` 落格、键位与命令解耦；`compute_state_hash()` 与 `capture_snapshot()` 字节不变（ADR 0002）
 
 #### Scenario: 点击命令卡与按经典键等效（R13.1 / R13.2 / R13.6）
 
@@ -135,7 +135,7 @@ HUD SHALL 显示 4 列 × 3 行 = 12 格命令卡，随选中集合类型（单�
 #### Scenario: Esc 取消子菜单不生成命令（R13.3 / R13.6）
 
 - **WHEN** 处于建造子菜单或放置态按 `Esc`
-- **THEN** 子菜单栈清空、命令卡回主卡，不生成任何命令，逐帧 `compute_state_hash()` 与 `capture_snapshot()` 字节不变、`SNAPSHOT_VERSION` 仍 3（ADR 0002）
+- **THEN** 子菜单栈清空、命令卡回主卡，不生成任何命令，逐帧 `compute_state_hash()` 与 `capture_snapshot()` 字节不变、`SNAPSHOT_VERSION` 仍 33（ADR 0002）
 
 #### Scenario: 具体键位不进权威定义（R13.1 / ADR 0001）
 
@@ -144,7 +144,7 @@ HUD SHALL 显示 4 列 × 3 行 = 12 格命令卡，随选中集合类型（单�
 
 ### Requirement: 命令卡按本地族查表分派训练 / 建造目标
 
-HUD 的 Producer / Build / Train 命令卡 SHALL 把 `TrainUnit { unit_def, .. }` 的目标改为**按本地族只读查表**分派：本地人族卡产 `1xx` 段、本地兽族卡产 `2xx` 段目标（R2 / R4 / R13.1 / R13.3）。分派 MUST 由编译期整数 `DefId` 定义表驱动，MUST NOT 散落 `if race` / 在 Present 层判玩法规则 / 用建筑名或 id 前缀推断（R1.2 / 主 `rts-command-hud/spec.md:99-101`）；未知族 / 缺表项 SHALL 明确默认回落且可诊断（C8 / C9）。`CommandCatalog` MUST 只读派生、MUST NOT 进权威状态 / 状态哈希 / 由 `SNAPSHOT_VERSION`（当前 3）定义的快照（ADR 0002）。
+HUD 的 Producer / Build / Train 命令卡 SHALL 把 `TrainUnit { unit_def, .. }` 的目标改为**按本地族查表**分派：本地人族卡产 `1xx` 段、本地兽族卡产 `2xx` 段目标（R2 / R4 / R13.1 / R13.3）。分派 MUST 由本机合法导出真值派生的表现层只读 `DefId` 定义表驱动（替换编译期 `1xx–4xx` 常量表），MUST NOT 散落 `if race` / 在 Present 层判玩法规则 / 用建筑名或 id 前缀推断（R1.2）；未知族 / 缺表项 SHALL 明确默认回落且可诊断（C8 / C9）。`CommandCatalog` 只读派生、MUST NOT 进权威状态 / 哈希 / `SNAPSHOT_VERSION`（当前 33）快照（ADR 0002）。
 
 #### Scenario: 兽族建筑点训练产兽族目标（R2 / R4 / R13.3）
 
@@ -164,17 +164,17 @@ HUD 的 Producer / Build / Train 命令卡 SHALL 把 `TrainUnit { unit_def, .. }
 #### Scenario: 命令卡按族刷新不改哈希与快照（ADR 0002 / R13.6）
 
 - **WHEN** 切换本地族、连续刷新命令卡 / 选中集合并推进若干整数逻辑帧
-- **THEN** `compute_state_hash()` 与 `capture_snapshot()` 字节与无 HUD 实例一致、`SNAPSHOT_VERSION` 仍 3、`git diff -- crates/w3-core/` 为空；`CommandCatalog` / `def_kinds` 只读派生不反写权威状态（主 `rts-command-hud/spec.md:87` / C1 / C3）
+- **THEN** `compute_state_hash()` 与 `capture_snapshot()` 字节与无 HUD 实例一致、`SNAPSHOT_VERSION` 仍 33、`git diff -- crates/w3-core/` 为空；`CommandCatalog` / `def_kinds` 只读派生不反写权威状态（主 `rts-command-hud/spec.md:87` / C1 / C3）
 
 #### Scenario: 具体键位 / 图标语义仍 `[待核]`（R13.1 / ADR 0001 / §14）
 
 - **WHEN** 校验命令卡各族建造 / 训练第二键与图标语义
-- **THEN** **Q2 用户 2026-11-18 已拍板按推荐**：一律标注 `[待核]`、以合成原创编译期定义表表达，不冻结进 `FrozenDefinitions`、不入库、不冒充经典原版；`def_kinds` 表补齐两族 DefId 登记但仍只读（主 `rts-command-hud/spec.md:123-126` / C10 / `decision-memo.md` 拍板决策 P2）
+- **THEN** 一律标注 `[待核 / 待用户拍板]`、以本机导出真值定义表表达，不冻结进 `FrozenDefinitions`、不入库、不冒充经典原版；`def_kinds` 表按导出真值登记但仍只读，真值核对口径见本 change `decision-memo.md`「待确认项」（R13.1 / ADR 0001 / 0004 / §14）
 
 #### Scenario: 本 Requirement 只追加、不是重做 R13 命令卡（C5 / C8）
 
 - **WHEN** 核对本 delta 与主 `openspec/specs/rts-command-hud/spec.md` 既有 requirement 正文
-- **THEN** 既有 12 格定义表按 `slot = y * 4 + x` 落格、键位与命令解耦、两级 chords、子菜单栈、`Esc` 取消不生成命令、小地图点击只平移相机、生产队列可见等契约原样保留、正文零改写；本 delta 只追加一条 ADDED Requirement（`rts-command-hud/spec.md:12/:31/:45/:54-55/:73/:87/:99-126` / `design.md` D2）
+- **THEN** 既有 12 格定义表按 `slot = y * 4 + x` 落格、键位与命令解耦、两级 chords、子菜单栈、`Esc` 取消不生成命令、小地图点击只平移相机、生产队列可见等契约原样保留；本 delta 以 MODIFIED 同步替换编译期族表为真值派生，不改写主 W3 逻辑（主 `rts-command-hud/spec.md:12/:31/:45/:54-55/:73/:87/:99-126` / `design.md` D3）
 
 #### Scenario: 反向验证退化回写死 HUMAN_* 即失败（CODEBUDDY.md §5 / C11）
 
@@ -184,7 +184,7 @@ HUD 的 Producer / Build / Train 命令卡 SHALL 把 `TrainUnit { unit_def, .. }
 #### Scenario: 确定性门禁全绿（ADR 0002 / C1）
 
 - **WHEN** 运行命令卡按族分派 CPU 回归、重跑 `cargo test -p w3-core --test determinism`（26 项）与 `crates/w3-render/tests/isolation.rs`
-- **THEN** 全部通过，逐帧状态哈希 / 快照 / golden hash 与基线一致、`SNAPSHOT_VERSION` 仍 3、`git diff -- crates/w3-core/` 为空（ADR 0002 / C11）
+- **THEN** 全部通过，逐帧状态哈希 / 快照 / golden hash 与基线一致、`SNAPSHOT_VERSION` 仍 33、`git diff -- crates/w3-core/` 为空（ADR 0002 / C11）
 
 ### Requirement: 命令卡与 HUD 派生使用与对局一致的 DefId 空间
 
@@ -221,17 +221,17 @@ HUD 小地图 SHALL 以本机合法导出地形 / 地表数据栅格化的**真�
 
 ### Requirement: 小地图归一化轴与权威坐标对齐（S3 / R10.1 / R10.5 / R13.6 / ADR 0004）
 
-小地图底图、单位点 / 金矿 / `sloc` 图标、相机视口框与迷雾叠加 SHALL 共用同一归一化轴与同一 WC3 水平 X/Y 坐标系（UV 北朝上、`centerOffset` 由 `origin` 承担、`v=1.0-v` 至多一次翻转），并 SHALL 与 `lan-playable-window` 的「CPU 回归锁定轴向口径」判据逐项对齐。迷雾三态网格 / 已探索层 / 当前可见 MUST 保持表现层只读派生，MUST NOT 进权威状态 / 状态哈希 / 快照 / `first_difference()`（R10.5 / `fog-of-war/spec.md`「迷雾 MUST NOT 进权威状态、状态哈希、快照与差异诊断」）。四层轴向口径属 `[待核]`：是否 y 翻转 / `centerOffset` 符号 / 留边锚冲突须由人拍板，MUST NOT 由实现方臆造（`decision-memo.md` 待确认项 Q1 / Q2）。
+小地图底图、单位点 / 金矿 / `sloc` 图标、相机视口框与迷雾叠加 SHALL 共用同一归一化轴与同一 WC3 水平 X/Y 坐标系（UV 北朝上、`centerOffset` 由 `origin` 承担、`v=1.0-v` 至多一次翻转），并 SHALL 与 `lan-playable-window` 的「CPU 回归锁定轴向口径」判据逐项对齐。迷雾 / 视野网格为 `w3-core` 权威态，MUST 进 FNV-1a 状态哈希 / 快照 / `first_difference()`，表现层只读消费、MUST NOT 反写权威状态（`WC3-MELEE-RULES.md` R10.5 / ADR 0002）。四层轴向口径属 `[待核]`：是否 y 翻转 / `centerOffset` 符号 / 留边锚冲突须沿用 `lan-playable-window` / `wc3-viewport-parity` 既有轴向核对口径并由人拍板，MUST NOT 由实现方臆造。
 
 #### Scenario: 归一化轴一致与迷雾叠加只读（R10.1 / R10.5 / ADR 0004）
 
 - **WHEN** 同时存在 VISIBLE / FOGGED / MASKED 格内的己方 / 敌方单位、野怪、中立商店并刷新小地图底图、图标、视口框与 `draw_fog_overlay` 黑色 alpha
-- **THEN** 底图像素、单位点 / 图标、视口框与迷雾遮罩在同一归一化轴下逐项对齐（Y 翻转至多一次），只有 VISIBLE 格敌方单位点进入 `MinimapModel.points`（R10.1 / `rts-command-hud/spec.md`「小地图」）；迷雾遮罩独立于底图、不反写 `RtsMatch`、逐帧哈希与快照字节不变（R10.5 / ADR 0002 §5）
+- **THEN** 底图像素、单位点 / 图标、视口框与迷雾遮罩在同一归一化轴下逐项对齐（Y 翻转至多一次），只有 VISIBLE 格敌方单位点进入 `MinimapModel.points`（R10.1 / `rts-command-hud/spec.md`「小地图」）；迷雾遮罩由权威迷雾网格只读派生、不反写 `RtsMatch`，权威哈希与快照含迷雾字段（R10.5 / ADR 0002 §5）
 
 #### Scenario: 轴向口径改坏验红（R13.6 / CODEBUDDY.md §5 形态①）
 
-- **WHEN** 在 CPU 回归缺陷态把小地图归一化轴单独翻 Y、把图标 / 视口框改用另一套缩放，或把迷雾网格塞进 `Snapshot`
-- **THEN** 轴向对齐判据 / 隔离回归断言在缺陷态返回失败、恢复正式态后通过，元断言防恒真；`cargo test -p w3-core --test determinism` 全绿、`git diff -- crates/w3-core/` 为空（R13.6 / ADR 0002）
+- **WHEN** 在 CPU 回归缺陷态把小地图归一化轴单独翻 Y、把图标 / 视口框改用另一套缩放，或把迷雾字段从状态哈希 / 快照中移除
+- **THEN** 轴向对齐判据 / 隔离回归断言在缺陷态返回失败、恢复正式态后通过，元断言防恒真；`cargo test -p w3-core --test determinism` 全绿（R13.6 / ADR 0002）
 
 ### Requirement: 装配期可移动性映射复用定义层三层判据
 
@@ -298,3 +298,19 @@ HUD 小地图 SHALL 以本机合法导出地形 / 地表数据栅格化的**真�
 
 - **WHEN** 收尾执行 `cargo fmt --all -- --check`、`cargo test --workspace`、`cargo test -p w3-core --test determinism`、`python tools/scripts/check_encoding.py`、`openspec validate wire-gameplay-skeleton-to-input-filter --strict` 与 `python tools/scripts/verify_all.py --fingerprint wire-gameplay-skeleton-to-input-filter`
 - **THEN** 门禁除 `status: pending` 的预期 fail-closed 信号外全绿、四件套指纹如实记录不回填；真窗口人工清单逐项保持 `- [ ]` 与「待人工 / 不标通过」，不以 CPU 回归或 CI 全绿覆盖人工验收（R13.6 / `CODEBUDDY.md §9`）
+
+### Requirement: 顶栏资源与人口只读显示（R3.1 / R3.4）
+
+系统 SHALL 从只读快照的玩家经济字段派生顶栏黄金、木材与 `已用人口/人口上限` 显示，不得用缺省 0 掩盖缺失初始化；该显示为表现层只读派生，不进权威状态与哈希（ADR 0002）。
+
+#### Scenario: 开局与采集后顶栏同步
+- **WHEN** 开局帧零完成以及农民送回金 / 木后生成只读快照
+- **THEN** 顶栏金、木与人口数值与快照对应玩家经济字段逐项相等；验证：`crates/w3-client` 顶栏派生单测逐项断言 `HudModel` 的 `gold` / `lumber` / `supply_used` / `supply_cap` 等于快照值（R3.1 / R3.4）
+
+### Requirement: 物品与商店交互入口（R7 / R9 / R13.2）
+
+系统 SHALL 为英雄背包、地面掉落、商店与中立建筑提供只读投影与对应热键 / 命令卡交互入口，所有写入仍经权威命令面落地，表现层不反写模拟状态（ADR 0002）。
+
+#### Scenario: 英雄拾取物品
+- **WHEN** 玩家选中英雄并对地面物品发出拾取命令
+- **THEN** 英雄背包对应槽位在下一次只读快照中显示该物品，且权威状态哈希随之变化；验证：`crates/w3-client` 物品拾取回归测试断言背包槽实例与前后状态哈希差异（R7 / ADR 0002）

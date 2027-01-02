@@ -43,15 +43,15 @@
 
 ## 规则文档同步
 
-- 玩法 change，触及 `R3.1`、`R3.2`、`R3.3`、`R3.4`、`R4.1`、`R13.1–R13.3` 等实现状态与开局金木真值口径；**已同步**：按 §14 第 2 条就地更新 `docs/references/WC3-MELEE-RULES.md:134` R3.1（500 金 / 150 木、日期与依据）与 §15「2027-01-02（R3.1 开局资源真值拍板）」变更记录；附录「规则 → 实现覆盖对照」R3 行与真窗口人工验收待实施收尾时由 `docs-owner` 核对，不冒充已实现。
+- 玩法 change，触及 `R3.1`、`R3.2`、`R3.3`、`R3.4`、`R4.1`、`R13.1–R13.3` 等实现状态与开局金木真值口径；**已同步**：按 §14 第 2 条就地更新 `docs/references/WC3-MELEE-RULES.md:134` R3.1（500 金 / 150 木、日期与依据）与 §15「2027-01-02（R3.1 开局资源真值拍板）」变更记录；实现收尾已核对附录「规则 → 实现覆盖对照」与真窗口实测（500 金 / 150 木 / 5/12 人口、时钟、菜单、采集、命令卡、英雄面板、地表混合、小地图与只读战斗表现生效），真窗口人工像素级验收与 CI 双平台仍归人工、不代签。
 
 ## 移植文档同步
 
-- 本次触及 `openwar3` token，实施阶段须由 `port-doc-syncer` 按 `docs/porting/00-索引.md` 把考古结论按九段结构与 mermaid 围栏同步进 `docs/porting/openwar3/`，并维护索引与对照表；当前为规划阶段，仅产出只读考古报告，尚未落盘 `docs/porting/**`。
+- **已同步**：由 `port-doc-syncer` 按 `openwar3` token 就地更新 `docs/porting/openwar3/details/12-EI实跑行为链与真值注入链.md`、`docs/porting/openwar3/details/05-采木往返与工人负载.md`（九段结构 + mermaid 图 + 逐锚说明表，固定提交 `f66d2830`），并更新 `docs/porting/openwar3/00-索引.md`、`docs/porting/00-索引.md`、`docs/porting/comparison/00-索引.md`、`docs/porting/reports/00-索引.md`；`python3 tools/scripts/check_porting_docs.py` 退出码 0（files=38 violations=0 selftest=ok）。明确不借鉴 host 权威 / 60Hz 全量快照下发与按接收者裁剪迷雾，自述结论标 `[待核]`。
 
 ## 源码分析同步
 
-- 本次实现将触及 `crates/**`，命中 `docs/analysis/{core,content,client,net}/`（owner：`sim-owner` / `content-owner` / `client-owner` / `net-owner`；`crates/w3-net/` 协议版本 bump 见 `proposal.md - Impact`）；实施收尾前须由 `analysis-doc-syncer` 按七段结构、可打开锚与 mermaid 围栏回写并更新分组索引与 `docs/INDEX.md`；当前为规划阶段，尚未落盘 `docs/analysis/**`。
+- **已同步**：本次实现触及 `crates/**`，由 `analysis-doc-syncer` 按 `F:` owner 映射就地更新 `docs/analysis/{core,content,client,net}/` 共 12 篇（七段结构 + 7 张 mermaid 图 + 可打开 `crates/<path>:行号` 锚），并更新四个分组 `00-索引.md` 与 `docs/analysis/00-索引.md`；无新增 / 改名 / 移出篇目，`docs/INDEX.md` 逐文件登记与「改名 / 重定向表」无需追加；`python3 tools/scripts/check_analysis_docs.py` 退出码 0（files=49 violations=0 selftest=ok）。
 
 ## 规格门
 

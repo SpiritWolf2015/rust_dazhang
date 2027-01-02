@@ -20,6 +20,10 @@ pub struct Texts {
     pub supply: &'static str,
     pub production: &'static str,
     pub hp: &'static str,
+    /// 攻击力标签（底栏状态区）。
+    pub attack: &'static str,
+    /// 护甲标签（底栏状态区）。
+    pub armor: &'static str,
     pub tick: &'static str,
     pub no_selection: &'static str,
     pub empty_queue: &'static str,
@@ -269,6 +273,8 @@ pub const ZH: Texts = Texts {
     supply: "人口",
     production: "生产",
     hp: "生命",
+    attack: "攻击",
+    armor: "护甲",
     tick: "帧",
     no_selection: "无",
     empty_queue: "队列为空",
@@ -392,6 +398,8 @@ pub const ASCII: Texts = Texts {
     supply: "Supply",
     production: "Production",
     hp: "HP",
+    attack: "ATK",
+    armor: "ARM",
     tick: "Tick",
     no_selection: "none",
     empty_queue: "queue empty",

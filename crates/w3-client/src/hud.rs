@@ -76,6 +76,8 @@ pub struct HudSkinTextures {
     pub clock_sky: Option<egui::TextureId>,
     /// 保持 `Copy`，数组下标直接对应 `HUD_SKIN_SLOTS`。
     pub icons: [Option<egui::TextureId>; crate::real_map::HUD_SKIN_SLOTS.len()],
+    /// 本机导出 PNG 的单位 / 命令回退图标表（下标对应 `FALLBACK_ICON_KEYS`）。
+    pub fallback_icons: [Option<egui::TextureId>; crate::command_icons::FALLBACK_ICON_COUNT],
 }
 
 impl Default for HudSkinTextures {
@@ -96,6 +98,7 @@ impl Default for HudSkinTextures {
             clock_frame: None,
             clock_sky: None,
             icons: [None; crate::real_map::HUD_SKIN_SLOTS.len()],
+            fallback_icons: [None; crate::command_icons::FALLBACK_ICON_COUNT],
         }
     }
 }
@@ -104,6 +107,21 @@ impl HudSkinTextures {
     /// 按稳定下标取动态图标纹理 id；越界返回 `None`。
     pub fn dynamic_icon(&self, index: Option<usize>) -> Option<egui::TextureId> {
         index.and_then(|slot| self.dynamic_icons.get(slot).copied().flatten())
+    }
+
+    /// 按语义键取本机回退图标纹理 id；未知键返回 `None`。
+    pub fn fallback_icon(&self, key: &str) -> Option<egui::TextureId> {
+        crate::command_icons::fallback_icon_index(key)
+            .and_then(|index| self.fallback_icons.get(index).copied().flatten())
+    }
+
+    /// 按语义键登记回退图标纹理 id；未知键返回 false。
+    pub fn set_fallback_icon(&mut self, key: &str, id: egui::TextureId) -> bool {
+        let Some(index) = crate::command_icons::fallback_icon_index(key) else {
+            return false;
+        };
+        self.fallback_icons[index] = Some(id);
+        true
     }
 
     /// 按槽名取纹理 id；未知槽名返回 `None`。
@@ -246,8 +264,14 @@ impl HudAssets {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HudUnit {
     pub id: u64,
+    /// 定义 ID（只读快照派生，用于本机展示名 / 护甲查表）。
+    pub def_id: u32,
     pub hp: i64,
     pub max_hp: i64,
+    /// 攻击力（只读快照派生）。
+    pub attack: i64,
+    /// 护甲（只读快照与冻结定义派生，缺失取 0）。
+    pub armor: i64,
     /// 法力值（只读快照派生，英雄蓝条用）。
     pub mana: i64,
     /// 最大法力值（只读快照派生）。
@@ -1070,6 +1094,7 @@ impl UpkeepTier {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeroPortrait {
     pub id: u64,
+    pub def_id: u32,
     pub owner: u8,
     pub level: u32,
     pub hp: i64,
@@ -1231,6 +1256,8 @@ pub struct HudModel {
     pub debug_team_dots: bool,
     /// 12 格命令按钮视图（图标 / 热键 / 禁用态 / tooltip 只读派生）。
     pub command_buttons: [Option<crate::command_button_view::CommandButtonView>; CARD_SLOTS],
+    /// 本机导出表的单位展示名与护甲（纯表现层只读，缺失时回落通用标签）。
+    pub unit_info: crate::unit_labels::UnitInfoTable,
     /// 生产建筑训练进度与队列格（只读派生，非生产建筑为 `None`）。
     pub training: Option<crate::command_button_view::TrainingProgressView>,
     /// 英雄面板（肖像 / HP-MP 双条 / 等级 / 技能网格 / 独立六格背包）；
@@ -1397,6 +1424,7 @@ fn derive_heroes(
         })
         .map(|position| HeroPortrait {
             id: position.entity,
+            def_id: position.def_id,
             owner: position.owner,
             level: position.gameplay.hero.map_or(1, |hero| hero.level),
             hp: position.hp,
@@ -1605,8 +1633,11 @@ impl HudModel {
                     mapper.to_logical_bounds(mapper.entity_screen_box(entity.id, world_f64));
                 HudUnit {
                     id: entity.id,
+                    def_id: position.map_or(0, |position| position.def_id),
                     hp: entity.hp,
                     max_hp,
+                    attack: position.map_or(0, |position| position.attack_damage),
+                    armor: 0,
                     mana: position.map_or(0, |position| position.gameplay.mana),
                     max_mana: position.map_or(0, |position| position.gameplay.max_mana),
                     hero_level: position
@@ -1717,6 +1748,7 @@ impl HudModel {
             grouped_ids: BTreeSet::new(),
             debug_team_dots: false,
             command_buttons: [const { None }; CARD_SLOTS],
+            unit_info: crate::unit_labels::UnitInfoTable::default(),
             training: None,
             hero_panel: None,
             combat_feedback: crate::combat_feedback::CombatFeedbackView::derive(snapshot, events),
@@ -1804,6 +1836,15 @@ impl HudModel {
     /// 由 `minimap_raster::normalize_icons` 派生（R10.1 / R13.6）。
     pub fn with_minimap_icons(mut self, icons: Vec<MinimapIcon>) -> Self {
         self.minimap.icons = icons;
+        self
+    }
+
+    /// 注入本机导出表的单位展示名与护甲（表现层只读）。
+    pub fn with_unit_info(mut self, info: crate::unit_labels::UnitInfoTable) -> Self {
+        self.unit_info = info;
+        for unit in &mut self.units {
+            unit.armor = self.unit_info.armor(unit.def_id);
+        }
         self
     }
 

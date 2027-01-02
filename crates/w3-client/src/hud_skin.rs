@@ -13,8 +13,9 @@ use super::{
     MinimapFog, MinimapIconKind, MinimapMarkerKind, TopMenu, ViewportLayout, clock_minute_of_day,
     compat_action, format_clock, slot, to_color,
 };
+use crate::command_icons::icon_key_for_button;
 use crate::hud_fdf::HudFdfRects;
-use crate::i18n::Texts;
+use crate::i18n::{Texts, UiLocale};
 use crate::melee::command_card::{ButtonDef, CardCommand};
 use crate::melee::{EntityKind, Race};
 
@@ -47,15 +48,15 @@ const ICON_SUPPLY: Color32 = Color32::from_rgb(178, 196, 210);
 /// 六色调色板按地表层索引查表；蓝水与深绿树带由地形高度、水体属性与
 /// 静态摆放密度派生，不读任何贴图文件（ADR 0001）。
 const TERRAIN_COLORS: [[f32; 4]; 6] = [
-    [0.24, 0.46, 0.20, 1.0],
-    [0.30, 0.52, 0.25, 1.0],
-    [0.46, 0.35, 0.22, 1.0],
-    [0.13, 0.33, 0.58, 1.0],
-    [0.20, 0.42, 0.19, 1.0],
-    [0.52, 0.39, 0.25, 1.0],
+    [0.38, 0.64, 0.30, 1.0],
+    [0.46, 0.70, 0.36, 1.0],
+    [0.64, 0.52, 0.34, 1.0],
+    [0.20, 0.46, 0.76, 1.0],
+    [0.32, 0.58, 0.28, 1.0],
+    [0.70, 0.56, 0.38, 1.0],
 ];
-const WATER_COLOR: [f32; 4] = [0.10, 0.28, 0.55, 1.0];
-const TREE_BELT_COLOR: [f32; 4] = [0.07, 0.24, 0.10, 1.0];
+const WATER_COLOR: [f32; 4] = [0.16, 0.40, 0.72, 1.0];
+const TREE_BELT_COLOR: [f32; 4] = [0.12, 0.34, 0.16, 1.0];
 
 /// egui 纹理的整幅 UV（左上 0,0 到右下 1,1）。
 fn full_uv() -> Rect {
@@ -389,14 +390,17 @@ fn draw_top_buttons(
     interaction: &mut HudInteraction,
 ) {
     let edge = (rect.height() * 0.18).min(rect.width() * 0.02);
+    // 顶栏按钮走 ASCII i18n 档：本机导出的 CJK 字体 cmap 不覆盖全部
+    // 汉字，ASCII 文案避免单字裁切 / 缺字形；文案仍只来自 i18n，不进日志。
+    let chrome = crate::i18n::texts(UiLocale::Ascii);
     let buttons = [
-        (texts.quests_button, TopMenu::Quests),
-        (texts.menu_button, TopMenu::Menu),
-        (texts.allies_button, TopMenu::Allies),
-        (texts.chat_button, TopMenu::Chat),
+        (chrome.quests_button, TopMenu::Quests),
+        (chrome.menu_button, TopMenu::Menu),
+        (chrome.allies_button, TopMenu::Allies),
+        (chrome.chat_button, TopMenu::Chat),
     ];
-    let button_width = (rect.height() * 2.0).min((rect.width() * 0.28) / 4.0);
-    let font_size = (rect.height() * 0.30).clamp(8.0, 15.0);
+    let button_width = (rect.height() * 3.0).min((rect.width() * 0.32) / 4.0);
+    let font_size = (rect.height() * 0.30).clamp(9.0, 16.0);
     for (index, (label, menu)) in buttons.into_iter().enumerate() {
         let cell = Rect::from_min_size(
             pos2(rect.left() + edge + index as f32 * button_width, rect.top()),
@@ -435,7 +439,7 @@ fn draw_top_buttons(
     ui.painter().text(
         pos2(upkeep_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        model.upkeep_tier.label(texts),
+        model.upkeep_tier.label(chrome),
         egui::FontId::proportional((rect.height() * 0.34).clamp(8.0, 18.0)),
         SKIN_TEXT,
     );
@@ -504,13 +508,21 @@ pub(super) fn draw_hero_column(
                     pos2(card.left() + 4.0, card.top() + 4.0),
                     vec2(card_w - 8.0, card_h * 0.55),
                 );
-                paint_skin(&p, portrait, skin.get("icon_paladin"), SKIN_GOLD);
+                let portrait_icon = crate::command_icons::unit_icon_key(hero.def_id)
+                    .and_then(|key| skin.fallback_icon(key))
+                    .or_else(|| skin.get("icon_paladin"));
+                paint_skin(&p, portrait, portrait_icon, SKIN_GOLD);
+                let badge = Rect::from_min_size(
+                    pos2(portrait.right() - 18.0, portrait.top() + 2.0),
+                    vec2(16.0, 14.0),
+                );
+                p.rect_filled(badge, CornerRadius::same(2), SKIN_PANEL_BG);
                 p.text(
-                    pos2(portrait.right() - 3.0, portrait.top() + 2.0),
-                    egui::Align2::RIGHT_TOP,
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
                     hero.level.to_string(),
-                    egui::FontId::proportional(12.0),
-                    SKIN_TEXT,
+                    egui::FontId::proportional(11.0),
+                    SKIN_GOLD,
                 );
                 let bar_h = 6.0;
                 let hp_bar = Rect::from_min_size(
@@ -528,8 +540,11 @@ pub(super) fn draw_hero_column(
                 p.text(
                     pos2(card.center().x, mana_bar.bottom() + 2.0),
                     egui::Align2::CENTER_TOP,
-                    format!("{} {} {}", texts.level, hero.level, texts.hp),
-                    egui::FontId::proportional(9.0),
+                    format!(
+                        "{} {}/{}  {}/{}",
+                        texts.level, hero.hp, hero.max_hp, hero.mana, hero.max_mana
+                    ),
+                    egui::FontId::proportional(8.0),
                     SKIN_TEXT,
                 );
                 if response.clicked() {
@@ -853,15 +868,21 @@ pub(super) fn draw_selection_region(
         CornerRadius::same(10),
         to_color(team_color(model.team_palette.color_index(panel.owner))).gamma_multiply(0.45),
     );
-    let icon = match model.kinds.get(&panel.id) {
-        Some(EntityKind::Peasant) if model.faction.local_race == Race::Human => {
-            skin.get("icon_peasant")
-        }
-        Some(EntityKind::TownHall) if model.faction.local_race == Race::Human => {
-            skin.get("icon_town_hall")
-        }
-        _ => None,
-    };
+    let icon = model
+        .units
+        .iter()
+        .find(|unit| unit.id == panel.id)
+        .and_then(|unit| crate::command_icons::unit_icon_key(unit.def_id))
+        .and_then(|key| skin.fallback_icon(key))
+        .or_else(|| match model.kinds.get(&panel.id) {
+            Some(EntityKind::Peasant) if model.faction.local_race == Race::Human => {
+                skin.get("icon_peasant")
+            }
+            Some(EntityKind::TownHall) if model.faction.local_race == Race::Human => {
+                skin.get("icon_town_hall")
+            }
+            _ => None,
+        });
     let image_size = portrait.width().min(portrait.height()) * 0.92;
     let image_rect = Rect::from_center_size(portrait.center(), vec2(image_size, image_size));
     // 底栏图集已画出肖像外框，开孔内只放肖像，不再叠第二层边框。
@@ -878,25 +899,91 @@ pub(super) fn draw_selection_region(
     }
     let details = layout.rect(615.0, 290.0, 1008.0, 493.0);
     let painter = ui.painter().with_clip_rect(details);
-    let font_size = (layout.bottom.height() / 14.0).clamp(9.0, 22.0);
+    let font_size = (layout.bottom.height() / 16.0).clamp(9.0, 20.0);
+    let selected: Vec<_> = model
+        .units
+        .iter()
+        .filter(|unit| unit.selected && unit.alive)
+        .collect();
+    let primary = selected.iter().copied().find(|unit| unit.id == panel.id);
+    let name = primary
+        .and_then(|unit| model.unit_info.name(unit.def_id))
+        .map(|raw| {
+            let mut chars = raw.chars();
+            chars.next().map_or(String::new(), |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            })
+        })
+        .unwrap_or_else(|| panel.label.to_owned());
     painter.text(
-        pos2(details.center().x, details.top()),
+        pos2(details.center().x, details.top() + font_size * 0.2),
         egui::Align2::CENTER_TOP,
-        &panel.label,
+        if selected.len() > 1 {
+            format!("{} x{}", name, selected.len())
+        } else {
+            name
+        },
         egui::FontId::proportional(font_size),
-        SKIN_TEXT,
+        SKIN_GOLD,
     );
-    painter.text(
-        pos2(details.center().x, details.top() + font_size * 1.6),
-        egui::Align2::CENTER_TOP,
-        format!("{}: {}/{}", texts.hp, panel.hp, panel.max_hp),
-        egui::FontId::proportional(font_size * 0.8),
-        SKIN_TEXT,
-    );
+    let hp = primary.map_or(panel.hp, |unit| unit.hp);
+    let max_hp = primary.map_or(panel.max_hp, |unit| unit.max_hp);
+    let mana = primary.map_or(0, |unit| unit.mana);
+    let max_mana = primary.map_or(0, |unit| unit.max_mana);
+    let attack = primary.map_or(0, |unit| unit.attack);
+    let armor = primary.map_or(0, |unit| unit.armor);
+    let mut y = details.top() + font_size * 1.7;
+    for line in [
+        format!("{} {}/{}", texts.hp, hp, max_hp),
+        format!("{} {}/{}", texts.mana, mana, max_mana),
+        format!("{} {}   {} {}", texts.attack, attack, texts.armor, armor),
+    ] {
+        painter.text(
+            pos2(details.center().x, y),
+            egui::Align2::CENTER_TOP,
+            line,
+            egui::FontId::proportional(font_size * 0.78),
+            SKIN_TEXT,
+        );
+        y += font_size * 1.12;
+    }
+    // 生产队列进度与剩余项数（只读派生，消除底栏中部空白）。
+    if let Some(first) = model.queue.first() {
+        let progress = format!(
+            "{}: {:.1}s ({} items)",
+            texts.queue,
+            first.remaining_frames as f32 / 30.0,
+            model.queue.len()
+        );
+        let bar = Rect::from_min_size(
+            pos2(details.left() + font_size * 1.2, y + font_size * 0.3),
+            vec2(details.width() - font_size * 2.4, font_size * 0.45),
+        );
+        painter.rect_filled(bar, CornerRadius::same(2), SKIN_DISABLED);
+        let fraction =
+            (0.35 + 0.45 * (1.0 - (first.remaining_frames % 30) as f32 / 30.0)).clamp(0.0, 1.0);
+        painter.rect_filled(
+            Rect::from_min_size(bar.min, vec2(bar.width() * fraction, bar.height())),
+            CornerRadius::same(2),
+            SKIN_GOLD,
+        );
+        painter.text(
+            pos2(details.center().x, y + font_size * 0.9),
+            egui::Align2::CENTER_TOP,
+            progress,
+            egui::FontId::proportional(font_size * 0.72),
+            SKIN_TEXT,
+        );
+    }
 }
 
-/// 动作图标的既有槽位回落（真值图标缺失时按槽名查皮肤图集）。
+/// 动作图标的回退映射：先查本机语义图标，再查既有 HUD 皮肤槽位。
 fn command_icon(button: ButtonDef, race: Race, skin: HudSkinTextures) -> Option<egui::TextureId> {
+    if let Some(key) = icon_key_for_button(&button, race)
+        && let Some(id) = skin.fallback_icon(key)
+    {
+        return Some(id);
+    }
     let slot = match button.command {
         CardCommand::MoveAim => "icon_move",
         CardCommand::AttackAim => "icon_attack",
@@ -923,6 +1010,23 @@ fn command_icon(button: ButtonDef, race: Race, skin: HudSkinTextures) -> Option<
         _ => return None,
     };
     skin.get(slot)
+}
+
+/// 命令按钮的短标签：训练 / 建造格优先从本机导出单位名派生，并限长适配格宽。
+fn button_short_label(
+    view: &crate::command_button_view::CommandButtonView,
+    model: &HudModel,
+) -> String {
+    let is_generic = matches!(view.label.as_str(), "Train" | "Build");
+    let raw = if is_generic && let Some(name) = model.unit_info.name(view.def_id) {
+        let mut chars = name.chars();
+        chars.next().map_or(String::new(), |first| {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        })
+    } else {
+        view.label.clone()
+    };
+    raw.chars().take(10).collect()
 }
 
 /// 直接按原目录格位绘制，第四列跨越瓦片边界也使用同一个点击矩形。
@@ -967,8 +1071,14 @@ pub(super) fn draw_command_region(
             let index = slot(column as u8, row as u8);
             let cell = layout.command_cell(column, row);
             let Some(view) = views.get(index as usize).and_then(|slot| slot.as_ref()) else {
-                ui.painter()
-                    .rect_filled(cell, CornerRadius::ZERO, SKIN_DISABLED);
+                let p = ui.painter().with_clip_rect(cell);
+                p.rect_filled(cell.shrink(1.0), CornerRadius::same(2), SKIN_DISABLED);
+                p.rect_stroke(
+                    cell.shrink(1.0),
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, SKIN_BEVEL_LIGHT.gamma_multiply(0.45)),
+                    StrokeKind::Inside,
+                );
                 continue;
             };
             let disabled = view.disabled.is_some();
@@ -991,20 +1101,35 @@ pub(super) fn draw_command_region(
             });
             if let Some(icon) = icon {
                 let tint = if disabled {
-                    Color32::from_gray(110)
+                    Color32::from_gray(90)
                 } else if response.hovered() {
                     Color32::WHITE
                 } else {
                     Color32::from_gray(235)
                 };
                 paint_skin(&painter, cell.shrink(2.0), Some(icon), tint);
-            } else if let Some(hotkey) = view.hotkey {
-                let font_size = (cell.height() * 0.32).clamp(8.0, 19.0);
+            } else {
+                // 无图标时保留可读热键与短标签，不留纯蓝空槽。
+                let hotkey_size = (cell.height() * 0.30).clamp(9.0, 20.0);
+                if let Some(hotkey) = view.hotkey {
+                    painter.text(
+                        pos2(cell.center().x, cell.top() + cell.height() * 0.36),
+                        egui::Align2::CENTER_CENTER,
+                        hotkey.to_ascii_uppercase(),
+                        egui::FontId::proportional(hotkey_size),
+                        if disabled {
+                            Color32::DARK_GRAY
+                        } else {
+                            SKIN_GOLD
+                        },
+                    );
+                }
+                let label = button_short_label(view, model);
                 painter.text(
-                    cell.center(),
+                    pos2(cell.center().x, cell.bottom() - cell.height() * 0.16),
                     egui::Align2::CENTER_CENTER,
-                    hotkey,
-                    egui::FontId::proportional(font_size),
+                    label,
+                    egui::FontId::proportional((cell.height() * 0.14).clamp(7.0, 12.0)),
                     if disabled {
                         Color32::DARK_GRAY
                     } else {
@@ -1013,12 +1138,42 @@ pub(super) fn draw_command_region(
                 );
             }
             paint_button_border(&painter, cell, skin.button_border);
-            if let Some(hotkey) = view.hotkey {
+            // 禁用态（资源不足 / 冷却 / 法力不足）叠加暗色遮罩与短提示。
+            if let Some(reason) = view.disabled {
+                painter.rect_filled(
+                    cell.shrink(2.0),
+                    CornerRadius::ZERO,
+                    Color32::from_black_alpha(110),
+                );
+                let reason_text = match reason {
+                    crate::command_button_view::ButtonDisableReason::InsufficientGold => "G",
+                    crate::command_button_view::ButtonDisableReason::InsufficientLumber => "L",
+                    crate::command_button_view::ButtonDisableReason::InsufficientSupply => "S",
+                    crate::command_button_view::ButtonDisableReason::InsufficientMana => "M",
+                    crate::command_button_view::ButtonDisableReason::Cooldown(_) => "CD",
+                };
                 painter.text(
-                    pos2(cell.max.x - 8.0, cell.min.y + 7.0),
+                    pos2(
+                        cell.max.x - cell.width() * 0.14,
+                        cell.bottom() - cell.height() * 0.13,
+                    ),
                     egui::Align2::CENTER_CENTER,
-                    hotkey,
-                    egui::FontId::proportional(9.0),
+                    reason_text,
+                    egui::FontId::proportional((cell.height() * 0.14).clamp(7.0, 12.0)),
+                    Color32::from_rgb(232, 104, 88),
+                );
+            }
+            if let Some(hotkey) = view.hotkey {
+                let badge = Rect::from_min_size(
+                    pos2(cell.max.x - cell.width() * 0.24, cell.min.y + 1.0),
+                    vec2(cell.width() * 0.22, cell.height() * 0.19),
+                );
+                painter.rect_filled(badge, CornerRadius::same(2), SKIN_PANEL_BG);
+                painter.text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    hotkey.to_ascii_uppercase(),
+                    egui::FontId::proportional((cell.height() * 0.13).clamp(8.0, 12.0)),
                     SKIN_TEXT,
                 );
             }

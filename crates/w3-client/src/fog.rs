@@ -56,7 +56,7 @@ pub const FOG_NIGHT_FRAMES: u64 = 480;
 pub const FOG_OVERLAY_OPACITY_MASKED: u8 = 224;
 
 /// FOGGED 格雾遮罩不透明度（0..255）`[待核]`；合成原创整数。
-pub const FOG_OVERLAY_OPACITY_FOGGED: u8 = 128;
+pub const FOG_OVERLAY_OPACITY_FOGGED: u8 = 76;
 
 /// VISIBLE 格雾遮罩不透明度 `[待核]`；完全透明、不遮挡地形底图。
 pub const FOG_OVERLAY_OPACITY_VISIBLE: u8 = 0;

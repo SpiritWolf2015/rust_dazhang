@@ -290,6 +290,10 @@ pub struct ClientApp<P: StepDriver> {
     command_icon_indices: BTreeMap<String, usize>,
     /// 暂存的动态图标 RGBA8 图像（按稳定路径序上传，缺项显式报告）。
     command_icon_images: BTreeMap<String, RgbaImage>,
+    /// 本机导出 PNG 的单位 / 命令回退图标（按语义键稳定序上传）。
+    fallback_icon_images: BTreeMap<&'static str, RgbaImage>,
+    /// 本机导出表的单位展示名与护甲（表现层只读查表，不进哈希）。
+    unit_info: crate::unit_labels::UnitInfoTable,
 
     window: Option<Arc<Window>>,
     gpu: Option<GpuContext>,
@@ -423,6 +427,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             hud_skin_handles: Vec::new(),
             command_icon_indices: BTreeMap::new(),
             command_icon_images: BTreeMap::new(),
+            fallback_icon_images: BTreeMap::new(),
+            unit_info: crate::unit_labels::UnitInfoTable::default(),
             window: None,
             gpu: None,
             egui_ctx: egui::Context::default(),
@@ -903,6 +909,21 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         self
     }
 
+    /// 从本机 `local_data/textures` 注入单位 / 命令图标回退映射（表现层只读）。
+    ///
+    /// 真值命令卡缺 `Icon` 列时按语义键从 `ReplaceableTextures/CommandButtons/`
+    /// 与 `UI/Widgets/Console/Human/` 的真实 PNG 回退；缺项显式记录英文日志。
+    pub fn with_local_icon_fallbacks(mut self, textures_root: &std::path::Path) -> Self {
+        self.fallback_icon_images = crate::command_icons::load_fallback_icons(textures_root);
+        self
+    }
+
+    /// 从本机 `slk_dir` 注入单位展示名与护甲只读查表（表现层只读）。
+    pub fn with_unit_info_dir(mut self, slk_dir: Option<&std::path::Path>) -> Self {
+        self.unit_info = crate::unit_labels::UnitInfoTable::load(slk_dir);
+        self
+    }
+
     /// 注入可选的本机合法导出字体目录（表现层只读，仓库零资产）。
     /// 缺字体时由 `client_fonts` 中性回落 `default_fonts` + ASCII 文案。
     pub fn with_cjk_font_dir(mut self, dir: Option<PathBuf>) -> Self {
@@ -997,11 +1018,39 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             ids.dynamic_icons[index] = Some(handle.id());
             self.hud_skin_handles.push(handle);
         }
+        for (key, image) in std::mem::take(&mut self.fallback_icon_images) {
+            let width = image.width as usize;
+            let height = image.height as usize;
+            if width == 0 || height == 0 || image.pixels.len() != width * height * 4 {
+                log::warn!(
+                    target: "w3_client",
+                    "fallback icon rejected: key={} reason=invalid_rgba_dimensions scope=presentation_only",
+                    key
+                );
+                continue;
+            }
+            let color = egui::ColorImage::from_rgba_unmultiplied([width, height], &image.pixels);
+            let handle = self.egui_ctx.load_texture(
+                format!("w3_client_fallback_icon_{key}"),
+                color,
+                Default::default(),
+            );
+            let id = handle.id();
+            if !ids.set_fallback_icon(key, id) {
+                log::warn!(
+                    target: "w3_client",
+                    "fallback icon rejected: key={} reason=unknown_slot scope=presentation_only",
+                    key
+                );
+            }
+            self.hud_skin_handles.push(handle);
+        }
         log::info!(
             target: "w3_client",
-            "hud skin textures uploaded: count={} dynamic_icons={} scope=presentation_only",
+            "hud skin textures uploaded: count={} dynamic_icons={} fallback_icons={} scope=presentation_only",
             ids.len(),
-            ids.dynamic_icons.iter().filter(|icon| icon.is_some()).count()
+            ids.dynamic_icons.iter().filter(|icon| icon.is_some()).count(),
+            ids.fallback_icons.iter().filter(|icon| icon.is_some()).count()
         );
         ids
     }
@@ -1162,7 +1211,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         .with_faction(self.faction)
         .with_faction_overlay(self.faction_overlay)
         .with_team_palette(self.team_palette)
-        .with_grouped_ids(self.input.grouped_ids());
+        .with_grouped_ids(self.input.grouped_ids())
+        .with_unit_info(self.unit_info.clone());
         if let Some(catalog) = &self.command_catalog {
             model = model.with_catalog(catalog.clone());
         }

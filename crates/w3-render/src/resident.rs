@@ -168,6 +168,8 @@ pub(crate) fn write_scene_vertices(
     }
     // 腐地贴图层覆盖在地形之上、静态模型之下；按稳定格序由客户端只读派生。
     out.extend_from_slice(read.blight_vertices);
+    // 贴地接触阴影紧随地形 / 腐地、先于静态模型与动态单位；纯表现层派生。
+    crate::shadow::append_contact_shadows(out, read, terrain);
     // 逐帧节点 billboard：由当前相机逆旋转射线重算局部旋转并围绕 pivot
     // 展开，写入常驻 `expanded_static` 槽位（不每帧新建整份顶点流）。
     let static_models: &[SceneVertex] = if let Some(camera) = camera

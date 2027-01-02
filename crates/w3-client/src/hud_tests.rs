@@ -3,7 +3,10 @@ use super::*;
 fn hud_unit(id: u64, selected: bool, owner: u8) -> HudUnit {
     HudUnit {
         id,
+        def_id: 0,
         hp: 60,
+        attack: 0,
+        armor: 0,
         max_hp: 60,
         mana: 0,
         max_mana: 0,

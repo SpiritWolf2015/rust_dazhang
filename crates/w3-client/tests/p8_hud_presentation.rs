@@ -1202,8 +1202,12 @@ fn all_real_meshes() -> BTreeMap<String, BakedModel> {
 /// 统计 `Scene::build_vertices` 中动态实体贡献的顶点数（扣除地形 / 静态摆放）。
 fn dynamic_vertex_count(scene: &Scene) -> usize {
     let terrain = synthetic_terrain();
-    let total = scene.build_vertices(&terrain).len();
-    total - terrain.indices.len()
+    let vertices = scene.build_vertices(&terrain);
+    let shadows = vertices
+        .iter()
+        .filter(|v| v.uv[0] == w3_render::SHADOW_UV_SENTINEL)
+        .count();
+    vertices.len() - terrain.indices.len() - shadows
 }
 
 /// 兽族本地席位（`owner=1`）运行时新实体按 `2xx` 段解析真实 glTF 网格，

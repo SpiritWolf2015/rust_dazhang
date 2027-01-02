@@ -527,46 +527,15 @@ pub fn run_match(launch: &LaunchConfig) {
     let opening = &classic.batch;
     let (command_truth, catalog) = build_truth_command_catalog(defs_dir, frozen);
 
-    let batch = opening.canonical_batch().unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "canonical opening batch failed: error={}", error);
-        panic!("lan_melee: reason=canonical_batch_failed error={error}");
-    });
-    log::info!(
-        target: "w3_client",
-        "melee opening batch ready: commands={} payload_bytes={} max_payload={} scope=single_packet",
-        opening.commands.len(),
-        batch.len(),
-        w3_net::melee::MAX_OPENING_PAYLOAD,
-    );
-    let melee_opening = MeleeOpening::new(
-        frozen.content_hash(),
+    submit_opening_and_ready(
+        &mut session,
+        seat,
+        referee,
+        &config,
+        frozen,
         injection.content_hash,
-        SEED,
-        config.clone(),
-        batch,
-    )
-    .unwrap_or_else(|error| {
-        log::error!(target: "w3_client", "melee opening failed: error={}", error);
-        panic!("lan_melee: reason=melee_opening_failed error={error}");
-    });
-    submit_ready_claim(&mut session, seat, melee_opening, referee);
-    if seat == SEAT_ONE {
-        opening
-            .uplink_canonical(&mut session)
-            .unwrap_or_else(|error| {
-                log::error!(target: "w3_client", "opening uplink failed: error={}", error);
-                panic!("lan_melee: reason=opening_uplink_failed error={error}");
-            });
-    } else if referee {
-        // 零真人形态：观战客户端上行同一份帧 0 批（确认的开局控制），
-        // AI 决策仍由各端 `run_ai` 重算，MUST NOT 写入 CommandBatch。
-        opening
-            .uplink_canonical(&mut session)
-            .unwrap_or_else(|error| {
-                log::error!(target: "w3_client", "observer opening uplink failed: error={}", error);
-                panic!("lan_melee: reason=observer_opening_uplink_failed error={error}");
-            });
-    }
+        opening,
+    );
     log::info!(
         target: "w3_client",
         "melee opening commands assembled: total={} real_placements={} seat={}",
@@ -576,25 +545,19 @@ pub fn run_match(launch: &LaunchConfig) {
     );
 
     // 创建接缝只收同一冻结输入：`injection.world` / `definitions` / `SEED` /
-    // `content_hash`。静态摆放由 `RtsMatch::create_with_definitions` 按登记段
-    // 派生，装配层不再产出第二份命令来源、不本地注入（p26 / D1）。
-    let driver: NetSessionDriver<UdpTransport> = NetSessionDriver::with_definitions(
+    // `content_hash`，随后取登记段 ↔ 实际实体 ID 的只读派生投影。
+    // 实体构造放在本函数之后的辅助段，保持「开局装配 → 席 1 上行帧 0 →
+    // 创建接缝 → 派生投影」的源码文本次序（p26 / D1）。
+    let (driver, derived) = create_driver_with_derived(
         SEED,
         injection.content_hash,
         injection.world.clone(),
-        frozen.clone(),
+        frozen,
         session,
     );
     // 数据驱动真实 glTF 目录：DefId → unitUI.yaml file → 本机 glTF，
     // 供运行期新完工建筑 / 英雄 / 单位懒烘焙，不落合成段代表键。
     let (runtime_catalog, paths) = load_runtime_catalog(&parsed);
-
-    // 派生段呈现投影：登记段索引 ↔ 内核实际生成的实体 ID（纯只读）。
-    let derived = DerivedPlacementSources::new(frozen, &driver.sim().static_placement_state())
-        .unwrap_or_else(|error| {
-            log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
-            panic!("lan_melee: reason=derived_placement_sources_failed error={error}");
-        });
 
     // 装配层表现只读绑定：派生实体先占 `1..=N`，帧 0 命令从 `N+1` 起按
     // 同一冻结批的稳定顺序登记；帧 0 应用后由 `ClientApp` 用实际实体复核。
@@ -648,6 +611,14 @@ pub fn run_match(launch: &LaunchConfig) {
                 .and_then(|dir| dir.parent())
                 .unwrap_or(std::path::Path::new("local_data/textures")),
         )
+        .with_local_icon_fallbacks(
+            paths
+                .ui_texture_dir
+                .as_ref()
+                .and_then(|dir| dir.parent())
+                .unwrap_or(std::path::Path::new("local_data/textures")),
+        )
+        .with_unit_info_dir(paths.slk_dir.as_deref())
         .with_local_mine(local_mine)
         .with_resource_targets(resource_targets)
         .with_start_locations(start_locations)
@@ -747,6 +718,85 @@ fn submit_ready_claim(
         log::error!(target: "w3_client", "ready send failed: error={}", error);
         panic!("lan_melee: reason=send_ready_failed error={error}");
     });
+}
+
+/// 开局批 canonical 化、Ready 摘要核对与帧 0 上行（唯一合法开局握手段）。
+///
+/// 席位 1 与零真人观战席分别上行同一份帧 0 批次；观战 `ReadyClaim` 只表达
+/// 只读观战就绪，AI 决策仍由各端 `run_ai` 重算，MUST NOT 写入 CommandBatch
+/// （R12.7 / ADR 0005 §4）。本段只操作传输层会话，不触碰权威状态。
+fn submit_opening_and_ready(
+    mut session: &mut ClientSession<UdpTransport>,
+    seat: u8,
+    referee: bool,
+    config: &MeleeConfig,
+    frozen: &w3_core::FrozenDefinitions,
+    content_hash: u64,
+    opening: &crate::melee::lan_setup::LanOpening,
+) {
+    let batch = opening.canonical_batch().unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "canonical opening batch failed: error={}", error);
+        panic!("lan_melee: reason=canonical_batch_failed error={error}");
+    });
+    log::info!(
+        target: "w3_client",
+        "melee opening batch ready: commands={} payload_bytes={} max_payload={} scope=single_packet",
+        opening.commands.len(),
+        batch.len(),
+        w3_net::melee::MAX_OPENING_PAYLOAD,
+    );
+    let melee_opening = MeleeOpening::new(
+        frozen.content_hash(),
+        content_hash,
+        SEED,
+        config.clone(),
+        batch,
+    )
+    .unwrap_or_else(|error| {
+        log::error!(target: "w3_client", "melee opening failed: error={}", error);
+        panic!("lan_melee: reason=melee_opening_failed error={error}");
+    });
+    submit_ready_claim(session, seat, melee_opening, referee);
+    if seat == SEAT_ONE {
+        opening
+            .uplink_canonical(&mut session)
+            .unwrap_or_else(|error| {
+                log::error!(target: "w3_client", "opening uplink failed: error={}", error);
+                panic!("lan_melee: reason=opening_uplink_failed error={error}");
+            });
+    } else if referee {
+        // 零真人形态：观战客户端上行同一份帧 0 批（确认的开局控制），
+        // AI 决策仍由各端 `run_ai` 重算，MUST NOT 写入 CommandBatch。
+        opening
+            .uplink_canonical(&mut session)
+            .unwrap_or_else(|error| {
+                log::error!(target: "w3_client", "observer opening uplink failed: error={}", error);
+                panic!("lan_melee: reason=observer_opening_uplink_failed error={error}");
+            });
+    }
+}
+
+/// 权威创建接缝与派生呈现投影（唯一 `NetSessionDriver` 构造点，p26 / D1）。
+///
+/// 只接收同一冻结输入：`seed` / `content_hash` / `world` / `definitions` /
+/// `session`。静态摆放由 `RtsMatch::create_with_definitions` 按登记段派生，
+/// 装配层不产出第二份命令来源、不本地注入；派生段索引与内核实际实体 ID
+/// 的映射纯只读，不触碰权威状态。
+fn create_driver_with_derived(
+    seed: u64,
+    content_hash: u64,
+    world: w3_core::StaticWorld,
+    frozen: &w3_core::FrozenDefinitions,
+    session: ClientSession<UdpTransport>,
+) -> (NetSessionDriver<UdpTransport>, DerivedPlacementSources) {
+    let driver: NetSessionDriver<UdpTransport> =
+        NetSessionDriver::with_definitions(seed, content_hash, world, frozen.clone(), session);
+    let derived = DerivedPlacementSources::new(frozen, &driver.sim().static_placement_state())
+        .unwrap_or_else(|error| {
+            log::error!(target: "w3_client", "derived placement sources failed: error={}", error);
+            panic!("lan_melee: reason=derived_placement_sources_failed error={error}");
+        });
+    (driver, derived)
 }
 
 /// 读取本机 config.toml 并构造数据驱动运行时模型目录（纯表现层只读）。

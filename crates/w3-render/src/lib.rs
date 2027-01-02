@@ -21,6 +21,7 @@ pub mod node;
 pub mod orientation;
 pub mod resident;
 pub mod scene;
+pub mod shadow;
 pub mod terrain;
 
 pub use error::RenderError;
@@ -58,4 +59,5 @@ pub use scene::{
     billboard_local_rotation, billboard_world_rotation, display_hints, facing_to_radians,
     world_to_f32,
 };
+pub use shadow::SHADOW_UV_SENTINEL;
 pub use terrain::{TerrainMesh, TerrainVertex};

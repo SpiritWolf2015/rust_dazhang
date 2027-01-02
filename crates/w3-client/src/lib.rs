@@ -51,6 +51,7 @@ pub mod client;
 pub mod client_fonts;
 pub mod combat_feedback;
 pub mod command_button_view;
+pub mod command_icons;
 pub mod faction;
 pub mod fdf_layout;
 pub mod fog;
@@ -71,6 +72,7 @@ pub mod rejoin;
 pub mod runtime_model_catalog;
 pub mod runtime_models;
 pub mod tileset_profile;
+pub mod unit_labels;
 pub mod viewing;
 pub mod viewport;
 

@@ -536,6 +536,7 @@ fn top_bar_fields_and_hero_column_match_snapshot_without_hash_change() {
         model.heroes,
         vec![HeroPortrait {
             id: ID_HERO,
+            def_id: 6,
             owner: LOCAL_PLAYER,
             level: 5,
             hp: hero_hp,
@@ -753,7 +754,10 @@ fn team_color_dots_are_limited_to_selected_grouped_or_debug_units() {
         .iter()
         .map(|entity| w3_client::hud::HudUnit {
             id: entity.id,
+            def_id: 0,
             hp: entity.hp,
+            attack: 0,
+            armor: 0,
             max_hp: entity.hp.max(1),
             mana: 0,
             max_mana: 0,

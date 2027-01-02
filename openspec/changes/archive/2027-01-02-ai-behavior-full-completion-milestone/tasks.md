@@ -2,10 +2,10 @@
 
 ## 1. 总纲成文与规格门
 
-- [ ] 1.1 按用户 2027-01-01 批评与方向拍板把本 change 定位为伞 change：产出 `proposal.md` / `specs/ai-player-lockstep/spec.md` / `design.md` / `tasks.md` 四件套与 `decision-memo.md`，含 11 项子 change 序列、归档条件与进度跟踪口径；验证：`openspec validate ai-behavior-full-completion-milestone` 与 `openspec validate --all` 通过、无 `Archive would refuse` INFO。
-- [ ] 1.2 实算并回填规格门指纹：`python tools/scripts/verify_all.py --fingerprint ai-behavior-full-completion-milestone` 的 64 位 sha256 写入 `decision-memo.md`「## 规格门」；验证：`python tools/scripts/check_encoding.py` 与**宿主机 Python 结构门禁 + 指纹一致**（`decision_memo_check` / `spec_gate_check` / `rule_doc_sync_check` / `analysis_doc_sync_check`）；完整 `python tools/scripts/verify_all.py` 由 VM 侧回传、收口按 3.2 核对，规格门指纹不失配，全部文件 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格。
-- [ ] 1.3 按 `reference-researcher` 正式参考对照报告补引 `design.md`「## 参考项目对照」：T1–T7 全命中、K1–K17 固定提交单点锚（不用工作树行号）、「子 change 序列的参考矩阵映射」表、协议 tag 9 起硬约束与 host 权威侧命令注入红线；按 `CODEBUDDY.md §8` 同步回查四份并重算指纹回填；验证：逐锚 `git show f66d2830:<path> | nl -ba` 可打开、`openspec validate` 仍 valid、指纹与 memo 一致。
-- [ ] 1.4 把三条参考缺口（四族建造真值口径 / 放置采木命令面与权威态形态 / 固定提交是否升级）如实登记进 `decision-memo.md`「待确认项」与 `design.md`「参考缺口登记」并回到用户拍板；验证：待确认项逐条写清「谁、用什么、怎么消」，未拍板项不冒充已确认、不臆造结论。
+- [x] 1.1 按用户 2027-01-01 批评与方向拍板把本 change 定位为伞 change：产出 `proposal.md` / `specs/ai-player-lockstep/spec.md` / `design.md` / `tasks.md` 四件套与 `decision-memo.md`，含 11 项子 change 序列、归档条件与进度跟踪口径；验证：`openspec validate ai-behavior-full-completion-milestone` 与 `openspec validate --all` 通过、无 `Archive would refuse` INFO。
+- [x] 1.2 实算并回填规格门指纹：`python tools/scripts/verify_all.py --fingerprint ai-behavior-full-completion-milestone` 的 64 位 sha256 写入 `decision-memo.md`「## 规格门」；验证：`python tools/scripts/check_encoding.py` 与**宿主机 Python 结构门禁 + 指纹一致**（`decision_memo_check` / `spec_gate_check` / `rule_doc_sync_check` / `analysis_doc_sync_check`）；完整 `python tools/scripts/verify_all.py` 由 VM 侧回传、收口按 3.2 核对，规格门指纹不失配，全部文件 UTF-8 无 BOM / LF / 末尾换行 / 无行尾空格。
+- [x] 1.3 按 `reference-researcher` 正式参考对照报告补引 `design.md`「## 参考项目对照」：T1–T7 全命中、K1–K17 固定提交单点锚（不用工作树行号）、「子 change 序列的参考矩阵映射」表、协议 tag 9 起硬约束与 host 权威侧命令注入红线；按 `CODEBUDDY.md §8` 同步回查四份并重算指纹回填；验证：逐锚 `git show f66d2830:<path> | nl -ba` 可打开、`openspec validate` 仍 valid、指纹与 memo 一致。
+- [x] 1.4 把三条参考缺口（四族建造真值口径 / 放置采木命令面与权威态形态 / 固定提交是否升级）如实登记进 `decision-memo.md`「待确认项」与 `design.md`「参考缺口登记」并回到用户拍板；验证：待确认项逐条写清「谁、用什么、怎么消」，未拍板项不冒充已确认、不臆造结论。
 
 ## 2. 11 项子 change 序列（按依赖顺序逐个新建 / 实施 / 归档，完成后勾选）
 
@@ -19,7 +19,7 @@
 - [x] 2.8 `ai-captain-and-waves`：captain 四态机 + 六级 `pickTarget` ladder + 编组 / 进攻 / 撤退权威态 + 复用 `assign_move` / `chase_target` / `order_attack` 内部接缝，替换 `SpawnWave` 计数器；新增权威态四处同步、三版本号按实施时权威值递增一次与 golden hash 重取、旧版拒绝、反向验证改坏验红。验证：重跑 `cargo test -p w3-core --test determinism`、编组与波次逐帧哈希一致 + 双实例 `first_difference()` 回归与三版本号 / golden hash 重取证据；给出三类文档同步结论。
 - [x] 2.9 `ai-difficulty-behavior`：三档行为差异（Easy 建表短一截 / 升级只 1 级 / 塔与二英雄跳过 / 首波延迟，Insane 存款翻倍与 `bypassFog` 真正影响经济，`bypassFog` 只作基于 `R10.5` 权威迷雾分槽的只读知识门），四族策略按席位真实族码查表；倍率 `[待核]` 按 ADR 0004 运行时注入。验证：三档 CPU 回归 + `cargo test -p w3-core --test determinism`、迷雾权威态不被反写断言；给出三类文档同步结论。
 - [x] 2.10 `ai-ei-behavior-verification`：EI 地图实跑验收，留存「农民造出祭坛 / 兵营、建筑完工后出英雄和步兵、工人分去采木头、军队出动」完整行为链的日志证据，不得用形状表、源码级判据或 `model fallback` 计数冒充。验证：真窗口 / VM 实跑日志证据由人工 / VM 给结论、AI 不代签；`cargo test --workspace` 与 `python3 tools/scripts/verify_all.py` 全绿；给出三类文档同步结论。
-- [ ] 2.11 `ai-behavior-milestone-closure`：汇总三类文档同步结论、主 specs 合并核对、11 项归档状态与人工清单，按归档条件收口本总 change。验证：总纲 `tasks.md` §1 / §2 / §3 全勾、`openspec validate --all` 与 `python3 tools/scripts/verify_all.py` 全绿、归档后主 `openspec/specs/` 已更新；本批（总纲成文）不执行归档。
+- [x] 2.11 `ai-behavior-milestone-closure`：汇总三类文档同步结论、主 specs 合并核对、11 项归档状态与人工清单，按归档条件收口本总 change。验证：总纲 `tasks.md` §1 / §2 / §3 全勾、`openspec validate --all` 与 `python3 tools/scripts/verify_all.py` 全绿、归档后主 `openspec/specs/` 已更新；本批（总纲成文）不执行归档。
 
 ## 3. 收口与归档前集成核对（全部子 change 完成后）
 

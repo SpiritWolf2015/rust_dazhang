@@ -328,7 +328,10 @@ fn referee_flag_parses_strictly() {
     assert_eq!(parse_referee_flag(Some("1")), Ok(true));
     for invalid in ["", "yes", "2", " 1"] {
         let error = parse_referee_flag(Some(invalid)).unwrap_err();
-        assert!(error.contains("reason=invalid_referee_flag"), "error={error}");
+        assert!(
+            error.contains("reason=invalid_referee_flag"),
+            "error={error}"
+        );
         assert!(error.contains(&format!("value={invalid}")), "error={error}");
     }
 }
@@ -351,7 +354,10 @@ fn computer_race_parses_strictly() {
     }
     for invalid in ["", "night_elf", "elf", "random2"] {
         let error = parse_computer_race(Some(invalid)).unwrap_err();
-        assert!(error.contains("reason=invalid_computer_race"), "error={error}");
+        assert!(
+            error.contains("reason=invalid_computer_race"),
+            "error={error}"
+        );
     }
 }
 
@@ -385,7 +391,10 @@ fn room_assembly_resolves_random_races_from_frozen_seed() {
     launch.slots[0].race = Race::Orc;
     assert_eq!(room_assembly(&launch, true).unwrap().races[0], Race::Orc);
     // CLI 中性夹具不读槽位，仍保持双席人族逐字节不变。
-    assert_eq!(room_assembly(&launch, false).unwrap().races, [Race::Human; 2]);
+    assert_eq!(
+        room_assembly(&launch, false).unwrap().races,
+        [Race::Human; 2]
+    );
 }
 
 /// 源码接线判据：观战分支不绑定本席 / 不提交输入，帧 0 由观战席上行，
@@ -405,12 +414,17 @@ fn referee_observation_branch_is_read_only_and_uplinks_frame_zero() {
         "referee observer bound:",
     ];
     for token in tokens {
-        assert!(LAN_SRC.contains(token), "reason=missing_token token={token}");
+        assert!(
+            LAN_SRC.contains(token),
+            "reason=missing_token token={token}"
+        );
     }
     assert!(!LAN_SRC.contains("submit_command("));
     assert!(!LAN_SRC.contains("submit_gameplay_command("));
     let start = LAN_SRC.find("pub fn run_match(").unwrap();
-    let end = LAN_SRC.find("/// Ready 摘要核对与 `ReadyClaim` 上行").unwrap();
+    let end = LAN_SRC
+        .find("/// Ready 摘要核对与 `ReadyClaim` 上行")
+        .unwrap();
     let body = &LAN_SRC[start..end];
     let with_local = body.find("app.with_local_seat(seat, Some(focus))").unwrap();
     let read_only = body.find(".with_read_only_view(referee)").unwrap();

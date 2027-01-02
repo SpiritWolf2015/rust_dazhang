@@ -42,7 +42,10 @@ fn derivation_covers_all_four_races_per_seat() {
                 .expect("resolved race must be one of the four");
             seen[pick] = true;
         }
-        assert!(seen.iter().all(|hit| *hit), "reason=four_races_not_covered seat={seat}");
+        assert!(
+            seen.iter().all(|hit| *hit),
+            "reason=four_races_not_covered seat={seat}"
+        );
     }
 }
 
@@ -101,14 +104,28 @@ fn defect_derivation_states_fail_the_same_criteria() {
         let pick = (super::derive(seed, 0) % Race::FOUR.len() as u64) as usize;
         let _ = seats;
         [
-            if races[0] == Race::Random { Race::FOUR[pick] } else { races[0] },
-            if races[1] == Race::Random { Race::FOUR[pick] } else { races[1] },
+            if races[0] == Race::Random {
+                Race::FOUR[pick]
+            } else {
+                races[0]
+            },
+            if races[1] == Race::Random {
+                Race::FOUR[pick]
+            } else {
+                races[1]
+            },
         ]
     };
     let seat_less_result = seat_less(0x5eed, [1, 2], [Race::Random, Race::Random]);
     assert_eq!(seat_less_result[0], seat_less_result[1]);
-    assert_eq!(seat_less_result, seat_less(0x5eed, [2, 1], [Race::Random, Race::Random]));
-    assert_ne!(formal, seat_less_result, "reason=seat_less_derivation_must_be_detected");
+    assert_eq!(
+        seat_less_result,
+        seat_less(0x5eed, [2, 1], [Race::Random, Race::Random])
+    );
+    assert_ne!(
+        formal, seat_less_result,
+        "reason=seat_less_derivation_must_be_detected"
+    );
     // 缺陷态 ③：静默回落人族段，绕过四族覆盖。
     let fallback = |_seed: u64, _seats: [u8; 2], _races: [Race; 2]| [Race::Human; 2];
     let mut fallback_hits = [false; 4];

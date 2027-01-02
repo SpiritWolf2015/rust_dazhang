@@ -62,8 +62,8 @@ fn main() {
         log::error!(target: "w3_client", "referee flag parse failed: error={}", error);
         panic!("lan_melee: {error}");
     });
-    let computer_race =
-        parse_computer_race(env_value(COMPUTER_RACE_ENV).as_deref()).unwrap_or_else(|error| {
+    let computer_race = parse_computer_race(env_value(COMPUTER_RACE_ENV).as_deref())
+        .unwrap_or_else(|error| {
             log::error!(target: "w3_client", "computer race parse failed: error={}", error);
             panic!("lan_melee: {error}");
         });

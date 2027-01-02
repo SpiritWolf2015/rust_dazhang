@@ -97,7 +97,10 @@ fn room_slot_settings_reach_launch_config() {
     state.apply(MenuAction::SetSlotTeam(0, 9));
     state.apply(MenuAction::SetSlotHandicap(0, Handicap::Fifty));
     // 电脑槽 MUST 先带难度；选难度即确认 Computer 槽（不变量无中间态）。
-    state.apply(MenuAction::SetSlotDifficulty(0, w3_core::AiDifficulty::Insane));
+    state.apply(MenuAction::SetSlotDifficulty(
+        0,
+        w3_core::AiDifficulty::Insane,
+    ));
     state.apply(MenuAction::SetSlotKind(0, SlotKind::Computer));
     state.apply(MenuAction::SetRevealed(true));
     state.apply(MenuAction::SetTeamsTogether(true));
@@ -475,18 +478,21 @@ fn computer_slot_difficulty_invariant_is_guarded() {
     use w3_core::AiDifficulty;
 
     assert!(
-        RoomSlot::validate_kind_difficulty(SlotKind::Computer, Some(AiDifficulty::Insane))
-            .is_ok()
+        RoomSlot::validate_kind_difficulty(SlotKind::Computer, Some(AiDifficulty::Insane)).is_ok()
     );
     assert!(RoomSlot::validate_kind_difficulty(SlotKind::Open, None).is_ok());
     let missing = RoomSlot::validate_kind_difficulty(SlotKind::Computer, None).unwrap_err();
-    assert!(missing.contains("reason=difficulty_required"), "error={missing}");
-    let forbidden = RoomSlot::validate_kind_difficulty(
-        SlotKind::Closed,
-        Some(AiDifficulty::Newbie),
-    )
-    .unwrap_err();
-    assert!(forbidden.contains("reason=difficulty_forbidden"), "error={forbidden}");
+    assert!(
+        missing.contains("reason=difficulty_required"),
+        "error={missing}"
+    );
+    let forbidden =
+        RoomSlot::validate_kind_difficulty(SlotKind::Closed, Some(AiDifficulty::Newbie))
+            .unwrap_err();
+    assert!(
+        forbidden.contains("reason=difficulty_forbidden"),
+        "error={forbidden}"
+    );
 
     let mut state = MenuState::default();
     state.apply(MenuAction::OpenLan);
@@ -499,9 +505,15 @@ fn computer_slot_difficulty_invariant_is_guarded() {
     // 选难度即确认 Computer 槽并带上难度；改档仍保持 Computer。
     state.apply(MenuAction::SetSlotDifficulty(0, AiDifficulty::Normal));
     assert_eq!(state.settings.slots[0].kind, SlotKind::Computer);
-    assert_eq!(state.settings.slots[0].difficulty, Some(AiDifficulty::Normal));
+    assert_eq!(
+        state.settings.slots[0].difficulty,
+        Some(AiDifficulty::Normal)
+    );
     state.apply(MenuAction::SetSlotDifficulty(0, AiDifficulty::Insane));
-    assert_eq!(state.settings.slots[0].difficulty, Some(AiDifficulty::Insane));
+    assert_eq!(
+        state.settings.slots[0].difficulty,
+        Some(AiDifficulty::Insane)
+    );
     // 切回非 Computer 时清掉难度，杜绝非法组合进入会话描述符。
     state.apply(MenuAction::SetSlotKind(0, SlotKind::Closed));
     assert_eq!(state.settings.slots[0].kind, SlotKind::Closed);
@@ -527,10 +539,16 @@ fn referee_mode_relaxes_can_start_only_for_host() {
     state.apply(MenuAction::EnterRoom);
     assert!(!state.local_is_referee());
     state.apply(MenuAction::SetSlotDifficulty(0, AiDifficulty::Insane));
-    assert!(!state.can_start(), "reason=non_referee_computer_slot_blocks_start");
+    assert!(
+        !state.can_start(),
+        "reason=non_referee_computer_slot_blocks_start"
+    );
     state.apply(MenuAction::SetObserverMode(ObserverMode::Referees));
     assert!(state.local_is_referee());
-    assert!(state.can_start(), "reason=referee_seat_does_not_need_open_slot");
+    assert!(
+        state.can_start(),
+        "reason=referee_seat_does_not_need_open_slot"
+    );
     assert_eq!(state.apply(MenuAction::StartGame), MenuOutcome::None);
     assert_eq!(state.countdown, COUNTDOWN_SECONDS);
     // 非裁判形态回退后立刻恢复既有判据。

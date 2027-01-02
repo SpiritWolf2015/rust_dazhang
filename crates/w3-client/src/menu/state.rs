@@ -160,9 +160,9 @@ impl RoomSlot {
     ) -> Result<(), String> {
         match (kind, difficulty) {
             (SlotKind::Computer, Some(_)) | (SlotKind::Open | SlotKind::Closed, None) => Ok(()),
-            (SlotKind::Computer, None) => Err(
-                "room slot: reason=difficulty_required kind=computer difficulty=none".into(),
-            ),
+            (SlotKind::Computer, None) => {
+                Err("room slot: reason=difficulty_required kind=computer difficulty=none".into())
+            }
             (SlotKind::Open | SlotKind::Closed, Some(_)) => {
                 Err("room slot: reason=difficulty_forbidden kind=human_or_closed".into())
             }
@@ -177,7 +177,11 @@ impl RoomSlot {
             None
         };
         Self::validate_kind_difficulty(kind, difficulty)?;
-        Ok(Self { kind, difficulty, ..self })
+        Ok(Self {
+            kind,
+            difficulty,
+            ..self
+        })
     }
 }
 
@@ -929,8 +933,14 @@ impl MenuState {
             .copied()
             .unwrap_or_else(|| RoomSlot::for_index(self.local_slot));
         let computer_difficulties = [
-            self.settings.slots.first().and_then(|entry| entry.difficulty),
-            self.settings.slots.get(1).and_then(|entry| entry.difficulty),
+            self.settings
+                .slots
+                .first()
+                .and_then(|entry| entry.difficulty),
+            self.settings
+                .slots
+                .get(1)
+                .and_then(|entry| entry.difficulty),
         ];
         LaunchConfig {
             bind: self.settings.bind.clone(),

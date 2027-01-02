@@ -251,10 +251,7 @@ impl LanOpening {
                     command.player_id == target
                         && command.execute_frame == Frame::new(frame)
                         && command.sequence == set_ai_sequence(index)
-                        && matches!(
-                            command.kind,
-                            GameplayCommandKind::SetAi { enabled: true }
-                        )
+                        && matches!(command.kind, GameplayCommandKind::SetAi { enabled: true })
                 },
             )
     }

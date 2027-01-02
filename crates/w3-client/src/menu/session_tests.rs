@@ -187,9 +187,18 @@ fn invalid_slot_encodings_are_rejected() {
 fn computer_difficulty_codes_roundtrip_and_reject_invalid_combinations() {
     use w3_core::AiDifficulty;
 
-    assert_eq!(bytes_of_computer(AiDifficulty::Newbie)[SESSION_HEADER + 6], 1);
-    assert_eq!(bytes_of_computer(AiDifficulty::Normal)[SESSION_HEADER + 6], 2);
-    assert_eq!(bytes_of_computer(AiDifficulty::Insane)[SESSION_HEADER + 6], 3);
+    assert_eq!(
+        bytes_of_computer(AiDifficulty::Newbie)[SESSION_HEADER + 6],
+        1
+    );
+    assert_eq!(
+        bytes_of_computer(AiDifficulty::Normal)[SESSION_HEADER + 6],
+        2
+    );
+    assert_eq!(
+        bytes_of_computer(AiDifficulty::Insane)[SESSION_HEADER + 6],
+        3
+    );
     for tier in [
         AiDifficulty::Newbie,
         AiDifficulty::Normal,

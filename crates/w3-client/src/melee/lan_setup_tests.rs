@@ -424,8 +424,9 @@ fn dual_ai_targets_emit_two_set_ai_in_stable_seat_order() {
     let defs = fnv_definitions();
     let start = crate::melee::lan_start::melee_start_commands(&map, &defs)
         .expect("lan setup tests: reason=valid_melee_start");
-    let single = LanOpening::from_start_commands(&fx.injection, &map, &defs, &[2], 0, start.clone())
-        .expect("lan setup tests: reason=single_target_valid");
+    let single =
+        LanOpening::from_start_commands(&fx.injection, &map, &defs, &[2], 0, start.clone())
+            .expect("lan setup tests: reason=single_target_valid");
     let dual =
         LanOpening::from_start_commands(&fx.injection, &map, &defs, &[1, 2], 0, start.clone())
             .expect("lan setup tests: reason=dual_target_valid");

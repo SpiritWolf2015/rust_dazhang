@@ -16,20 +16,41 @@ use super::*;
 use crate::lumber_harvest::{LumberPhase, LumberWorker};
 
 impl RtsMatch {
-    /// 实体是否为冻结常量启用且存活的金矿资源点：非木材资源、非主城、
-    /// 且 `gold_mine_initial > 0`（数据驱动判据、无名字 / rawcode 白名单）。
+    /// 实体是否为开启采集往返闭环时可识别的存活金矿资源点（数据驱动判据，
+    /// 无名字 / rawcode 白名单）。
+    ///
+    /// 闭环启用门取 [`Self::roundtrip_enabled`]（开局经济真值注入），类别由
+    /// 冻结角色表（中立建筑）+ 非木材资源 / 非主城共同判定；MUST NOT 再把
+    /// `gold_mine_initial > 0` 当作必需门：本机合法导出表无单矿储量真值列
+    /// （ADR 0004 `[待核]` 缺口），该常量中性为 0 时若继续拦截，真实开局会
+    /// 把 `Gather` 回落成「一条命令 +1 金」的一次性入账、采金闭环不开。
+    /// 未注入开局经济真值的合成夹具仍从 `gather()` 既有中性路径结算。
     pub(super) fn is_gold_mine_entity(&self, entity: EntityId) -> bool {
-        if entity == EntityId::NONE {
-            return false;
-        }
-        if self.defs.melee_mechanisms().combat.gold_mine_initial <= 0 {
+        if entity == EntityId::NONE || !self.roundtrip_enabled() {
             return false;
         }
         self.units.get(&entity).is_some_and(|unit| {
             unit.alive
                 && !self.defs.is_lumber_resource(unit.def_id)
                 && !self.defs.is_town_hall(unit.def_id)
+                && self.defs.faction_role(unit.def_id).is_some_and(|role| {
+                    role.is_building && role.slot == crate::ability_system::FactionSlot::Neutral
+                })
         })
+    }
+
+    /// 单矿初始储量：注入真值优先；未注入时取该金矿实体的权威生命值
+    /// （由本机合法导出地图 / 单位表投影，属既有权威状态，不冻结编译期
+    /// 经典数值，ADR 0004）。储量归零后停发携金，不凭空生成收益。
+    fn gold_mine_reserve(&self, mine: EntityId) -> i64 {
+        let injected = self.defs.melee_mechanisms().combat.gold_mine_initial;
+        if injected > 0 {
+            return injected;
+        }
+        self.units
+            .get(&mine)
+            .map(|unit| unit.hp.max(0))
+            .unwrap_or(0)
     }
 
     /// `Gather` 命令的唯一事务入口：闭环启用门成立时登记进唯一的
@@ -50,15 +71,15 @@ impl RtsMatch {
             self.gather(unit, player, mine);
             return;
         };
-        let combat = &self.defs.melee_mechanisms().combat;
         self.melee_mechanisms
             .gold_mine_workers
             .entry(unit)
             .or_insert(mine);
+        let reserve = self.gold_mine_reserve(mine);
         self.melee_mechanisms
             .gold_mine_remaining
             .entry(mine)
-            .or_insert(combat.gold_mine_initial.max(0));
+            .or_insert(reserve);
         if let Some(state) = self.units.get_mut(&unit) {
             state.gameplay.gathered = state.gameplay.gathered.saturating_add(1);
         }
@@ -82,9 +103,15 @@ impl RtsMatch {
     pub(super) fn gold_trip_gain(&mut self, unit: EntityId, mine: EntityId, player: u8) -> i64 {
         let (initial, max_workers, per_tick, gold_base) = {
             let combat = &self.defs.melee_mechanisms().combat;
+            // 单矿并行名额真值缺列（0）时与 `max_parallel_gatherers` 同口径
+            // 视为不限；注入正值时仍严格按名额截断，不冻结经典真值（ADR 0004）。
             (
-                combat.gold_mine_initial.max(0),
-                combat.gold_mine_max_workers,
+                self.gold_mine_reserve(mine),
+                if combat.gold_mine_max_workers > 0 {
+                    combat.gold_mine_max_workers
+                } else {
+                    i64::MAX
+                },
                 combat.gold_mine_per_tick,
                 combat.gather_gold_base,
             )

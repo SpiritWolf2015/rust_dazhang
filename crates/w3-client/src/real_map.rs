@@ -784,9 +784,19 @@ fn assemble_map_assets(
     // 消除 CPU 顶点色的纯色块 / 浅蓝平板。缺 tileset 时不设置 layers，地形
     // 优雅回退 CPU 顶点色（CI / 无本机资产）。
     if let Some(tiles) = &map.terrain_tiles {
+        // 地表 / 水面贴图 MUST 与模型贴图共用同一个 `TextureArrayBuilder`，
+        // 否则后续追加腐地贴图时重建数组会丢掉地表层、让全图误采样腐地。
         let mut ground = [-1.0f32; 6];
+        let builder = &mut map.texture_builder;
         for (index, image) in tiles.iter().take(6).enumerate() {
-            ground[index] = map.textures.push_image(image) as f32;
+            let layer = builder.push(&format!("@terrain/{}", profile.layers[index]), image);
+            if layer != builder.layer_count() - 1 {
+                return Err(RealMapError::Texture {
+                    path: PathBuf::from(&profile.layers[index]),
+                    message: "terrain texture layer exhausted".into(),
+                });
+            }
+            ground[index] = layer as f32;
         }
         let water = match &paths.water_texture {
             Some(path) => {
@@ -794,11 +804,19 @@ fn assemble_map_assets(
                     path: path.clone(),
                     message: error.to_string(),
                 })?;
-                map.textures.push_image(&image) as f32
+                let layer = builder.push(&format!("@terrain/water/{}", path.display()), &image);
+                if layer != builder.layer_count() - 1 {
+                    return Err(RealMapError::Texture {
+                        path: path.clone(),
+                        message: "water texture layer exhausted".into(),
+                    });
+                }
+                layer as f32
             }
             // 未配置水贴图：water 置负，水顶点回退半透明纯色，不阻断装配。
             None => -1.0,
         };
+        map.textures = builder.build();
         map.terrain_texture_layers = Some(TerrainTextureLayers { ground, water });
     }
     // 皮肤是纯装饰：逐张装载、逐项失败仅降级对应槽，不阻断地形 / 模型装配。

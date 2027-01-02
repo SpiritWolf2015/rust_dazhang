@@ -4,7 +4,7 @@ use w3_render::display_hints;
 
 use crate::hud::{HudModel, HudUnit, to_color};
 
-/// 绘制单个单位的只读状态视觉：血条、选中绿圈 / 框、英雄蓝条与等级徽章。
+/// 绘制单个单位的只读状态视觉：血条、选中贴地绿圈、英雄蓝条与等级徽章。
 ///
 /// 所有几何以 `unit.bounds_*`（真实模型投影包围盒）为锚点，贴合 3D 实体；
 /// 2.5px 队伍色点仅对选中 / 编组 / 调试态显示，消除全场紫点（R13.6）。
@@ -36,16 +36,10 @@ pub(super) fn draw_unit_status(
         frame = egui::Rect::from_center_size(center, egui::vec2(12.0, 12.0));
     }
     if let Some(ring) = hints.selection_ring {
-        // 选中绿圈贴合模型包围盒底部中心，并加贴边选框。
+        // 选中绿圈贴合模型包围盒底部中心；经典 War3 无屏幕空间 2D 矩形选框。
         let ring_center = egui::pos2(frame.center().x, frame.max.y - frame.height() * 0.15);
         let radius = (frame.width().max(12.0) * 0.55).min(48.0);
         painter.circle_stroke(ring_center, radius, egui::Stroke::new(2.0, to_color(ring)));
-        painter.rect_stroke(
-            frame,
-            egui::CornerRadius::ZERO,
-            egui::Stroke::new(1.5, to_color(ring)),
-            egui::StrokeKind::Outside,
-        );
     }
     // 血条：受伤 / 选中 / 己方单位常显，贴合真实模型顶边。
     let show_hp = unit.selected || unit.hp < unit.max_hp || unit.owner == model.local_player;

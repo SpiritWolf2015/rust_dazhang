@@ -7,7 +7,8 @@
 //! Relay 只持有席位 / 帧权威与不可变命令日志，不加载地图、不持有
 //! `RtsMatch`、不推进模拟、不成为第二状态所有者；墙钟只给启动失败上界，
 //! 不驱动帧序。帧 0 只在所有确认同源、完整批匹配、角色合法时封存一次，
-//! 且先写 `CommandLog` 再广播；运行期按有界帧窗口与稳定命令键收集独立命令。
+//! 且先写 `CommandLog` 再广播；运行期按有界帧窗口与稳定命令键收集独立命令，
+//! 迟到输入在 relay 统一钳制到当前收集帧，越界未来帧明确拒绝。
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,8 @@ use w3_net::melee::{
     CommandEntry, CommandKey, DEFAULT_STARTUP_DEADLINE_TICKS, MELEE_MODE, MeleeConfig,
     OBSERVER_SEAT, OBSERVER_TOKEN, RUNTIME_FRAME_WINDOW, ReadyClaim, SEAT_ONE,
     canonical_opening_batch, check_single_packet_budget, parse_melee_hello, parse_ready,
-    payload_welcome_melee, validate_opening_batch, validate_runtime_batch,
+    payload_welcome_melee, remap_runtime_batch_frame, validate_opening_batch,
+    validate_runtime_batch,
 };
 use w3_net::packet::{
     FrameCommands, Packet, PacketKind, decode_commands, encode_commands, parse_ack,
@@ -581,7 +583,7 @@ impl<T: Transport> MeleeRelay<T> {
     }
 
     /// 帧 0 只从席 1 的已登记原端点经 `submit_input` 上行完整批；
-    /// 运行期按目标帧暂存，关闭后迟到 / 越界包不挪帧。
+    /// 运行期按目标帧暂存，迟到输入统一钳制到当前收集帧，越界未来帧拒绝。
     fn handle_input(&mut self, packet: Packet, from: Endpoint) -> Result<(), RelayError> {
         let Some(seat) = self.registered_seat(&from, packet.sender, "input")? else {
             return Ok(());
@@ -660,27 +662,37 @@ impl<T: Transport> MeleeRelay<T> {
             ));
         }
         let upper = self.current_frame.saturating_add(RUNTIME_FRAME_WINDOW - 1);
-        if packet.frame < self.current_frame || packet.frame > upper {
-            // 关闭后迟到 / 越界包不挪帧、不写缓存、不改帧序；结构化英文警告。
-            log::warn!(target: "w3_relay", "runtime input outside frame window: action=ignore_no_shift frame={} current={} upper={upper} seat={seat}", packet.frame, self.current_frame);
+        if packet.frame > upper {
+            // 越界未来帧直接拒绝，不写缓存、不改帧序；结构化英文警告。
+            log::warn!(target: "w3_relay", "runtime input beyond frame window: action=reject_future frame={} current={} upper={upper} seat={seat}", packet.frame, self.current_frame);
             return Ok(());
         }
-        let (commands, gameplay) = match decode_commands(&packet.payload) {
+        // 仅迟到运行期输入钳制到当前收集帧；窗口内未来帧保持原目标帧。
+        // 重映射只在 relay 发生一次，全部客户端收到一致的广播帧序列，
+        // 不把命令挪到已关闭帧，也不改变帧编排顺序。
+        let effective_frame = packet.frame.max(self.current_frame);
+        if effective_frame != packet.frame {
+            log::warn!(target: "w3_relay", "runtime input clamped to current frame: action=clamp_to_current frame={} effective_frame={} current={} upper={upper} seat={seat}", packet.frame, effective_frame, self.current_frame);
+        }
+        let (mut commands, mut gameplay) = match decode_commands(&packet.payload) {
             Ok(decoded) => decoded,
             Err(error) => return self.fail(&format!("runtime batch decode failed: error={error}")),
         };
+        // 命令内部 execute_frame 与包头同步重映射，避免整批校验帧号不匹配。
+        remap_runtime_batch_frame(packet.frame, effective_frame, &mut commands, &mut gameplay);
         let batch =
-            match validate_runtime_batch(packet.frame, seat, &self.config, &commands, &gameplay) {
+            match validate_runtime_batch(effective_frame, seat, &self.config, &commands, &gameplay)
+            {
                 Ok(batch) => batch,
                 Err(error) => {
                     return self.fail(&format!("runtime batch validation failed: error={error}"));
                 }
             };
-        let collector = self.runtime.entry(packet.frame).or_default();
+        let collector = self.runtime.entry(effective_frame).or_default();
         if let Err(error) = collector.merge(batch) {
             return self.fail(&format!("runtime command conflict: error={error}"));
         }
-        self.send_ack(&from, packet.sequence, packet.frame)?;
+        self.send_ack(&from, packet.sequence, effective_frame)?;
         Ok(())
     }
 

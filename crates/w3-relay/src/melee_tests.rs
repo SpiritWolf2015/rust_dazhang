@@ -2,7 +2,7 @@
 //! 同端点恢复、canonical / 版本 / desync 边界与缺陷态反向验证。
 
 use super::*;
-use w3_core::{CommandKind, Frame, GameplayCommandKind, SimFixed};
+use w3_core::{CommandKind, DefId, EntityId, Frame, GameplayCommandKind, SimFixed};
 use w3_net::LoopbackBus;
 use w3_net::LoopbackTransport;
 use w3_net::SharedBus;
@@ -895,12 +895,14 @@ fn runtime_rejects_wrong_endpoint_sender_seat_frame_and_system_control() {
 }
 
 #[test]
-fn late_or_out_of_window_runtime_packets_do_not_shift_frames() {
+fn future_runtime_packets_beyond_window_are_rejected() {
     let mut harness = Harness::new(2, 90);
     let endpoints = harness.register_all();
     harness.seal(&endpoints);
     let frame = harness.relay.current_frame();
-    // 超出有界窗口（当前与下一帧）的未来包。
+    // 先清空握手阶段遗留 ACK，只观测未来包的处理结果。
+    let _ = drain(harness.client(endpoints[0]));
+    // 超出有界窗口（当前与下一帧）的未来包继续明确拒绝。
     let packet = Packet::new(
         PacketKind::Input,
         1,
@@ -919,18 +921,93 @@ fn late_or_out_of_window_runtime_packets_do_not_shift_frames() {
     assert_eq!(harness.relay.current_frame(), frame);
     assert_eq!(harness.relay.runtime_command_count(frame + 3), 0);
     assert_eq!(harness.relay.log().len(), 1);
-    // 正常关闭一帧后，迟到包不挪到下一帧。
-    let mut second = Harness::new(2, 90);
-    let endpoints = second.register_all();
-    second.seal(&endpoints);
-    let current = second.relay.current_frame();
-    second.relay.tick().unwrap();
-    second.relay.tick().unwrap();
-    assert_eq!(second.relay.current_frame(), current + 1);
-    second.send_runtime(endpoints[0], 1, current, &[noop(current, 1, 1)], &[]);
-    assert_eq!(second.relay.current_frame(), current + 1);
-    assert_eq!(second.relay.runtime_command_count(current + 1), 0);
-    assert_eq!(second.relay.log().from_frame(current)[0].commands.len(), 0);
+    let acks = drain(harness.client(endpoints[0]))
+        .into_iter()
+        .filter(|packet| packet.kind == PacketKind::Ack)
+        .count();
+    assert_eq!(acks, 0, "future frame must not be acknowledged");
+}
+
+#[test]
+fn late_train_peasant_runtime_input_is_clamped_to_current_frame() {
+    let mut harness = Harness::new(2, 90);
+    let endpoints = harness.register_all();
+    harness.seal(&endpoints);
+    // 关闭帧 1，当前收集帧为 2；模拟 llvmpipe 掉帧后训练农民的迟到包。
+    harness.relay.tick().unwrap();
+    harness.relay.tick().unwrap();
+    let current = harness.relay.current_frame();
+    assert_eq!(current, 2);
+    let late_frame = current - 1;
+    let producer = EntityId::new(1).unwrap();
+    let unit_def: DefId = 1_580_513_971;
+    let train = GameplayCommand::new(
+        Frame::new(late_frame),
+        1,
+        7,
+        GameplayCommandKind::Train {
+            producer,
+            unit_def,
+            is_building: false,
+        },
+    );
+    // 反向验证元断言：旧拒绝判据在该包上为真，恢复旧逻辑则下列入队断言必失败。
+    assert!(
+        late_frame < current,
+        "legacy reject predicate must match this late packet"
+    );
+    let _ = drain(harness.client(endpoints[0]));
+    harness.send_runtime(endpoints[0], 1, late_frame, &[], &[train]);
+    assert_eq!(harness.relay.phase(), &MeleePhase::Running);
+    assert_eq!(
+        harness.relay.current_frame(),
+        current,
+        "clamping must not shift frame sequence"
+    );
+    assert_eq!(harness.relay.runtime_command_count(late_frame), 0);
+    assert_eq!(harness.relay.runtime_command_count(current), 1);
+
+    let ack = drain(harness.client(endpoints[0]))
+        .into_iter()
+        .find(|packet| packet.kind == PacketKind::Ack)
+        .expect("ack missing for clamped late input");
+    assert_eq!(ack.frame, current, "ack must use unified current frame");
+    assert_eq!(parse_ack(&ack.payload).unwrap(), 0);
+
+    harness.relay.tick().unwrap();
+    harness.relay.tick().unwrap();
+    assert_eq!(harness.relay.current_frame(), current + 1);
+    let logged = harness.relay.log().from_frame(current);
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].frame, current);
+    assert_eq!(logged[0].gameplay.len(), 1);
+    assert_eq!(
+        logged[0].gameplay[0].execute_frame,
+        Frame::new(current),
+        "decoded command execute_frame must be remapped"
+    );
+    assert_eq!(
+        logged[0].gameplay[0].kind,
+        GameplayCommandKind::Train {
+            producer,
+            unit_def,
+            is_building: false,
+        }
+    );
+    let broadcasts = endpoints
+        .iter()
+        .map(|&id| {
+            drain(harness.client(id))
+                .into_iter()
+                .find(|packet| packet.kind == PacketKind::Frame && packet.frame == current)
+                .expect("clamped frame broadcast missing")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(broadcasts[0].payload, broadcasts[1].payload);
+    let (commands, gameplay) = decode_commands(&broadcasts[0].payload).unwrap();
+    assert!(commands.is_empty());
+    assert_eq!(gameplay.len(), 1);
+    assert_eq!(gameplay[0].execute_frame, Frame::new(current));
 }
 
 // ---- 2.4 同端点恢复、游标与缺陷态反向验证 ----

@@ -370,6 +370,10 @@ pub struct ClientApp<P: StepDriver> {
     blight_layer: Option<f32>,
     /// 上一帧已构造的腐地格集合（稳定序，相同时不重建顶点）。
     blight_cells: BTreeSet<(i32, i32)>,
+    /// 腐地派生只读诊断是否已记录一次（表现层）。
+    blight_logged: bool,
+    /// 本席最近金矿是否已从应用帧 0 后的只读快照补绑（表现层）。
+    local_mine_bound: bool,
     /// 扎根古树 / 静止建筑实体 ID：插值 MUST 跳过，保持静止渲染。
     static_entity_ids: BTreeSet<u64>,
 }
@@ -379,6 +383,16 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     pub fn new(driver: P, terrain: TerrainMesh, library: ModelLibrary, max_frames: u32) -> Self {
         let extent = terrain.columns.max(terrain.rows) as f64 * terrain.cell_size as f64;
         let _ = extent; // HUD 拾取映射在 `mapper` 内按当前地形实时计算
+        // 只读诊断：地表 surface 分布用于核查是否误用暗色 / 腐地风格贴图。
+        let mut surfaces = std::collections::BTreeMap::new();
+        for vertex in &terrain.vertices {
+            *surfaces.entry(vertex.surface as i32).or_insert(0usize) += 1;
+        }
+        log::info!(
+            target: "w3_client",
+            "terrain surface histogram: {:?} scope=presentation_only",
+            surfaces
+        );
         Self {
             driver,
             scene: Scene::default(),
@@ -439,6 +453,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             entity_models: BTreeMap::new(),
             blight_layer: None,
             blight_cells: BTreeSet::new(),
+            blight_logged: false,
+            local_mine_bound: false,
             static_entity_ids: BTreeSet::new(),
         }
     }
@@ -1217,6 +1233,40 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             .input
             .apply(action, &view, &mapper, &events, movability)
             .map_err(ClientError::Input)?;
+        if !matches!(
+            action,
+            InputAction::SelectStart(_) | InputAction::SelectDrag(_) | InputAction::SelectEnd(_)
+        ) {
+            let kinds: Vec<&str> = commands
+                .iter()
+                .map(|command| match command {
+                    ClientCommand::Simulation(_) => "sim",
+                    ClientCommand::Gameplay(_) => "gameplay",
+                })
+                .collect();
+            let economy = self
+                .driver
+                .snapshot()
+                .gameplay
+                .players
+                .get(&self.input.local_player())
+                .map(|player| {
+                    (
+                        player.gold,
+                        player.lumber,
+                        player.supply_used,
+                        player.supply_cap,
+                    )
+                });
+            log::info!(
+                target: "w3_client",
+                "input command resolved: action={:?} count={} kinds={} economy={:?} scope=presentation_only",
+                action,
+                commands.len(),
+                kinds.join(","),
+                economy
+            );
+        }
         for command in &commands {
             self.driver.enqueue(command.clone())?;
         }
@@ -1440,6 +1490,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         };
         let mut cells = snapshot.faction_mechanics.blight_cells.clone();
         let cell_size = self.terrain.cell_size;
+        let mut undead_buildings = 0usize;
         for position in &snapshot.positions {
             if !position.alive {
                 continue;
@@ -1454,6 +1505,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             if !is_undead_building {
                 continue;
             }
+            undead_buildings += 1;
             let scale = crate::real_map::WORLD_SCALE as f32 / w3_core::SCALE as f32;
             let x = position.x as f32 * scale;
             let y = position.y as f32 * scale;
@@ -1461,12 +1513,67 @@ impl<P: StepDriver + 'static> ClientApp<P> {
             let cy = ((y - self.terrain.origin[1]) / cell_size).floor() as i32;
             cells.insert((cx, cy));
         }
+        // 只读诊断：区分权威腐地格与非空派生覆盖，定位地表视觉来源。
+        if !self.blight_logged || cells.len() != self.blight_cells.len() {
+            self.blight_logged = true;
+            log::info!(
+                target: "w3_client",
+                "blight overlay derived: authority_cells={} undead_buildings={} total_cells={} scope=presentation_only",
+                snapshot.faction_mechanics.blight_cells.len(),
+                undead_buildings,
+                cells.len()
+            );
+        }
         if cells == self.blight_cells {
             return;
         }
         let vertices = build_blight_vertices(&cells, &self.terrain, cell_size, layer);
         self.scene.set_blight_vertices(vertices);
         self.blight_cells = cells;
+    }
+
+    /// 帧 0 应用后由只读快照补绑本席最近金矿（表现层只读，不进哈希）。
+    ///
+    /// Welcome 绑定早于帧 0 命令应用，彼时快照只有静态摆放、没有本席主城，
+    /// `local_mine_for_seat` 会返回 `EntityId::NONE`；此处在首个应用帧
+    /// 后按同一冻结边界重算一次，使 `G` 键采集指向真实金矿。
+    fn sync_local_mine(&mut self, snapshot: &w3_core::Snapshot) {
+        if self.local_mine_bound
+            || self.read_only_view
+            || self.input.default_mine() != w3_core::EntityId::NONE
+        {
+            return;
+        }
+        let Some(seat) = self.local_seat else {
+            return;
+        };
+        let focus = self.seat_camera_pan.unwrap_or([0.0, 0.0]);
+        let mine = crate::melee::lan_launch::local_mine_for_seat(snapshot, seat, focus);
+        if mine != w3_core::EntityId::NONE {
+            self.input.set_local_mine(mine);
+            self.local_mine_bound = true;
+            // 只读诊断：本席金矿的权威 owner / def_id / 定义层角色，供采集链路核对。
+            let sample = snapshot
+                .positions
+                .iter()
+                .find(|position| position.entity == mine.value())
+                .map(|position| {
+                    format!(
+                        "owner={},def={},role={:?}",
+                        position.owner,
+                        position.def_id,
+                        snapshot.defs.faction_role(position.def_id)
+                    )
+                })
+                .unwrap_or_else(|| "missing".into());
+            log::info!(
+                target: "w3_client",
+                "local mine rebound: seat={} mine={} authority={} scope=presentation_only",
+                seat,
+                mine.value(),
+                sample
+            );
+        }
     }
 
     /// 窗口创建前把真实腐地 PNG 追加到统一贴图数组，取得层索引。
@@ -1501,6 +1608,7 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         // 每帧同步只读资源点集合（金矿 / 树木），右键采集绑定真实权威实体。
         self.input
             .set_resource_targets(ResourceTargets::from_snapshot(&snapshot));
+        self.sync_local_mine(&snapshot);
         // 数据驱动模型绑定与腐地派生：只读消费权威快照，不改 step() / 哈希。
         self.sync_runtime_models(&snapshot);
         let gpu = self
@@ -1584,9 +1692,12 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         }
         // 命令卡点击：键盘与点击都归一化为同一个 `InputAction`、汇入同一
         // `InputState::apply`，不携带「命令来源标记」（D1 / C2 / R13.6）。
-        // 12 格网格点击优先回传该格绑定的经典键字母（`command_hotkey`）；
-        // 既有 `command_action` 映射保留为兼容回退（BREAKING 无）。
-        let pending = if let Some(key) = interaction.command_hotkey {
+        // 12 格网格点击优先回传格位下标（`command_slot`）：真值卡缺热键时
+        // 仍能从同一张卡精确还原 `CardCommand`；经典键字母与既有 `command_action`
+        // 映射保留为兼容回退（BREAKING 无）。
+        let pending = if let Some(slot) = interaction.command_slot {
+            Some(InputAction::CardSlot(slot))
+        } else if let Some(key) = interaction.command_hotkey {
             Some(InputAction::Hotkey(key))
         } else {
             interaction.command_action.map(|action| match action {

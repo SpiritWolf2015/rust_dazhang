@@ -613,6 +613,35 @@ pub fn validate_opening_batch(
     Ok((commands, gameplay))
 }
 
+/// 迟到运行期整批帧号重映射：只把目标帧与包帧一致的命令改写到当前收集帧。
+///
+/// 该重映射只由 relay 在解码后、校验前统一执行一次；包帧与命令内部目标帧
+/// 本来就不一致的批保持原样，交由 `validate_runtime_batch` 显式拒绝，
+/// 不做静默猜测。重映射后集合键、缓存、ACK 与广播均使用同一当前帧，
+/// 不改变命令按 `(ExecuteFrame, PlayerId, Sequence, Arrival)` 的稳定排序语义。
+pub fn remap_runtime_batch_frame(
+    packet_frame: u64,
+    current_frame: u64,
+    commands: &mut [Command],
+    gameplay: &mut [GameplayCommand],
+) {
+    if packet_frame >= current_frame {
+        return;
+    }
+    for command in commands
+        .iter_mut()
+        .filter(|command| command.execute_frame.value() == packet_frame)
+    {
+        command.execute_frame = Frame::new(current_frame);
+    }
+    for command in gameplay
+        .iter_mut()
+        .filter(|command| command.execute_frame.value() == packet_frame)
+    {
+        command.execute_frame = Frame::new(current_frame);
+    }
+}
+
 /// 常规运行期整批校验：端点 / 包 / 命令席与目标帧一致，且无开局 / 系统控制。
 pub fn validate_runtime_batch(
     packet_frame: u64,

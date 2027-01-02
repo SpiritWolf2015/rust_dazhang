@@ -18,7 +18,7 @@ use std::sync::Arc;
 use w3_app::freeze_f64;
 use w3_core::{
     Command, CommandKind, DefId, DefinitionTables, EntityId, Event, Frame, FrozenDefinitions,
-    GameplayCommand, GameplayCommandKind, NEUTRAL_OWNER, SCALE, SimFixed, Snapshot, WorldView,
+    GameplayCommand, GameplayCommandKind, SCALE, SimFixed, Snapshot, WorldView,
 };
 
 use crate::melee::command_card::{CardCommand, CardId, CardKind, CommandCatalog};
@@ -438,6 +438,10 @@ pub enum InputAction {
     /// 「键 → action」表在 `apply` 内翻译（R13.2 / D1）。键盘与点击都回传它，
     /// MUST NOT 携带「命令来源标记」进命令面（C2 / R13.6）。
     Hotkey(char),
+    /// 命令卡点击归一化：携带 12 格下标，由当前真值卡还原精确 `CardCommand`。
+    /// 与 `Hotkey` 共用同一 `InputState::apply` / `apply_card_command` 命令面；
+    /// 真值卡缺导出热键时点击仍可生效（D1 / R13.1）。
+    CardSlot(u8),
     /// `M` 移动瞄准：进入表现层瞄准态，不生成命令。
     MoveAim,
     /// `A` 攻击瞄准：点敌方单位走既有 `Attack`，点地面走 `AttackMove`
@@ -883,6 +887,33 @@ impl InputState {
         if let Some((_, id)) = nearest {
             self.selection.insert(id);
         }
+        // 表现层只读诊断：框选命中结果与本席单位投影中心，便于真窗口链路定位。
+        let centers: Vec<String> = view
+            .entities
+            .iter()
+            .filter(|entity| entity.alive && entity.owner == self.local_player)
+            .take(16)
+            .map(|entity| {
+                let center = mapper.entity_screen_center(
+                    entity.id,
+                    [
+                        entity.x as f64 / SCALE as f64,
+                        entity.y as f64 / SCALE as f64,
+                    ],
+                );
+                format!("{}:{:.0},{:.0}", entity.id, center[0], center[1])
+            })
+            .collect();
+        log::info!(
+            target: "w3_client",
+            "selection drag resolved: rect=[{:.0},{:.0}]..[{:.0},{:.0}] selected={} local_centers={} scope=presentation_only",
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            self.selection.len(),
+            centers.join("|")
+        );
         self.drag_start = None;
         self.drag_current = None;
     }
@@ -896,7 +927,10 @@ impl InputState {
     ) -> Option<EntityId> {
         let mut best: Option<(f64, u64)> = None;
         for entity in &view.entities {
-            if !entity.alive || entity.owner == self.local_player {
+            if !entity.alive
+                || entity.owner == self.local_player
+                || self.resource_targets.kind_of(entity.id).is_some()
+            {
                 continue;
             }
             let world = [
@@ -922,7 +956,7 @@ impl InputState {
 
     /// 拾取屏幕点处的中立资源点（金矿 / 树木），返回类别与 `EntityId`。
     ///
-    /// 只从当前只读快照派生的资源点集合中命中，并要求实体存活且属中立席，
+    /// 只从当前只读快照派生的资源点定义集合中命中，并要求实体存活且非本席，
     /// 避免把敌方单位误判成资源点（R1.4 / R3.3）。
     fn pick_resource(
         &self,
@@ -931,9 +965,12 @@ impl InputState {
         point: [f64; 2],
     ) -> Option<(ResourceKind, EntityId)> {
         let mut best: Option<(f64, ResourceKind, EntityId)> = None;
+        let mut nearest: Option<(f64, u64, String)> = None;
         for entity in &view.entities {
+            // 真实 War3 地图的金矿 / 树木 owner 为 15 / 12（非 `NEUTRAL_OWNER=0`），
+            // 故只以只读快照派生的资源定义集合为准，不再以 owner==0 误拒（R1.4 / R3.3）。
             if !entity.alive
-                || entity.owner != NEUTRAL_OWNER
+                || entity.owner == self.local_player
                 || (!self.resource_targets.mines.contains(&entity.id)
                     && !self.resource_targets.trees.contains(&entity.id))
             {
@@ -945,6 +982,25 @@ impl InputState {
                 entity.y as f64 / SCALE as f64,
             ];
             let (unit_min, unit_max) = mapper.entity_screen_box(entity.id, world);
+            let center = mapper.entity_screen_center(entity.id, world);
+            let distance = (center[0] - point[0]).hypot(center[1] - point[1]);
+            if nearest.as_ref().is_none_or(|(d, _, _)| distance < *d) {
+                nearest = Some((
+                    distance,
+                    entity.id,
+                    format!(
+                        "{:?}:{}@{:.0},{:.0} box=[{:.0},{:.0}]..[{:.0},{:.0}]",
+                        kind,
+                        entity.id,
+                        center[0],
+                        center[1],
+                        unit_min[0],
+                        unit_min[1],
+                        unit_max[0],
+                        unit_max[1]
+                    ),
+                ));
+            }
             let inside = point[0] >= unit_min[0] - PICK_RADIUS
                 && point[0] <= unit_max[0] + PICK_RADIUS
                 && point[1] >= unit_min[1] - PICK_RADIUS
@@ -952,14 +1008,43 @@ impl InputState {
             if !inside {
                 continue;
             }
-            let center = mapper.entity_screen_center(entity.id, world);
-            let distance = (center[0] - point[0]).hypot(center[1] - point[1]);
-            if best.is_none_or(|(best_distance, _, _)| distance < best_distance) {
+            // 金矿建筑周围常与树木包围盒重叠：命中金矿时优先于树木，
+            // 避免右键金矿被近处树抢走而误发 `HarvestLumber`（R3.3）。
+            let rank = |kind: ResourceKind| match kind {
+                ResourceKind::GoldMine => 0u8,
+                ResourceKind::Tree => 1u8,
+            };
+            if best.is_none_or(|(best_distance, best_kind, _)| {
+                (rank(kind), distance) < (rank(best_kind), best_distance)
+            }) {
                 let id = EntityId::new(entity.id)?;
                 best = Some((distance, kind, id));
             }
         }
-        let (_, kind, id) = best?;
+        if best.is_none() && !self.selection.is_empty() {
+            if let Some((distance, _, detail)) = nearest {
+                log::info!(
+                    target: "w3_client",
+                    "resource pick miss: point=[{:.0},{:.0}] nearest_distance={:.0} nearest={} scope=presentation_only",
+                    point[0],
+                    point[1],
+                    distance,
+                    detail
+                );
+            }
+        }
+        let (distance, kind, id) = best?;
+        if !self.selection.is_empty() {
+            log::info!(
+                target: "w3_client",
+                "resource pick hit: point=[{:.0},{:.0}] kind={:?} id={} distance={:.0} scope=presentation_only",
+                point[0],
+                point[1],
+                kind,
+                id.value(),
+                distance
+            );
+        }
         Some((kind, id))
     }
 
@@ -1104,6 +1189,48 @@ impl InputState {
                 // 键盘与命令卡点击都归一化到此：查当前卡键表得既有命令面
                 // 动作，未绑定字母显式不生成命令（不静默降级）。
                 let command = self.key_actions.get(&key).copied();
+                log::info!(
+                    target: "w3_client",
+                    "hotkey resolved: key={} card={:?} selection={} bound={:?} scope=presentation_only",
+                    key,
+                    self.current_card,
+                    self.selection.len(),
+                    command
+                );
+                match command {
+                    Some(command) => self.apply_card_command(command, view, movability),
+                    None => Ok(Vec::new()),
+                }
+            }
+            InputAction::CardSlot(slot) => {
+                // 与 HUD `derive_command_card` 同源：按选中首个实体定义取真值卡，
+                // 缺真值时回落编译期目录卡；格位下标直接还原按钮命令。
+                let primary_def = self
+                    .selection
+                    .iter()
+                    .filter_map(|id| self.entity_defs.get(id).copied())
+                    .next();
+                let command = match primary_def {
+                    Some(def_id) => self
+                        .catalog
+                        .card_for_def(def_id, self.current_card)
+                        .at(slot)
+                        .map(|button| button.command),
+                    None => self
+                        .catalog
+                        .card(self.current_card)
+                        .at(slot)
+                        .map(|button| button.command),
+                };
+                log::info!(
+                    target: "w3_client",
+                    "card slot resolved: slot={} card={:?} selection={} def={:?} command={:?} scope=presentation_only",
+                    slot,
+                    self.current_card,
+                    self.selection.len(),
+                    primary_def,
+                    command
+                );
                 match command {
                     Some(command) => self.apply_card_command(command, view, movability),
                     None => Ok(Vec::new()),
@@ -1162,6 +1289,26 @@ impl InputState {
             .copied()
             .filter_map(EntityId::new)
             .collect();
+        let view_resources = view
+            .entities
+            .iter()
+            .filter(|entity| {
+                entity.alive
+                    && entity.owner != self.local_player
+                    && self.resource_targets.kind_of(entity.id).is_some()
+            })
+            .count();
+        log::info!(
+            target: "w3_client",
+            "context command resolve: point=[{:.0},{:.0}] selection={} mines={} trees={} view_resources={} view_entities={} scope=presentation_only",
+            point[0],
+            point[1],
+            selected.len(),
+            self.resource_targets.mines.len(),
+            self.resource_targets.trees.len(),
+            view_resources,
+            view.entities.len()
+        );
         // 右键中立资源点优先于敌方拾取与地面命令：只有己方工人生成
         // `Gather` / `HarvestLumber`，建筑 / 金矿 / 树木绝不生成 `Move`
         // （R1.4 / R3.3 / design D2）。

@@ -1023,7 +1023,17 @@ pub(super) fn draw_command_region(
                 );
             }
             let response = response.on_hover_text(view.tooltip.clone());
+            if response.clicked() {
+                log::info!(
+                    target: "w3_client",
+                    "command card click: slot={} def_id={} disabled={:?} scope=presentation_only",
+                    index,
+                    view.def_id,
+                    view.disabled
+                );
+            }
             if response.clicked() && !disabled {
+                interaction.command_slot = Some(index);
                 if let Some(hotkey) = view.hotkey {
                     interaction.command_hotkey = Some(hotkey);
                 }

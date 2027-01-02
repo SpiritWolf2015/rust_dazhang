@@ -323,7 +323,7 @@ fn degrade_path_is_explicit_and_keeps_state_hash() {
         .find("if let Some(click) = interaction.minimap_click")
         .unwrap()
         ..app_src
-            .find("let pending = if let Some(key) = interaction.command_hotkey")
+            .find("let pending = if let Some(slot) = interaction.command_slot")
             .unwrap()];
     assert!(!click.contains("CommandKind::Move"));
     // 零权威状态改动基线：两端同种子同定义逐帧哈希一致。

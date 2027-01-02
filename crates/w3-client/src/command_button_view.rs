@@ -194,7 +194,10 @@ fn button_disabled(
     if lumber < lumber_cost {
         return Some(ButtonDisableReason::InsufficientLumber);
     }
+    // 与 `w3-core::enqueue_production` 同口径：导出表缺人口真值列
+    // (`supply_cap <= 0`) 时不把 0 当真实上限静默禁用训练按钮（ADR 0004）。
     if let Some(unit_def) = target_def
+        && supply_cap > 0
         && let Some(unit) = snapshot.defs.units().get(&unit_def)
         && supply_used + unit.supply > supply_cap
     {

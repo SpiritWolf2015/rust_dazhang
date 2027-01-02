@@ -478,6 +478,30 @@ fn runtime_batch_rejects_wrong_seat_frame_and_system_control() {
 }
 
 #[test]
+fn remap_runtime_batch_frame_clamps_late_commands_and_preserves_validation() {
+    let config = MeleeConfig::new(1).unwrap();
+    let mut commands = vec![noop(1722, 1, 1)];
+    let mut gameplay = vec![cast(1722, 1, 2)];
+    remap_runtime_batch_frame(1722, 1724, &mut commands, &mut gameplay);
+    assert_eq!(commands[0].execute_frame, Frame::new(1724));
+    assert_eq!(gameplay[0].execute_frame, Frame::new(1724));
+    let entries = validate_runtime_batch(1724, 1, &config, &commands, &gameplay).unwrap();
+    assert_eq!(entries[0].key(), (1724, 1, 1, TYPE_TAG_SIMULATION));
+    assert_eq!(entries[1].key(), (1724, 1, 2, TYPE_TAG_GAMEPLAY));
+
+    // 当前帧与未来帧不做重映射；包帧与命令内部帧不一致仍显式拒绝。
+    remap_runtime_batch_frame(1724, 1724, &mut commands, &mut gameplay);
+    assert_eq!(commands[0].execute_frame, Frame::new(1724));
+    let mut mismatched = vec![noop(9999, 1, 3)];
+    remap_runtime_batch_frame(1722, 1724, &mut mismatched, &mut []);
+    assert_eq!(mismatched[0].execute_frame, Frame::new(9999));
+    assert!(
+        validate_runtime_batch(1724, 1, &config, &mismatched, &[]).is_err(),
+        "keep mismatched internal frame for explicit rejection"
+    );
+}
+
+#[test]
 fn command_key_distinguishes_independent_commands_and_detects_content_conflict() {
     let config = MeleeConfig::new(2).unwrap();
     let entries =

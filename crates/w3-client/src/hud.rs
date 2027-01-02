@@ -1891,6 +1891,8 @@ pub struct HudInteraction {
     /// 键盘与命令卡点击都归一化成同一个 `InputAction::Hotkey`、汇入
     /// 同一 `InputState::apply`（D1 / R13.6）；不携带「命令来源标记」。
     pub command_hotkey: Option<char>,
+    /// 12 格命令卡被点击的格位下标；真值卡热键缺省时仍能精确还原按钮命令。
+    pub command_slot: Option<u8>,
     /// 开局前选族 overlay 的本地族按钮点击（表现层本地只读状态，Q1）。
     pub faction_local: Option<Race>,
     /// 开局前选族 overlay 的 AI 族按钮点击（表现层本地只读状态，Q1）。

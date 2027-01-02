@@ -1214,8 +1214,8 @@ fn two_instances_batched_client_and_replay_match_frame_by_frame() {
 
     // 回放：同一命令序列 + 同一冻结定义哈希 / 内容哈希重建，逐帧哈希一致。
     let baseline = p9_test_match().capture_snapshot();
-    assert_eq!(baseline.version, 33, "SNAPSHOT_VERSION must be 33");
-    assert_eq!(baseline.sim_version, 33, "SIM_VERSION must be 33");
+    assert_eq!(baseline.version, 35, "SNAPSHOT_VERSION must be 35");
+    assert_eq!(baseline.sim_version, 35, "SIM_VERSION must be 35");
     let mut replay = p9_test_match();
     for (index, (commands, gameplay)) in decoded.iter().enumerate() {
         let hash = apply_frame(&mut replay, commands, gameplay).unwrap();

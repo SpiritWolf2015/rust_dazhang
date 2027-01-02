@@ -357,8 +357,42 @@ use crate::static_placement::StaticPlacementDerivation;
 // 明确拒绝，不提供跨版本迁移、不静默降级；golden hash 与分层哈希链
 // 基线按 v33 新实现连跑两次实跑重取，不沿用 v32 基线
 // （ADR 0002 §6-8 / ADR 0005 §3 / `CODEBUDDY.md §5` / R12.7 / R10.5）。
-pub const SNAPSHOT_VERSION: u32 = 33;
-pub const SIM_VERSION: u32 = 33;
+// v34 由 change `melee-1-0-openwar3-parity` 第一批（开局经济真值）引入：
+// `FrozenDefinitions` 新增可选 `opening_economy` 段（R3.1 开局 500 金 /
+// 150 木与 R3.2 维护费三档税率 0% / 30% / 60% 及阈值三行按全局索引
+// 0..=2 选行），非空才经 `compute_defs_hash` 末尾 `0xA6` 独立段进入
+// `defs_hash` / `content_hash` 快照头；帧零由既有
+// `initialize_player_economy()` 投影进已有权威字段
+// `PlayerEconomy.gold` / `lumber`（四字段已在 `WorldGameplayState::hash` /
+// 本快照 `gameplay.players` / `restore_snapshot` / `first_difference()`
+// 四处同步），维护费在唯一 `gather()` 入账路径一次性折减、不重复扣税；
+// 不新增每帧权威运行态字段、不改帧阶段 / 命令排序键 / 单 LCG / 30 Hz /
+// Q47.16，默认 `None` 逐字节中性。`SNAPSHOT_VERSION` / `SIM_VERSION`
+// 33→34 同步 bump，`PROTOCOL_VERSION` 由 net-owner 并行处理；旧 v33 及
+// 更早快照 / 回放按 `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、
+// 不提供跨版本迁移。golden hash 重取口径：默认中性段不追加任何字节，
+// 按 v34 新实现连跑两次 `cargo run -q -p w3-core --example golden_hash`
+// 逐字节比对如实记录同值 / 变化，不沿用旧基线冒充已重取
+// （ADR 0002 §6-8 / ADR 0004 / `CODEBUDDY.md §5` / R3.1 / R3.2）。
+// v35 由 change `melee-1-0-openwar3-parity` 第二批（采集往返权威态）引入：
+// `LumberHarvestState.workers` 的 `LumberWorker` 新增 `dropoff`（完工主城 /
+// 送回点）、`carried_gold`（携金量）、`is_gold`（资源类别），`LumberPhase`
+// 新增 `AtResource` / `ToDropoff` 两相位，`Gather` 与 `HarvestLumber` 共用
+// 这一套四相位往返状态机（趋近 → 采集 → 携载送回 → 入账），金矿经
+// `MeleeMechanismsState.gold_mine_remaining` 递减、金入账按 R3.2 维护费
+// 税率折减、木入账后携木清零、树木按稳定 `EntityId` 序轮转；三新增字段与
+// 新相位显式编码经 `LumberHarvestState::hash` → `WorldGameplayState::hash`
+// → `compute_state_hash`，随 `Snapshot.gameplay` 整体克隆 / 恢复并经
+// `LumberHarvestState::first_difference()` 独立诊断名四处同步；
+// `dropoff == EntityId::NONE` 保留 v32 中性兼容路径，默认合成夹具哈希链
+// 与字节取值不变。`SNAPSHOT_VERSION` / `SIM_VERSION` 34→35 同步 bump，
+// `PROTOCOL_VERSION` 由 net-owner 并行处理；旧 v34 及更早快照 / 回放按
+// `UnsupportedVersion` / `SimVersionMismatch` 明确拒绝、不提供跨版本迁移。
+// golden hash 按 v35 新实现连跑两次 `cargo run -q -p w3-core --example
+// golden_hash` 逐字节比对如实记录，不沿用旧基线冒充已重取
+// （ADR 0002 §6-8 / ADR 0004 / `CODEBUDDY.md §5` / R1.4 / R3.1 / R3.3）。
+pub const SNAPSHOT_VERSION: u32 = 35;
+pub const SIM_VERSION: u32 = 35;
 
 /// 订单的快照表示（与权威 `Order` 一一对应）。
 ///
@@ -483,6 +517,9 @@ pub struct Snapshot {
     /// v32：整体克隆亦含 `lumber_harvest` 的木材工人往返（资源点 /
     /// 携木量 / 剩余整数帧 / 相位）与按 `DefId` 稳定序的拒单计数，
     /// 恢复后从 N+1 继续、不重复入账 `PlayerEconomy.lumber`。
+    /// v35：同一次整体克隆亦含金 / 木统一往返新增的 `dropoff`（完工主城 /
+    /// 送回点）、`carried_gold`、`is_gold` 与 `AtResource` / `ToDropoff`
+    /// 相位，恢复后从 N+1 继续、不重复扣金矿储量或重复入账。
     /// v33：整体克隆亦含 `captains` 的 captain 四态机相位 / ladder 目标 /
     /// 阶梯码 / 编组成员 / 归巢落点 / 剩余整数帧 / 波次与撤退计数，
     /// 恢复后从 N+1 继续不重复出动、不重复迁移相位。

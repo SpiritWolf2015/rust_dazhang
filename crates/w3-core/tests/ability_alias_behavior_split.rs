@@ -393,11 +393,11 @@ fn effect_kind_table_versions_and_golden_twice() {
         );
     }
     assert_eq!(decode_effect_kind(21), None, "reason=no_new_code");
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_26");
     let snapshot = build(alias_table()).capture_snapshot();
-    assert_eq!(snapshot.version, 33, "reason=snapshot_header_version_26");
-    assert_eq!(snapshot.sim_version, 33, "reason=snapshot_header_sim_26");
+    assert_eq!(snapshot.version, 35, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 35, "reason=snapshot_header_sim_26");
     // golden hash 两次实跑一致，按新实现如实重取、不沿用旧值。
     assert_eq!(
         definitions(alias_table()).content_hash(),

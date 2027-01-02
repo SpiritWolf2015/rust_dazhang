@@ -1086,6 +1086,33 @@
 //!   全平台确定性达成（ADR 0002 复核记录）。分层哈希链基线按同一新实现
 //!   连跑两次重取为 `0x9dbeaaf4cb5fce0a`，不沿用 v32 的
 //!   `0x03fd004ea799a00a`。
+//! 复核（v34 开局经济真值，change `melee-1-0-openwar3-parity` 第一批）：
+//! `FrozenDefinitions` 新增可选 `opening_economy` 段经 `compute_defs_hash`
+//! 末尾 `0xA6` 独立段进入 `defs_hash` / `content_hash`，空段不追加任何字节；
+//! 帧零开局金木投影进既有 `PlayerEconomy.gold` / `lumber`（已在状态哈希链），
+//! 维护费在既有 `gather()` 路径一次性折减。`SNAPSHOT_VERSION` / `SIM_VERSION`
+//! 33→34，`PROTOCOL_VERSION` 由 net-owner 并行处理。默认合成夹具未注入真值段，
+//! 逐帧哈希布局与内容身份不变：按 v34 实现连跑两次
+//! `cargo run -q -p w3-core --example golden_hash`（`diff -q` 无差异）实跑复核
+//! `final_hash=0x005cec7bd6a5ed81`、41 行 / 1371 字节、整份文本 sha256
+//! `4f28530bffde2faa4ea6d734573bbf5d2456af81cf6726177e1f7ba92b14f3a9`，
+//! 与 v33 基线逐字节一致、无需换值重取（不声称跳过实跑）；macOS / 其它 CPU
+//! 架构 / 其它 rustc 仍待人工 / VM 验证（ADR 0002 复核记录）。
+//!
+//! 复核（v35 采集往返权威态，change `melee-1-0-openwar3-parity` 第二批）：
+//! `LumberWorker` 新增 `dropoff` / `carried_gold` / `is_gold` 三字段与
+//! `LumberPhase::AtResource` / `ToDropoff` 两相位，经 `LumberHarvestState::hash`
+//! → `WorldGameplayState::hash` 追加到逐帧 FNV-1a 链，四处同步并 bump
+//! `SNAPSHOT_VERSION` / `SIM_VERSION` 34→35。本 example 未注入开局经济
+//! 真值、未提交 `Gather` / `HarvestLumber`，`lumber_harvest.workers` 恒空，
+//! 且新增字节仅在逐工人循环内写出，故默认中性路径哈希参与取值不变。按
+//! v35 实现连跑两次 `cargo run -q -p w3-core --example golden_hash`
+//! （`diff -q` 无差异）实跑复核：`final_hash=0x005cec7bd6a5ed81`、41 行 /
+//! 1371 字节、整份输出文本 sha256
+//! `4f28530bffde2faa4ea6d734573bbf5d2456af81cf6726177e1f7ba92b14f3a9`，
+//! 与 v34 基线逐字节同值——这是「默认路径逐字节不变」的实跑证据，不冒充
+//! 「哈希布局未变」或「旧值可免跑」；不声称全平台 / 全 CPU 确定性达成
+//! （ADR 0002 复核记录）。
 
 use w3_core::{
     Command, CommandKind, EntityId, Frame, MatchConfig, RtsMatch, SimFixed, StaticWorld,

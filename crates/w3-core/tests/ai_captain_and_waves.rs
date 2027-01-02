@@ -540,12 +540,12 @@ fn four_sync_reverse_validation_versions_and_golden_evidence() {
     assert!(
         matches!(
             RtsMatch::restore_snapshot(old, world, content),
-            Err(SnapshotError::UnsupportedVersion { found: 32 })
+            Err(SnapshotError::UnsupportedVersion { found: 34 })
         ),
-        "reason=old_v32_rejected"
+        "reason=old_v33_rejected"
     );
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_33");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_33");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_33");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_33");
     let golden = include_str!("../examples/golden_hash.rs");
     assert!(
         golden.contains("final_hash=0x005cec7bd6a5ed81"),

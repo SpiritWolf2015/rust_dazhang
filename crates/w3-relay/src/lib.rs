@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn relay_welcomes_players_and_rejects_bad_version() {
-        assert_eq!(PROTOCOL_VERSION, 33);
+        assert_eq!(PROTOCOL_VERSION, 35);
         let bus = LoopbackBus::shared();
         let mut relay = Relay::new(LoopbackTransport::new(0, &bus), 2, 2);
         let mut client = LoopbackTransport::new(1, &bus);
@@ -989,15 +989,15 @@ mod tests {
         );
     }
 
-    /// PROTOCOL_VERSION 33：携带现有命令面 tag 66 `GameplayHarvestLumber`
-    /// 的旧 v32 Input 包必须在解码 payload 之前按版本回 `Reject`，命令
+    /// PROTOCOL_VERSION 35：携带现有命令面 tag 66 `GameplayHarvestLumber`
+    /// 的旧 v34 Input 包必须在解码 payload 之前按版本回 `Reject`，命令
     /// 字段绝不被静默当作 unknown field 丢弃后进入权威命令流（ADR 0005
-    /// §3）；v32 端与 v33 端权威状态布局不同，放行会让两端逐帧分叉。
+    /// §3）；v34 端与 v35 端权威状态布局 / 逐帧哈希不同，放行会让两端逐帧分叉。
     /// 形态①反例元断言：同一载荷只用当前版本字节时可被解码为
     /// `HarvestLumber`，证明拒绝仅来自版本不匹配；若放宽为静默接纳
     /// 旧版，本用例必判红。
     #[test]
-    fn relay_rejects_version_thirty_two_carrying_harvest_lumber_variant() {
+    fn relay_rejects_version_thirty_four_carrying_harvest_lumber_variant() {
         use w3_core::{GameplayCommand, GameplayCommandKind};
 
         let bus = LoopbackBus::shared();
@@ -1021,8 +1021,8 @@ mod tests {
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].kind, gameplay.kind);
 
-        // 缺陷态：伪装成旧 v32，relay 必须回 Reject 且不写命令日志。
-        stale[4] = 32;
+        // 缺陷态：伪装成旧 v34，relay 必须回 Reject 且不写命令日志。
+        stale[4] = 34;
         client.send(&Endpoint::Loopback(0), &stale).unwrap();
         relay.poll().unwrap();
         let (_, bytes) = client.recv().unwrap().unwrap();

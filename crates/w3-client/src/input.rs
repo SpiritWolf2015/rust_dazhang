@@ -18,7 +18,7 @@ use std::sync::Arc;
 use w3_app::freeze_f64;
 use w3_core::{
     Command, CommandKind, DefId, DefinitionTables, EntityId, Event, Frame, FrozenDefinitions,
-    GameplayCommand, GameplayCommandKind, SCALE, SimFixed, WorldView,
+    GameplayCommand, GameplayCommandKind, NEUTRAL_OWNER, SCALE, SimFixed, Snapshot, WorldView,
 };
 
 use crate::melee::command_card::{CardCommand, CardId, CardKind, CommandCatalog};
@@ -108,6 +108,69 @@ pub fn effective_movability(base: &MovabilityMap, view: &WorldView) -> Movabilit
 /// 命令提前量：执行帧 = 当前冻结逻辑帧号 + 该常量（整数帧，ADR 0002 §2）。
 /// 固定值，与 `Instant` / 呈现帧号 / 刷新率无关。
 pub const LEAD_FRAMES: u64 = 1;
+
+/// 右键资源点的类别（只读派生，表现层专属）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceKind {
+    /// 中立金矿：生成 `GameplayCommandKind::Gather`。
+    GoldMine,
+    /// 树木 / 木材资源点：生成 `GameplayCommandKind::HarvestLumber`。
+    Tree,
+}
+
+/// 表现层只读资源点目标集合（`EntityId → 类别`），从只读快照派生。
+///
+/// 判据只用冻结定义层类别表与权威金矿登记：树木来自
+/// `FrozenDefinitions::is_lumber_resource`，金矿来自金矿权威登记或定义层
+/// 金矿类型；MUST NOT 用单位名或 `DefId` 数值白名单（R1.2 / R1.5）。
+/// 纯表现层派生数据，MUST NOT 进 FNV-1a 状态哈希 / 快照（ADR 0002）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceTargets {
+    /// 中立金矿实体编号（稳定升序）。
+    pub mines: BTreeSet<u64>,
+    /// 树木 / 木材资源点实体编号（稳定升序）。
+    pub trees: BTreeSet<u64>,
+}
+
+impl ResourceTargets {
+    /// 从只读快照派生资源点集合；所有集合均来自同一帧权威快照。
+    pub fn from_snapshot(snapshot: &Snapshot) -> Self {
+        let gold_mine_def = w3_app::definition_id("ngol");
+        let mut targets = Self::default();
+        for position in &snapshot.positions {
+            if !position.alive {
+                continue;
+            }
+            let id = match EntityId::new(position.entity) {
+                Some(id) => id,
+                None => continue,
+            };
+            if snapshot.defs.is_lumber_resource(position.def_id) {
+                targets.trees.insert(position.entity);
+            } else if position.def_id == gold_mine_def
+                || snapshot.faction_mechanics.mines.contains_key(&id)
+                || snapshot
+                    .melee_mechanisms
+                    .gold_mine_remaining
+                    .contains_key(&id)
+            {
+                targets.mines.insert(position.entity);
+            }
+        }
+        targets
+    }
+
+    /// 按实体编号查资源点类别；未登记返回 `None`。
+    pub fn kind_of(&self, entity: u64) -> Option<ResourceKind> {
+        if self.mines.contains(&entity) {
+            Some(ResourceKind::GoldMine)
+        } else if self.trees.contains(&entity) {
+            Some(ResourceKind::Tree)
+        } else {
+            None
+        }
+    }
+}
 
 /// 本地玩家编号（表现层配置）。
 pub const LOCAL_PLAYER: u8 = 1;
@@ -478,6 +541,9 @@ pub struct InputState {
     /// 装配期只读注入（DIP）；未注入为 `EntityId::NONE`，`Gather` 回落既有
     /// 全局近似、既有入口逐字节不变。MUST NOT 进权威状态 / 哈希 / 快照。
     local_mine: EntityId,
+    /// 只读资源点目标集合（金矿 / 树木），由只读快照派生后注入；
+    /// 供右键采集拾取真实中立实体，MUST NOT 进权威状态 / 哈希 / 快照。
+    resource_targets: ResourceTargets,
 }
 
 impl Default for InputState {
@@ -510,6 +576,7 @@ impl InputState {
             catalog,
             entity_defs: BTreeMap::new(),
             local_mine: EntityId::NONE,
+            resource_targets: ResourceTargets::default(),
         }
     }
 
@@ -530,6 +597,39 @@ impl InputState {
     /// 只读当前交互 `Gather` 使用的金矿目标（验收 / 诊断用）。
     pub fn default_mine(&self) -> EntityId {
         self.local_mine
+    }
+
+    /// 注入只读资源点集合（装配期 / 每帧同步，纯表现层）。
+    pub fn with_resource_targets(mut self, targets: ResourceTargets) -> Self {
+        self.resource_targets = targets;
+        self
+    }
+
+    /// 就地同步只读资源点集合；不改变任何权威状态 / 哈希 / 快照。
+    pub fn set_resource_targets(&mut self, targets: ResourceTargets) {
+        self.resource_targets = targets;
+    }
+
+    /// 只读当前资源点集合（验收 / 诊断用）。
+    pub fn resource_targets(&self) -> &ResourceTargets {
+        &self.resource_targets
+    }
+
+    /// 仅选中一个实体（英雄头像列点击，表现层选中集合，不生成命令）。
+    pub fn set_selection(&mut self, ids: BTreeSet<u64>) {
+        self.selection = ids;
+        self.submenu_stack.clear();
+        self.refresh_card();
+    }
+
+    /// 所有已登记编组的成员并集（稳定 `EntityId` 序），供 HUD 仅对
+    /// 选中 / 编组单位绘制队伍色点，消除全场紫点（R13.6）。
+    pub fn grouped_ids(&self) -> BTreeSet<u64> {
+        let mut ids = BTreeSet::new();
+        for members in self.groups.values() {
+            ids.extend(members.iter().copied());
+        }
+        ids
     }
 
     /// 注入装配层 `EntityId → DefId` 只读关联（表现层数据，D2 / tasks 1.4）。
@@ -805,6 +905,75 @@ impl InputState {
         EntityId::new(id)
     }
 
+    /// 拾取屏幕点处的中立资源点（金矿 / 树木），返回类别与 `EntityId`。
+    ///
+    /// 只从当前只读快照派生的资源点集合中命中，并要求实体存活且属中立席，
+    /// 避免把敌方单位误判成资源点（R1.4 / R3.3）。
+    fn pick_resource(
+        &self,
+        view: &WorldView,
+        mapper: &ScreenMapper,
+        point: [f64; 2],
+    ) -> Option<(ResourceKind, EntityId)> {
+        let mut best: Option<(f64, ResourceKind, EntityId)> = None;
+        for entity in &view.entities {
+            if !entity.alive
+                || entity.owner != NEUTRAL_OWNER
+                || (!self.resource_targets.mines.contains(&entity.id)
+                    && !self.resource_targets.trees.contains(&entity.id))
+            {
+                continue;
+            }
+            let kind = self.resource_targets.kind_of(entity.id)?;
+            let world = [
+                entity.x as f64 / SCALE as f64,
+                entity.y as f64 / SCALE as f64,
+            ];
+            let (unit_min, unit_max) = mapper.entity_screen_box(entity.id, world);
+            let inside = point[0] >= unit_min[0] - PICK_RADIUS
+                && point[0] <= unit_max[0] + PICK_RADIUS
+                && point[1] >= unit_min[1] - PICK_RADIUS
+                && point[1] <= unit_max[1] + PICK_RADIUS;
+            if !inside {
+                continue;
+            }
+            let center = mapper.entity_screen_center(entity.id, world);
+            let distance = (center[0] - point[0]).hypot(center[1] - point[1]);
+            if best.is_none_or(|(best_distance, _, _)| distance < best_distance) {
+                let id = EntityId::new(entity.id)?;
+                best = Some((distance, kind, id));
+            }
+        }
+        let (_, kind, id) = best?;
+        Some((kind, id))
+    }
+
+    /// 从当前选中集合筛出己方工人（只读定义表判据 + 可移动性分层判据）。
+    ///
+    /// 优先由装配期 `entity_defs` 查 `CommandCatalog::kind_of` 判 `Worker`；
+    /// 未登记定义时保守按「己方存活、可移动」兼容既有合成夹具，
+    /// 建筑 / 金矿 / 树木一律排除（R1.4 / R13.6）。
+    fn selected_workers(&self, view: &WorldView, movability: &MovabilityMap) -> Vec<EntityId> {
+        let effective = effective_movability(movability, view);
+        filter_movable(&self.selection, &effective)
+            .into_iter()
+            .filter(|&id| {
+                view.entities.iter().any(|entity| {
+                    entity.id == id
+                        && entity.alive
+                        && entity.owner == self.local_player
+                        && entity.speed != 0
+                })
+            })
+            .filter(|&id| {
+                self.entity_defs
+                    .get(&id)
+                    .is_none_or(|&def_id| self.catalog.kind_of(def_id) == CardKind::Worker)
+            })
+            .filter_map(EntityId::new)
+            .collect()
+    }
+
     fn first_selected(&self) -> Option<EntityId> {
         self.selection
             .iter()
@@ -855,8 +1024,9 @@ impl InputState {
             }
             InputAction::ContextAction(point) => {
                 // 右键与键盘 `M` / `A` 瞄准定点共用同一命令生成处：
+                // 拾取中立资源点 → 既有 `Gather` / `HarvestLumber`；
                 // 拾取敌方 → 既有 `Attack`，否则 → 经 R1.4 分层过滤的
-                // 既有 `Move`（D5 / R13.6 / C3）。
+                // 既有 `Move`（D2 / D5 / R13.6 / C3）。
                 self.context_commands(point, view, mapper, movability, GroundCommand::Move)
             }
             InputAction::Cast(point) => {
@@ -951,8 +1121,10 @@ impl InputState {
 
     /// 右键地面 / 敌方目标与键盘 `M` / `A` / `P` 瞄准定点共用的唯一命令生成处。
     ///
-    /// 拾取到敌方单位一律走既有 `Attack`（指定目标入口，R1.3 / R13.2）；
-    /// 点地面按 `ground` 产出 `Move` / `AttackMove` / `Patrol` 三者之一：
+    /// 拾取到中立金矿 / 树木时，选中的己方工人分别走既有 `Gather` /
+    /// `HarvestLumber`（R1.4 / R3.3）；拾取到敌方单位一律走既有 `Attack`
+    /// （指定目标入口，R1.3 / R13.2）；点地面按 `ground` 产出 `Move` /
+    /// `AttackMove` / `Patrol` 三者之一：
     /// `A` 点地面 MUST 产出 `AttackMove`（R13.2:279 的 `[待核]` 语义由
     /// P19 承接，不再空命令）、`P` 点地面产出 `Patrol`（R13.2:273）。
     /// 全部地面命令经 `effective_movability` 分层判据 + `filter_movable`
@@ -975,6 +1147,41 @@ impl InputState {
             .copied()
             .filter_map(EntityId::new)
             .collect();
+        // 右键中立资源点优先于敌方拾取与地面命令：只有己方工人生成
+        // `Gather` / `HarvestLumber`，建筑 / 金矿 / 树木绝不生成 `Move`
+        // （R1.4 / R3.3 / design D2）。
+        if let Some((kind, target)) = self.pick_resource(view, mapper, point) {
+            let workers = self.selected_workers(view, movability);
+            if workers.is_empty() {
+                log::warn!(
+                    target: "w3_client",
+                    "no worker selected for resource target: reason=immovable_or_non_worker selected={} target={}",
+                    self.selection.len(),
+                    target.value()
+                );
+                self.no_movable_target = true;
+                return Ok(Vec::new());
+            }
+            return Ok(workers
+                .into_iter()
+                .map(|worker| match kind {
+                    ResourceKind::GoldMine => self.gameplay(
+                        view,
+                        GameplayCommandKind::Gather {
+                            unit: worker,
+                            mine: target,
+                        },
+                    ),
+                    ResourceKind::Tree => self.gameplay(
+                        view,
+                        GameplayCommandKind::HarvestLumber {
+                            worker,
+                            tree: target,
+                        },
+                    ),
+                })
+                .collect());
+        }
         if let Some(target) = self.pick_enemy(view, mapper, point) {
             return Ok(selected
                 .into_iter()

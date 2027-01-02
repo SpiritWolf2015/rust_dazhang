@@ -74,6 +74,7 @@ pub mod jass_vm;
 pub mod lumber_harvest;
 pub mod melee_mechanisms;
 pub mod nav;
+pub mod opening_economy;
 pub mod order_behavior;
 pub mod sim_match;
 pub mod snapshot;
@@ -248,6 +249,9 @@ pub use melee_mechanisms::{
     synthetic_level_tier, synthetic_xp_threshold,
 };
 pub use nav::{DEFAULT_NODE_BUDGET, DynamicObstacles, GridArea};
+pub use opening_economy::{
+    DEFS_OPENING_ECONOMY_TAIL_TAG, OpeningEconomyDef, hash_defs_opening_tail,
+};
 pub use order_behavior::{
     ORDER_BEHAVIOR_HASHED_FIELDS, OrderBehaviorRuntimeState, PathfindingSlotState,
     SLOT_PLAN_BUDGET, SUBMISSION_ACCEPTED, SUBMISSION_REJECTED, UnitBehaviorRecord, phase_code,

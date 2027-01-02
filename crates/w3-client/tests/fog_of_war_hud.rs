@@ -778,7 +778,7 @@ fn two_clients_same_script_and_8_frame_batches_match_authoritative_and_fog() {
             "reason=two_clients_explored_layer_matches"
         );
     });
-    assert_eq!(PROTOCOL_VERSION, 33, "reason=protocol_version_30");
+    assert_eq!(PROTOCOL_VERSION, 35, "reason=protocol_version_30");
 }
 
 #[test]
@@ -882,9 +882,9 @@ fn reconnect_restores_the_same_authoritative_explored_layer() {
 
 #[test]
 fn version_numbers_and_snapshot_header_stay_at_v12() {
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_30");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_30");
-    assert_eq!(PROTOCOL_VERSION, 33, "reason=protocol_version_30");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_30");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_30");
+    assert_eq!(PROTOCOL_VERSION, 35, "reason=protocol_version_30");
     let defs = synthetic_definitions();
     let sim = build_match(0);
     let snapshot = sim.capture_snapshot();

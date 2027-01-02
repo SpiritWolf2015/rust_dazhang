@@ -92,16 +92,18 @@ pub use fog::{
     visible_neutral_markers,
 };
 pub use hud::{
-    CreepCampHudModel, CreepHudBar, FogHudModel, HudAssetError, HudAssets, HudItemBag,
-    HudItemShopFact, HudModel, HudReviveItem, HudSkinTextures, HudTownPortalCast, HudUpgradeItem,
-    ItemShopHudModel, MinimapFog, MinimapModel, MinimapPoint, MinimapPointCategory, ReviveHudModel,
-    TownHallUpgradeHudModel, draw,
+    CreepCampHudModel, CreepHudBar, FogHudModel, HeroPortrait, HudAssetError, HudAssets,
+    HudInteraction, HudItemBag, HudItemShopFact, HudModel, HudReviveItem, HudSkinTextures,
+    HudTownPortalCast, HudUpgradeItem, ItemShopHudModel, MinimapFog, MinimapMarker,
+    MinimapMarkerKind, MinimapModel, MinimapPoint, MinimapPointCategory, ReviveHudModel, TopMenu,
+    TownHallUpgradeHudModel, UpkeepTier, clock_minute_of_day, derive_upkeep_tier, draw,
+    draw_with_layout, format_clock,
 };
 pub use i18n::{ASCII, MENU, MENU_ASCII, MenuTexts, Texts, UiLocale, ZH, menu_texts, texts};
 pub use input::{
     AimState, ClientCommand, InputAction, InputError, InputState, LEAD_FRAMES, LOCAL_PLAYER,
-    MovabilityMap, PendingPlacement, ScreenMapper, derive_movability, effective_movability,
-    filter_movable,
+    MovabilityMap, PendingPlacement, ResourceKind, ResourceTargets, ScreenMapper,
+    derive_movability, effective_movability, filter_movable,
 };
 pub use melee::command_card::{
     ButtonDef, CARD_SLOTS, CardCommand, CardId, CardKind, CommandCard, CommandCatalog, GRID_HEIGHT,

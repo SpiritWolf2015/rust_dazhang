@@ -51,7 +51,7 @@ use crate::hud::{self, HudAssets, HudModel, HudSkinTextures, MinimapBackdrop, mi
 use crate::i18n::{Texts, ZH};
 use crate::input::{
     AimState, ClientCommand, InputAction, InputError, InputState, LOCAL_PLAYER, MovabilityMap,
-    ScreenMapper,
+    ResourceTargets, ScreenMapper,
 };
 use crate::melee::EntityKind;
 use crate::melee::command_card::CommandCatalog;
@@ -490,6 +490,13 @@ impl<P: StepDriver + 'static> ClientApp<P> {
     /// MUST NOT 进权威状态 / 状态哈希 / 快照。
     pub fn with_local_mine(mut self, mine: EntityId) -> Self {
         self.input.set_local_mine(mine);
+        self
+    }
+
+    /// 注入只读资源点集合（金矿 / 树木），供右键真实资源点采集；
+    /// 纯表现层数据，MUST NOT 进权威状态 / 状态哈希 / 快照（R1.4 / R3.3）。
+    pub fn with_resource_targets(mut self, targets: ResourceTargets) -> Self {
+        self.input.set_resource_targets(targets);
         self
     }
 
@@ -1068,7 +1075,8 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         ))
         .with_faction(self.faction)
         .with_faction_overlay(self.faction_overlay)
-        .with_team_palette(self.team_palette);
+        .with_team_palette(self.team_palette)
+        .with_grouped_ids(self.input.grouped_ids());
         if let Some(catalog) = &self.command_catalog {
             model = model.with_catalog(catalog.clone());
         }
@@ -1415,6 +1423,9 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         let (view, events) = self.driver.next_frame();
         let view = self.presentation_view(view);
         let snapshot = self.driver.snapshot();
+        // 每帧同步只读资源点集合（金矿 / 树木），右键采集绑定真实权威实体。
+        self.input
+            .set_resource_targets(ResourceTargets::from_snapshot(&snapshot));
         // 数据驱动模型绑定与腐地派生：只读消费权威快照，不改 step() / 哈希。
         self.sync_runtime_models(&snapshot);
         let gpu = self
@@ -1474,6 +1485,10 @@ impl<P: StepDriver + 'static> ClientApp<P> {
         let output = self.egui_ctx.run_pass(raw_input, |ctx| {
             interaction = hud::draw_with_layout(ctx, &hud_model, &texts, hud_assets, hud_layout);
         });
+        // 英雄头像列点击只改表现层选中集合，不生成命令、不改状态哈希。
+        if let Some(hero) = interaction.hero_select {
+            self.input.set_selection([hero].into_iter().collect());
+        }
         // 小地图点击只平移表现层相机，MUST NOT 生成权威命令或改变哈希。
         if let Some(click) = interaction.minimap_click {
             let extent = hud_model.minimap.extent;

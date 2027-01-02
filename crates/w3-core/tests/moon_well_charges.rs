@@ -331,8 +331,8 @@ fn moon_well_charges_change_defs_hash() {
 
 #[test]
 fn version_numbers_remain_14() {
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_unchanged");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_unchanged");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_unchanged");
 }
 
 // ---------------------------------------------------------------------------

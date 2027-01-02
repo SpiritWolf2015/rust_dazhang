@@ -489,8 +489,8 @@ fn twins_snapshot_and_decision_stream_are_deterministic() {
     );
     assert_eq!(snap.version, SNAPSHOT_VERSION, "reason=no_version_bump");
     assert_eq!(snap.sim_version, SIM_VERSION, "reason=sim_version");
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_stays_32");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_stays_32");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_stays_32");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_stays_32");
     let restored =
         RtsMatch::restore_snapshot(snap, StaticWorld::default(), defs.content_hash()).unwrap();
     assert_eq!(left.compute_state_hash(), restored.compute_state_hash());

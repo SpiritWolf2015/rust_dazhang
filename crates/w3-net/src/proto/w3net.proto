@@ -113,6 +113,25 @@
 // 网络包按 `VersionMismatch` 明确拒绝、不提供跨版本迁移，客户端与
 // relay 同步发布；线格式仍只传玩家输入命令、MUST NOT 传输游戏状态，
 // 金矿 / 树木 / 资源点 MUST NOT 出现在 `Move` 命令集合（R1.4）。
+// PROTOCOL_VERSION 34（`OpeningEconomyDef` 开局经济真值段，ADR 0002 §7 /
+// ADR 0005 §3）：schema 定义一字不动、无新增 message / oneof 变体 / 字段 /
+// tag / reserved，`W3N1` 25 字节帧头与既有命令 / 控制载荷字节布局不变；仅因
+// `FrozenDefinitions` 新增开局经济真值段（R3.1 / R3.2）联动
+// `SNAPSHOT_VERSION` / `SIM_VERSION` 与本版本号三版本号 33→34 全套同步，
+// 旧 v33 及更早网络包按 `VersionMismatch` 明确拒绝、不提供跨版本迁移垫片，
+// 客户端与 relay 同步发布；禁 map / 禁 float / 禁 double、字段编号只追加
+// 不复用不改名、unknown fields 丢弃不回显、禁止非规范 varint 继续适用，
+// 线格式仍只传玩家输入命令、MUST NOT 传输游戏状态。
+// PROTOCOL_VERSION 35（采集往返权威态 `LumberWorker` / `LumberPhase`，
+// ADR 0002 §7 / ADR 0005 §3）：schema 定义一字不动、无新增 message / oneof
+// 变体 / 字段 / tag / reserved，`W3N1` 25 字节帧头与既有命令 / 控制载荷字节
+// 布局不变；仅因 `LumberWorker` 新增 `dropoff` / `carried_gold` / `is_gold`
+// 与 `LumberPhase::AtResource` / `ToDropoff` 权威态联动
+// `SNAPSHOT_VERSION` / `SIM_VERSION` 与本版本号三版本号 34→35 全套同步，
+// 旧 v34 及更早网络包按 `VersionMismatch` 明确拒绝、不提供跨版本迁移垫片，
+// 客户端与 relay 同步发布；禁 map / 禁 float / 禁 double、字段编号只追加
+// 不复用不改名、unknown fields 丢弃不回显、禁止非规范 varint 继续适用，
+// 线格式仍只传玩家输入命令、MUST NOT 传输游戏状态。
 
 syntax = "proto3";
 package w3net;

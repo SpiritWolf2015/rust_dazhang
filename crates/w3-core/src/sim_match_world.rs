@@ -168,8 +168,20 @@ impl RtsMatch {
             self.melee_mechanisms
                 .gold_mine_remaining
                 .insert(mine, remaining - gain);
+            // v34 R3.2：真值段注入税率时在同一入账路径按留存倍率折减一次，
+            // 未注入逐字节不变（不引入第二套扣税路径，ADR 0004）。
+            let supply_used = self
+                .gameplay
+                .players
+                .get(&player)
+                .map(|economy| economy.supply_used)
+                .unwrap_or(0);
+            let credited = self
+                .defs
+                .opening_upkeep_gold_percent(supply_used)
+                .map_or(gain, |percent| scale_damage_by_ratio(gain, percent));
             let economy = self.gameplay.players.entry(player).or_default();
-            economy.gold = economy.gold.saturating_add(gain);
+            economy.gold = economy.gold.saturating_add(credited);
             return;
         }
         // R3.2 维护费：按当前人口查档折减采金收益（注入优先、默认中性）。
@@ -197,10 +209,13 @@ impl RtsMatch {
             let eligible = combat.max_parallel_gatherers <= 0
                 || active_rank.is_some_and(|rank| (rank as i64) < combat.max_parallel_gatherers);
             if eligible {
-                let post_tax_gold = scale_damage_by_ratio(
-                    combat.gather_gold_base,
-                    combat.upkeep_percent(supply_used),
-                );
+                // R3.2 维护费档位：真值段优先、未注入沿用既有路径，
+                // 两条采金分支均只折减一次、不重复扣税（ADR 0004）。
+                let upkeep_percent = self
+                    .defs
+                    .opening_upkeep_gold_percent(supply_used)
+                    .unwrap_or_else(|| combat.upkeep_percent(supply_used));
+                let post_tax_gold = scale_damage_by_ratio(combat.gather_gold_base, upkeep_percent);
                 (
                     // 三档倍率只在 DEPOSIT 入账乘一次，真值由冻结定义注入。
                     self.ai_deposit_amount(player, post_tax_gold),
@@ -554,7 +569,10 @@ impl RtsMatch {
             GameplayCommandKind::Research { upgrade } => self.research(player, upgrade),
             // P8.5d：旧 `BuyItem` 占位保留码 5，但显式拒单、不写权威购买状态。
             GameplayCommandKind::BuyItem { unit, item } => self.buy_item(unit, item, frame),
-            GameplayCommandKind::Gather { unit, mine } => self.gather(unit, player, mine),
+            // v35：统一采集往返入口；闭环门未启用时回落既有 `gather()` 中性路径。
+            GameplayCommandKind::Gather { unit, mine } => {
+                self.start_gold_gather(unit, player, mine)
+            }
             GameplayCommandKind::RegisterBehavior { id, effect } => {
                 self.register_behavior(id, effect)
             }

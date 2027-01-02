@@ -751,8 +751,8 @@ fn effect_kind_table_versions_and_golden_twice() {
         15,
         "reason=wave_code_15"
     );
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_26");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_26");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_26");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_26");
     let snapshot = build(
         wave_effect(),
         vec![truth()],
@@ -761,8 +761,8 @@ fn effect_kind_table_versions_and_golden_twice() {
         0,
     )
     .capture_snapshot();
-    assert_eq!(snapshot.version, 33, "reason=snapshot_header_version_26");
-    assert_eq!(snapshot.sim_version, 33, "reason=snapshot_header_sim_26");
+    assert_eq!(snapshot.version, 35, "reason=snapshot_header_version_26");
+    assert_eq!(snapshot.sim_version, 35, "reason=snapshot_header_sim_26");
     let build_defs = || {
         definitions(
             ability(wave_effect(), vec![truth()], 0),

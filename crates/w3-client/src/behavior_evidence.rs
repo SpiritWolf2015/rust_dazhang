@@ -125,6 +125,8 @@ const fn phase_label(phase: LumberPhase) -> &'static str {
     match phase {
         LumberPhase::ToTree => "to_tree",
         LumberPhase::Returning => "returning",
+        LumberPhase::AtResource => "at_resource",
+        LumberPhase::ToDropoff => "to_dropoff",
     }
 }
 

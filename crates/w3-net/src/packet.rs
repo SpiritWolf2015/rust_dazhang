@@ -170,7 +170,26 @@ pub const MAGIC: [u8; 4] = *b"W3N1";
 /// 不复用 / 不改名、`repeated` + 显式顺序、禁止 unknown fields 透传、
 /// 禁止非规范 varint）；`w3net.proto` 一字不动，本批不新增 proto
 /// message / tag / 变体 / 线格式字段，故只是版本号随动。
-pub const PROTOCOL_VERSION: u8 = 33;
+/// 34（`melee-1-0-openwar3-parity` 开局经济真值段 `OpeningEconomyDef`，
+/// ADR 0002 §7 / ADR 0005 §3）：`FrozenDefinitions` 新增可选开局经济真值段
+///（R3.1 / R3.2），经 `compute_defs_hash` 进入 `defs_hash` / `content_hash`
+/// 快照头；`SNAPSHOT_VERSION` / `SIM_VERSION` 与本版本号三版本号 33→34 全套
+/// 同步；旧 v33 及更早网络包按 `VersionMismatch` 明确拒绝、不提供跨版本迁移
+/// 垫片，客户端与 relay 同步发布。ADR 0005 canonical 线格式不变（字段编号
+/// 只追加 / 不复用 / 不改名、`repeated` + 显式顺序、禁止 unknown fields
+/// 透传、禁止非规范 varint）；`w3net.proto` schema 定义一字不动，本批不新增
+/// proto message / tag / 变体 / 线格式字段，故只是版本号随动。
+/// 35（采集往返权威态 `LumberWorker` / `LumberPhase`，ADR 0002 §7 /
+/// ADR 0005 §3）：`LumberWorker` 新增 `dropoff` / `carried_gold` / `is_gold`
+/// 与 `LumberPhase::AtResource` / `ToDropoff` 权威态，四处同步进状态哈希 /
+/// 快照 / `first_difference()` / `restore_snapshot`（R1.4 / R3.1 / R3.3）；
+/// `SNAPSHOT_VERSION` / `SIM_VERSION` 与本版本号三版本号 34→35 全套同步，
+/// 旧 v34 及更早网络包按 `VersionMismatch` 明确拒绝、不提供跨版本迁移垫片，
+/// 客户端与 relay 同步发布。ADR 0005 canonical 线格式不变（字段编号只追加 /
+/// 不复用 / 不改名、`repeated` + 显式顺序、禁止 unknown fields 透传、禁止
+/// 非规范 varint）；`w3net.proto` schema 定义一字不动，本批不新增 proto
+/// message / tag / 变体 / 线格式字段，故只是版本号随动。
+pub const PROTOCOL_VERSION: u8 = 35;
 /// 固定包头长度：magic4 + version1 + kind1 + sender1 + seq4 + frame8 + len2 + sum4。
 pub const HEADER_LEN: usize = 25;
 const MAX_PAYLOAD: usize = u16::MAX as usize;
@@ -553,9 +572,9 @@ mod tests {
         assert_eq!(&bytes[..4], &MAGIC);
         assert_eq!(
             bytes[4], PROTOCOL_VERSION,
-            "reason=protocol_version_bumped_for_breaking_payload_change expected=33"
+            "reason=protocol_version_bumped_for_breaking_payload_change expected=35"
         );
-        assert_eq!(PROTOCOL_VERSION, 33);
+        assert_eq!(PROTOCOL_VERSION, 35);
         assert_eq!(&bytes[7..11], &7u32.to_le_bytes());
         assert_eq!(&bytes[11..19], &4u64.to_le_bytes());
         assert_eq!(&bytes[19..21], &(payload.len() as u16).to_le_bytes());
@@ -790,7 +809,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
+                assert_eq!(expected, 35);
                 assert_eq!(found, 9);
             }
             other => panic!("version=9 must be rejected decisively: {other:?}"),
@@ -827,7 +846,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
+                assert_eq!(expected, 35);
                 assert_eq!(found, 10);
             }
             other => panic!("version=10 must be rejected decisively: {other:?}"),
@@ -849,7 +868,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
+                assert_eq!(expected, 35);
                 assert_eq!(found, 17);
             }
             other => panic!("version=17 carrying melee descriptor must be rejected: {other:?}"),
@@ -881,7 +900,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
+                assert_eq!(expected, 35);
                 assert_eq!(found, 18);
             }
             other => panic!("version=18 carrying melee control must be rejected: {other:?}"),
@@ -946,7 +965,7 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
+                assert_eq!(expected, 35);
                 assert_eq!(found, 11);
             }
             other => panic!("version=11 carrying P19 variant must be rejected: {other:?}"),
@@ -991,23 +1010,23 @@ mod tests {
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
+                assert_eq!(expected, 35);
                 assert_eq!(found, 30);
             }
             other => panic!("version=30 carrying build must be rejected decisively: {other:?}"),
         }
     }
 
-    /// PROTOCOL_VERSION 33（captain 四态机与编组 / 进攻 / 撤退权威态）：
-    /// v32 端与 v33 端的权威状态布局、逐帧哈希都不相等，放行会让两端
-    /// 以不同权威状态分叉。因此携带现有命令面 `HarvestLumber` 的旧 v32
+    /// PROTOCOL_VERSION 35（采集往返权威态 `LumberWorker` / `LumberPhase`）：
+    /// v34 端与 v35 端的权威状态布局 / 逐帧哈希都不相等，放行会让两端
+    /// 以不同权威状态分叉。因此携带现有命令面 `HarvestLumber` 的旧 v34
     /// Input 包 MUST 在解码 payload 之前按 `VersionMismatch` 明确拒绝，
     /// 不提供跨版本迁移、不静默兼容、玩法命令字段绝不被静默当作
     /// unknown field。形态①反例元断言：同一载荷只改回当前版本字节必须
     /// 成功解码为 `HarvestLumber`，证明拒绝仅来自版本不匹配而非载荷
     /// 畸形；若把版本校验放宽成「静默接纳旧版」，缺陷态必判红。
     #[test]
-    fn version_thirty_two_harvest_lumber_is_rejected_before_payload_decode() {
+    fn version_thirty_four_harvest_lumber_is_rejected_before_payload_decode() {
         use w3_core::{GameplayCommand, GameplayCommandKind};
 
         let harvest = GameplayCommand::new(
@@ -1030,15 +1049,15 @@ mod tests {
         assert_eq!(gameplay.len(), 1);
         assert_eq!(gameplay[0].kind, harvest.kind);
 
-        // 缺陷态：把包头版本字节伪装成旧 v32，现有命令面绝不被静默接纳。
-        bytes[4] = 32;
+        // 缺陷态：把包头版本字节伪装成旧 v34，现有命令面绝不被静默接纳。
+        bytes[4] = 34;
         match Packet::decode(&bytes) {
             Err(NetError::VersionMismatch { expected, found }) => {
                 assert_eq!(expected, PROTOCOL_VERSION);
-                assert_eq!(expected, 33);
-                assert_eq!(found, 32);
+                assert_eq!(expected, 35);
+                assert_eq!(found, 34);
             }
-            other => panic!("version=32 carrying harvest must be rejected decisively: {other:?}"),
+            other => panic!("version=34 carrying harvest must be rejected decisively: {other:?}"),
         }
     }
 }

@@ -1,10 +1,11 @@
-//! 真实 Melee 分类的表连接（R1.2 / R1.4 / R13.6）。合成夹具仍走原注入器。
+//! 真实 Melee 分类的表连接与开局经济真值注入
+//! （R1.2 / R1.4 / R3.1 / R3.2 / R13.6）。合成夹具仍走原注入器。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use w3_content::{ParsedMap, SlkTable, load_table};
-use w3_core::{AiDifficulty, DefId, FactionSlot, FrozenDefinitions};
+use w3_core::{AiDifficulty, DefId, FactionSlot, FrozenDefinitions, OpeningEconomyDef};
 
 use crate::inject::{
     Injection, combine_content_hash, definition_id, inject_map_with_definitions,
@@ -25,7 +26,28 @@ const RACES: [(&str, FactionSlot); 4] = [
     ("nightelf", FactionSlot::Fourth),
 ];
 
-/// 读取真实分类、构造冻结对局身份；不读取开局几何档，因回放也消费此输入。
+/// R3.1 / R3.2 1.27a 经典 Melee 开局经济拍板真值（2027-01-02 用户拍板，
+/// `docs/references/WC3-MELEE-RULES.md:134`）：500 金 / 150 木、三档采金
+/// 税率 `0 / 30 / 60`、阈值 fallback 三行 `(40,70)` / `(50,80)` / `(90,100)`
+/// 按全局索引 `0` 选行。
+///
+/// 本机导出表无 `StartingGold` / `StartingLumber` 字段，故真值由真实 Melee
+/// 装配入口经 [`FrozenDefinitions::with_opening_economy`] 运行时注入，
+/// 不经 `config.toml` 直接读文件、不写进 `PlayerEconomy::default()`；
+/// 注入后经 `compute_defs_hash` 的 `0xA6` 尾段进 `defs_hash` / `content_hash`
+/// 快照头，缺注入段时保持中性（ADR 0001 / 0004）。
+pub fn classic_opening_economy() -> OpeningEconomyDef {
+    OpeningEconomyDef {
+        gold: Some(500),
+        lumber: Some(150),
+        upkeep_tax_percent: Some([0, 30, 60]),
+        upkeep_thresholds: Some([(40, 70), (50, 80), (90, 100)]),
+        upkeep_row_index: Some(0),
+    }
+}
+
+/// 读取真实分类、注入开局经济真值并构造冻结对局身份；不读取开局几何档，
+/// 因回放也消费此输入。
 pub fn inject_real_melee(
     map: &ParsedMap,
     directory: &Path,
@@ -207,5 +229,8 @@ fn freeze_classes(
     rules.combat.rooted_ancients_block_move = true;
     Ok(defs
         .with_faction_unit_roles(roles)
-        .with_melee_mechanisms(rules))
+        .with_melee_mechanisms(rules)
+        // R3.1 / R3.2 拍板真值在 builder 链末尾冻结，随既有
+        // `content_hash` 重算同源进入对局内容身份（ADR 0004）。
+        .with_opening_economy(classic_opening_economy()))
 }

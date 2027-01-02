@@ -10,7 +10,8 @@ use w3_render::{StaticMarker, StaticShape, TerrainMesh, team_color};
 
 use super::{
     GRID_HEIGHT, GRID_WIDTH, HudInteraction, HudModel, HudSkinTextures, MinimapBackdrop,
-    MinimapFog, MinimapIconKind, ViewportLayout, compat_action, slot, to_color,
+    MinimapFog, MinimapIconKind, MinimapMarkerKind, TopMenu, ViewportLayout, clock_minute_of_day,
+    compat_action, format_clock, slot, to_color,
 };
 use crate::hud_fdf::HudFdfRects;
 use crate::i18n::Texts;
@@ -320,15 +321,16 @@ pub fn procedural_minimap_backdrop(
     MinimapBackdrop { grid, colors }
 }
 
-/// 资源、时刻盘分别锚到右侧、中央；顶栏绘制不改变 3D 视区尺寸。
+/// 顶栏只读控件 / 昼夜时钟 / 维护费 / 三资源依次排布；不改变 3D 视区尺寸。
 pub(super) fn draw_resource_strip(
-    painter: &egui::Painter,
+    ui: &mut Ui,
     rect: Rect,
     model: &HudModel,
     texts: &Texts,
     skin: HudSkinTextures,
+    interaction: &mut HudInteraction,
 ) {
-    let painter = painter.with_clip_rect(rect);
+    let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, CornerRadius::ZERO, SKIN_PANEL_BG);
     let cell_width = (rect.height() * 2.6).min(rect.width() * 0.14);
     let edge = (rect.height() * 0.18).min(rect.width() * 0.02);
@@ -373,10 +375,73 @@ pub(super) fn draw_resource_strip(
             SKIN_TEXT,
         );
     }
-    draw_clock(&painter, rect, model.day_night, skin);
+    let minute = clock_minute_of_day(model.day_night, model.day_night_elapsed_frames);
+    draw_clock(&painter, rect, model.day_night, skin, format_clock(minute));
+    draw_top_buttons(ui, rect, model, texts, interaction);
+}
+
+/// 顶栏左侧按钮（任务 / 菜单 / 盟友 / 聊天）与维护费档位文本。
+fn draw_top_buttons(
+    ui: &mut Ui,
+    rect: Rect,
+    model: &HudModel,
+    texts: &Texts,
+    interaction: &mut HudInteraction,
+) {
+    let edge = (rect.height() * 0.18).min(rect.width() * 0.02);
+    let buttons = [
+        (texts.quests_button, TopMenu::Quests),
+        (texts.menu_button, TopMenu::Menu),
+        (texts.allies_button, TopMenu::Allies),
+        (texts.chat_button, TopMenu::Chat),
+    ];
+    let button_width = (rect.height() * 2.0).min((rect.width() * 0.28) / 4.0);
+    let font_size = (rect.height() * 0.30).clamp(8.0, 15.0);
+    for (index, (label, menu)) in buttons.into_iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(rect.left() + edge + index as f32 * button_width, rect.top()),
+            vec2(button_width, rect.height()),
+        );
+        let response = ui.interact(
+            cell,
+            ui.scope_id().with(("top_menu", index)),
+            Sense::click(),
+        );
+        let background = if response.hovered() {
+            SKIN_BUTTON_ACTIVE.gamma_multiply(1.25)
+        } else {
+            SKIN_BUTTON_ACTIVE
+        };
+        let p = ui.painter().with_clip_rect(cell);
+        p.rect_filled(cell.shrink(1.0), CornerRadius::same(3), background);
+        p.rect_stroke(
+            cell.shrink(1.0),
+            CornerRadius::same(3),
+            Stroke::new(1.0, SKIN_BEVEL_LIGHT),
+            StrokeKind::Inside,
+        );
+        p.text(
+            cell.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(font_size),
+            SKIN_TEXT,
+        );
+        if response.clicked() {
+            interaction.top_menu = Some(menu);
+        }
+    }
+    let upkeep_x = rect.left() + edge + 4.0 * button_width + edge;
+    ui.painter().text(
+        pos2(upkeep_x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        model.upkeep_tier.label(texts),
+        egui::FontId::proportional((rect.height() * 0.34).clamp(8.0, 18.0)),
+        SKIN_TEXT,
+    );
     if let Some(winner) = model.winner {
-        painter.text(
-            pos2(rect.left() + edge, rect.center().y),
+        ui.painter().text(
+            pos2(upkeep_x + rect.width() * 0.14, rect.center().y),
             egui::Align2::LEFT_CENTER,
             format!("{} {} {}", texts.victory, texts.winner, winner),
             egui::FontId::proportional((rect.height() * 0.36).clamp(8.0, 20.0)),
@@ -385,8 +450,116 @@ pub(super) fn draw_resource_strip(
     }
 }
 
-/// 天空图在圆形开孔内取样，不把昼夜贴图覆盖到石框和相邻区域。
-fn draw_clock(painter: &egui::Painter, rect: Rect, phase: DayNightPhase, skin: HudSkinTextures) {
+/// 左侧英雄头像列：头像、等级、生命 / 魔法双条；点击单选对应英雄。
+pub(super) fn draw_hero_column(
+    ctx: &egui::Context,
+    model: &HudModel,
+    texts: &Texts,
+    skin: HudSkinTextures,
+    layout: &ViewportLayout,
+    interaction: &mut HudInteraction,
+) {
+    if model.heroes.is_empty() {
+        return;
+    }
+    let top = layout.top_bar_height() + 6.0;
+    let bottom = layout.bottom_rect().top() - 6.0;
+    let card_w = 68.0;
+    let card_h = 84.0;
+    egui::Area::new(egui::Id::unique("w3_client_hero_column"))
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.set_clip_rect(Rect::from_min_max(
+                pos2(0.0, top),
+                pos2(card_w + 8.0, bottom),
+            ));
+            for (index, hero) in model.heroes.iter().enumerate() {
+                let y0 = top + index as f32 * (card_h + 4.0);
+                if y0 + card_h > bottom {
+                    break;
+                }
+                let card = Rect::from_min_size(pos2(4.0, y0), vec2(card_w, card_h));
+                let response =
+                    ui.interact(card, ui.scope_id().with(("hero", hero.id)), Sense::click());
+                let p = ui.painter().with_clip_rect(card);
+                p.rect_filled(card, CornerRadius::same(4), SKIN_PANEL_BG);
+                p.rect_stroke(
+                    card,
+                    CornerRadius::same(4),
+                    Stroke::new(
+                        if hero.selected || response.hovered() {
+                            2.0
+                        } else {
+                            1.0
+                        },
+                        if hero.selected {
+                            SKIN_GOLD
+                        } else {
+                            SKIN_BEVEL_LIGHT
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                let portrait = Rect::from_min_size(
+                    pos2(card.left() + 4.0, card.top() + 4.0),
+                    vec2(card_w - 8.0, card_h * 0.55),
+                );
+                paint_skin(&p, portrait, skin.get("icon_paladin"), SKIN_GOLD);
+                p.text(
+                    pos2(portrait.right() - 3.0, portrait.top() + 2.0),
+                    egui::Align2::RIGHT_TOP,
+                    hero.level.to_string(),
+                    egui::FontId::proportional(12.0),
+                    SKIN_TEXT,
+                );
+                let bar_h = 6.0;
+                let hp_bar = Rect::from_min_size(
+                    pos2(card.left() + 4.0, portrait.bottom() + 3.0),
+                    vec2(card_w - 8.0, bar_h),
+                );
+                let hp_frac = (hero.hp as f32 / hero.max_hp.max(1) as f32).clamp(0.0, 1.0);
+                draw_hero_bar(&p, hp_bar, hp_frac, Color32::from_rgb(84, 196, 84));
+                let mana_bar = Rect::from_min_size(
+                    pos2(hp_bar.left(), hp_bar.bottom() + 2.0),
+                    vec2(hp_bar.width(), bar_h),
+                );
+                let mana_frac = (hero.mana as f32 / hero.max_mana.max(1) as f32).clamp(0.0, 1.0);
+                draw_hero_bar(&p, mana_bar, mana_frac, Color32::from_rgb(76, 128, 220));
+                p.text(
+                    pos2(card.center().x, mana_bar.bottom() + 2.0),
+                    egui::Align2::CENTER_TOP,
+                    format!("{} {} {}", texts.level, hero.level, texts.hp),
+                    egui::FontId::proportional(9.0),
+                    SKIN_TEXT,
+                );
+                if response.clicked() {
+                    interaction.hero_select = Some(hero.id);
+                }
+            }
+        });
+}
+
+/// 头像列 HP / MP 条；数值全部来自只读快照。
+fn draw_hero_bar(p: &egui::Painter, bar: Rect, fraction: f32, fill: Color32) {
+    p.rect_filled(bar, CornerRadius::ZERO, SKIN_DISABLED);
+    let width = bar.width() * fraction;
+    if width > 0.0 {
+        p.rect_filled(
+            Rect::from_min_size(bar.min, vec2(width, bar.height())),
+            CornerRadius::ZERO,
+            fill,
+        );
+    }
+}
+
+/// 天空图在圆形开孔内取样，不把昼夜贴图覆盖到石框和相邻区域；旁侧显示时钟。
+fn draw_clock(
+    painter: &egui::Painter,
+    rect: Rect,
+    phase: DayNightPhase,
+    skin: HudSkinTextures,
+    clock_label: String,
+) {
     let height = rect.height();
     let center = pos2(rect.center().x, rect.top() + height * 0.35);
     let frame = Rect::from_min_size(
@@ -427,6 +600,13 @@ fn draw_clock(painter: &egui::Painter, rect: Rect, phase: DayNightPhase, skin: H
         };
         painter.circle_filled(center, radius, color);
     }
+    painter.text(
+        pos2(center.x + height * 0.34, center.y),
+        egui::Align2::LEFT_CENTER,
+        clock_label,
+        egui::FontId::proportional((rect.height() * 0.32).clamp(8.0, 16.0)),
+        SKIN_TEXT,
+    );
 }
 
 /// 绘制小地图底图网格；底图缺失 / 为空时显式报告并降级为彩色棋盘。
@@ -534,6 +714,62 @@ fn draw_minimap_icons(painter: &egui::Painter, inner: Rect, icons: &[super::Mini
     }
 }
 
+/// 分类标记颜色：金矿 / 树木 / 营地 / 商店 / 掉落 / 建筑（队伍色）。
+fn minimap_marker_color(kind: MinimapMarkerKind, owner: u8, model: &HudModel) -> Color32 {
+    match kind {
+        MinimapMarkerKind::GoldMine => SKIN_GOLD,
+        MinimapMarkerKind::Tree => Color32::from_rgb(64, 156, 64),
+        MinimapMarkerKind::CreepCamp => Color32::from_rgb(180, 72, 56),
+        MinimapMarkerKind::Shop => Color32::from_rgb(120, 168, 220),
+        MinimapMarkerKind::GroundItem => Color32::from_rgb(216, 216, 118),
+        MinimapMarkerKind::Building => to_color(team_color(model.team_palette.color_index(owner))),
+    }
+}
+
+/// 从同一份只读快照派生的建筑 / 金矿 / 树木 / 营地标记；形状区分资源类别。
+fn draw_minimap_markers(painter: &egui::Painter, inner: Rect, model: &HudModel) {
+    for marker in &model.minimap.markers {
+        let center = pos2(
+            inner.min.x + marker.nx * inner.width(),
+            inner.min.y + marker.ny * inner.height(),
+        );
+        let color = minimap_marker_color(marker.kind, marker.owner, model);
+        match marker.kind {
+            MinimapMarkerKind::GoldMine | MinimapMarkerKind::GroundItem => {
+                // 菱形金矿 / 物品标记。
+                let r = if marker.selected { 3.5 } else { 2.8 };
+                let diamond = vec![
+                    pos2(center.x, center.y - r),
+                    pos2(center.x + r, center.y),
+                    pos2(center.x, center.y + r),
+                    pos2(center.x - r, center.y),
+                ];
+                painter.add(egui::Shape::convex_polygon(diamond, color, Stroke::NONE));
+            }
+            MinimapMarkerKind::Building => {
+                let r = if marker.selected { 3.0 } else { 2.4 };
+                painter.rect_filled(
+                    Rect::from_center_size(center, vec2(r * 2.0, r * 2.0)),
+                    CornerRadius::ZERO,
+                    color,
+                );
+            }
+            MinimapMarkerKind::Tree => {
+                painter.circle_filled(center, 1.8, color);
+            }
+            MinimapMarkerKind::CreepCamp | MinimapMarkerKind::Shop => {
+                let r = 3.0;
+                let triangle = vec![
+                    pos2(center.x, center.y - r),
+                    pos2(center.x + r, center.y + r),
+                    pos2(center.x - r, center.y + r),
+                ];
+                painter.add(egui::Shape::convex_polygon(triangle, color, Stroke::NONE));
+            }
+        }
+    }
+}
+
 /// 小地图的裁剪、绘制和点击都使用同一个开孔。
 pub(super) fn draw_minimap_region(
     ui: &mut Ui,
@@ -549,6 +785,7 @@ pub(super) fn draw_minimap_region(
         draw_fog_overlay(&painter, inner, fog);
     }
     draw_minimap_icons(&painter, inner, &model.minimap.icons);
+    draw_minimap_markers(&painter, inner, model);
     for point in &model.minimap.points {
         let center = pos2(
             inner.min.x + point.nx * inner.width(),

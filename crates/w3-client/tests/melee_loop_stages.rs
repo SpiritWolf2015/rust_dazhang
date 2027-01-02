@@ -1245,7 +1245,7 @@ fn sixteen_combinations_play_full_match_all_stages_and_within_combo_frame_hashes
         16,
         "reason=full_match_covers_sixteen_combinations"
     );
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_unchanged");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_unchanged");
     for (local, ai) in SEGMENT_COMBINATIONS {
         let setup = MeleeSetup::with_races(local, ai);
         assert_eq!(setup.race, local, "reason=local_race_alias local={local:?}");
@@ -1573,7 +1573,7 @@ fn reverse_validation_ai_race_local_fallback_degenerate_fails_the_same_assertion
 /// bump 8 后 golden hash 已重取）。
 #[test]
 fn same_script_two_instances_match_frame_by_frame_with_first_difference_none() {
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_v29");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_v29");
     for (local, ai) in SEGMENT_COMBINATIONS {
         let setup = MeleeSetup::with_races(local, ai);
         let mut first = build_driver(&setup, 0);

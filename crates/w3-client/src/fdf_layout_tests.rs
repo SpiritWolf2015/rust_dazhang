@@ -300,7 +300,7 @@ fn layout_derivation_keeps_state_hash_snapshot_and_first_difference() {
         candidate.compute_state_hash()
     );
     assert_eq!(reference.capture_snapshot(), candidate.capture_snapshot());
-    assert_eq!(w3_core::SNAPSHOT_VERSION, 33);
+    assert_eq!(w3_core::SNAPSHOT_VERSION, 35);
 }
 
 /// 本机存在真实 FDF 导出目录时，投影 MUST 命中真实帧而不降级。

@@ -1,22 +1,147 @@
-//! 采金持续结算的唯一权威推进点（`sim_match` 子模块）。
+//! 采金持续结算与往返闭环的权威辅助点（`sim_match` 子模块）。
 //!
 //! 与 v32 `advance_lumber_harvest()` 对称：挂在既有 `advance_gameplay_timers`
 //! 阶段 8 末尾，复用既有权威字段（`UnitGameplayState.gathered` /
-//! `MeleeMechanismsState.gold_mine_workers` / `PlayerEconomy.gold`），**不新增
-//! 任何权威状态字段**，故四处同步（状态哈希 / 快照 / `first_difference()` /
-//! 恢复）口径与快照布局一字不动。
-//! 不新增帧阶段之外的第二结算点、不新增第二个 `apply_gameplay`、不改
-//! `step()` 的无参形态与 `ExecuteFrame → PlayerId → Sequence → Arrival`
-//! 命令排序键（ADR 0002 §2-8）。
-//! `gather()` 是唯一入账路径：先按稳定 `EntityId` 序（`BTreeMap` 迭代）
-//! 拷出在采工人快照与 `gathered` 判据，再逐个调用既有入账逻辑；调用后
+//! `MeleeMechanismsState.gold_mine_workers` / `gold_mine_remaining` /
+//! `PlayerEconomy.gold`），**不新增第二套金矿状态机**：注入开局经济真值且
+//! 存在完工主城时，`Gather` 登记进 `LumberHarvestState.workers` 共用
+//! `sim_match_lumber_harvest.rs` 的四相位往返结算；未注入逐字节沿用既有
+//! `gather()` 与逐帧补结算（ADR 0002 §2-8 / ADR 0004）。
+//! `gather()` 仍是唯一直接入账路径：先按稳定 `EntityId` 序（`BTreeMap`
+//! 迭代）拷出在采工人快照与 `gathered` 判据，再逐个调用既有入账逻辑；调用后
 //! 把 `gathered` 恢复成快照值，使该字段仍只计「显式命令次数」。
 //! 不读墙钟 / 渲染帧率、不消费主 LCG、不引入 `f64` / `HashMap` 迭代顺序。
 
 use super::*;
+use crate::lumber_harvest::{LumberPhase, LumberWorker};
 
 impl RtsMatch {
-    /// 每帧对「正在采金的工人」持续结算一次（与 v32 采木往返对称）。
+    /// 实体是否为冻结常量启用且存活的金矿资源点：非木材资源、非主城、
+    /// 且 `gold_mine_initial > 0`（数据驱动判据、无名字 / rawcode 白名单）。
+    pub(super) fn is_gold_mine_entity(&self, entity: EntityId) -> bool {
+        if entity == EntityId::NONE {
+            return false;
+        }
+        if self.defs.melee_mechanisms().combat.gold_mine_initial <= 0 {
+            return false;
+        }
+        self.units.get(&entity).is_some_and(|unit| {
+            unit.alive
+                && !self.defs.is_lumber_resource(unit.def_id)
+                && !self.defs.is_town_hall(unit.def_id)
+        })
+    }
+
+    /// `Gather` 命令的唯一事务入口：闭环启用门成立时登记进唯一的
+    /// `LumberHarvestState.workers`（趋近金矿 → 采集扣储量 → 携金送回
+    /// 完工主城 → 按维护费税率入账），否则回落既有 `gather()` 中性路径。
+    pub(super) fn start_gold_gather(&mut self, unit: EntityId, player: u8, mine: EntityId) {
+        let dropoff = if self.roundtrip_enabled()
+            && mine != EntityId::NONE
+            && self.is_gold_mine_entity(mine)
+            && self.is_movable_entity(unit)
+            && self.is_actionable(unit, player)
+        {
+            self.resolve_dropoff(player)
+        } else {
+            None
+        };
+        let Some(dropoff) = dropoff else {
+            self.gather(unit, player, mine);
+            return;
+        };
+        let combat = &self.defs.melee_mechanisms().combat;
+        self.melee_mechanisms
+            .gold_mine_workers
+            .entry(unit)
+            .or_insert(mine);
+        self.melee_mechanisms
+            .gold_mine_remaining
+            .entry(mine)
+            .or_insert(combat.gold_mine_initial.max(0));
+        if let Some(state) = self.units.get_mut(&unit) {
+            state.gameplay.gathered = state.gameplay.gathered.saturating_add(1);
+        }
+        let remaining_frames = self.roundtrip_trip_frames(unit, mine);
+        self.gameplay.lumber_harvest.workers.insert(
+            unit,
+            LumberWorker {
+                tree: mine,
+                carried_lumber: 0,
+                remaining_frames,
+                phase: LumberPhase::ToTree,
+                dropoff,
+                carried_gold: 0,
+                is_gold: true,
+            },
+        );
+    }
+
+    /// 采集帧按既有单矿名额 / 储量真值扣减 `gold_mine_remaining` 并返回
+    /// 本趟未税携金量；与 `gather()` 的矿点分支同源、不重复扣储量。
+    pub(super) fn gold_trip_gain(&mut self, unit: EntityId, mine: EntityId, player: u8) -> i64 {
+        let (initial, max_workers, per_tick, gold_base) = {
+            let combat = &self.defs.melee_mechanisms().combat;
+            (
+                combat.gold_mine_initial.max(0),
+                combat.gold_mine_max_workers,
+                combat.gold_mine_per_tick,
+                combat.gather_gold_base,
+            )
+        };
+        self.melee_mechanisms
+            .gold_mine_remaining
+            .entry(mine)
+            .or_insert(initial);
+        let eligible = self
+            .units
+            .iter()
+            .filter(|(_, u)| u.alive && u.owner == player && u.gameplay.gathered > 0)
+            .filter(|(id, _)| self.melee_mechanisms.gold_mine_workers.get(*id) == Some(&mine))
+            .map(|(id, _)| *id)
+            .position(|id| id == unit)
+            .is_some_and(|rank| (rank as i64) < max_workers);
+        let remaining = self
+            .melee_mechanisms
+            .gold_mine_remaining
+            .get(&mine)
+            .copied()
+            .unwrap_or(0);
+        if !eligible || remaining <= 0 {
+            return 0;
+        }
+        let tick = if per_tick > 0 { per_tick } else { gold_base };
+        let gain = remaining.min(tick.max(0));
+        self.melee_mechanisms
+            .gold_mine_remaining
+            .insert(mine, remaining - gain);
+        gain
+    }
+
+    /// R3.2 本局维护费留存百分数：真值段优先、未注入税率时 100 中性
+    /// （与 `gather()` 矿点分支同口径，同一趟只折减一次、不重复扣税）。
+    fn gold_upkeep_percent(&self, player: u8) -> i64 {
+        let supply_used = self
+            .gameplay
+            .players
+            .get(&player)
+            .map(|economy| economy.supply_used)
+            .unwrap_or(0);
+        self.defs
+            .opening_upkeep_gold_percent(supply_used)
+            .unwrap_or(100)
+    }
+
+    /// 送回完工主城时一次性入账：携金按本局维护费税率折减后写入
+    /// `PlayerEconomy.gold`，不触碰其它经济字段。
+    pub(super) fn gold_deposit(&mut self, player: u8, carried_gold: i64) {
+        let credited = scale_damage_by_ratio(carried_gold, self.gold_upkeep_percent(player));
+        let economy = self.gameplay.players.entry(player).or_default();
+        economy.gold = economy.gold.saturating_add(credited);
+    }
+
+    /// 每帧对「正在采金且未进入统一往返闭环的工人」持续结算一次
+    /// （与 v32 采木往返对称）。
     ///
     /// 判据只取 `unit.alive && unit.gameplay.gathered > 0`：`gathered` 是
     /// 既有权威态，`Gather` 命令执行一次即置位，之后 AI 不再重复下令，
@@ -36,12 +161,16 @@ impl RtsMatch {
         if self.defs.ai_difficulty().is_none() {
             return;
         }
-        // 先拷出稳定序快照，避免 `gather()` 的可变借用与遍历冲突。
+        // 先拷出稳定序快照，避免 `gather()` 的可变借用与遍历冲突；
+        // 已登记闭环往返态的工人由 `advance_lumber_harvest()` 独占入账。
         let workers: Vec<(EntityId, u8, EntityId, i64)> = self
             .units
             .iter()
             .filter(|&(&id, unit)| {
-                unit.alive && unit.gameplay.gathered > 0 && !explicit_gatherers.contains(&id)
+                unit.alive
+                    && unit.gameplay.gathered > 0
+                    && !explicit_gatherers.contains(&id)
+                    && !self.gameplay.lumber_harvest.workers.contains_key(&id)
             })
             .map(|(&id, unit)| {
                 let mine = self

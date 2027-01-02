@@ -287,6 +287,9 @@ pub fn hash_defs_tail(hasher: &mut StateHasher, defs: &FrozenDefinitions) {
     hash_defs_lumber_tail(hasher, &defs.lumber_resources);
     hash_defs_difficulty_tail(hasher, &defs.difficulty_bonuses);
     hash_defs_build_options_tail(hasher, &defs.build_options);
+    // v34：末尾再追加 `0xA6` 开局经济真值段（非空才写），既有
+    // `0xA1`–`0xA5` 编码与空段 golden hash 逐字节不变（ADR 0004）。
+    crate::opening_economy::hash_defs_opening_tail(hasher, defs.opening_economy());
 }
 
 /// 定义哈希建造菜单尾段：仅在「工人 → 可建造建筑」表非空时于字节链末尾

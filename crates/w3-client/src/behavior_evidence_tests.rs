@@ -232,6 +232,9 @@ fn changed_snapshot(base: &Snapshot, id: Ids, frame: u64) -> Snapshot {
             carried_lumber: 0,
             remaining_frames: 20,
             phase: LumberPhase::ToTree,
+            dropoff: EntityId::NONE,
+            carried_gold: 0,
+            is_gold: false,
         },
     );
     let mut group = CaptainGroup::new(1, 0, 0);

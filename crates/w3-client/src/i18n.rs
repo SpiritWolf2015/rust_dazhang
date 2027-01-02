@@ -185,6 +185,27 @@ pub struct Texts {
     pub fog_night: &'static str,
     /// 当前可见中立标记标签。
     pub fog_markers: &'static str,
+    /// 顶栏任务按钮标签。
+    pub quests_button: &'static str,
+    /// 顶栏菜单按钮标签。
+    pub menu_button: &'static str,
+    /// 顶栏盟友按钮标签。
+    pub allies_button: &'static str,
+    /// 顶栏聊天按钮标签。
+    pub chat_button: &'static str,
+    /// 维护费三档标签（无 / 低 / 高）。
+    pub upkeep_none: &'static str,
+    pub upkeep_low: &'static str,
+    pub upkeep_high: &'static str,
+    /// 英雄等级 / 魔法标签。
+    pub level: &'static str,
+    pub mana: &'static str,
+    /// 顶栏只读面板标题与提示。
+    pub quests_panel: &'static str,
+    pub menu_panel: &'static str,
+    pub allies_panel: &'static str,
+    pub chat_panel: &'static str,
+    pub read_only_hint: &'static str,
 }
 
 /// 文案档位（表现层只读，不进权威状态 / 哈希 / 快照）。
@@ -311,6 +332,20 @@ pub const ZH: Texts = Texts {
     fog_day: "白昼",
     fog_night: "夜晚",
     fog_markers: "标记",
+    quests_button: "任务",
+    menu_button: "菜单(F10)",
+    allies_button: "盟友(F11)",
+    chat_button: "聊天(F12)",
+    upkeep_none: "无维护费",
+    upkeep_low: "低维护费",
+    upkeep_high: "高维护费",
+    level: "等级",
+    mana: "魔法",
+    quests_panel: "任务（只读）",
+    menu_panel: "菜单（只读）",
+    allies_panel: "盟友（只读）",
+    chat_panel: "聊天（只读）",
+    read_only_hint: "只读信息，不生成权威命令",
 };
 
 /// ASCII 基线 HUD 文案：缺字体中性回落与显式 ASCII 路径共用。
@@ -409,6 +444,20 @@ pub const ASCII: Texts = Texts {
     fog_day: "Day",
     fog_night: "Night",
     fog_markers: "Markers",
+    quests_button: "Quests",
+    menu_button: "Menu(F10)",
+    allies_button: "Allies(F11)",
+    chat_button: "Chat(F12)",
+    upkeep_none: "No Upkeep",
+    upkeep_low: "Low Upkeep",
+    upkeep_high: "High Upkeep",
+    level: "Level",
+    mana: "Mana",
+    quests_panel: "Quests (read-only)",
+    menu_panel: "Menu (read-only)",
+    allies_panel: "Allies (read-only)",
+    chat_panel: "Chat (read-only)",
+    read_only_hint: "Read-only info; no authoritative command",
 };
 
 /// 前置菜单 / 大厅 / 房间文案（i18n，纯展示数据）。

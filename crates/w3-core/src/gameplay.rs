@@ -20,6 +20,7 @@ mod truth_tables;
 #[path = "ai_difficulty_injection.rs"]
 mod difficulty_injection;
 
+pub use crate::opening_economy::{DEFS_OPENING_ECONOMY_TAIL_TAG, OpeningEconomyDef};
 pub use truth_tables::{AiTruthDefinitions, DifficultyBonusDef, UnitCostDef, UpgradeCostDef};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -550,6 +551,15 @@ pub struct FrozenDefinitions {
     /// 快照字段集合 / `first_difference()`、不 bump 三版本号
     /// （ADR 0002 §6-8，沿用 `0xA2` / `0xA3` / `0xA4` 先例）。
     build_options: BTreeMap<DefId, BTreeSet<DefId>>,
+    /// v34 开局经济真值段（R3.1 / R3.2，运行时由装配层注入）。
+    ///
+    /// 含帧零开局黄金 / 木材与三档维护费税率 / 阈值三行，默认 `None`
+    /// 逐字节中性、不把 500 / 150 / 30% / 60% 冻结进编译期默认常量
+    /// （ADR 0004）。这是**冻结定义层内容**，非空才经 `compute_defs_hash`
+    /// 末尾 `0xA6` 独立段进 `defs_hash` / `content_hash` 快照头；
+    /// MUST NOT 作为每帧权威运行态进 `compute_state_hash()` /
+    /// 快照字段集合 / `first_difference()`（ADR 0002 §6-8）。
+    opening_economy: Option<OpeningEconomyDef>,
     hash: u64,
 }
 
@@ -801,6 +811,7 @@ impl FrozenDefinitions {
             // 建造菜单默认空表，由 `with_build_options` 注入；空表不追加
             // `0xA5` 字节，既有四参数 `new` 与 golden hash 逐字节不变。
             build_options: BTreeMap::new(),
+            opening_economy: None,
             hash: 0,
         };
         insert_unique(&mut defs.units, units)?;
@@ -1151,6 +1162,33 @@ impl FrozenDefinitions {
     /// 可注入 Melee 机制冻结常量（只读，注入优先 / 合成默认 fallback）。
     pub fn melee_mechanisms(&self) -> &MeleeMechanismsConstants {
         &self.melee_mechanisms
+    }
+
+    /// v34 纯新增构造路径：注入开局经济真值段（R3.1 / R3.2）并重算内容哈希。
+    ///
+    /// 既有四参数 [`FrozenDefinitions::new`] 签名与合成夹具零改动；空段
+    /// 归一为 `None`，`compute_defs_hash` 不追加 `0xA6` 字节、既有
+    /// `defs_hash` / `content_hash` / golden hash 逐字节不变（ADR 0004）。
+    /// 注入值经 `compute_defs_hash` 进入 `defs_hash` / `content_hash`
+    /// 快照头，联机两端不一致按既有内容身份校验显式拒绝。
+    pub fn with_opening_economy(mut self, opening: OpeningEconomyDef) -> Self {
+        self.opening_economy = (!opening.is_empty()).then_some(opening);
+        self.hash = compute_defs_hash(&self);
+        self
+    }
+
+    /// 开局经济真值段（只读，`None` 表示未注入，既有合成路径中性）。
+    pub fn opening_economy(&self) -> Option<OpeningEconomyDef> {
+        self.opening_economy
+    }
+
+    /// R3.2 采金留存倍率百分数：真值段注入税率时由三档查表结算，
+    /// 否则返回 `None` 让唯一 `gather()` 入账路径回落既有
+    /// `MeleeMechanismsConstants` 维护费路径，不重复扣税。
+    pub fn opening_upkeep_gold_percent(&self, supply_used: i64) -> Option<i64> {
+        self.opening_economy.and_then(|opening| {
+            opening.upkeep_gold_percent(supply_used, &self.melee_mechanisms.combat)
+        })
     }
 
     /// 技能系统冻结定义（只读，P11 / D1 / D3）。

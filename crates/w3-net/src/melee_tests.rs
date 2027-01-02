@@ -370,10 +370,10 @@ fn opening_batch_accepts_only_placement_and_role_legal_set_ai() {
 
 /// P26 / 2.1：v19 只追加修订记录注释，schema 一字不动；控制载荷 canonical
 /// 往返成立、unknown fields 丢弃不回显，帧头与 budget 常量不退化。
-/// PROTOCOL_VERSION 33（captain 四态机与编组 / 进攻 / 撤退权威态，旧 v32 明确拒绝）。
+/// PROTOCOL_VERSION 35（采集往返权威态 `LumberWorker` / `LumberPhase`，旧 v34 明确拒绝）。
 #[test]
 fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
-    assert_eq!(crate::packet::PROTOCOL_VERSION, 33);
+    assert_eq!(crate::packet::PROTOCOL_VERSION, 35);
     assert_eq!(crate::packet::HEADER_LEN, 25);
     assert_eq!(MAX_OPENING_PAYLOAD, 1175);
     assert_eq!(MAX_UDP_PACKET_BYTES, 1200);
@@ -387,7 +387,7 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
     assert!(schema.contains("bytes opening_batch = 7;"));
     assert!(schema.contains("reserved 10 to 16;"));
     assert!(schema.contains("reserved 14 to 32;"));
-    // PROTOCOL_VERSION 33 不新增 proto tag，顶点之后下一个 tag 67 仍留空。
+    // PROTOCOL_VERSION 35 不新增 proto tag，顶点之后下一个 tag 67 仍留空。
     assert!(schema.contains("GameplayBuild build = 65;"));
     assert!(schema.contains("GameplayHarvestLumber harvest_lumber = 66;"));
     assert!(!schema.contains("= 67;"));
@@ -424,7 +424,7 @@ fn version_nineteen_schema_is_unchanged_and_control_payloads_are_canonical() {
         .encode()
         .unwrap();
     assert_eq!(&packet[..4], b"W3N1");
-    assert_eq!(packet[4], 33);
+    assert_eq!(packet[4], 35);
     assert_eq!(&packet[19..21], &(bytes.len() as u16).to_le_bytes());
     assert_eq!(&packet[crate::packet::HEADER_LEN..], &bytes[..]);
 }

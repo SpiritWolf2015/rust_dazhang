@@ -10,9 +10,13 @@
 //! 只在 `create_with_definitions()` 创建路径、`derive_static_placements()`
 //! 之后调用一次：静态预放实体不经 `spawn_produced_unit`，其人口真值此前
 //! 从未计入 `PlayerEconomy.supply_cap` / `supply_used`，导致占 1 人口的
-//! 英雄训练与 `enqueue_production` 被人口门拒单。本投影不新增权威状态
-//! 字段（两字段已在 `PlayerEconomy` 并进四处同步），三版本号 / golden
-//! hash 不变；无 `unit_costs` 或静态摆放表为空时逐字节中性。
+//! 英雄训练与 `enqueue_production` 被人口门拒单。v34 起同一投影点还把
+//! `OpeningEconomyDef` 的开局金木真值投影成帧零 `PlayerEconomy.gold` /
+//! `lumber`（R3.1，1.27a 为 500 金 / 150 木，由装配层注入、不冻结进
+//! `PlayerEconomy::default()`，ADR 0004）。本投影不新增权威状态字段
+//! （四字段已在 `PlayerEconomy` 并进状态哈希 / 快照 / 恢复 /
+//! `first_difference()` 四处同步）；无真值段 / 无 `unit_costs` / 静态摆放
+//! 表为空时逐字节中性。
 
 use super::*;
 
@@ -34,9 +38,24 @@ impl RtsMatch {
     /// 路径单独增量计入。`static_placements().is_empty()` 的旧出生命令
     /// 路径不在本函数内，保持既有行为逐字节不变。
     pub(super) fn initialize_player_economy(&mut self) {
+        let opening = self.defs.opening_economy();
+        // 开局金木按稳定 `EntityId` 序对每个活跃非中立席位只投影一次，
+        // 不随玩家名下单位个数重复累加；`None` 时本段零副作用。
+        let mut funded = BTreeSet::new();
         for unit in self.units.values() {
             if !unit.alive || unit.owner == 0 {
                 continue;
+            }
+            if let Some(opening) = opening {
+                if funded.insert(unit.owner) {
+                    let economy = self.gameplay.players.entry(unit.owner).or_default();
+                    if let Some(gold) = opening.gold {
+                        economy.gold = gold;
+                    }
+                    if let Some(lumber) = opening.lumber {
+                        economy.lumber = lumber;
+                    }
+                }
             }
             let Some(cost) = self.defs.unit_cost(unit.def_id) else {
                 continue;

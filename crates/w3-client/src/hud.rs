@@ -954,6 +954,33 @@ pub struct MinimapFog {
     pub opacities: Vec<u8>,
 }
 
+/// 小地图标记类别（同一只读快照派生，区分单位 / 建筑 / 资源点）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MinimapMarkerKind {
+    /// 建筑（己方 / 敌方 / 中立）。
+    Building,
+    /// 中立金矿。
+    GoldMine,
+    /// 树木 / 木材资源点。
+    Tree,
+    /// 野怪营地锚点（来自 `FogHudModel::visible_markers`）。
+    CreepCamp,
+    /// 中立商店。
+    Shop,
+    /// 地面掉落物品。
+    GroundItem,
+}
+
+/// 小地图只读分类标记（与 `points` / `fog` 同源同帧，纯表现层）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MinimapMarker {
+    pub nx: f32,
+    pub ny: f32,
+    pub owner: u8,
+    pub kind: MinimapMarkerKind,
+    pub selected: bool,
+}
+
 /// 小地图只读模型。
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinimapModel {
@@ -968,6 +995,110 @@ pub struct MinimapModel {
     pub fog: Option<MinimapFog>,
     /// `ngol` / `sloc` / 中立建筑 / 野怪静态图标（与 `points` 共用同一轴）。
     pub icons: Vec<MinimapIcon>,
+    /// 建筑 / 金矿 / 树木 / 营地 / 商店标记（与 `fog` / `points` 同一快照）。
+    pub markers: Vec<MinimapMarker>,
+}
+
+/// 维护费档位（由只读快照经济与冻结定义真值派生，纯表现层）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpkeepTier {
+    /// 无维护费。
+    #[default]
+    None,
+    /// 低维护费。
+    Low,
+    /// 高维护费。
+    High,
+}
+
+impl UpkeepTier {
+    /// 走 i18n 的档位文案；纯展示，不进日志 / 权威状态 / 哈希。
+    pub fn label(self, texts: &Texts) -> &'static str {
+        match self {
+            Self::None => texts.upkeep_none,
+            Self::Low => texts.upkeep_low,
+            Self::High => texts.upkeep_high,
+        }
+    }
+}
+
+/// 左侧英雄头像列的单条只读投影（与只读快照逐项一致）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeroPortrait {
+    pub id: u64,
+    pub owner: u8,
+    pub level: u32,
+    pub hp: i64,
+    pub max_hp: i64,
+    pub mana: i64,
+    pub max_mana: i64,
+    pub selected: bool,
+}
+
+/// 顶栏只读菜单面板（点击或 F10/F11/F12 打开，不生成权威命令）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopMenu {
+    Quests,
+    Menu,
+    Allies,
+    Chat,
+}
+
+impl TopMenu {
+    /// 面板标题文案（i18n，纯展示）。
+    pub fn title(self, texts: &Texts) -> &'static str {
+        match self {
+            Self::Quests => texts.quests_panel,
+            Self::Menu => texts.menu_panel,
+            Self::Allies => texts.allies_panel,
+            Self::Chat => texts.chat_panel,
+        }
+    }
+}
+
+/// 由只读快照与冻结定义派生维护费档位（R3.2 / D1）。
+///
+/// 真值段注入时优先读 `opening_upkeep_gold_percent`，否则回落既有
+/// `MeleeMechanismsConstants::upkeep_percent`；两者均为整数档位判据，
+/// 不反写权威状态 / 状态哈希 / 快照（ADR 0002）。
+pub fn derive_upkeep_tier(defs: &w3_core::FrozenDefinitions, supply_used: i64) -> UpkeepTier {
+    let combat = &defs.melee_mechanisms().combat;
+    let (low, high) = defs.opening_economy().map_or_else(
+        || combat.effective_upkeep_thresholds(),
+        |o| o.effective_thresholds(combat),
+    );
+    let percent = defs
+        .opening_upkeep_gold_percent(supply_used)
+        .unwrap_or_else(|| combat.upkeep_percent(supply_used));
+    if percent >= 100 || high == i64::MAX || low == i64::MAX {
+        UpkeepTier::None
+    } else if supply_used >= high {
+        UpkeepTier::High
+    } else if supply_used >= low {
+        UpkeepTier::Low
+    } else {
+        UpkeepTier::None
+    }
+}
+
+/// 由权威昼夜时钟派生当天分钟数（0..1440，纯整数，表现层只读）。
+///
+/// 白昼 00:00–12:00 与夜晚 12:00–24:00 分别按 `FOG_DAY_FRAMES` /
+/// `FOG_NIGHT_FRAMES` 线性映射，只消费 `snapshot.faction_mechanics.day_night`
+/// 的相位 / 已过整数帧 / 周期与 `snapshot.tick`（时钟显示用，不进哈希）。
+pub fn clock_minute_of_day(phase: DayNightPhase, elapsed_frames: u32) -> u32 {
+    let day = u64::from(crate::fog::FOG_DAY_FRAMES);
+    let night = u64::from(crate::fog::FOG_NIGHT_FRAMES);
+    let minutes = match phase {
+        DayNightPhase::Day => u64::from(elapsed_frames) * 720 / day,
+        DayNightPhase::Night => 720 + u64::from(elapsed_frames) * 720 / night,
+    };
+    minutes.min(1439) as u32
+}
+
+/// 把当天分钟数格式化为 `HH:MM`（UI 文案，纯展示）。
+pub fn format_clock(minute: u32) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
 /// 一帧 HUD 的全部只读展示数据；纯派生、owned，不持有权威状态句柄。
@@ -1043,6 +1174,17 @@ pub struct HudModel {
     /// 房间颜色覆盖（纯表现层只读）：`owner → TEAM_COLORS` 索引，默认恒等。
     /// MUST NOT 进权威状态 / 状态哈希 / 快照（ADR 0002 §5）。
     pub team_palette: TeamPalette,
+    /// 昼夜相位已过整数帧 / 周期（只读自 `snapshot.faction_mechanics.day_night`）。
+    pub day_night_elapsed_frames: u32,
+    pub day_night_cycles: u32,
+    /// 维护费档位（R3.2，只读派生）。
+    pub upkeep_tier: UpkeepTier,
+    /// 左侧英雄头像列（只读快照派生，点击仅改变表现层选中集合）。
+    pub heroes: Vec<HeroPortrait>,
+    /// 编组成员集合：队伍色点仅对选中 / 编组 / 调试态显示（R13.6）。
+    pub grouped_ids: BTreeSet<u64>,
+    /// 调试态队伍色点开关（表现层专属，默认关闭）。
+    pub debug_team_dots: bool,
 }
 
 /// 把世界 X/Y 归一化到小地图 `[0, 1]`（仅 v 至多一次北朝上翻转）。
@@ -1087,11 +1229,14 @@ fn derive_minimap(
     extent: f32,
     fog: Option<&FogGrid>,
     local_player: u8,
+    snapshot: &Snapshot,
 ) -> MinimapModel {
     let visible_ids = fog
         .map(|grid| grid.visible_entity_ids(view))
         .unwrap_or_default();
+    let resources = crate::input::ResourceTargets::from_snapshot(snapshot);
     let mut points = Vec::new();
+    let mut markers = Vec::new();
     for entity in &view.entities {
         if !entity.alive {
             continue;
@@ -1109,6 +1254,36 @@ fn derive_minimap(
             selected: selection.contains(&entity.id),
             category: MinimapPointCategory::Entity,
         });
+        // 建筑 / 金矿 / 树木标记与单位点、迷雾遮罩共用同一份只读快照。
+        let def_id = snapshot
+            .positions
+            .iter()
+            .find(|position| position.entity == entity.id)
+            .map(|position| position.def_id);
+        let kind = match resources.kind_of(entity.id) {
+            Some(crate::input::ResourceKind::GoldMine) => Some(MinimapMarkerKind::GoldMine),
+            Some(crate::input::ResourceKind::Tree) => Some(MinimapMarkerKind::Tree),
+            None if entity.speed == 0
+                || def_id.is_some_and(|id| {
+                    snapshot
+                        .defs
+                        .faction_role(id)
+                        .is_some_and(|role| role.is_building)
+                }) =>
+            {
+                Some(MinimapMarkerKind::Building)
+            }
+            None => None,
+        };
+        if let Some(kind) = kind {
+            markers.push(MinimapMarker {
+                nx,
+                ny,
+                owner: entity.owner,
+                kind,
+                selected: selection.contains(&entity.id),
+            });
+        }
     }
     if let Some(grid) = fog {
         for marker in grid.visible_markers() {
@@ -1120,6 +1295,21 @@ fn derive_minimap(
                 selected: false,
                 category: MinimapPointCategory::from_fog_category(marker.category),
             });
+            let kind = match marker.category {
+                FogNeutralCategory::CreepCamp => Some(MinimapMarkerKind::CreepCamp),
+                FogNeutralCategory::Shop => Some(MinimapMarkerKind::Shop),
+                FogNeutralCategory::GroundItem => Some(MinimapMarkerKind::GroundItem),
+                FogNeutralCategory::Creep => None,
+            };
+            if let Some(kind) = kind {
+                markers.push(MinimapMarker {
+                    nx,
+                    ny,
+                    owner: NEUTRAL_OWNER,
+                    kind,
+                    selected: false,
+                });
+            }
         }
     }
     let flip = crate::minimap_raster::north_up_axis_flip(extent).unwrap_or(false);
@@ -1134,7 +1324,33 @@ fn derive_minimap(
         backdrop: None,
         fog: fog_overlay,
         icons: Vec::new(),
+        markers,
     }
+}
+
+/// 从只读快照派生左侧英雄头像列（稳定 `EntityId` 序，仅本地存活英雄）。
+fn derive_heroes(
+    snapshot: &Snapshot,
+    selection: &BTreeSet<u64>,
+    local_player: u8,
+) -> Vec<HeroPortrait> {
+    snapshot
+        .positions
+        .iter()
+        .filter(|position| {
+            position.alive && position.owner == local_player && position.gameplay.hero.is_some()
+        })
+        .map(|position| HeroPortrait {
+            id: position.entity,
+            owner: position.owner,
+            level: position.gameplay.hero.map_or(1, |hero| hero.level),
+            hp: position.hp,
+            max_hp: position.max_hp.max(1),
+            mana: position.gameplay.mana,
+            max_mana: position.gameplay.max_mana.max(1),
+            selected: selection.contains(&position.entity),
+        })
+        .collect()
 }
 
 /// 由选中集合与类型标签派生命令卡；空选中返回空列表。
@@ -1373,9 +1589,13 @@ impl HudModel {
             None => AbilityHudModel::empty(),
         };
 
+        let day_night = snapshot.faction_mechanics.day_night;
+        let upkeep_tier = derive_upkeep_tier(&snapshot.defs, economy.map_or(0, |e| e.supply_used));
+        let heroes = derive_heroes(snapshot, selection, local_player);
+
         Self {
             tick: view.tick,
-            day_night: snapshot.faction_mechanics.day_night.phase,
+            day_night: day_night.phase,
             units,
             gold: economy.map_or(0, |e| e.gold),
             lumber: economy.map_or(0, |e| e.lumber),
@@ -1403,7 +1623,8 @@ impl HudModel {
             active_card: CardId::Main,
             selection_panel: None,
             minimap: {
-                let mut minimap = derive_minimap(view, selection, extent, fog_grid, local_player);
+                let mut minimap =
+                    derive_minimap(view, selection, extent, fog_grid, local_player, snapshot);
                 minimap.viewport = mapper.viewport_ground_corners().map(|corners| {
                     corners.map(|world| crate::minimap_raster::presentation_viewport(world, extent))
                 });
@@ -1415,6 +1636,12 @@ impl HudModel {
             ability,
             kinds,
             team_palette: TeamPalette::default(),
+            day_night_elapsed_frames: day_night.elapsed_frames,
+            day_night_cycles: day_night.cycles,
+            upkeep_tier,
+            heroes,
+            grouped_ids: BTreeSet::new(),
+            debug_team_dots: false,
         }
     }
 
@@ -1500,6 +1727,18 @@ impl HudModel {
         self.minimap.icons = icons;
         self
     }
+
+    /// 注入编组成员集合（表现层只读），仅选中 / 编组单位绘队伍色点。
+    pub fn with_grouped_ids(mut self, grouped_ids: BTreeSet<u64>) -> Self {
+        self.grouped_ids = grouped_ids;
+        self
+    }
+
+    /// 注入调试态队伍色点开关（表现层只读，默认关闭）。
+    pub fn with_debug_team_dots(mut self, enabled: bool) -> Self {
+        self.debug_team_dots = enabled;
+        self
+    }
 }
 
 /// 把线性 RGBA 转成 egui 颜色。
@@ -1530,6 +1769,10 @@ pub struct HudInteraction {
     pub faction_ai: Option<Race>,
     /// 开局前选族 overlay 的确认按钮点击（不生成任何权威命令）。
     pub faction_confirm: bool,
+    /// 顶栏只读菜单按钮点击（表现层面板开关，不生成命令）。
+    pub top_menu: Option<TopMenu>,
+    /// 左侧英雄头像列点击单选英雄（仅改表现层选中集合）。
+    pub hero_select: Option<u64>,
 }
 
 /// 绘制一帧 HUD：只读 `HudModel` + i18n 文案，MUST NOT 触碰权威状态。
@@ -1587,6 +1830,9 @@ fn draw_impl(
 ) -> HudInteraction {
     let viewport = ctx.viewport_rect();
     let layout = ViewportLayout::new(viewport.width(), viewport.height());
+    let diagnostics_visible =
+        ctx.data(|data| data.get_temp::<bool>(diagnostics_id()).unwrap_or(false));
+    let show_all_dots = model.debug_team_dots || diagnostics_visible;
     // 几何层：`unit.screen` / `bounds_*` 由 `Scene::entity_screen_boxes` 从真实
     // 模型逐顶点投影得到（单一真值源），故队伍色点、选中框、血条都贴合用户
     // 看到的模型，不再用旧的低空平面 / 24 单位四面体口径（会错位上百像素）。
@@ -1604,8 +1850,11 @@ fn draw_impl(
                 );
                 let team_color = to_color(hints.team_color);
                 let center = egui::pos2(unit.screen[0], unit.screen[1]);
-                // 所有单位：小队伍色点，标示位置与敌我。
-                painter.circle_filled(center, 2.5, team_color);
+                // 2.5px 队伍色点仅对选中 / 编组 / 调试态显示，消除全场紫点
+                // （R13.6 / design D5）。
+                if unit.selected || model.grouped_ids.contains(&unit.id) || show_all_dots {
+                    painter.circle_filled(center, 2.5, team_color);
+                }
                 // 仅选中单位：贴合真实模型包围盒的选中框 + 血条。
                 if let Some(ring) = hints.selection_ring {
                     let mut frame = egui::Rect::from_min_max(
@@ -1653,7 +1902,14 @@ fn draw_impl(
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                skin::draw_resource_strip(ui.painter(), top_rect, model, texts, assets.skin);
+                skin::draw_resource_strip(
+                    ui,
+                    top_rect,
+                    model,
+                    texts,
+                    assets.skin,
+                    &mut interaction,
+                );
             });
         egui::Panel::bottom("w3_client_bottom_hud")
             .exact_size(layout.bottom_panel_height())
@@ -1670,6 +1926,9 @@ fn draw_impl(
             });
     });
 
+    // 左侧英雄头像列与顶栏只读菜单：纯表现层交互，不生成权威命令。
+    skin::draw_hero_column(ctx, model, texts, assets.skin, &layout, &mut interaction);
+    draw_top_menu(ctx, model, texts, &mut interaction);
     // 调试信息按 F12 打开，默认不绘入战场。
     draw_diagnostics(ctx, model, texts);
     draw_faction_overlay(
@@ -1682,9 +1941,56 @@ fn draw_impl(
     interaction
 }
 
+/// 稳定诊断窗口 ID；与队伍色点调试态开关共用同一份表现层临时状态。
+fn diagnostics_id() -> egui::Id {
+    egui::Id::unique("w3_client_diagnostics")
+}
+
+/// 顶栏只读菜单面板：F10/F11/F12 或对应按钮打开，不生成任何权威命令。
+fn draw_top_menu(
+    ctx: &egui::Context,
+    model: &HudModel,
+    texts: &Texts,
+    interaction: &mut HudInteraction,
+) {
+    let id = egui::Id::unique("w3_client_top_menu");
+    let mut open = ctx.data(|data| data.get_temp::<Option<TopMenu>>(id).unwrap_or(None));
+    if ctx.input(|input| input.key_pressed(egui::Key::F10)) {
+        open = Some(TopMenu::Menu);
+    }
+    if ctx.input(|input| input.key_pressed(egui::Key::F11)) {
+        open = Some(TopMenu::Allies);
+    }
+    if ctx.input(|input| input.key_pressed(egui::Key::F12)) {
+        open = Some(TopMenu::Chat);
+    }
+    if let Some(menu) = interaction.top_menu {
+        open = Some(menu);
+    }
+    if let Some(menu) = open {
+        let mut window_open = true;
+        egui::Window::new(menu.title(texts))
+            .id(id)
+            .open(&mut window_open)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.label(texts.read_only_hint);
+                ui.label(format!("{} {}", texts.tick, model.tick));
+                ui.label(model.upkeep_tier.label(texts));
+                for hero in &model.heroes {
+                    ui.label(format!("{} #{} {}", texts.level, hero.id, hero.level));
+                }
+            });
+        if !window_open {
+            open = None;
+        }
+    }
+    ctx.data_mut(|data| data.insert_temp(id, open));
+}
+
 /// 调试信息单独显示，不占战斗 HUD 或鼠标命中区。
 fn draw_diagnostics(ctx: &egui::Context, model: &HudModel, texts: &Texts) {
-    let id = egui::Id::unique("w3_client_diagnostics");
+    let id = diagnostics_id();
     let mut visible = ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
     if ctx.input(|input| input.key_pressed(egui::Key::F12)) {
         visible = !visible;

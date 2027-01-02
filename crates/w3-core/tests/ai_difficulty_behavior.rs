@@ -322,8 +322,8 @@ fn three_tier_differences_are_observable_and_deterministic() {
         let snapshot = left.capture_snapshot();
         assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=no_version_bump");
         assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
-        assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_stays_33");
-        assert_eq!(SIM_VERSION, 33, "reason=sim_version_stays_33");
+        assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_stays_33");
+        assert_eq!(SIM_VERSION, 35, "reason=sim_version_stays_33");
         assert_eq!(snapshot.defs_hash, defs.content_hash(), "reason=defs_hash");
         assert_eq!(
             snapshot.content_hash,

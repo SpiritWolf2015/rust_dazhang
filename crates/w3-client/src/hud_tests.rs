@@ -72,7 +72,17 @@ fn minimap_points_are_normalized_and_read_only() {
     };
     let mut selection = BTreeSet::new();
     selection.insert(1u64);
-    let minimap = derive_minimap(&view, &selection, 256.0, None, 1);
+    // 由真实 `RtsMatch` 取得 owned 空快照，避免手写伪造 `Snapshot`。
+    let snapshot = w3_core::RtsMatch::create_with_world(
+        w3_core::MatchConfig {
+            seed: 0xFEE,
+            logic_fps: 30,
+            content_hash: 0xC0_FF_EE,
+        },
+        w3_core::StaticWorld::default(),
+    )
+    .capture_snapshot();
+    let minimap = derive_minimap(&view, &selection, 256.0, None, 1, &snapshot);
     assert_eq!(minimap.points.len(), 1);
     assert!((minimap.points[0].nx - 0.5).abs() < 1.0e-6);
     assert!(minimap.points[0].selected);

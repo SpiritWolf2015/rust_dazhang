@@ -771,8 +771,8 @@ fn twins_snapshot_roundtrip_and_replay_agree() {
         1 + ADVANCE_FRAMES,
         "reason=integer_frame_clock"
     );
-    assert_eq!(SNAPSHOT_VERSION, 33, "reason=snapshot_version_stays_32");
-    assert_eq!(SIM_VERSION, 33, "reason=sim_version_stays_32");
+    assert_eq!(SNAPSHOT_VERSION, 35, "reason=snapshot_version_stays_32");
+    assert_eq!(SIM_VERSION, 35, "reason=sim_version_stays_32");
     assert_eq!(snapshot.version, SNAPSHOT_VERSION, "reason=no_version_bump");
     assert_eq!(snapshot.sim_version, SIM_VERSION, "reason=sim_version");
     assert_eq!(
@@ -787,7 +787,7 @@ fn twins_snapshot_roundtrip_and_replay_agree() {
     // 只读源码身份断言（编译期 `include_str!`），不构成 crate 依赖。
     let net_src = include_str!("../../w3-net/src/packet.rs");
     assert!(
-        net_src.contains("pub const PROTOCOL_VERSION: u8 = 33;"),
+        net_src.contains("pub const PROTOCOL_VERSION: u8 = 35;"),
         "reason=protocol_version_stays_32"
     );
     let gameplay_src = include_str!("../src/gameplay.rs");

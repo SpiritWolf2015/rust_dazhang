@@ -41,6 +41,7 @@ use std::time::Duration;
 
 use crate::ClientApp;
 use crate::faction::FactionSelection;
+use crate::input::ResourceTargets;
 use crate::melee::Race;
 use crate::melee::classic_opening;
 use crate::melee::command_card::CommandCatalog;
@@ -54,7 +55,7 @@ use crate::runtime_models::{
     bind_classic_opening_entities, faction_model_keys,
 };
 use w3_content::load_map;
-use w3_core::AiDifficulty;
+use w3_core::{AiDifficulty, EntityId, Snapshot};
 use w3_net::ClientSession;
 use w3_net::melee::{MeleeConfig, MeleeOpening, OBSERVER_SEAT, ReadyClaim, SEAT_ONE, SEAT_TWO};
 use w3_net::transport::{Endpoint, Transport, UdpTransport};
@@ -149,6 +150,73 @@ pub fn parse_computer_race(value: Option<&str>) -> Result<Option<Race>, String> 
         }
     };
     Ok(Some(race))
+}
+
+/// 由只读开局快照与本席镜头焦点派生本席最近金矿（表现层只读接缝）。
+///
+/// 镜头焦点是表现层 `f32`，经既有冻结边界 [`w3_app::freeze_f64`] 转成整数
+/// 坐标后只用于**选择已有实体编号**，不构造权威坐标、不进状态哈希 / 快照
+/// （ADR 0004 / R3.3）。平局按稳定 `EntityId` 序，确保两端逐字节一致。
+pub fn local_mine_for_seat(snapshot: &Snapshot, seat: u8, focus: [f32; 2]) -> EntityId {
+    let fx = w3_app::freeze_f64(f64::from(focus[0])).map_or(0, |v| v.raw());
+    let fy = w3_app::freeze_f64(f64::from(focus[1])).map_or(0, |v| v.raw());
+    let distance = |x: i64, y: i64, tx: i64, ty: i64| {
+        x.saturating_sub(tx)
+            .saturating_abs()
+            .saturating_add(y.saturating_sub(ty).saturating_abs())
+    };
+    // 本席主城：己方存活实体中离焦点最近者。
+    let hall = snapshot
+        .positions
+        .iter()
+        .filter(|position| position.alive && position.owner == seat)
+        .min_by_key(|position| (distance(position.x, position.y, fx, fy), position.entity));
+    let Some(hall) = hall else {
+        return EntityId::NONE;
+    };
+    let targets = ResourceTargets::from_snapshot(snapshot);
+    let mine = targets
+        .mines
+        .iter()
+        .filter_map(|&id| {
+            snapshot
+                .positions
+                .iter()
+                .find(|position| position.entity == id && position.alive)
+        })
+        .min_by_key(|position| {
+            (
+                distance(position.x, position.y, hall.x, hall.y),
+                position.entity,
+            )
+        });
+    mine.and_then(|position| EntityId::new(position.entity))
+        .unwrap_or(EntityId::NONE)
+}
+
+/// 由只读开局快照绑定本席采集目标与右键资源点集合（表现层只读接缝）。
+fn bind_resource_targets(
+    driver: &NetSessionDriver<UdpTransport>,
+    seat: u8,
+    focus: [f32; 2],
+    referee: bool,
+) -> (EntityId, ResourceTargets) {
+    let opening_snapshot = driver.sim().capture_snapshot();
+    let resource_targets = ResourceTargets::from_snapshot(&opening_snapshot);
+    let local_mine = if referee {
+        EntityId::NONE
+    } else {
+        local_mine_for_seat(&opening_snapshot, seat, focus)
+    };
+    log::info!(
+        target: "w3_client",
+        "resource targets bound: seat={} mines={} trees={} local_mine={} scope=presentation_only",
+        seat,
+        resource_targets.mines.len(),
+        resource_targets.trees.len(),
+        local_mine.value(),
+    );
+    (local_mine, resource_targets)
 }
 
 /// 资产装配前的启动握手：参数化 UDP 绑定 → Hello → 有效 Welcome 绑定本席。
@@ -559,6 +627,8 @@ pub fn run_match(launch: &LaunchConfig) {
     } else {
         classic.focus(seat)
     };
+    // 只读资源点绑定：本席最近金矿供 `G` 键采集，金矿 / 树木集合供右键拾取。
+    let (local_mine, resource_targets) = bind_resource_targets(&driver, seat, focus, referee);
     let mut app = ClientApp::new(driver, real_map.terrain, library, MAX_FRAMES)
         .with_static_markers(real_map.markers)
         .with_terrain_tiles(real_map.terrain_tiles)
@@ -579,6 +649,8 @@ pub fn run_match(launch: &LaunchConfig) {
         .with_cjk_font_dir(paths.fonts_dir)
         .with_fdf_dir(paths.fdf_dir)
         .with_command_catalog(catalog)
+        .with_local_mine(local_mine)
+        .with_resource_targets(resource_targets)
         .with_start_locations(start_locations)
         .with_classic_binding_source(classic, parsed.units.clone(), derived)
         // Map Revealed 与裁判观战：只在表现层迷雾重算后强制全 VISIBLE，

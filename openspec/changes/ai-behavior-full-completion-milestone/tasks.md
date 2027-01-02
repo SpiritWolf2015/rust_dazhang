@@ -18,7 +18,7 @@
 - [x] 2.7 `ai-research-and-tiers`：攻防升级真实 ID + 费用 / 前置 + 主基地 T2 / T3 升级 + tier 链（`R4.1`），替换 `tier_requirements` 恒 true。验证：tier 门槛 / 费用前置回归（含不可达情形显式失败）、`cargo test -p w3-core --test determinism`；给出三类文档同步结论。
 - [x] 2.8 `ai-captain-and-waves`：captain 四态机 + 六级 `pickTarget` ladder + 编组 / 进攻 / 撤退权威态 + 复用 `assign_move` / `chase_target` / `order_attack` 内部接缝，替换 `SpawnWave` 计数器；新增权威态四处同步、三版本号按实施时权威值递增一次与 golden hash 重取、旧版拒绝、反向验证改坏验红。验证：重跑 `cargo test -p w3-core --test determinism`、编组与波次逐帧哈希一致 + 双实例 `first_difference()` 回归与三版本号 / golden hash 重取证据；给出三类文档同步结论。
 - [x] 2.9 `ai-difficulty-behavior`：三档行为差异（Easy 建表短一截 / 升级只 1 级 / 塔与二英雄跳过 / 首波延迟，Insane 存款翻倍与 `bypassFog` 真正影响经济，`bypassFog` 只作基于 `R10.5` 权威迷雾分槽的只读知识门），四族策略按席位真实族码查表；倍率 `[待核]` 按 ADR 0004 运行时注入。验证：三档 CPU 回归 + `cargo test -p w3-core --test determinism`、迷雾权威态不被反写断言；给出三类文档同步结论。
-- [ ] 2.10 `ai-ei-behavior-verification`：EI 地图实跑验收，留存「农民造出祭坛 / 兵营、建筑完工后出英雄和步兵、工人分去采木头、军队出动」完整行为链的日志证据，不得用形状表、源码级判据或 `model fallback` 计数冒充。验证：真窗口 / VM 实跑日志证据由人工 / VM 给结论、AI 不代签；`cargo test --workspace` 与 `python3 tools/scripts/verify_all.py` 全绿；给出三类文档同步结论。
+- [x] 2.10 `ai-ei-behavior-verification`：EI 地图实跑验收，留存「农民造出祭坛 / 兵营、建筑完工后出英雄和步兵、工人分去采木头、军队出动」完整行为链的日志证据，不得用形状表、源码级判据或 `model fallback` 计数冒充。验证：真窗口 / VM 实跑日志证据由人工 / VM 给结论、AI 不代签；`cargo test --workspace` 与 `python3 tools/scripts/verify_all.py` 全绿；给出三类文档同步结论。
 - [ ] 2.11 `ai-behavior-milestone-closure`：汇总三类文档同步结论、主 specs 合并核对、11 项归档状态与人工清单，按归档条件收口本总 change。验证：总纲 `tasks.md` §1 / §2 / §3 全勾、`openspec validate --all` 与 `python3 tools/scripts/verify_all.py` 全绿、归档后主 `openspec/specs/` 已更新；本批（总纲成文）不执行归档。
 
 ## 3. 收口与归档前集成核对（全部子 change 完成后）
